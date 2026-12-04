@@ -39,11 +39,11 @@ import {
   makeStyles,
   mergeClasses,
   tokens,
-  type GriffelStyle,
   type InputOnChangeData,
   type SearchBoxChangeEvent,
 } from '@fluentui/react-components';
 import { ArrowClockwise20Regular, Compose20Regular, Search20Regular } from '@fluentui/react-icons';
+import { thinScrollbarStyle } from '@spaarke/ui-components';
 import {
   EMAIL_COMMUNICATION_TYPE,
   type EmailCardItem,
@@ -175,25 +175,6 @@ export function bucketEmailsByDate(items: ReadonlyArray<EmailCardItem>, now: Dat
   }));
 }
 
-/**
- * Modern THIN scrollbar (owner UAT 2026-08-03 Item 1) — a reusable makeStyles
- * fragment spread into any scroll container that should show a slim, themed
- * scrollbar instead of the OS-default chunky one (Firefox `scrollbar-*` +
- * WebKit `::-webkit-scrollbar` pseudo-elements). Semantic tokens only (ADR-021)
- * so the thumb tracks light/dark. Mirrored in `EmailReadingPaneShell`.
- */
-const thinScrollbar: GriffelStyle = {
-  scrollbarWidth: 'thin', // Firefox
-  scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
-  '::-webkit-scrollbar': { width: '8px', height: '8px' },
-  '::-webkit-scrollbar-thumb': {
-    backgroundColor: tokens.colorNeutralStroke1,
-    borderRadius: tokens.borderRadiusMedium,
-  },
-  '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.colorNeutralStroke1Hover },
-  '::-webkit-scrollbar-track': { backgroundColor: 'transparent' },
-};
-
 const useStyles = makeStyles({
   // Root wrapper: a non-scrolling toolbar pinned above a scrollable card list.
   root: {
@@ -266,7 +247,7 @@ const useStyles = makeStyles({
     minWidth: 0,
     overflowY: 'auto',
     // Modern thin scrollbar (owner UAT 2026-08-03 Item 1) — matches the reading pane.
-    ...thinScrollbar,
+    ...thinScrollbarStyle,
     backgroundColor: tokens.colorNeutralBackground1,
   },
   // Sticky, unobtrusive date-bucket divider (Today / Yesterday / …). Muted

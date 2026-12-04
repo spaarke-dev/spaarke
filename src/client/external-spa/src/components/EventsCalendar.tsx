@@ -43,7 +43,6 @@
 import * as React from 'react';
 import {
   makeStyles,
-  shorthands,
   tokens,
   Text,
   Spinner,
@@ -59,6 +58,7 @@ import {
   MessageBarActions,
 } from '@fluentui/react-components';
 import { AddRegular, CalendarEmptyRegular, DeleteRegular } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { FormModal } from '@spaarke/ui-components/components/SprkModal';
 import { parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import {
@@ -72,7 +72,7 @@ import {
   EVENTS_ROOT_NOUN,
   type EventsRoot,
 } from '../api/web-api-client';
-import { isCreatedByCaller, type CallerIdentity } from '../api/delete-own';
+import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
 import { TruncatedListNotice } from './TruncatedListNotice';
 import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
@@ -125,25 +125,9 @@ const useStyles = makeStyles({
     minHeight: '180px',
     gap: tokens.spacingHorizontalM,
   },
-  emptyState: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: '120px',
-    gap: tokens.spacingVerticalM,
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingHorizontalXL,
-    ...shorthands.border('1px', 'dashed', tokens.colorNeutralStroke2),
-  },
-  emptyStateIcon: {
-    fontSize: '40px',
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: {
     color: tokens.colorNeutralForeground4,
-  },
-  emptyStateText: {
-    color: tokens.colorNeutralForeground3,
-    textAlign: 'center',
   },
   eventList: {
     display: 'flex',
@@ -326,7 +310,8 @@ const EventDateColumn: React.FC<EventDateColumnProps> = ({ duedate }) => {
 interface EventRowProps {
   event: ODataEvent;
   isLast: boolean;
-  /** Show Delete (the caller created this event). */
+  /** Show Delete (the caller created this event AND the list's `canDelete` is a known `true` AND the row's own `canDelete`, #3433,
+   *  is absent or `true`). */
   canDelete?: boolean;
   onDelete?: (event: ODataEvent) => void;
   /** Task 015: inside a record template, the title opens the event record; absent = plain text. */
@@ -765,6 +750,12 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
   // The event types the caller may pick (`creatableEventTypes`); null = the BFF said nothing (an older BFF: no Add event).
   const [eventTypes, setEventTypes] = React.useState<CreatableEventType[] | null>(null);
+  // The BFF's `canDelete` on this record's event list (R4 review F1, FR-06/07): the delete route's list-level answer (its workforce
+  // ceiling, and the sprk_event Delete privilege for a Dataverse-decided caller). Delete is offered only when it is a known `true`
+  // AND the caller created the event AND (#3433) the row's own `canDelete` — now answered for a Dataverse-decided caller (the
+  // route's check of Dataverse's Delete on that row) — is absent or `true` (`rowDeleteAllowed`); null (not said, not loaded yet,
+  // an older BFF) and false hide it.
+  const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   const inRecordTemplate = onCreateActionChange !== undefined;
   const loaded = !loading && !accessFailure && !loadError;
   const levelAllows = levelVerdictOf(accessLevel, writeAccessPerRecord);
@@ -813,6 +804,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           setTruncated(data.truncated);
           setListCanCreate(data.canCreate ?? null);
           setEventTypes(data.creatableEventTypes ?? null);
+          setListCanDelete(data.canDelete ?? null);
         }
       } catch (err) {
         if (!cancelled) {
@@ -867,7 +859,9 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       const data = await getRootEvents(root, projectId, { $orderby: 'sprk_duedate asc' });
       const row = data.items.find(e => e.sprk_eventid.toLowerCase() === id.toLowerCase());
       if (!row) throw new RecordNotFoundError('event not in the list');
-      return toEventDetailRecord(row, regarding);
+      // The opened event takes the list's delete answer with it, narrowed by the row's own answer where the BFF wrote one
+      // (#3433: a Dataverse-decided caller's rows; absent for every other caller).
+      return toEventDetailRecord({ ...row, canDelete: data.canDelete === true && rowDeleteAllowed(row) }, regarding);
     },
     [root, projectId, regarding]
   );
@@ -876,11 +870,11 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       openChild && eventsRootOfRegarding(regarding)
         ? (event: ODataEvent, trigger: HTMLElement): void =>
             openChild('sprk_event', event.sprk_eventid, trigger, 'tasksEvents', {
-              seed: toEventDetailRecord(event, regarding),
+              seed: toEventDetailRecord({ ...event, canDelete: listCanDelete === true && rowDeleteAllowed(event) }, regarding),
               read: readFromList,
             })
         : undefined,
-    [openChild, regarding, readFromList]
+    [openChild, regarding, readFromList, listCanDelete]
   );
 
   // -------------------------------------------------------------------------
@@ -970,19 +964,18 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           )}
 
           {claimsNothing ? null : events.length === 0 ? (
-            <div className={styles.emptyState}>
-              <CalendarEmptyRegular className={styles.emptyStateIcon} />
-              <Text size={400} weight="semibold">
-                No events yet
-              </Text>
-              <Text size={300} className={styles.emptyStateText}>
-                {canAddEvent
+            <EmptyState
+              size="compact"
+              icon={<CalendarEmptyRegular className={styles.emptyIcon} />}
+              heading="No events yet"
+              description={
+                canAddEvent
                   ? ownCreateButton
                     ? `No events have been added to this ${noun}. Use the ${CREATE_TEXT.create} button to add the first event.`
                     : `No events have been added to this ${noun}. Use Add event above to add the first event.`
-                  : `No events have been added to this ${noun} yet.`}
-              </Text>
-            </div>
+                  : `No events have been added to this ${noun} yet.`
+              }
+            />
           ) : (
             <div className={styles.eventList}>
               {events.map((event, index) => (
@@ -990,7 +983,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
                   key={event.sprk_eventid}
                   event={event}
                   isLast={index === events.length - 1}
-                  canDelete={isCreatedByCaller(event, caller)}
+                  canDelete={listCanDelete === true && isCreatedByCaller(event, caller) && rowDeleteAllowed(event)}
                   onDelete={e => delEvent.ask(e, e.sprk_name)}
                   onOpen={handleOpen}
                 />

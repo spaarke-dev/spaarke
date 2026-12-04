@@ -22,10 +22,14 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// <para><b>Signals.</b> A decision closes the Open and Acknowledged Signals on its lines (D-122) through the app-identity writer, so the
 /// service first asks, AS THE CALLER with the caller's own token, for AppendTo on the core record and Write on each such line; a missing right is
 /// 403 <c>ebilling.decision.not_authorized</c> and nothing is written.</para>
+/// <para><b>Notes (095f-2d1, EB-D-236).</b> The single-line and multi-line bodies take an optional <c>note</c>; it lands on each decided line's own
+/// Decision Record (<c>Values["note"]</c>) and never on an invoice column. Accept all Clean and the approval's bulk accept take none. A refused note
+/// is 400 <c>ebilling.note_too_long</c> or <c>ebilling.note_invalid_characters</c>, before any read.</para>
 /// <para><b>Status codes.</b> 200 applied; 400 invalid (<c>errorCode</c> says which rule); 401; 403; 404 uniform (invoice or line absent or
 /// unreadable); 409 (not In Review, line Pending or not decidable, totals refused, another decision in progress, a line changed,
 /// <c>ebilling.line.corrections_pending</c> while a correction of a chosen line, or for Accept all Clean of the invoice, was saved but did not finish:
-/// the detail names each by field and line, to be repeated first); 503
+/// the detail names each by field and line, to be repeated first; <c>ebilling.decision.id_reused</c> when the decision id is already recorded on a
+/// chosen line with another decision: another action, reason, amount, note or reviewer, checked before anything is written (ISS-029)); 503
 /// <c>ebilling.disabled</c> or a transient failure; 503 <c>ebilling.decision.incomplete</c> when the lines were written but a later step did not
 /// finish (the body names the committed lines to repeat the decision with). Its <c>failedStep</c> is <c>totals</c>, <c>corrections</c>,
 /// <c>record</c>, or <c>signals</c> (2026-10-29: a Signal close failed, so a Signal is still Open; the decision stands and the repeat
@@ -65,7 +69,12 @@ public static class InvoiceLineReviewEndpoints
             .WithDescription(
                 "Accept (approved = billed), Reduce (approvedAmount and reason required; between 0 and the billed amount) or Disallow (reason " +
                 "required; approved 0). Only while the invoice is In Review; a Pending line cannot be decided. Recomputes the invoice totals and " +
-                "records the decision. Repeating the request with the same decisionId records nothing twice.")
+                "records the decision. Repeating the request with the same decisionId records nothing twice. An optional note (at most 2000 " +
+                "characters; 400 ebilling.note_too_long or ebilling.note_invalid_characters, checked before any read) is saved on this line's own " +
+                "Decision Record and nowhere else. A repeat with the same decisionId must be the same decision: once the line's record exists, another " +
+                "action, reason, amount, note (or none) or reviewer is refused 409 ebilling.decision.id_reused before anything is written, and the first " +
+                "decision and note stay. Use a new decisionId for a new decision. A 503 on the lookup of the recorded decision writes nothing and is safe " +
+                "to repeat; other 503 codes (for example ebilling.decision.incomplete) say which step to repeat or that the step needs a fix first.")
             .Produces<LineDecisionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -82,7 +91,11 @@ public static class InvoiceLineReviewEndpoints
             .WithSummary("Apply one action and reason to several invoice lines")
             .WithDescription(
                 "The selected lines get the same action and reason; a Reduce carries its own approvedAmount per line (apply a suggestion to n " +
-                "lines). All or nothing: one invalid line writes nothing. An Accept writes the 'Accepted in bulk' correction rows (never a label).")
+                "lines). All or nothing: one invalid line writes nothing. An Accept writes the 'Accepted in bulk' correction rows (never a label). " +
+                "An optional note (the single-line route's rules) is saved on every selected line's own Decision Record, one record per line, and " +
+                "nowhere else. A repeat with the same decisionId must be the same decision as every chosen line already recorded under that decisionId: " +
+                "if one of those lines was recorded with another action, reason, amount, note or reviewer, the whole call is refused 409 " +
+                "ebilling.decision.id_reused and no line is written (see the single-line route). Lines not in the call are not checked.")
             .Produces<LineDecisionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -99,7 +112,7 @@ public static class InvoiceLineReviewEndpoints
             .WithSummary("Accept every Clean line of an invoice")
             .WithDescription(
                 "Accepts exactly the lines that are Clean when the request runs, at their billed amount. Flagged, Pending and already decided " +
-                "lines are untouched. Writes the 'Accepted in bulk' correction rows (never a label).")
+                "lines are untouched. Writes the 'Accepted in bulk' correction rows (never a label). Takes no note: its records carry none.")
             .Produces<LineDecisionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -166,7 +179,7 @@ public static class InvoiceLineReviewEndpoints
         var result = await service.DecideAsync(
             new LineDecisionCommand(
                 invoiceId, body.DecisionId, action, body.Reason,
-                [new LineDecisionLine(lineId, body.ApprovedAmount)], decider, Bulk: false, TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+                [new LineDecisionLine(lineId, body.ApprovedAmount)], decider, Bulk: false, TokenHelper.ExtractBearerTokenOrNull(httpContext), body.Note),
             ct);
         return ToResult(result, httpContext, body.DecisionId);
     }
@@ -197,7 +210,7 @@ public static class InvoiceLineReviewEndpoints
         var result = await service.DecideAsync(
             new LineDecisionCommand(
                 invoiceId, body.DecisionId, action, body.Reason,
-                body.Lines.Select(l => new LineDecisionLine(l.LineId, l.ApprovedAmount)).ToList(), decider, Bulk: true, TokenHelper.ExtractBearerTokenOrNull(httpContext)),
+                body.Lines.Select(l => new LineDecisionLine(l.LineId, l.ApprovedAmount)).ToList(), decider, Bulk: true, TokenHelper.ExtractBearerTokenOrNull(httpContext), body.Note),
             ct);
         return ToResult(result, httpContext, body.DecisionId);
     }
@@ -290,7 +303,7 @@ public static class InvoiceLineReviewEndpoints
         LineDecisionStatus.InvalidRequest => Refused(StatusCodes.Status400BadRequest, result.Code, result.Detail),
         LineDecisionStatus.InvoiceNotFound or LineDecisionStatus.LineNotFound => FinanceAuthorizationFilter.UniformRecordNotFound(httpContext),
         LineDecisionStatus.NotInReview or LineDecisionStatus.LineNotDecidable or LineDecisionStatus.TotalsRefused
-            or LineDecisionStatus.Busy or LineDecisionStatus.Changed or LineDecisionStatus.FirmRequired => Refused(StatusCodes.Status409Conflict, result.Code, result.Detail),
+            or LineDecisionStatus.Busy or LineDecisionStatus.Changed or LineDecisionStatus.FirmRequired or LineDecisionStatus.IdReused => Refused(StatusCodes.Status409Conflict, result.Code, result.Detail),
         LineDecisionStatus.OwnerUnresolved => Refused(StatusCodes.Status500InternalServerError, result.Code, result.Detail),
         LineDecisionStatus.Forbidden => Refused(StatusCodes.Status403Forbidden, result.Code, result.Detail),
         LineDecisionStatus.Incomplete => Results.Problem(
@@ -312,15 +325,24 @@ public static class InvoiceLineReviewEndpoints
             extensions: new Dictionary<string, object?> { ["errorCode"] = errorCode });
 }
 
-/// <summary>Body of the single-line decision route. <paramref name="Action"/> is <c>accept</c>, <c>reduce</c> or <c>disallow</c>.</summary>
-public sealed record SingleLineDecisionRequest(Guid DecisionId, string? Action, string? Reason, decimal? ApprovedAmount);
+/// <summary>
+/// Body of the single-line decision route. <paramref name="Action"/> is <c>accept</c>, <c>reduce</c> or <c>disallow</c>. <paramref name="Note"/> is
+/// optional (095f-2d1, EB-D-236): at most 2000 characters after trimming, no control character other than newline, carriage return or tab (400
+/// <c>ebilling.note_too_long</c> / <c>ebilling.note_invalid_characters</c>, before any read); blank means none. It is saved only on this line's own
+/// Decision Record, never on the invoice.
+/// </summary>
+public sealed record SingleLineDecisionRequest(Guid DecisionId, string? Action, string? Reason, decimal? ApprovedAmount, string? Note = null);
 
 public sealed record MultiLineDecisionLine(Guid LineId, decimal? ApprovedAmount);
 
-/// <summary>Body of the multi-line route: one action and reason, a per-line amount for a Reduce.</summary>
-public sealed record MultiLineDecisionRequest(Guid DecisionId, string? Action, string? Reason, IReadOnlyList<MultiLineDecisionLine>? Lines);
+/// <summary>
+/// Body of the multi-line route: one action and reason, a per-line amount for a Reduce. <paramref name="Note"/> is the single-line route's optional
+/// note (095f-2d1): one note, saved on every selected line's own Decision Record, as the reason is applied to every line.
+/// </summary>
+public sealed record MultiLineDecisionRequest(
+    Guid DecisionId, string? Action, string? Reason, IReadOnlyList<MultiLineDecisionLine>? Lines, string? Note = null);
 
-/// <summary>Body of Accept all Clean.</summary>
+/// <summary>Body of Accept all Clean. It carries no note (095f-2d1): the lines it accepts are accepted in bulk, and each record is written without one.</summary>
 public sealed record AcceptCleanRequest(Guid DecisionId);
 
 /// <summary>200 body of a decision: the lines decided (with their new state) and the invoice totals as 016 stored them (null when nothing was decided).</summary>

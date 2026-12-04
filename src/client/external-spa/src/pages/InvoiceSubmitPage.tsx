@@ -21,6 +21,9 @@
  *     firm step stays first, and the record stays chosen only if the CHOSEN firm's list contains it (the wizard drops a
  *     choice its list does not offer). See {@link usePreselectedRecord}.
  *
+ * iss052: the result screen and the resume view offer "Open invoice" (an Accepted invoice the server named) and "Open {matter|
+ * project|work assignment}", opened through the shell's record opener (`components/ebilling/submissionLinks.ts`).
+ *
  * FR-45: the first thing the page does is the availability probe (`firms` on /me, then the submissions list only when
  * `firms` is absent, to tell an off flag apart from an unknown state). A 503 `ebilling.disabled` replaces the page with a
  * plain "not available" state; the wizard is never shown. The client decides no authorization (ADR-002 / FR-17): it
@@ -39,6 +42,7 @@ import type {
   InvoiceFirmOption,
   InvoiceRecordQuery,
   InvoiceSubmissionAccepted,
+  InvoiceSubmissionRecordRef,
 } from '@spaarke/ui-components/components/InvoiceSubmission';
 
 import {
@@ -47,8 +51,14 @@ import {
   listInvoiceFirms,
   probeInvoiceSubmission,
   submitInvoice,
+  toInvoiceSubmissionError,
 } from '../api/web-api-client';
+import { getExternalUserContext, type ExternalUserContextResponse } from '../auth/bff-client';
 import { PageContainer, NavigationBar } from '../components';
+import { recordMaySubmitInvoice } from '../components/record/recordAccess';
+import { renderSubmissionReport } from '../components/ebilling/InvoiceOutcomeReport';
+import { coreRecordTarget, invoiceTarget } from '../components/ebilling/submissionLinks';
+import { useOpenRecord } from '../components/detail/RecordOpener';
 import {
   GUID_PATTERN,
   INVOICE_RECORD_PARAM,
@@ -56,6 +66,45 @@ import {
   parseInvoiceRecordParam,
   type InvoiceRecordRef,
 } from './invoiceSubmitLink';
+
+/**
+ * One `/me` read per page for the records' submit flags. A failed read is not kept: the next list read asks again (and the
+ * picker shows the failure meanwhile, never an unfiltered list).
+ */
+function useMeForSubmitFlags(): () => Promise<ExternalUserContextResponse> {
+  const read = React.useRef<Promise<ExternalUserContextResponse> | null>(null);
+  return React.useCallback(() => {
+    if (!read.current) {
+      const pending = getExternalUserContext();
+      read.current = pending;
+      pending.catch(() => {
+        if (read.current === pending) read.current = null;
+      });
+    }
+    return read.current;
+  }, []);
+}
+
+/**
+ * The wizard's record list, narrowed to the records the caller may submit on (issues 3576 / 3159, owner rule: no action the UI
+ * offers may answer 403): each option's own `/me` entry must say `canSubmitInvoice: true` (`recordMaySubmitInvoice`,
+ * recordAccess.ts — a project's from `projects`, a matter's or work assignment's from `records`, ids matched
+ * case-insensitively). A record without the flag (false, unknown or no entry) is not listed, so it is not preselected either.
+ */
+async function listSubmittableRecords(
+  query: InvoiceRecordQuery,
+  readMe: () => Promise<ExternalUserContextResponse>
+): Promise<InvoiceCoreRecordList> {
+  // A failed /me read is mapped like the list's own failures (sign-in, unavailable, throttled), so the picker never shows
+  // the "could not be confirmed" text meant for an unanswered submit.
+  const [list, me] = await Promise.all([
+    listInvoiceCoreRecords(query),
+    readMe().catch((err: unknown) => {
+      throw toInvoiceSubmissionError(err);
+    }),
+  ]);
+  return { ...list, records: list.records.filter(r => recordMaySubmitInvoice(me, r.kind, r.recordId)) };
+}
 
 /** What `usePreselectedRecord` reads ahead, handed to the wizard's first identical call and then dropped. */
 interface Prefetched {
@@ -72,11 +121,13 @@ interface Prefetched {
  *     wizard still opens on the firm step, and drops the preselected record when the CHOSEN firm's list does not offer it;
  *   - each result is handed to the wizard's first identical call, so nothing is read twice; a failed read is not kept (the
  *     wizard asks again and shows the failure itself).
- * Without a valid link nothing is read here and the wizard gets `listInvoiceCoreRecords` / `listInvoiceFirms` unchanged.
+ * Without a valid link nothing is read here and the wizard gets `listRecords` / `listInvoiceFirms` unchanged.
+ * `listRecords` is the page's submittable list (`listSubmittableRecords`), for the link and for the wizard alike.
  */
 function usePreselectedRecord(
   link: InvoiceRecordRef | null,
-  enabled: boolean
+  enabled: boolean,
+  listRecords: (query: InvoiceRecordQuery) => Promise<InvoiceCoreRecordList>
 ): {
   ready: boolean;
   initialRecord: InvoiceCoreRecordOption | undefined;
@@ -108,7 +159,7 @@ function usePreselectedRecord(
       const firmIds: Array<string | undefined> =
         firms.length > 1 ? firms.map(f => f.firmId) : firms.length === 1 ? [firms[0].firmId] : [undefined];
       const reads = firmIds.map(firmId => {
-        const read = listInvoiceCoreRecords(firmId ? { firmId } : {});
+        const read = listRecords(firmId ? { firmId } : {});
         cache.records.set(firmId ?? '', read);
         return read;
       });
@@ -128,15 +179,18 @@ function usePreselectedRecord(
     return () => {
       cancelled = true;
     };
-  }, [linkKind, linkId, enabled]);
+  }, [linkKind, linkId, enabled, listRecords]);
 
-  const loadRecords = React.useCallback((query: InvoiceRecordQuery): Promise<InvoiceCoreRecordList> => {
-    const key = query.firmId ?? '';
-    const read = prefetched.current.records.get(key);
-    if (!read) return listInvoiceCoreRecords(query);
-    prefetched.current.records.delete(key);
-    return read;
-  }, []);
+  const loadRecords = React.useCallback(
+    (query: InvoiceRecordQuery): Promise<InvoiceCoreRecordList> => {
+      const key = query.firmId ?? '';
+      const read = prefetched.current.records.get(key);
+      if (!read) return listRecords(query);
+      prefetched.current.records.delete(key);
+      return read;
+    },
+    [listRecords]
+  );
   const loadFirms = React.useCallback((): Promise<InvoiceFirmOption[] | null> => {
     const read = prefetched.current.firms;
     if (!read) return listInvoiceFirms();
@@ -145,7 +199,7 @@ function usePreselectedRecord(
   }, []);
 
   if (!linkKey) {
-    return { ready: true, initialRecord: undefined, loadRecords: listInvoiceCoreRecords, loadFirms: listInvoiceFirms };
+    return { ready: true, initialRecord: undefined, loadRecords: listRecords, loadFirms: listInvoiceFirms };
   }
   const ready = settled?.key === linkKey;
   return { ready, initialRecord: ready ? settled.record : undefined, loadRecords, loadFirms };
@@ -196,6 +250,27 @@ const useStyles = makeStyles({
   },
 });
 
+/** The control that was just activated (focus returns to it when the record view closes). */
+function activeControl(): HTMLElement | null {
+  return document.activeElement instanceof HTMLElement ? document.activeElement : null;
+}
+
+/** iss052: the result screen's links, opened through the shell's record opener (as `intakeSuccess.tsx` opens a new request). */
+function useSubmissionLinkOpeners(): {
+  onOpenInvoice: (invoiceId: string) => void;
+  onOpenRecord: (record: InvoiceSubmissionRecordRef) => void;
+} {
+  const openRecord = useOpenRecord();
+  return React.useMemo(
+    () => ({
+      onOpenInvoice: (invoiceId: string) => openRecord(invoiceTarget(invoiceId), { returnFocusTo: activeControl() }),
+      onOpenRecord: (record: InvoiceSubmissionRecordRef) =>
+        openRecord(coreRecordTarget(record), { returnFocusTo: activeControl() }),
+    }),
+    [openRecord]
+  );
+}
+
 const BREADCRUMBS = [{ label: 'My Projects', href: '/' }, { label: 'Submit Invoice' }];
 
 type Availability = 'checking' | 'available' | 'disabled';
@@ -229,9 +304,17 @@ export const InvoiceSubmitPage: React.FC = () => {
     () => parseInvoiceRecordParam(new URLSearchParams(location.search).get(INVOICE_RECORD_PARAM)),
     [location.search]
   );
-  const preselect = usePreselectedRecord(recordLink, availability === 'available' && submissionIdParam === null);
+  const readMe = useMeForSubmitFlags();
+  const listRecords = React.useCallback((query: InvoiceRecordQuery) => listSubmittableRecords(query, readMe), [readMe]);
+  const preselect = usePreselectedRecord(
+    recordLink,
+    availability === 'available' && submissionIdParam === null,
+    listRecords
+  );
 
   const goHome = React.useCallback(() => navigate('/'), [navigate]);
+  // iss052: "Open invoice" / "Open {record}" on the result screen and the resume view, through the shell's record opener.
+  const links = useSubmissionLinkOpeners();
 
   // Rewrite the address to carry the accepted submission's id WITHOUT a router navigation: the wizard stays mounted on
   // its result screen, while a reload or a return to this address lands on the same submission (FR-18).
@@ -297,7 +380,15 @@ export const InvoiceSubmitPage: React.FC = () => {
           <Text as="h1" size={500} weight="semibold">
             Invoice submission
           </Text>
-          <InvoiceSubmissionOutcome key={resumeId} submissionId={resumeId} getStatus={getInvoiceSubmission} />
+          <InvoiceSubmissionOutcome
+            key={resumeId}
+            submissionId={resumeId}
+            getStatus={getInvoiceSubmission}
+            renderReport={renderSubmissionReport}
+            onOpenInvoice={links.onOpenInvoice}
+            onOpenRecord={links.onOpenRecord}
+            showReasonCode={false}
+          />
           <div className={styles.actions}>
             <Button appearance="primary" onClick={() => navigate(INVOICE_SUBMIT_PATH)}>
               Submit another invoice
@@ -336,7 +427,11 @@ export const InvoiceSubmitPage: React.FC = () => {
           loadFirms={preselect.loadFirms}
           submit={submitInvoice}
           getStatus={getInvoiceSubmission}
+          renderReport={renderSubmissionReport}
           onSubmitted={handleSubmitted}
+          onOpenInvoice={links.onOpenInvoice}
+          onOpenRecord={links.onOpenRecord}
+          showReasonCode={false}
         />
       </div>
     </PageContainer>

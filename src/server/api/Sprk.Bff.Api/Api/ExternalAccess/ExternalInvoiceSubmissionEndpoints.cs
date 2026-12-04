@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Finance.Submission;
 
@@ -243,8 +244,24 @@ public static class ExternalInvoiceSubmissionEndpoints
 
         // Task 097f (EB-D-180): the replaced-by-correction note, named only when the caller may see the correcting submission as they see this one.
         var shown = await service.WithReplacementNoteAsync([view], ReplacementGate(scope, hideSubmissions, logger, hideInvoices), ct);
-        return Results.Ok(ExternalView(shown[0]));
+        return Results.Ok(ExternalReadView(shown[0], view));
     }
+
+    /// <summary>
+    /// ebilling-r1 iss052 (#3082): the single read's answer. <see cref="ExternalView"/>, plus <c>invoiceId</c> when <paramref name="decided"/>
+    /// (the submission the filter decided, <see cref="ExternalInvoiceSubmissionScope.Submission"/>) is Accepted and has an invoice.
+    /// <para>No new check: this handler runs only after <see cref="ExternalInvoiceSubmissionAuthorizationFilter"/> put the submission on the
+    /// scope, which it does only when <see cref="VisibleSubmissionsAsync"/> kept it, and for a submission with an invoice that decision includes
+    /// the caller-aware invoice predicate (<see cref="ExternalInvoiceHiding"/>: D-70 firm match, (a')) for EXACTLY this invoice id. A hidden
+    /// invoice is the uniform 404 and a failed decision the 503 before this runs, so neither reaches here. A Received, Processing, Rejected or
+    /// Failed submission (a Rejected one has an invoice too, D-101) carries no id.</para>
+    /// </summary>
+    internal static InvoiceSubmissionView ExternalReadView(InvoiceSubmissionView shown, InvoiceSubmissionView decided) =>
+        ExternalView(shown) with { OpenableInvoiceId = OpenableInvoiceOf(decided) };
+
+    /// <summary>The invoice of an Accepted submission; null for every other status and for a submission with no invoice.</summary>
+    internal static Guid? OpenableInvoiceOf(InvoiceSubmissionView view) =>
+        view.Status == nameof(InvoiceSubmissionStatus.Accepted) && view.InvoiceId is { } id && id != Guid.Empty ? id : null;
 
     /// <summary>
     /// ebilling-r1 task 097f: which correcting submissions the external caller may be told, by the SAME rule that lets them see a submission
@@ -313,8 +330,27 @@ public static class ExternalInvoiceSubmissionEndpoints
         var partial = false;
         var truncated = false;
 
+        // Owner 2026-12-03 (#3159): for a workforce contact the route's ceiling holds only the part every kind shares, and each kind
+        // is offered only when the role admits that kind's whole submit flow (WorkforceRoleCeilingGate.SubmitInvoiceFlowTo, the member
+        // /me's canSubmitInvoice uses). A kind the role cannot submit to is left out, not refused, so a role that submits to projects
+        // only can still pick a project. Nobody else is held to a ceiling (AdmitsAsync makes no role read for them); the role read is
+        // the one the route's ceiling filter already made for the request.
+        var privileges = WorkforceRoleCeilingGate.Applies(principal)
+            ? http.RequestServices.GetRequiredService<IDataversePrivilegeChecker>()
+            : null;
+
+        async Task<bool> KindAdmittedAsync(InvoiceCoreRecordKind kind) =>
+            privileges is null
+            || await WorkforceRoleCeilingGate.AdmitsAsync(
+                principal, privileges, WorkforceRoleCeilingGate.SubmitInvoiceFlowTo(new InvoiceCoreRecord(kind, Guid.Empty).EntityLogicalName), ct);
+
         async Task<IReadOnlyList<Guid>> LinkedAsync(InvoiceCoreRecordKind kind, IEnumerable<Guid> readable)
         {
+            if (!await KindAdmittedAsync(kind))
+            {
+                return Array.Empty<Guid>(); // the role does not admit this kind's submit: never offered, never looked up
+            }
+
             // Only records the caller could submit on (Read + Create, the submit filter's own test): a Read-only record would be offered and then refused.
             var rootType = new InvoiceCoreRecord(kind, Guid.Empty).GrantRootType;
             var candidates = readable

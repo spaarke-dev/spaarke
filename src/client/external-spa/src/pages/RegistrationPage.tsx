@@ -6,6 +6,8 @@
  *
  * The gate (`WorkforceHomeGate`) shows it after `GET /api/v1/external/me` answered `registration_required` and the silent
  * link did not apply. The email is read-only and comes from the BFF's prefill (the token decides it, never this form).
+ * When the prefill's `licensedUser` hint is true (R4 FR-25, #2192: the caller's own token email belongs to a licensed user),
+ * the page opens on the licensed-user step instead of the form; the popup still opens only from the click.
  * Sub-states, each a fixed screen (a server message is never shown):
  *
  *   form                           first name, last name, department (optional); validated here and by the BFF
@@ -13,7 +15,13 @@
  *   licensed user (403)            "Link my account": the Spaarke sign-in popup opens ONLY from that click; a closed
  *                                  popup leaves the page as it was, with an explanation, and sends nothing
  *   contact conflict (403)         an administrator must resolve the record
- *   email missing (403)            the sign-in carried no email address
+ *   email missing (403)            the sign-in carried no email address: ask the organization's IT administrator to set
+ *                                  the Email on the Entra account, then sign in again (FR-26). Also the FIRST screen when
+ *                                  the prefill has no email (FR-27): the BFF prefills with the registration's own email
+ *                                  rule, so an empty one means the registration could only refuse. "I already have a
+ *                                  Spaarke account – link it" (#3201) runs the link step from that click (the link needs
+ *                                  no email); no licensed user for that sign-in, or a refused link, returns to the step
+ *                                  with a notice and Back, not to the administrator screen (it may be the wrong account)
  *   not invited (403)              no current invitation names this sign-in: ask for a new invitation
  *   not configured (500)           the organization's set-up is unfinished: an administrator must finish it; no retry
  *   error                          anything else: "Try again" repeats the same request
@@ -62,13 +70,28 @@ export interface RegistrationPageProps {
   loginHint?: string;
   /** Registration or linking completed: the gate re-reads `/me`. */
   onDone: () => void;
+  /**
+   * The shell's sign-out. When given, the email-missing screen offers "Sign out": a reload alone keeps the cached token,
+   * which still has no email, so the person signs out to get a new one after the admin's fix (R4 task 042). Absent in Teams.
+   */
+  onSignOut?: () => void;
 }
 
 type View =
   | { kind: 'form'; formError?: string }
   | { kind: 'submitting' }
   | { kind: 'existing' }
-  | { kind: 'linkRequired'; busy: boolean; notice?: 'cancelled' | 'failed' | 'unavailable' }
+  /**
+   * The link step. `fromEmailMissing` (#3201): the person chose "I already have a Spaarke account" on the email-missing
+   * screen, so nothing says their address belongs to a Spaarke user; the step words itself as their choice, offers Back, and a
+   * sign-in with no licensed user (`noAccount`) returns here rather than to the administrator screen.
+   */
+  | {
+      kind: 'linkRequired';
+      busy: boolean;
+      notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount' | 'blocked';
+      fromEmailMissing?: boolean;
+    }
   | { kind: 'conflict' }
   | { kind: 'emailMissing' }
   | { kind: 'notInvited' }
@@ -135,6 +158,14 @@ export const LinkBlockedNotice: React.FC = () => {
   );
 };
 
+/**
+ * R4 FR-26 (#2155): what the person can do about a sign-in with no email address. Their organization's IT administrator sets
+ * the Email on their Entra account; a new sign-in then carries it. Plain language: no claim names, no server text.
+ */
+const EMAIL_MISSING_MESSAGE =
+  "Your sign-in did not include an email address, so we cannot register you. Ask your organization's IT administrator " +
+  'to set the Email on your Microsoft Entra account, then sign in again. Already have a Spaarke account? You can link it instead.';
+
 function refusalView(reason: RegistrationRefusal, confirm: boolean): View {
   switch (reason) {
     case 'existing_record_found':
@@ -160,9 +191,20 @@ function refusalView(reason: RegistrationRefusal, confirm: boolean): View {
   }
 }
 
-export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, loginHint, onDone }) => {
+export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, loginHint, onDone, onSignOut }) => {
   const s = useStyles();
-  const [view, setView] = React.useState<View>({ kind: 'form' });
+  // R4 FR-25 (#2192): a licensed user's email can never be registered, so the page opens on the link step (the same view the
+  // registration POST's `licensed_user_link_required` leads to). No popup opens here: only the "Link my account" click does.
+  // R4 FR-27 (#2449): the prefill email is the one the registration would use (the BFF applies the registration route's
+  // rule). With none, the registration can only refuse `registration_email_missing`, so the page opens on that screen
+  // instead of a form that cannot succeed.
+  const [view, setView] = React.useState<View>(() =>
+    prefill.licensedUser
+      ? { kind: 'linkRequired', busy: false }
+      : prefill.email.trim() === ''
+        ? { kind: 'emailMissing' }
+        : { kind: 'form' }
+  );
   const [firstName, setFirstName] = React.useState(prefill.givenName);
   const [lastName, setLastName] = React.useState(prefill.familyName);
   const [department, setDepartment] = React.useState('');
@@ -178,7 +220,10 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
   }, []);
 
   // On every state change move focus to the heading (a real h1), so a keyboard / screen-reader user lands on the new state.
-  const viewKind = view.kind === 'linkRequired' ? `linkRequired:${view.notice ?? ''}` : view.kind;
+  const viewKind =
+    view.kind === 'linkRequired'
+      ? `linkRequired:${view.fromEmailMissing ? 'own' : ''}:${view.notice ?? ''}`
+      : view.kind;
   React.useEffect(() => {
     if (view.kind === 'submitting') return;
     const heading = rootRef.current?.querySelector('h1');
@@ -214,42 +259,62 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
     [firstName, lastName, department, onDone]
   );
 
-  /** The link popup. Called ONLY from the "Link my account" click (a user gesture). */
-  const link = React.useCallback(async () => {
-    setView({ kind: 'linkRequired', busy: true });
-    let token: string | null;
-    try {
-      token = await acquireSpaarkeGuestToken('popup', loginHint ?? '', getActiveBackend().bffScope);
-    } catch (err) {
+  /**
+   * The link popup. Called ONLY from a click (a user gesture): "Link my account", or "I already have a Spaarke account" on
+   * the email-missing screen (#3201; `fromEmailMissing`). The link route needs no email, and `/workforce/link` still proves
+   * the account server-side.
+   */
+  const link = React.useCallback(
+    async (fromEmailMissing: boolean) => {
+      const step = (
+        busy: boolean,
+        notice?: 'cancelled' | 'failed' | 'unavailable' | 'noAccount' | 'blocked'
+      ): View => ({
+        kind: 'linkRequired',
+        busy,
+        ...(notice ? { notice } : {}),
+        ...(fromEmailMissing ? { fromEmailMissing: true } : {}),
+      });
+      setView(step(true));
+      let token: string | null;
+      try {
+        token = await acquireSpaarkeGuestToken('popup', loginHint ?? '', getActiveBackend().bffScope);
+      } catch (err) {
+        if (!mounted.current) return;
+        setView(step(false, err instanceof GuestLinkTokenError && err.reason === 'cancelled' ? 'cancelled' : 'failed'));
+        return;
+      }
       if (!mounted.current) return;
-      const reason = err instanceof GuestLinkTokenError && err.reason === 'cancelled' ? 'cancelled' : 'failed';
-      setView({ kind: 'linkRequired', busy: false, notice: reason });
-      return;
-    }
-    if (!mounted.current) return;
-    if (!token) {
-      setView({ kind: 'linkRequired', busy: false, notice: 'failed' });
-      return;
-    }
-    const result = await linkWorkforceAccount(token);
-    if (!mounted.current) return;
-    if (result.kind === 'ok') {
-      onDone();
-      return;
-    }
-    switch (result.reason) {
-      case 'signin':
-        setView({ kind: 'signin' });
-        break;
-      case 'unavailable':
-        setView({ kind: 'linkRequired', busy: false, notice: 'unavailable' });
-        break;
-      case 'no_systemuser':
-      case 'blocked':
-      default:
-        setView({ kind: 'linkBlocked' });
-    }
-  }, [loginHint, onDone]);
+      if (!token) {
+        setView(step(false, 'failed'));
+        return;
+      }
+      const result = await linkWorkforceAccount(token);
+      if (!mounted.current) return;
+      if (result.kind === 'ok') {
+        onDone();
+        return;
+      }
+      switch (result.reason) {
+        case 'signin':
+          setView({ kind: 'signin' });
+          break;
+        case 'unavailable':
+          setView(step(false, 'unavailable'));
+          break;
+        case 'no_systemuser':
+          // A person who only THOUGHT they had a Spaarke account is not an administrator case: say so and keep Back.
+          setView(fromEmailMissing ? step(false, 'noAccount') : { kind: 'linkBlocked' });
+          break;
+        case 'blocked':
+        default:
+          // From the email-missing screen the person may simply have signed in with the wrong account: keep Back (and,
+          // through it, Sign out) instead of the administrator screen, which offers no way on.
+          setView(fromEmailMissing ? step(false, 'blocked') : { kind: 'linkBlocked' });
+      }
+    },
+    [loginHint, onDone]
+  );
 
   const message = (icon: React.ReactElement, heading: string, description: string, footer?: React.ReactNode) => (
     <div className={s.root} ref={rootRef}>
@@ -288,20 +353,32 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
             ? 'Linking is not available right now. Try again in a moment.'
             : view.notice === 'failed'
               ? 'The sign-in could not be completed. Try again.'
-              : null;
+              : view.notice === 'noAccount'
+                ? 'We did not find a Spaarke account for that sign-in. Go back to see how to fix your email address.'
+                : view.notice === 'blocked'
+                  ? 'That account could not be linked. Try again with your Spaarke account, or contact your Spaarke administrator.'
+                  : null;
+      const fromEmailMissing = view.fromEmailMissing === true;
       return message(
         <Link48Regular className={s.iconBrand} />,
         'Link your Spaarke account',
-        'This address belongs to a Spaarke user. Link your accounts to continue; a sign-in window opens when you select the button.',
+        fromEmailMissing
+          ? 'If you already have a Spaarke account, link it to continue. A sign-in window opens when you select the button; sign in with your Spaarke account.'
+          : 'This address belongs to a Spaarke user. Link your accounts to continue; a sign-in window opens when you select the button.',
         <div className={s.actions}>
           {notice && (
             <MessageBar intent="warning" className={s.notice}>
               <MessageBarBody>{notice}</MessageBarBody>
             </MessageBar>
           )}
-          <Button appearance="primary" disabled={view.busy} onClick={() => void link()}>
+          <Button appearance="primary" disabled={view.busy} onClick={() => void link(fromEmailMissing)}>
             Link my account
           </Button>
+          {fromEmailMissing && (
+            <Button appearance="secondary" disabled={view.busy} onClick={() => setView({ kind: 'emailMissing' })}>
+              Back
+            </Button>
+          )}
           {view.busy && <Spinner size="tiny" label="Waiting for the sign-in window..." />}
         </div>
       );
@@ -318,7 +395,19 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ prefill, log
       return message(
         <Warning48Regular className={s.iconWarning} />,
         'We could not read your email address',
-        'Your sign-in did not include an email address, so we cannot register you. Contact your administrator.'
+        EMAIL_MISSING_MESSAGE,
+        <div className={s.actions}>
+          {onSignOut && (
+            <Button appearance="primary" onClick={onSignOut}>
+              Sign out
+            </Button>
+          )}
+          {/* #3201: linking needs no email, so a person who already has a Spaarke account can continue now. The popup opens
+              only from this click. */}
+          <Button appearance="secondary" onClick={() => void link(true)}>
+            I already have a Spaarke account – link it
+          </Button>
+        </div>
       );
 
     case 'notInvited':

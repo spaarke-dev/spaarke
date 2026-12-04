@@ -118,9 +118,11 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     };
 
     /// <summary>Another event under <see cref="Matter"/>, numbered <paramref name="n"/> (review pass 2, F3).</summary>
-    private static ExternalEventDto Row(int n) => new()
+    private static ExternalEventDto Row(int n, Guid? createdByPerson = null, Guid? createdByContact = null) => new()
     {
         SprkEventid = RowId(n).ToString(),
+        SprkCreatedbypersonValue = createdByPerson?.ToString(),
+        SprkCreatedbycontactValue = createdByContact?.ToString(),
         SprkName = $"Row {n}",
         SprkStatus = EventStatusCode.Open,
         EventTypeId = EventTypeRef.Task.ToString(),
@@ -260,7 +262,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null);
         payload["sprk_EventType_Ref@odata.bind"].Should().Be($"/sprk_eventtype_refs({Reminder})");
         payload["sprk_priority"].Should().Be(100000001, "Normal when not sent");
         payload["sprk_description"].Should().Be("Ask about the draft");
@@ -373,7 +375,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         _fixture.ContactAccess.Calls.Should().BeEmpty();
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId)
+        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null)
             .Should().NotContainKey("sprk_AssignedTo@odata.bind");
     }
 
@@ -413,10 +415,12 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventTypeReads.Should().Be(0);
         _fixture.ContactAccess.Calls.Should().BeEmpty();
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId);
+        var payload = ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", Guid.Parse("7a1d0000-0000-0000-0000-000000000077"));
         payload.Keys.Should().NotContain(new[] { "sprk_EventType_Ref@odata.bind", "sprk_priority", "sprk_description", "sprk_AssignedTo@odata.bind" },
             "the pre-014b payload: no type, no priority, no description, no assignee");
-        payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(2, "the root and the owner only");
+        payload.Keys.Count(k => k.EndsWith("@odata.bind", StringComparison.Ordinal)).Should().Be(3, "the root, the owner and the record-type ref (task 077): no event-type or assignee bind");
+        payload.Keys.Should().Contain(new[] { "sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl" },
+            "every event create, legacy body included, writes the ADR-024 resolver fields (task 077)");
     }
 
     [Theory]
@@ -454,7 +458,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         var args = _fixture.Data.LastCreateEventArgs!.Value;
-        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId)
+        ExternalDataService.BuildEventCreatePayload(args.Kind, args.RootId, args.Request, args.OwningTeamId, "Root", null)
             ["sprk_EventType_Ref@odata.bind"].Should().Be($"/sprk_eventtype_refs({EventTypeRef.Task})");
     }
 
@@ -1418,6 +1422,316 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         {
             _fixture.Data.EventUpdates.Single().Payload.Should().ContainKey("sprk_duedate").WhoseValue.Should().BeNull();
         }
+    }
+
+    // =====================================================================
+    // R4 review F1 (FR-06/07): event Delete is offered only where DELETE /events/{id} could admit the caller. The lists carry
+    // `canDelete` (the documents list's D-27 rule: the route's ceiling, and the sprk_event Delete privilege for a Dataverse-decided
+    // caller) and GET /events/{id} carries it on the row; the creator stamp stays per row on the client.
+    // =====================================================================
+
+    private const string EventDeletePrivilege = "prvDeletesprk_Event";
+
+    /// <summary>A workforce contact (no systemuser, Dataverse does not decide) holding Collaborate on the matter.</summary>
+    private static CallerPrincipal WorkforceContact() => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = ContactId,
+        Email = "caller@outside.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        MatterAccess = new Dictionary<Guid, AccessRights> { [Matter] = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate) },
+        WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+    };
+
+    private async Task<(bool? List, bool? Get)> CanDeleteAnswersAsync(HttpClient client)
+    {
+        using var list = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+        list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling needs Read only");
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+        get.StatusCode.Should().Be(HttpStatusCode.OK, "the single read's ceiling needs Read only");
+        static bool? Of(JsonElement json) => json.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+        return (Of(await Json(list)), Of(await Json(get)));
+    }
+
+    [Theory]
+    [InlineData(false)] // must fire: the role keeps everything but Delete on sprk_event -> not offered
+    [InlineData(true)]  // must not fire: the role holds it -> offered
+    public async Task CanDelete_ForAWorkforceContact_FollowsTheDeleteRoutesCeiling_AndTheRouteAgrees(bool roleHoldsEventDelete)
+    {
+        _fixture.Principal = WorkforceContact();
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        if (!roleHoldsEventDelete)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.EventTable, AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().Be(roleHoldsEventDelete);
+        get.Should().Be(roleHoldsEventDelete);
+        if (!roleHoldsEventDelete)
+        {
+            // The route refuses the same caller on its own, in its ceiling filter, before the handler: the list's "no" is its answer.
+            using var delete = await client.DeleteAsync($"/api/v1/external/events/{Event}");
+            await CeilingRouteTestData.ShouldBeCeilingDenial(delete, WorkforceRoleCeilingGate.DenyBaselinePrivilegeMissing);
+        }
+    }
+
+    [Fact]
+    public async Task CanDelete_ReadsTheEventDeleteCeiling_NotAnotherTablesDelete()
+    {
+        // Must not fire: losing Delete on documents, to-dos or the matter leaves event Delete offered (the route's own ceiling is asked).
+        _fixture.Principal = WorkforceContact();
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeTrue();
+        get.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(ExternalAccessLevel.ViewOnly)]
+    [InlineData(ExternalAccessLevel.Collaborate)]
+    public async Task CanDelete_ForACiamContact_IsTrue_TheCreatorStampBeingTheClientsPerRowHalf(ExternalAccessLevel level)
+    {
+        // Must not fire: nothing here refuses a partner (the ceiling does not apply, Dataverse does not decide).
+        _fixture.Principal = Contact((Matter, level));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeTrue();
+        get.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true, true)]   // must not fire: Dataverse says the systemuser holds sprk_event Delete
+    [InlineData(false, false)] // must fire: it does not
+    public async Task CanDelete_ForADataverseDecidedCaller_AsksTheEventDeletePrivilege(bool holds, bool expected)
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write);
+        // #3433: the GET also asks Dataverse's Delete on the row; it is granted here, so only the privilege decides.
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+        if (holds)
+            _fixture.Probe.HoldsAppOnly(SystemUserId, EventDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().Be(expected);
+        get.Should().Be(expected);
+        _fixture.Probe.AppOnlyPrivilegeCalls.Should().Contain((SystemUserId, EventDeletePrivilege));
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Fact]
+    public async Task CanDelete_ForADataverseDecidedCaller_WhenThePrivilegeQuestionIsUnanswered_IsFalse_AndStillLists()
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write);
+        _fixture.Probe.PrivilegeUnansweredAppOnly(SystemUserId, EventDeletePrivilege);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (list, get) = await CanDeleteAnswersAsync(client);
+
+        list.Should().BeFalse("an unanswered question offers no Delete");
+        get.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CanDelete_IsAbsentFromEveryOtherList_AndFromAnEventRowOfAList()
+    {
+        // Must not fire: the field belongs to the event lists' envelope and GET /events/{id}'s row, nowhere else.
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        _fixture.Data.Events.Add(Dto(EventTypeRef.Task, EventStatusCode.Open, Matter));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var todos = await client.GetAsync($"/api/v1/external/matters/{Matter}/todos");
+        using var events = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+
+        (await Json(todos)).TryGetProperty("canDelete", out _).Should().BeFalse();
+        var envelope = await Json(events);
+        envelope.GetProperty("canDelete").GetBoolean().Should().BeTrue();
+        envelope.GetProperty("value")[0].TryGetProperty("canDelete", out _).Should().BeFalse("the creator stamp is per row on the client");
+    }
+
+    // =====================================================================
+    // #3433: the sprk_event Delete privilege's depth is judged against each row's owner, so the list-level answer can say yes where
+    // the delete route's own row check (Dataverse's Delete on the ROW, delete-own step 2b) says no. For a Dataverse-decided caller
+    // each event row the caller created carries that row answer, and GET /events/{id} ANDs it into its canDelete.
+    // =====================================================================
+
+    private async Task<(bool? Envelope, Dictionary<Guid, bool?> Rows)> EventListCanDeleteAsync(HttpClient client)
+    {
+        using var list = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+        list.StatusCode.Should().Be(HttpStatusCode.OK, await list.Content.ReadAsStringAsync());
+        var json = await Json(list);
+        static bool? Of(JsonElement e) => e.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+        return (Of(json), json.GetProperty("value").EnumerateArray()
+            .ToDictionary(r => Guid.Parse(r.GetProperty("sprk_eventid").GetString()!), Of));
+    }
+
+    [Fact]
+    public async Task RowCanDelete_ForADataverseDecidedCaller_IsTheDeleteRoutesOwnRowAnswer_OnEachEventItCreated()
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege);
+        _fixture.Data.Events.Add(Row(1, SystemUserId));
+        _fixture.Data.Events.Add(Row(2, SystemUserId));
+        _fixture.Data.Events.Add(Row(3, SystemUserId));
+        _fixture.Data.Events.Add(Row(4));
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, RowId(1), AccessRights.Read | AccessRights.Write | AccessRights.Delete)
+            .AnswerAppOnly(SystemUserId, EventSet, RowId(2), AccessRights.Read | AccessRights.Write)
+            .AnswerAppOnly(SystemUserId, EventSet, RowId(3), null)
+            .AnswerAppOnly(SystemUserId, EventSet, RowId(4), AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue("the privilege is held: the list-level answer is unchanged");
+        rows[RowId(1)].Should().BeTrue("Dataverse grants the caller Delete on this row");
+        rows[RowId(2)].Should().BeFalse("the privilege's depth does not reach this row: the route would answer 403");
+        rows[RowId(3)].Should().BeFalse("an unanswered question offers no Delete (the route would answer 503)");
+        rows[RowId(4)].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        foreach (var answered in new[] { RowId(1), RowId(2), RowId(4) })
+            _fixture.Probe.AppOnlyCalls.Count(c => c.EntitySet == EventSet && c.RecordId == answered).Should().Be(1,
+                "the edit and delete affordances share one remembered row question");
+        _fixture.Probe.Calls.Should().BeEmpty("never OBO on the external plane");
+    }
+
+    [Fact]
+    public async Task RowCanDelete_ForADataverseDecidedCaller_WithoutThePrivilege_IsFalseOnEveryRow()
+    {
+        // The row answer never widens the list-level answer.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write);
+        _fixture.Data.Events.Add(Row(1, SystemUserId));
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, RowId(1), AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeFalse();
+        rows[RowId(1)].Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RowCanDelete_ForAContact_IsAbsent_EvenOnAnEventItCreated()
+    {
+        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; Dataverse is asked nothing.
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        _fixture.Data.Events.Add(Row(1, createdByContact: ContactId));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue();
+        rows[RowId(1)].Should().BeNull("a contact's row carries no canDelete");
+        _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RowCanDelete_AboveTheRowLimit_IsAbsentOnTheCallersRows_WithoutAskingAnyRow()
+    {
+        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
+        // the route decides), so a caller with many events of their own keeps Delete. A row they did not create stays false.
+        var count = Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1;
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege);
+        for (var n = 1; n <= count; n++)
+        {
+            _fixture.Data.Events.Add(Row(n, SystemUserId));
+            _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, RowId(n), AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+        }
+        var notMine = count + 1;
+        _fixture.Data.Events.Add(Row(notMine));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue();
+        rows.Should().HaveCount(count + 1);
+        rows.Where(r => r.Key != RowId(notMine)).Select(r => r.Value).Should().OnlyContain(v => v == null,
+            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows[RowId(notMine)].Should().BeFalse("a row the caller did not create is never theirs to delete");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet, "no row is asked above the limit");
+    }
+
+    [Theory]
+    [InlineData("granted", true)]
+    [InlineData("denied", false)]     // must fire: the privilege is held, but its depth does not reach this row
+    [InlineData("unanswered", false)] // must fire: an unanswered question offers no Delete
+    public async Task Get_ForADataverseDecidedCaller_CanDelete_AndsTheRowsOwnDelete(string rowAnswer, bool expected)
+    {
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege)
+            .AnswerAppOnly(SystemUserId, EventSet, Event, rowAnswer switch
+            {
+                "granted" => AccessRights.Read | AccessRights.Write | AccessRights.Delete,
+                "denied" => AccessRights.Read | AccessRights.Write,
+                _ => null,
+            });
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Get_ForADataverseDecidedCaller_AnEventItDidNotCreate_IsFalse_WithoutAskingTheRow()
+    {
+        // Must fire: the delete route refuses an event the caller did not create (its step 1), so the GET answers false without
+        // asking Dataverse about the row, as the lists do. Everything else would say yes: the privilege is held and Dataverse
+        // would grant Delete on the row. The matter grants Read only, so the edit decision does not ask the row either.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Data.EventTargets[Event] = new ExternalDataService.DeleteTarget(
+            null, Stranger,
+            new[] { new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Matter, Matter) },
+            InvoiceLinks: Array.Empty<Guid>());
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege)
+            .AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().BeFalse("the caller did not create this event");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet && c.RecordId == Event,
+            "no row-rights question is asked about an event the caller did not create");
+    }
+
+    [Fact]
+    public async Task Get_ForADataverseDecidedCaller_AnEventItCreated_AsksTheRow()
+    {
+        // Must not fire (control for the test above): the same set-up, stamped by the caller's linked contact, asks the row once
+        // and answers true.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege)
+            .AnswerAppOnly(SystemUserId, EventSet, Event, AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().BeTrue();
+        _fixture.Probe.AppOnlyCalls.Count(c => c.EntitySet == EventSet && c.RecordId == Event).Should().Be(1);
     }
 
     // =====================================================================

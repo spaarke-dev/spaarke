@@ -55,11 +55,13 @@
 //       (ReparentAsync), assigning it in a separate update and reading it back.
 //   Contact access is unaffected: contacts reach children through app-only reads keyed on the parent.
 
+using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Communication.Access;
 
 namespace Sprk.Bff.Api.Services.Dataverse;
 
@@ -283,15 +285,151 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// <summary>
 /// UAC task 194b V-fix: one reconciler pass's cache of the per-pass-constant ownership lookups
 /// (<see cref="RecordOwnershipContext.LookupCache"/>). Only answers are kept: a read that faults propagates and is asked again.
-/// Not thread-safe: a pass decides its rows one at a time.
 /// </summary>
+/// <remarks>
+/// <para><b>ISS-010 part D1 (#3184): one per request on the child-records route.</b> Besides a pass's instance
+/// (<c>new RecordOwnerLookupCache()</c>), ONE request of <c>ChildRecordEndpoints.CreateAsync</c> carries one instance
+/// (<see cref="ForRequest"/>, in that request's <see cref="HttpContext.Items"/> under a private key), which
+/// <c>RecordCreationService</c> hands to every owner question and share sync of a CREATE of that request (never a repair, a job
+/// or any other create). It keeps the business-unit and team CONFIGURATION reads only: the Secure Record business unit by its
+/// configured name (R1), the Secure Record owner team by the configured unit and team names (R2),
+/// and each business unit's default owner team (R4). The acting user's own row is not kept (ISS-010 D1 review round 2: the route
+/// asks by system user id, so an object-id key never fired).
+/// The restricted-content and communication-filing answers a pass keeps are NOT kept per request
+/// (<see cref="RequestScoped"/>): a request may write communications, and neither was reviewed for request scope.</para>
+/// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
+/// refusal are removed (the exact entry, <c>TryRemove</c> of that key and instance) before the reader returns or rethrows, so the
+/// next read goes to the wire and a misconfiguration refuses the same way on every create. A pass keeps every R1 and R4 answer
+/// that did not fault, "not found" included, exactly as before ISS-010 D1 (a fault or cancellation is removed). No caller-access answer is ever kept
+/// here (ADR-009): the caller's Deep-depth business-unit test, <c>RetrievePrincipalAccess</c> and
+/// <c>RetrieveUserSetOfPrivilegesByNames</c> never pass through this type.</para>
+/// <para><b>Thread safety.</b> Each R1, R2 and R4 answer is a <see cref="Lazy{T}"/> of the read's task in a
+/// <see cref="ConcurrentDictionary{TKey, TValue}"/>, so concurrent first reads of one key issue one call and share its outcome.
+/// The restricted-content and communication-filing dictionaries stay single-threaded: only a pass (one row at a time) uses them.</para>
+/// <para><b>Why no stale read inside a request.</b> Nothing on the decision-commit path writes a <c>team</c> or
+/// <c>businessunit</c> row, a user's business unit or <c>SetBusinessSystemUser</c> (uac-r2 Q3); enforced by
+/// <c>DecisionCommitTeamWriteGuardTests</c>.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: this type (one pass) and
+/// <c>CallerMetadataReadMemo.RequestScope</c> (the caller's schema reads per request). Extension: this IS the extension, a
+/// request-scoped instance of the pass cache with two more keys; no DI registration. Cost of doing nothing: the four-action
+/// decision reads the same business unit and teams 14 times (3 distinct), each about 90 ms live.</para>
+/// </remarks>
 public sealed class RecordOwnerLookupCache
 {
-    /// <summary>The Secure Record business unit, once read.</summary>
-    internal (Guid? Id, bool Ambiguous)? SecureBusinessUnit { get; set; }
+    /// <summary>A pass's cache (the reconciler, a cascade run).</summary>
+    public RecordOwnerLookupCache()
+        : this(requestScoped: false)
+    {
+    }
 
-    /// <summary>Each business unit's default owner team answer, once read.</summary>
-    internal Dictionary<Guid, RecordOwnerResolution> DefaultOwnerTeams { get; } = new();
+    private RecordOwnerLookupCache(bool requestScoped) => RequestScoped = requestScoped;
+
+    /// <summary>The <see cref="HttpContext.Items"/> key; a private object, so no other code can reach the request's instance.</summary>
+    private static readonly object ItemsKey = new();
+
+    /// <summary>
+    /// ISS-010 D1: the request's instance, created on first use; <see langword="null"/> without a request or once it has ended
+    /// (each owner question then reads as before). Called by <c>ChildRecordEndpoints.CreateAsync</c> and nowhere else
+    /// (<c>RequestOwnerLookupCacheCallerGuardTests</c>). Locks the request, then its <c>Items</c>, in the order
+    /// <c>CallerMetadataReadMemo.RequestScope.Of</c> does (#2851).
+    /// </summary>
+    internal static RecordOwnerLookupCache? ForRequest(HttpContext? request)
+    {
+        if (request is null)
+            return null;
+
+        try
+        {
+            lock (request)
+            {
+                var items = request.Items;
+                lock (items)
+                {
+                    if (items.TryGetValue(ItemsKey, out var known) && known is RecordOwnerLookupCache scope)
+                        return scope;
+                    var created = new RecordOwnerLookupCache(requestScoped: true);
+                    items[ItemsKey] = created;
+                    return created;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
+        {
+            return null; // an ended request: no cache, every read asked as before
+        }
+    }
+
+    /// <summary>True for a request's instance (<see cref="ForRequest"/>): only the R1, R2 and R4 configuration reads are kept, by the
+    /// request rule; the acting user's own path (<c>ResolveFromUserAsync</c>) takes R1 and R4 from a request's instance only.</summary>
+    internal bool RequestScoped { get; }
+
+    private readonly ConcurrentDictionary<string, Lazy<Task<(Guid? Id, bool Ambiguous)>>> _secureBusinessUnits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Guid, Lazy<Task<RecordOwnerResolution>>> _defaultOwnerTeams = new();
+    private readonly ConcurrentDictionary<(string BusinessUnitName, string TeamName), Lazy<Task<(Guid? TeamId, string? Refusal)>>> _secureOwnerTeams = new();
+
+    /// <summary>R1: the Secure Record business unit named <paramref name="businessUnitName"/> (the configured value, read at use).
+    /// A request's instance keeps it only when exactly one unit was found; a pass keeps every answer that did not fault, "not
+    /// found" and "ambiguous" included, as it did before ISS-010 D1 (on the questions that took a pass's cache then: a parent's
+    /// and a record's, never the acting user's).</summary>
+    internal Task<(Guid? Id, bool Ambiguous)> SecureBusinessUnitAsync(string businessUnitName, Func<Task<(Guid? Id, bool Ambiguous)>> read) =>
+        OnceAsync(_secureBusinessUnits, businessUnitName, read, a => !RequestScoped || IsOneSecureBusinessUnit(a));
+
+    /// <summary>A pass that has just read the Secure Record business unit under <paramref name="businessUnitName"/> hands its
+    /// answer on (UAC task 194), "not found" included, replacing any earlier answer, as before ISS-010 D1. A request's instance
+    /// takes only a found unit.</summary>
+    internal void SeedSecureBusinessUnit(string businessUnitName, (Guid? Id, bool Ambiguous) answer)
+    {
+        if (!RequestScoped || IsOneSecureBusinessUnit(answer))
+            _secureBusinessUnits[businessUnitName] = new Lazy<Task<(Guid? Id, bool Ambiguous)>>(() => Task.FromResult(answer));
+    }
+
+    private static bool IsOneSecureBusinessUnit((Guid? Id, bool Ambiguous) answer) =>
+        answer.Id is { } id && id != Guid.Empty && !answer.Ambiguous;
+
+    /// <summary>R4: <paramref name="businessUnitId"/>'s default owner team. A request's instance keeps it only when it is owned (a
+    /// refusal is read again); a pass keeps every answer that did not fault, as before ISS-010 D1.</summary>
+    internal Task<RecordOwnerResolution> DefaultOwnerTeamAsync(Guid businessUnitId, Func<Task<RecordOwnerResolution>> read) =>
+        OnceAsync(_defaultOwnerTeams, businessUnitId, read,
+            a => !RequestScoped || (a.IsOwned && a.OwningTeamId is { } id && id != Guid.Empty));
+
+    /// <summary>R2: the Secure Record owner team under the configured unit and team names. Kept only when one team was found.
+    /// Only a request reaches it (the share synchronizer's readers take a request's instance only).</summary>
+    internal Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamAsync(
+        string businessUnitName, string teamName, Func<Task<(Guid? TeamId, string? Refusal)>> read) =>
+        OnceAsync(_secureOwnerTeams, (businessUnitName, teamName), read, a => a.TeamId is { } id && id != Guid.Empty && a.Refusal is null);
+
+
+    /// <summary>
+    /// The one read of <paramref name="key"/>: a concurrent first read shares the same call. An answer <paramref name="keep"/>
+    /// rejects, a fault and a cancellation remove that exact entry before this returns or rethrows, so the next read asks again.
+    /// </summary>
+    /// <remarks>
+    /// The <see cref="Lazy{T}"/> runs the FIRST caller's <paramref name="read"/>, so a concurrent caller of the same key waits on
+    /// a read made with the first caller's <see cref="CancellationToken"/>. That is safe only because a request's creates and share
+    /// syncs (the decision commit's steps) run one after another, so there is one caller at a time, and a cancelled read's entry is
+    /// removed, so the next caller reads with its own token. Revisit this if creates of one request ever run in parallel: a
+    /// second caller would then see the first one's cancellation.
+    /// </remarks>
+    private static async Task<T> OnceAsync<TKey, T>(
+        ConcurrentDictionary<TKey, Lazy<Task<T>>> store, TKey key, Func<Task<T>> read, Func<T, bool> keep)
+        where TKey : notnull
+    {
+        var entry = store.GetOrAdd(key, _ => new Lazy<Task<T>>(read, LazyThreadSafetyMode.ExecutionAndPublication));
+        T answer;
+        try
+        {
+            answer = await entry.Value.ConfigureAwait(false);
+        }
+        catch
+        {
+            store.TryRemove(new KeyValuePair<TKey, Lazy<Task<T>>>(key, entry));
+            throw;
+        }
+
+        if (!keep(answer))
+            store.TryRemove(new KeyValuePair<TKey, Lazy<Task<T>>>(key, entry));
+        return answer;
+    }
 
     /// <summary>R4b-2c: each answer business unit's restricted-content owner team outcome (the walk to the customer's top unit
     /// and the team there), once read.</summary>
@@ -1747,6 +1885,15 @@ public static class RecordOwnerRefusal
     /// (2) Extension — one more code in the set every create and Repair already render. (3) Cost of doing nothing — a refused
     /// contact would carry a code naming the wrong cause, and the repair pass could not tell it from a refusal it need not retry.</remarks>
     public const string CustomerContactTeamUnresolved = "record_owner_customer_contact_team_unresolved";
+
+    /// <summary>
+    /// fm task 056 (owner, 2026-11-22, Q5): the change would file a private message (a communication holding a context reference)
+    /// or move it to another thread. A private message always stays between its two participants. Nothing was written. HTTP 409.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — the codes above, none of which names this rule.
+    /// (2) Extension — one more code in the set every re-file writer already renders. (3) Cost of doing nothing — a refused filing
+    /// would carry a code naming an owner fault, which a client cannot tell from a retryable one.</remarks>
+    public const string PrivateMessageNotFileable = "sdap.communication.private.not_fileable";
 }
 
 /// <summary>
@@ -1936,6 +2083,18 @@ public sealed class RecordOwnerUnresolvedException : InvalidOperationException
         Reason = message;
     }
 
+    /// <summary>
+    /// An update to an existing row refused before anything was read or written, in the update's own words
+    /// ("The update was NOT written: {reason} ({code})."): the owner constructor's message speaks of a create's owner, which
+    /// misleads on an update (ebilling-r1 DEF-057, #2631). The code is the refusal's own; only the message differs.
+    /// </summary>
+    public static RecordOwnerUnresolvedException UpdateNotWritten(string entityLogicalName, RecordOwnerResolution refusal)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+        var code = refusal.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
+        return new RecordOwnerUnresolvedException(entityLogicalName, code, $"The update was NOT written: {refusal.Reason} ({code}).");
+    }
+
     /// <summary>The resolution's reason — what is wrong, for the caller's ProblemDetails detail.</summary>
     public string? Reason { get; }
 
@@ -2111,7 +2270,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // isolation). A rule set is filed under its Procedure or core record only; the document link is provenance, not parentage.
          // ebilling-r1 task 116: the column stays until Remove-EbillingSourceDocumentColumns.ps1 runs with -Delete (after this BFF is
          // deployed); rows can still hold it until then. Remove this entry in the same change as that -Delete run, not before.
-         ("sprk_ruleset", "sprk_sourcedocument")], CitationComparer.Instance);
+         ("sprk_ruleset", "sprk_sourcedocument"),
+         // task 056 (field-mapping-server-write-path-r1). A private message's context reference decides where its two participants
+         // see it, never filing, ownership or secure-if-any. It is deliberately NOT a Secure-only lookup, because both participants
+         // are checked at send.
+         ("sprk_communication", PrivateContextColumns.Matter),
+         ("sprk_communication", PrivateContextColumns.Project),
+         ("sprk_communication", PrivateContextColumns.WorkAssignment)], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>
@@ -2635,6 +2800,42 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         // #2143 round 6: a change that moves the message to a thread filed under other parents changes what it is filed under.
         changesAParent |= !threadBefore.ToHashSet().SetEquals(threadAfter);
+
+        // fm task 056 (owner, 2026-11-22, Q5): a private message — a communication holding a context reference
+        // (PrivateContextColumns) — always stays between its two participants: it is never filed and never moved to another
+        // thread, by any writer. Asked on the row read above, before anything is written. A reference column absent from
+        // metadata is absent from the row (it was read with every column), so no private message exists and the check passes.
+        if (string.Equals(request.EntityLogicalName.Trim(), "sprk_communication", StringComparison.OrdinalIgnoreCase)
+            && Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.IsPrivate(current)
+            && (changesAParent || movesALineageLookup || MovesAFilingLink(request, current)))
+        {
+            _logger.LogWarning(
+                "Refusing to re-file {Entity} {RecordId}: it is a private message, which is never filed or moved to another thread "
+                + "({Code}). The change was NOT written.",
+                request.EntityLogicalName, request.RecordId, RecordOwnerRefusal.PrivateMessageNotFileable);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.PrivateMessageNotFileable,
+                "a private message stays between its two participants: it is never filed to a record and never moved to another thread");
+        }
+
+        // Any filing link the change sets, moves or clears: a typed regarding lookup (one that files under no ownership parent
+        // included, from ParentChanges or RegardingLinksSet), the ADR-024 pair's type, or the thread. A value equal to the one the
+        // row holds, or a clear of a column the row does not hold, moves nothing.
+        static bool MovesAFilingLink(RecordReparent change, Entity row)
+        {
+            static Guid Held(Entity on, string column) =>
+                on.GetAttributeValue<EntityReference>(
+                    Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(column))?.Id ?? Guid.Empty;
+
+            return change.ChangesARegardingLink(row)
+                || change.RegardingLinksSet.Any(link => link.Value.Id != Held(row, link.Key))
+                || change.ParentChanges.Any(link =>
+                    (RecordReparent.IsRegardingColumn(link.Key)
+                     || RecordReparent.IsThreadFilingColumn(change.EntityLogicalName, link.Key)
+                     || string.Equals(Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(link.Key),
+                         CoreAncestorResolver.RegardingRecordTypeColumn, StringComparison.OrdinalIgnoreCase))
+                    && (link.Value?.Id ?? Guid.Empty) != Held(row, link.Key));
+        }
 
         if (!changesAParent)
         {
@@ -4966,6 +5167,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<bool?> IsCommunicationFiledAsync(
         RecordOwnershipParent communication, RecordOwnerLookupCache? cache, CancellationToken ct)
     {
+        // ISS-010 D1: a request may write communications, so a request's cache never keeps a filing answer (a pass's only).
+        if (cache is { RequestScoped: true })
+            cache = null;
         if (cache is not null && cache.CommunicationFiled.TryGetValue(communication.RecordId, out var known))
             return known;
         var filed = await ReadCommunicationFiledAsync(communication, ct).ConfigureAwait(false);
@@ -5324,7 +5528,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // The user path should never meet the Secure Record BU (it holds no users; provisioning and the census job
         // refuse and report otherwise), but if it does, the answer is still the named team or a refusal — never the
         // default team task 144 retired.
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        // ISS-010 D1 (review round 2): a request's cache only; a pass reads per question here, as before D1.
+        var requestCache = context.LookupCache is { RequestScoped: true } scoped ? scoped : null;
+        var secureBu = await SecureBusinessUnitAsync(requestCache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous)
         {
             return RecordOwnerResolution.Refused(
@@ -5335,7 +5541,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         return secureBu.Id == businessUnitId
             ? await ResolveNamedSecureOwnerTeamAsync(businessUnitId.Value, ct).ConfigureAwait(false)
             : await OrdinaryExitAsync(
-                await ResolveDefaultOwnerTeamAsync(businessUnitId.Value, ct).ConfigureAwait(false), businessUnitId.Value, context, ct)
+                await ResolveDefaultOwnerTeamAsync(businessUnitId.Value, ct, requestCache).ConfigureAwait(false), businessUnitId.Value, context, ct)
                 .ConfigureAwait(false);
     }
 
@@ -5382,7 +5588,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamIdentity> RestrictedContentOwnerTeamForAsync(
         Guid answerBusinessUnitId, RecordOwnerLookupCache? cache, CancellationToken ct)
     {
-        if (cache is not null && cache.RestrictedContentByAnswerBusinessUnit.TryGetValue(answerBusinessUnitId, out var known))
+        // ISS-010 D1: a request's cache keeps only the R1, R2 and R4 configuration reads; the restricted-content walk is a pass's only.
+        var passCache = cache is { RequestScoped: false } ? cache : null;
+        if (passCache is not null && passCache.RestrictedContentByAnswerBusinessUnit.TryGetValue(answerBusinessUnitId, out var known))
             return known;
 
         Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamIdentity identity;
@@ -5392,7 +5600,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             identity = new(walk, null, null, 0);
         }
-        else if (cache is not null && cache.RestrictedContentByCustomerBusinessUnit.TryGetValue(customerBu, out var team))
+        else if (passCache is not null && passCache.RestrictedContentByCustomerBusinessUnit.TryGetValue(customerBu, out var team))
         {
             identity = team;
         }
@@ -5403,12 +5611,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 ? new(Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus.SecureBusinessUnitAmbiguous, null, customerBu, 0)
                 : await Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam
                     .IdentifyAsync(_dataverse, _configuration, customerBu, secureBu.Id, ct).ConfigureAwait(false);
-            if (cache is not null)
-                cache.RestrictedContentByCustomerBusinessUnit[customerBu] = identity;
+            if (passCache is not null)
+                passCache.RestrictedContentByCustomerBusinessUnit[customerBu] = identity;
         }
 
-        if (cache is not null)
-            cache.RestrictedContentByAnswerBusinessUnit[answerBusinessUnitId] = identity;
+        if (passCache is not null)
+            passCache.RestrictedContentByAnswerBusinessUnit[answerBusinessUnitId] = identity;
         return identity;
     }
 
@@ -5451,29 +5659,16 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>
     /// A business unit's DEFAULT OWNER team. Both predicates are load-bearing — see <see cref="OwnerTeamType"/>.
     /// </summary>
-    private async Task<RecordOwnerResolution> ResolveDefaultOwnerTeamAsync(
-        Guid businessUnitId, CancellationToken ct, RecordOwnerLookupCache? cache = null)
-    {
-        if (cache is not null && cache.DefaultOwnerTeams.TryGetValue(businessUnitId, out var known))
-            return known;
-        var answer = await ReadDefaultOwnerTeamAsync(businessUnitId, ct).ConfigureAwait(false);
-        if (cache is not null)
-            cache.DefaultOwnerTeams[businessUnitId] = answer;
-        return answer;
-    }
+    private Task<RecordOwnerResolution> ResolveDefaultOwnerTeamAsync(
+        Guid businessUnitId, CancellationToken ct, RecordOwnerLookupCache? cache = null) =>
+        cache is null
+            ? ReadDefaultOwnerTeamAsync(businessUnitId, ct)
+            : cache.DefaultOwnerTeamAsync(businessUnitId, () => ReadDefaultOwnerTeamAsync(businessUnitId, ct));
 
-    /// <summary>The Secure Record business unit: the pass's cached answer when it has one, else the one lookup
-    /// (<see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>), kept for the pass.</summary>
-    private async Task<(Guid? Id, bool Ambiguous)> SecureBusinessUnitAsync(RecordOwnerLookupCache? cache, CancellationToken ct)
-    {
-        if (cache?.SecureBusinessUnit is { } known)
-            return known;
-        var answer = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger)
-            .ConfigureAwait(false);
-        if (cache is not null)
-            cache.SecureBusinessUnit = answer;
-        return answer;
-    }
+    /// <summary>The Secure Record business unit: the cache's answer when it has one (a pass's or, ISS-010 D1, a request's), else
+    /// the one lookup (<see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>), kept by the cache when found.</summary>
+    private Task<(Guid? Id, bool Ambiguous)> SecureBusinessUnitAsync(RecordOwnerLookupCache? cache, CancellationToken ct) =>
+        SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger, cache);
 
     private async Task<RecordOwnerResolution> ReadDefaultOwnerTeamAsync(Guid businessUnitId, CancellationToken ct)
     {

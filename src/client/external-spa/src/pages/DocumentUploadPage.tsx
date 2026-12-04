@@ -46,6 +46,7 @@ import type { IUploadedFile, IFileValidationError } from '@spaarke/ui-components
 import { bffApiCall, problemMessage } from '../auth/bff-client';
 import { ApiError } from '../types';
 import { PageContainer, NavigationBar } from '../components';
+import { recordPathFor } from '../components/detail/record-targets';
 import { BffAccessState, accessFailureOf, type BffAccessFailure } from '../components/auth/BffAccessState';
 
 // ---------------------------------------------------------------------------
@@ -241,8 +242,8 @@ export const DocumentUploadPage: React.FC<DocumentUploadPageProps> = ({ teamsHos
 
   // ── Navigation ──────────────────────────────────────────────────────────
   const handleClose = React.useCallback(() => {
-    // Back to the project page for a project (the only record type with a page route here), otherwise home
-    navigate(projectId ? `/project/${projectId}` : '/');
+    // Back to the project's record view for a project (D-53: the standalone project page is retired), otherwise home
+    navigate((projectId && recordPathFor('sprk_project', projectId)) || '/');
   }, [navigate, projectId]);
 
   // ── Upload (finish handler) ─────────────────────────────────────────────
@@ -340,7 +341,9 @@ export const DocumentUploadPage: React.FC<DocumentUploadPageProps> = ({ teamsHos
 
   const breadcrumbs = [
     { label: 'My Projects', href: '/' },
-    ...(projectId ? [{ label: 'Project', href: `/project/${projectId}` }] : []),
+    ...(projectId && recordPathFor('sprk_project', projectId)
+      ? [{ label: 'Project', href: recordPathFor('sprk_project', projectId) as string }]
+      : []),
     { label: 'Upload Documents' },
   ];
 

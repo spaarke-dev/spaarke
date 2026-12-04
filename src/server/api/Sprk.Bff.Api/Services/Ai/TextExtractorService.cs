@@ -191,19 +191,20 @@ public class TextExtractorService : ITextExtractor
     {
         var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
 
-        _logger.LogDebug("Extracting text from file {FileName} (extension: {Extension})", fileName, extension);
+        _logger.LogDebug("Extracting text from a {FileExtension} file", FileKind(fileName));
 
         // Check if file type is supported
         if (!_options.SupportedFileTypes.TryGetValue(extension, out var fileTypeConfig))
         {
-            _logger.LogWarning("File type {Extension} is not supported", extension);
-            return TextExtractionResult.NotSupported(extension);
+            _logger.LogWarning("File type {FileExtension} is not supported", FileKind(fileName));
+            // The result's message reaches callers' logs too, so it names the type the same way.
+            return TextExtractionResult.NotSupported(FileKind(fileName));
         }
 
-        // Check if file type is enabled
+        // Check if file type is enabled. The extension is a configured key here, never free text.
         if (!fileTypeConfig.Enabled)
         {
-            _logger.LogWarning("File type {Extension} is disabled", extension);
+            _logger.LogWarning("File type {FileExtension} is disabled", extension);
             return TextExtractionResult.Disabled(extension);
         }
 
@@ -363,17 +364,17 @@ public class TextExtractorService : ITextExtractor
         if (string.IsNullOrEmpty(_options.ImageSummarizeModel))
         {
             _logger.LogWarning(
-                "Vision model not configured. Cannot process image file {FileName}. " +
+                "Vision model not configured. Cannot process an image file ({FileExtension}). " +
                 "Set Ai:ImageSummarizeModel in configuration.",
-                fileName);
+                FileKind(fileName));
             return TextExtractionResult.Failed(
                 "Vision model is not configured. Image summarization is unavailable.",
                 TextExtractionMethod.VisionOcr);
         }
 
         _logger.LogDebug(
-            "Image file {FileName} will be processed by vision model {Model}",
-            fileName, _options.ImageSummarizeModel);
+            "An image file ({FileExtension}) will be processed by vision model {Model}",
+            FileKind(fileName), _options.ImageSummarizeModel);
 
         // Return special result indicating vision processing is required
         return TextExtractionResult.RequiresVision();
@@ -434,8 +435,8 @@ public class TextExtractorService : ITextExtractor
             if (estimatedTokens > _options.MaxInputTokens)
             {
                 _logger.LogWarning(
-                    "Email {FileName} has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
-                    fileName, estimatedTokens, _options.MaxInputTokens);
+                    "An email ({FileExtension}) has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
+                    FileKind(fileName), estimatedTokens, _options.MaxInputTokens);
 
                 var maxChars = _options.MaxInputTokens * 4;
                 text = text[..Math.Min(text.Length, maxChars)];
@@ -450,14 +451,14 @@ public class TextExtractorService : ITextExtractor
             }
 
             _logger.LogDebug(
-                "Successfully extracted {CharCount} characters from email {FileName} ({AttachmentCount} attachments)",
-                text.Length, fileName, metadata.Attachments.Count);
+                "Successfully extracted {CharCount} characters from an email ({FileExtension}, {AttachmentCount} attachments)",
+                text.Length, FileKind(fileName), metadata.Attachments.Count);
 
             return TextExtractionResult.SucceededWithEmail(text, metadata);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to extract text from email {FileName}", fileName);
+            _logger.LogError(ex, "Failed to extract text from an email ({FileExtension})", FileKind(fileName));
             return TextExtractionResult.Failed(
                 $"Failed to extract email content: {ex.Message}",
                 TextExtractionMethod.Email);
@@ -735,8 +736,8 @@ public class TextExtractorService : ITextExtractor
             if (estimatedTokens > _options.MaxInputTokens)
             {
                 _logger.LogWarning(
-                    "File {FileName} has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
-                    fileName, estimatedTokens, _options.MaxInputTokens);
+                    "A {FileExtension} file has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
+                    FileKind(fileName), estimatedTokens, _options.MaxInputTokens);
 
                 // Truncate to approximately MaxInputTokens
                 var maxChars = _options.MaxInputTokens * 4;
@@ -745,14 +746,14 @@ public class TextExtractorService : ITextExtractor
             }
 
             _logger.LogDebug(
-                "Successfully extracted {CharCount} characters from {FileName}",
-                text.Length, fileName);
+                "Successfully extracted {CharCount} characters from a {FileExtension} file",
+                text.Length, FileKind(fileName));
 
             return TextExtractionResult.Succeeded(text, TextExtractionMethod.Native);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to extract text from {FileName}", fileName);
+            _logger.LogError(ex, "Failed to extract text from a {FileExtension} file", FileKind(fileName));
             return TextExtractionResult.Failed(
                 $"Failed to extract text: {ex.Message}",
                 TextExtractionMethod.Native);
@@ -773,9 +774,9 @@ public class TextExtractorService : ITextExtractor
         if (!IsDocIntelConfigured)
         {
             _logger.LogWarning(
-                "Document Intelligence not configured. Cannot extract text from {FileName}. " +
+                "Document Intelligence not configured. Cannot extract text from a {FileExtension} file. " +
                 "Set DocumentIntelligence:DocIntelEndpoint, plus DocumentIntelligence:DocIntelKey or a managed identity.",
-                fileName);
+                FileKind(fileName));
             return TextExtractionResult.Failed(
                 "Document Intelligence is not configured. PDF/DOCX extraction is unavailable.",
                 TextExtractionMethod.DocumentIntelligence);
@@ -785,8 +786,8 @@ public class TextExtractorService : ITextExtractor
         if (_docIntelCircuitBreaker.CircuitState == Polly.CircuitBreaker.CircuitState.Open)
         {
             _logger.LogWarning(
-                "Document Intelligence circuit breaker is OPEN. Skipping extraction for {FileName}",
-                fileName);
+                "Document Intelligence circuit breaker is OPEN. Skipping extraction for a {FileExtension} file",
+                FileKind(fileName));
             return TextExtractionResult.Failed(
                 "Document text extraction is temporarily unavailable due to repeated service failures. Please try again in a few minutes.",
                 TextExtractionMethod.DocumentIntelligence);
@@ -803,8 +804,8 @@ public class TextExtractorService : ITextExtractor
         catch (BrokenCircuitException)
         {
             _logger.LogWarning(
-                "Document Intelligence circuit breaker rejected request for {FileName}",
-                fileName);
+                "Document Intelligence circuit breaker rejected request for a {FileExtension} file",
+                FileKind(fileName));
             return TextExtractionResult.Failed(
                 "Document text extraction is temporarily unavailable due to repeated service failures. Please try again in a few minutes.",
                 TextExtractionMethod.DocumentIntelligence);
@@ -813,8 +814,8 @@ public class TextExtractorService : ITextExtractor
         {
             // Timeout from linked token, not user cancellation
             _logger.LogWarning(
-                "Document Intelligence extraction timed out after {Timeout}s for {FileName}",
-                _options.DocIntelTimeoutSeconds, fileName);
+                "Document Intelligence extraction timed out after {Timeout}s for a {FileExtension} file",
+                _options.DocIntelTimeoutSeconds, FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             return TextExtractionResult.Failed(
                 $"Document text extraction took too long (exceeded {_options.DocIntelTimeoutSeconds}s timeout). The document may be very large or complex. Please try again later.",
@@ -843,8 +844,8 @@ public class TextExtractorService : ITextExtractor
             }
 
             _logger.LogDebug(
-                "Starting Document Intelligence extraction for {FileName} (timeout: {Timeout}s)",
-                fileName, _options.DocIntelTimeoutSeconds);
+                "Starting Document Intelligence extraction for a {FileExtension} file (timeout: {Timeout}s)",
+                FileKind(fileName), _options.DocIntelTimeoutSeconds);
 
             // Create client (auth-v4 task 054: key-or-managed-identity, see CreateDocIntelClient)
             var client = CreateDocIntelClient();
@@ -879,8 +880,8 @@ public class TextExtractorService : ITextExtractor
                 // Native digital documents (DOCX, digital PDFs) have text in Content property
                 text = result.Content.Trim();
                 _logger.LogDebug(
-                    "Extracted {CharCount} chars from {FileName} using Content property",
-                    text.Length, fileName);
+                    "Extracted {CharCount} chars from a {FileExtension} file using Content property",
+                    text.Length, FileKind(fileName));
             }
             else
             {
@@ -900,14 +901,14 @@ public class TextExtractorService : ITextExtractor
                 }
                 text = textBuilder.ToString().Trim();
                 _logger.LogDebug(
-                    "Extracted {CharCount} chars from {FileName} using Pages/Lines ({PageCount} pages)",
-                    text.Length, fileName, result.Pages.Count);
+                    "Extracted {CharCount} chars from a {FileExtension} file using Pages/Lines ({PageCount} pages)",
+                    text.Length, FileKind(fileName), result.Pages.Count);
             }
 
             // Check for empty content
             if (string.IsNullOrWhiteSpace(text))
             {
-                _logger.LogWarning("Document Intelligence returned no text for {FileName}", fileName);
+                _logger.LogWarning("Document Intelligence returned no text for a {FileExtension} file", FileKind(fileName));
                 return TextExtractionResult.Failed(
                     "No text could be extracted from the document. The file may be empty, image-only, or corrupted.",
                     TextExtractionMethod.DocumentIntelligence);
@@ -918,8 +919,8 @@ public class TextExtractorService : ITextExtractor
             if (estimatedTokens > _options.MaxInputTokens)
             {
                 _logger.LogWarning(
-                    "File {FileName} has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
-                    fileName, estimatedTokens, _options.MaxInputTokens);
+                    "A {FileExtension} file has ~{EstimatedTokens} tokens, exceeding limit of {MaxTokens}. Text will be truncated.",
+                    FileKind(fileName), estimatedTokens, _options.MaxInputTokens);
 
                 var maxChars = _options.MaxInputTokens * 4;
                 text = text[..Math.Min(text.Length, maxChars)];
@@ -927,8 +928,8 @@ public class TextExtractorService : ITextExtractor
             }
 
             _logger.LogInformation(
-                "Successfully extracted {CharCount} characters from {FileName} using Document Intelligence ({PageCount} pages)",
-                text.Length, fileName, result.Pages.Count);
+                "Successfully extracted {CharCount} characters from a {FileExtension} file using Document Intelligence ({PageCount} pages)",
+                text.Length, FileKind(fileName), result.Pages.Count);
 
             // Preserve the page structure the SDK returns (task 041 / FR-13): a parallel per-page
             // representation the attachment-grounded action extractor uses to CODE-DERIVE a machine-verified
@@ -949,35 +950,35 @@ public class TextExtractorService : ITextExtractor
         {
             // Timeout from the linked token — rethrow so outer handler catches it
             _logger.LogWarning(
-                "Document Intelligence extraction timed out after {Timeout}s for {FileName}",
-                _options.DocIntelTimeoutSeconds, fileName);
+                "Document Intelligence extraction timed out after {Timeout}s for a {FileExtension} file",
+                _options.DocIntelTimeoutSeconds, FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             throw;
         }
         catch (RequestFailedException ex) when (ex.Status == 400)
         {
             // 400 errors are client-side (bad document) — don't count toward circuit breaker
-            _logger.LogWarning(ex, "Document Intelligence could not process {FileName} - invalid or unsupported format", fileName);
+            _logger.LogWarning(ex, "Document Intelligence could not process a {FileExtension} file - invalid or unsupported format", FileKind(fileName));
             return TextExtractionResult.Failed(
                 "The document format is invalid or unsupported by Document Intelligence.",
                 TextExtractionMethod.DocumentIntelligence);
         }
         catch (Exception ex) when (IsDocIntelCredentialRejection(ex))
         {
-            _logger.LogError(ex, "Document Intelligence rejected the credential for {FileName}", fileName);
+            _logger.LogError(ex, "Document Intelligence rejected the credential for a {FileExtension} file", FileKind(fileName));
             return TextExtractionResult.Failed(DocIntelCredentialRejectedMessage, TextExtractionMethod.DocumentIntelligence);
         }
         catch (RequestFailedException ex)
         {
-            _logger.LogError(ex, "Document Intelligence API error for {FileName}: {Status} {Code}",
-                fileName, ex.Status, ex.ErrorCode);
+            _logger.LogError(ex, "Document Intelligence API error for a {FileExtension} file: {Status} {Code}",
+                FileKind(fileName), ex.Status, ex.ErrorCode);
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             // Rethrow so circuit breaker tracks it
             throw;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to extract text from {FileName} using Document Intelligence", fileName);
+            _logger.LogError(ex, "Failed to extract text from a {FileExtension} file using Document Intelligence", FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             // Rethrow so circuit breaker tracks it
             throw;
@@ -1002,9 +1003,9 @@ public class TextExtractorService : ITextExtractor
         if (!IsDocIntelConfigured)
         {
             _logger.LogWarning(
-                "Document Intelligence not configured. Cannot extract layout from {FileName}. " +
+                "Document Intelligence not configured. Cannot extract layout from a {FileExtension} file. " +
                 "Set DocumentIntelligence:DocIntelEndpoint, plus DocumentIntelligence:DocIntelKey or a managed identity.",
-                fileName);
+                FileKind(fileName));
             return LayoutExtractionResult.Failed(
                 "Document Intelligence is not configured. Structured layout extraction is unavailable.");
         }
@@ -1012,8 +1013,8 @@ public class TextExtractorService : ITextExtractor
         if (_docIntelCircuitBreaker.CircuitState == Polly.CircuitBreaker.CircuitState.Open)
         {
             _logger.LogWarning(
-                "Document Intelligence circuit breaker is OPEN. Skipping layout extraction for {FileName}",
-                fileName);
+                "Document Intelligence circuit breaker is OPEN. Skipping layout extraction for a {FileExtension} file",
+                FileKind(fileName));
             return LayoutExtractionResult.Failed(
                 "Document layout extraction is temporarily unavailable due to repeated service failures. Please try again in a few minutes.");
         }
@@ -1035,15 +1036,15 @@ public class TextExtractorService : ITextExtractor
         catch (BrokenCircuitException)
         {
             _logger.LogWarning(
-                "Document Intelligence circuit breaker rejected layout request for {FileName}", fileName);
+                "Document Intelligence circuit breaker rejected layout request for a {FileExtension} file", FileKind(fileName));
             return LayoutExtractionResult.Failed(
                 "Document layout extraction is temporarily unavailable due to repeated service failures. Please try again in a few minutes.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "Document Intelligence layout extraction timed out after {Timeout}s for {FileName}",
-                _options.DocIntelTimeoutSeconds, fileName);
+                "Document Intelligence layout extraction timed out after {Timeout}s for a {FileExtension} file",
+                _options.DocIntelTimeoutSeconds, FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             return LayoutExtractionResult.Failed(
                 $"Document layout extraction took too long (exceeded {_options.DocIntelTimeoutSeconds}s timeout). Please try again later.");
@@ -1052,14 +1053,14 @@ public class TextExtractorService : ITextExtractor
         {
             // 400s already returned Failed inside the core; anything reaching here was rethrown for
             // circuit-breaker tracking — surface as a Failed result (this path never throws).
-            _logger.LogError(ex, "Document Intelligence layout API error for {FileName}: {Status} {Code}",
-                fileName, ex.Status, ex.ErrorCode);
+            _logger.LogError(ex, "Document Intelligence layout API error for a {FileExtension} file: {Status} {Code}",
+                FileKind(fileName), ex.Status, ex.ErrorCode);
             return LayoutExtractionResult.Failed(
                 "Document Intelligence could not analyze the document layout. Please try again later.");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to extract layout from {FileName} using Document Intelligence", fileName);
+            _logger.LogError(ex, "Failed to extract layout from a {FileExtension} file using Document Intelligence", FileKind(fileName));
             return LayoutExtractionResult.Failed(
                 $"Failed to extract document layout: {ex.Message}");
         }
@@ -1077,8 +1078,8 @@ public class TextExtractorService : ITextExtractor
         try
         {
             _logger.LogDebug(
-                "Starting Document Intelligence layout extraction for {FileName} (timeout: {Timeout}s)",
-                fileName, _options.DocIntelTimeoutSeconds);
+                "Starting Document Intelligence layout extraction for a {FileExtension} file (timeout: {Timeout}s)",
+                FileKind(fileName), _options.DocIntelTimeoutSeconds);
 
             var client = CreateDocIntelClient();
 
@@ -1102,16 +1103,16 @@ public class TextExtractorService : ITextExtractor
 
             var layout = MapAnalyzeResultToLayout(result);
             _logger.LogInformation(
-                "Successfully extracted layout from {FileName}: {Pages} pages, {Blocks} blocks",
-                fileName, layout.PageCount, layout.Blocks.Count);
+                "Successfully extracted layout from a {FileExtension} file: {Pages} pages, {Blocks} blocks",
+                FileKind(fileName), layout.PageCount, layout.Blocks.Count);
 
             return LayoutExtractionResult.Succeeded(layout);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "Document Intelligence layout extraction timed out after {Timeout}s for {FileName}",
-                _options.DocIntelTimeoutSeconds, fileName);
+                "Document Intelligence layout extraction timed out after {Timeout}s for a {FileExtension} file",
+                _options.DocIntelTimeoutSeconds, FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             throw;
         }
@@ -1119,26 +1120,26 @@ public class TextExtractorService : ITextExtractor
         {
             // Client-side (bad document) — don't count toward circuit breaker.
             _logger.LogWarning(ex,
-                "Document Intelligence could not process layout for {FileName} - invalid or unsupported format",
-                fileName);
+                "Document Intelligence could not process layout for a {FileExtension} file - invalid or unsupported format",
+                FileKind(fileName));
             return LayoutExtractionResult.Failed(
                 "The document format is invalid or unsupported by Document Intelligence.");
         }
         catch (Exception ex) when (IsDocIntelCredentialRejection(ex))
         {
-            _logger.LogError(ex, "Document Intelligence rejected the credential for layout of {FileName}", fileName);
+            _logger.LogError(ex, "Document Intelligence rejected the credential for layout of a {FileExtension} file", FileKind(fileName));
             return LayoutExtractionResult.Failed(DocIntelCredentialRejectedMessage);
         }
         catch (RequestFailedException ex)
         {
-            _logger.LogError(ex, "Document Intelligence layout API error for {FileName}: {Status} {Code}",
-                fileName, ex.Status, ex.ErrorCode);
+            _logger.LogError(ex, "Document Intelligence layout API error for a {FileExtension} file: {Status} {Code}",
+                FileKind(fileName), ex.Status, ex.ErrorCode);
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             throw;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to extract layout from {FileName} using Document Intelligence", fileName);
+            _logger.LogError(ex, "Failed to extract layout from a {FileExtension} file using Document Intelligence", FileKind(fileName));
             _circuitRegistry?.RecordFailure(CircuitBreakerRegistry.DocumentIntelligence);
             throw;
         }
@@ -1232,6 +1233,38 @@ public class TextExtractorService : ITextExtractor
             "formulablock" => Services.Ai.PublicContracts.DocumentLayoutParagraphRole.Formula,
             _ => Services.Ai.PublicContracts.DocumentLayoutParagraphRole.Body,
         };
+
+    /// <summary>
+    /// What a log line or an unsupported-type result says about a file: its type, never its name (GitHub #3443). Files
+    /// reach this extractor from uploads that are otherwise kept out of the logs. Only a known file type is named
+    /// (<see cref="KnownFileTypes"/>); anything else after the last dot can be part of the name ("Letter to Mr.Brown"),
+    /// so it is "(other)". A name with no extension is "(none)".
+    /// </summary>
+    internal static string FileKind(string? fileName)
+    {
+        var extension = Path.GetExtension(fileName ?? string.Empty);
+        if (string.IsNullOrEmpty(extension) || extension == ".")
+        {
+            return "(none)";
+        }
+
+        return KnownFileTypes.Contains(extension) ? extension.ToLowerInvariant() : "(other)";
+    }
+
+    /// <summary>
+    /// File types a log line may name: the extractor's default types (<see cref="DocumentIntelligenceOptions.SupportedFileTypes"/>)
+    /// and other common document, image, email and archive types, so an unsupported but ordinary file is still recognisable.
+    /// </summary>
+    private static readonly HashSet<string> KnownFileTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".json", ".csv", ".tsv", ".xml", ".html", ".htm", ".rtf", ".odt", ".ods", ".odp",
+        ".pdf", ".doc", ".docx", ".docm", ".dot", ".dotx", ".xls", ".xlsx", ".xlsm", ".xlsb", ".ppt", ".pptx", ".pptm",
+        ".vsd", ".vsdx", ".one", ".pages", ".numbers", ".key",
+        ".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp", ".heic", ".svg",
+        ".eml", ".msg", ".ics", ".vcf",
+        ".zip", ".7z", ".rar", ".gz", ".tar",
+        ".mp3", ".mp4", ".wav", ".mov",
+    };
 
     /// <summary>
     /// Check if a file extension is supported for extraction.

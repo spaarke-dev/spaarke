@@ -111,12 +111,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         if (InheritedAccessPermission.RefuseAppOnlyWrite(
                 entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
         {
-            // The writer-only column refusal (EB-D-207) is about an update to an existing row: not the owner constructor, whose
-            // message is about a create's owner. The update's own words, the same as the fixed-after-create refusal below.
-            throw documentRefusal.RefusalCode == RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode
-                ? new RecordOwnerUnresolvedException(entityLogicalName, documentRefusal.RefusalCode,
-                    $"The update was NOT written: {documentRefusal.Reason} ({documentRefusal.RefusalCode}).")
-                : new RecordOwnerUnresolvedException(entityLogicalName, documentRefusal);
+            // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
+            // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own
+            // words, the same as the fixed-after-create refusal below.
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(entityLogicalName, documentRefusal);
         }
 
         // The core record pair (sprk_corerecordtype + sprk_corerecordid) is fixed after create on BFF update paths
@@ -201,6 +199,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             ? RecordReparent.WithLineageLookupsIn(
                 entityLogicalName, RecordReparent.ParentChangesWithClearsIn(entityLogicalName, fields), fields)
             : new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>();
+
+        // fm task 056 (owner 2026-11-22, Q5): a private message is never filed or moved to another thread. An update that sets only
+        // a typed regarding that is no ownership parent, or only the regarding pair, is either a plain write or a reparent the
+        // reparent's own rule does not see as a filing, so the rule is asked here, on the columns this write sends, for both
+        // paths, after the bind check above and before anything is written (app-only read; a fault refuses).
+        if (await Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.RefuseUpdateAsync(
+                _genericEntityService, entityLogicalName, recordId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } privateRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused(entityLogicalName, privateRefusal);
+        }
 
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated

@@ -162,11 +162,24 @@ public sealed record InvoiceSubmissionRequest
     /// <summary>
     /// ebilling-r1 task 097b (EB-D-179): a Correction's old invoice, as the route read it app-only AFTER the caller's own Write on it passed
     /// (<c>InvoiceSubmissionEndpoints.PrepareCorrectionAsync</c>), with <see cref="InvoiceSubmissionService.CorrectionInvoiceColumns"/>. Null
-    /// for a New submission: the request then behaves exactly as before 097b. Read only by
-    /// <see cref="InvoiceSubmissionService.SubmitExistingDocumentAsync"/>, which judges it (<see cref="InvoiceSubmissionService.CheckCorrectionAsync"/>)
-    /// and records the target on the new submission (<see cref="InvoiceSubmissionService.ResubmissionOfColumn"/>).
+    /// for a New submission: the request then behaves exactly as before 097b. Read by
+    /// <see cref="InvoiceSubmissionService.SubmitExistingDocumentAsync"/> and, since task 095f-2e2a (EB-D-245), by
+    /// <see cref="InvoiceSubmissionService.SubmitAsync"/> on the internal channel only (any other channel throws); both judge it by the one
+    /// shared check (<see cref="InvoiceSubmissionService.CheckCorrectionAsync"/>) and record the target on the new submission
+    /// (<see cref="InvoiceSubmissionService.ResubmissionOfColumn"/>).
     /// </summary>
     public Microsoft.Xrm.Sdk.Entity? CorrectedInvoice { get; init; }
+
+    /// <summary>
+    /// ebilling-r1 task 095f-2e1 (EB-D-237): the firm's correction note of a from-document Correction (and, task 095f-2e2a, of an internal
+    /// upload Correction), already checked by the route (<see cref="InvoiceCorrectionNote.Check"/>: trimmed, within the length, no control
+    /// characters) and required there when <see cref="CorrectedInvoice"/> is set. Read by <see cref="InvoiceSubmissionService.SubmitExistingDocumentAsync"/>
+    /// and <see cref="InvoiceSubmissionService.SubmitAsync"/>, which carry it on the processing job (<see cref="InvoiceSubmissionService.BuildJob"/>)
+    /// only when <see cref="CorrectedInvoice"/> is set; the persister writes it to <c>sprk_correctionnote</c> on the new invoice.
+    /// Null for a New submission and for every other entry (the job payload is then exactly what it was). Never part of the submission id and
+    /// never compared with an earlier attempt: a retry of a still-Received Correction re-queues the job with the retry's note.
+    /// </summary>
+    public string? CorrectionNote { get; init; }
 
     /// <summary>
     /// ebilling-r1 task 118b: the from-document route's supporting documents, de-duplicated and sorted, already checked by the route (the
@@ -300,6 +313,17 @@ public sealed record InvoiceSubmissionView
     /// </summary>
     [JsonIgnore]
     public Guid? InvoiceId { get; init; }
+
+    /// <summary>
+    /// ebilling-r1 iss052 (#3082): the invoice an external caller may open from the result screen, serialized as <c>invoiceId</c>. Set ONLY by
+    /// the external single read (<c>ExternalInvoiceSubmissionEndpoints.ExternalReadView</c>), and there only for an Accepted submission whose
+    /// invoice the route's own (a') decision already kept; null (and then absent from the JSON) on every other answer: the internal route, the
+    /// external list, a submission that is not Accepted, and one with no invoice. Opening it still goes through the external record read and
+    /// its own checks. <see cref="InvoiceId"/> stays server-side only.
+    /// </summary>
+    [JsonPropertyName("invoiceId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OpenableInvoiceId { get; init; }
 
     /// <summary>
     /// ebilling-r1 task 097b: the earlier submission a Correction replaces (<c>sprk_resubmissionof</c>), read so a retry of the

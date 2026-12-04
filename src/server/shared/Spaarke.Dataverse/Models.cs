@@ -158,6 +158,30 @@ public class CreateDocumentRequest
     /// </remarks>
     [JsonIgnore]
     public DocumentFilePointer? FilePointer { get; set; }
+
+    /// <summary>
+    /// The <c>sprk_servicerequest</c> the new document is filed on, written as <c>sprk_relatedservicerequest</c> IN the create
+    /// (spaarke-intake-pipeline-r1 task 015: the NDA harness files its outputs on the request they answer). Null for every other
+    /// caller.
+    /// </summary>
+    /// <remarks>
+    /// <para>A dedicated property rather than an entry of <see cref="DocumentAssociationMap"/>: the map is the closed set of
+    /// association types a CALLER may name (it is kept in lockstep with the access filter), and no caller names a service request.
+    /// The intake harness sets this from the run it is persisting, never from input.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen link would file a
+    /// document on a request the caller cannot see.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public Guid? RelatedServiceRequestId { get; set; }
+
+    /// <summary>
+    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.2", written as
+    /// <c>sprk_sourcestandard</c> IN the create (spaarke-intake-pipeline-r1 task 015, NFR-09: every output records the pinned
+    /// standard version). Null writes nothing. 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
+    /// </summary>
+    [JsonIgnore]
+    public string? SourceStandard { get; set; }
 }
 
 /// <summary>
@@ -973,10 +997,25 @@ public record LookupNavigationMetadata
 /// <param name="Targets">A lookup column's target tables (logical names); <c>null</c> for any other column, or when not stated.</param>
 /// <param name="OptionValues">A choice column's option values (choice, multi-select choice, state, status); <c>null</c> for any
 /// other column, or when not stated.</param>
+/// <param name="ColumnNumber">The column's number in the table (<c>AttributeMetadata.ColumnNumber</c>), the number an update
+/// audit's <c>attributemask</c> lists for a changed column; <c>null</c> when not stated (field-mapping-server-write-path-r1
+/// task 052d: the repair pass's core-pair report decides from it whether an update changed a pair column).</param>
+/// <param name="IsAuditEnabled">Whether the column's changes are audited (<c>AttributeMetadata.IsAuditEnabled</c>); <c>null</c> when
+/// not stated, which a reader treats as "not audited" (fail closed): the core-pair report reads no change history of a column
+/// that is not audited and would otherwise report "no change".</param>
 public sealed record ColumnMetadata(
     string LogicalName, string? AttributeType, bool? IsValidForUpdate, bool? IsSecured, int? MaxLength,
     decimal? MinValue = null, decimal? MaxValue = null, IReadOnlyList<string>? Targets = null,
-    IReadOnlyList<int>? OptionValues = null);
+    IReadOnlyList<int>? OptionValues = null, int? ColumnNumber = null, bool? IsAuditEnabled = null);
+
+/// <summary>
+/// A table's audit facts as its metadata declares them (<see cref="IGenericEntityService.GetTableAuditMetadataAsync"/>). A
+/// <c>null</c> is a fact the metadata did not state; a reader treats it as unknown and fails closed.
+/// </summary>
+/// <param name="ObjectTypeCode">The table's numeric object type code, the value an <c>audit</c> row's <c>objecttypecode</c> is
+/// filtered by (a custom table's code differs per environment, so it is read, never written into code).</param>
+/// <param name="IsAuditEnabled">Whether auditing is on for the table itself.</param>
+public sealed record TableAuditMetadata(int? ObjectTypeCode, bool? IsAuditEnabled);
 
 /// <summary>
 /// A one-to-many relationship of a table along which an Assign (an <c>ownerid</c> write) cascades to the child rows
@@ -986,7 +1025,11 @@ public sealed record ColumnMetadata(
 /// <param name="ReferencingEntity">The child table (logical name).</param>
 /// <param name="Assign">The relationship's Assign cascade as its metadata states it (<c>Cascade</c>, <c>Active</c>,
 /// <c>UserOwned</c>, ...); <c>null</c> when the metadata does not state it.</param>
-public sealed record AssignCascadeRelationship(string SchemaName, string ReferencingEntity, string? Assign);
+/// <param name="ReferencingAttribute">The child table's lookup column that holds the parent (logical name), from the same
+/// metadata read; <c>null</c> when the metadata does not state it. Field-mapping-server-write-path-r1 task 052f: Repair reads a
+/// row's children along this column, and a relationship without it is read as unknown, never as "no children".</param>
+public sealed record AssignCascadeRelationship(
+    string SchemaName, string ReferencingEntity, string? Assign, string? ReferencingAttribute = null);
 
 /// <summary>
 /// Analysis entity model (sprk_analysis)
@@ -1019,6 +1062,45 @@ public class AnalysisEntity
 /// "regarding = document" path in FR-D9.
 /// </summary>
 public sealed record AnalysisRegardingTarget(string EntityLogicalName, Guid RecordId, string? RecordName);
+
+/// <summary>
+/// The full set of a <c>sprk_analysis</c> create (<see cref="IAnalysisDataverseService.CreateAnalysisAsync(AnalysisCreateRequest, System.Threading.CancellationToken)"/>):
+/// the positional overload's fields, plus the members a server-side writer with a deterministic id needs (spaarke-intake-pipeline-r1
+/// task 015). The positional overload is this request with only its own fields set, so its callers' behaviour is unchanged.
+/// </summary>
+public sealed record AnalysisCreateRequest
+{
+    /// <summary>
+    /// The primary key to create the row with; null lets Dataverse mint it (every positional caller). A writer that must create
+    /// each record once across redeliveries passes a deterministic id and looks the row up before it creates.
+    /// </summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The source document (<c>sprk_documentid</c>), as the positional overload's <c>documentId</c>.</summary>
+    public Guid? DocumentId { get; init; }
+
+    public string? Name { get; init; }
+
+    public Guid? PlaybookId { get; init; }
+
+    /// <summary>A matter / project regarding target, as the positional overload's <c>regarding</c>.</summary>
+    public AnalysisRegardingTarget? Regarding { get; init; }
+
+    /// <summary>
+    /// The service request the analysis is regarding (task 015): the ADR-024 regarding field set written on
+    /// <c>sprk_regardingservicerequest</c> (the entity-specific lookup plus the denormalized record id, name, number and record
+    /// type), as <see cref="Regarding"/> writes it for a matter or project. Not set together with <see cref="Regarding"/>.
+    /// </summary>
+    public Guid? RegardingServiceRequestId { get; init; }
+
+    /// <summary>The owning team, resolved by the BFF's <c>IRecordOwnershipResolver</c>. Required (task 146).</summary>
+    public Guid? OwningTeamId { get; init; }
+
+    public Guid? CreatedByPersonId { get; init; }
+
+    /// <summary>The standard the analysis was produced against (<c>sprk_sourcestandard</c>, task 015); null writes nothing.</summary>
+    public string? SourceStandard { get; init; }
+}
 
 /// <summary>
 /// Analysis Action entity model (sprk_analysisaction)
@@ -1073,6 +1155,14 @@ public class AnalysisOutputEntity
     /// </summary>
     [JsonIgnore]
     public Guid? CreatedByPersonId { get; set; }
+
+    /// <summary>
+    /// The primary key a NEW output is created with (spaarke-intake-pipeline-r1 task 015: a deterministic id, so a redelivered
+    /// writer creates it once); null lets Dataverse mint it, as before. Separate from <see cref="Id"/>, which is the read model's
+    /// key and never decides a create. Never bound from a body.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? FixedId { get; set; }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -1176,93 +1266,6 @@ public class EventEntity
     /// <summary>Modified date/time</summary>
     public DateTime ModifiedOn { get; set; }
 }
-
-/// <summary>
-/// Request model for creating a new Event
-/// </summary>
-public class CreateEventRequest
-{
-    /// <summary>Event name (required)</summary>
-    public required string Name { get; set; }
-
-    /// <summary>Description</summary>
-    public string? Description { get; set; }
-
-    /// <summary>Event Type ID</summary>
-    public Guid? EventTypeId { get; set; }
-
-    /// <summary>Base date (sprk_basedate) — a calendar date, written as yyyy-MM-dd (task 098).</summary>
-    public DateOnly? BaseDate { get; set; }
-
-    /// <summary>Due date (sprk_duedate) — a calendar date, written as yyyy-MM-dd (task 098).</summary>
-    public DateOnly? DueDate { get; set; }
-
-    /// <summary>Priority (sprk_priority) — live <see cref="EventPriority"/> value: Low 100000000 … Urgent 100000003.</summary>
-    public int? Priority { get; set; }
-
-    // ── The ADR-024 regarding write set (unified-access-control-r2 task 159, #1098). Every value is RESOLVED BY
-    //    THE BFF (this library cannot reach CoreAncestorResolver or the record-type catalog) and passed here as
-    //    plain values; DataverseWebApiService.BuildCreateEventPayload only shapes them. Set all of them together
-    //    with RegardingRecordType/RegardingRecordId, or none.
-
-    /// <summary>Regarding record type (the API's 0-7 <see cref="Spaarke.Dataverse.RegardingRecordType"/>; names the typed lookup).</summary>
-    public int? RegardingRecordType { get; set; }
-
-    /// <summary>Regarding record ID.</summary>
-    public Guid? RegardingRecordId { get; set; }
-
-    /// <summary>Regarding record display name (server-resolved for matter/project, otherwise the request's).</summary>
-    public string? RegardingRecordName { get; set; }
-
-    /// <summary>The regarding record's entity SET, from live metadata — the same set the caller's AppendTo was asked of.</summary>
-    public string? RegardingEntitySetName { get; set; }
-
-    /// <summary>The <c>sprk_recordtype_ref</c> row for the regarding type, or null when the environment has none.</summary>
-    public Guid? RegardingRecordTypeRefId { get; set; }
-
-    /// <summary><c>sprk_regardingrecordurl</c> — the relative model-driven record URL.</summary>
-    public string? RegardingRecordUrl { get; set; }
-
-    /// <summary><c>sprk_regardingrecordnumber</c> — the business-key number (matter/project), or null.</summary>
-    public string? RegardingRecordNumber { get; set; }
-
-    /// <summary>The FR-26 core-ancestor stamps to bind besides the target's own lookup (lookup attribute, entity set, id).</summary>
-    public IReadOnlyList<(string LookupAttribute, string EntitySetName, Guid RecordId)>? RegardingCoreStamps { get; set; }
-
-    /// <summary>
-    /// <c>sprk_accesspermission</c> the event takes from the records it is filed under (unified-access-control-r2 task 173,
-    /// owner round 81), resolved by the BFF's <c>CoreAncestorResolver</c>; null writes nothing (a parentless event keeps
-    /// the user's own value). Display only: no access decision reads a child's value.
-    /// </summary>
-    public int? AccessPermission { get; set; }
-
-    /// <summary>
-    /// The team that will own the new <c>sprk_event</c> (unified-access-control-r2 task 146, write-path invariants
-    /// I-2/I-6): resolved by the BFF's <c>IRecordOwnershipResolver</c> from the regarding record — the named Secure team
-    /// when that record is secure. REQUIRED by <c>DataverseWebApiService.BuildCreateEventPayload</c>, which refuses a
-    /// payload without it (its <c>CreateEventAsync</c> was deleted in field-mapping-server-write-path-r1 task 031): the write is app-only, so an unset owner would make the BFF application user own the event in the
-    /// root business unit, where any root-BU user with ordinary depth reads it. Same shape as
-    /// <see cref="CreateDocumentRequest.OwningTeamId"/>, and for the same reason never bound from a request body.
-    /// </summary>
-    [JsonIgnore]
-    public Guid? OwningTeamId { get; set; }
-
-    /// <summary>
-    /// The PERSON who asked for the event (task 146 c1-r1, owner round 13 item 9), bound as
-    /// <see cref="RecordCreatorPersonColumn.NavigationProperty"/>: the create is app-only. Never bound from a request body.
-    /// </summary>
-    [JsonIgnore]
-    public Guid? CreatedByPersonId { get; set; }
-
-    /// <summary>
-    /// The person the event is FOR (<c>sprk_assignedto</c>, a contact lookup). unified-access-control-r2 task 152 /
-    /// owner decision S1: a BFF-created event is app-only, so its Created By is the application user and cannot say
-    /// who it is for — the BFF writes the acting user's LINKED contact here when the request names no one.
-    /// </summary>
-    public Guid? AssignedToContactId { get; set; }
-
-}
-
 
 /// <summary>
 /// Event Log action constants
@@ -1406,8 +1409,8 @@ public static class EventStatusCode
 /// <para>ONE definition for Signals' <c>assign-task</c> (ontology task 159, D-178) and the external event create and lists
 /// (spaarke-SPA-external-access-platform-r4 task 008; uac-r2 review 2026-11-13, condition B), so the two cannot name
 /// different rows. Verified on spaarkedev1 2026-10-22.</para>
-/// <para>Other private copies of the same id remain in the AI task node, the Daily Briefing collector and the workspace
-/// portfolio service; they are not part of this definition yet.</para>
+/// <para>The AI task node, the Daily Briefing collector and the workspace portfolio service read it from here too (#2809);
+/// none keeps its own copy of the id.</para>
 /// </remarks>
 public static class EventTypeRef
 {

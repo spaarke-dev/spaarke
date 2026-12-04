@@ -64,6 +64,8 @@ import {
   cleanGuid,
   EmptyState,
   getXrm,
+  openInDesktopApp,
+  OPEN_IN_DESKTOP_FAILED_MESSAGE,
 } from '@spaarke/ui-components';
 import { describeFailedSections } from './failedSections';
 import type { ILookupItem } from '@spaarke/ui-components/types/LookupTypes';
@@ -81,6 +83,7 @@ import {
   type NarrativeBulletResult,
   type HighPriorityItemResult,
 } from '../services/briefingService';
+import type { BriefingDataService, BriefingNavigationHandler } from '../services/briefingDataService';
 
 const useStyles = makeStyles({
   container: {
@@ -144,6 +147,24 @@ export interface DailyBriefingAppProps {
    * for non-Dataverse hosts).
    */
   onBrowsePlaybooks?: () => void;
+  /**
+   * Data seam (spaarkeai-mcp-bff-api-r2 task 010, FR-16). When supplied, the briefing, and the
+   * preferences when `dataService.preferences` is set, come from this service and the component
+   * NEVER calls `authenticatedFetch`, `getXrm` or `window.Xrm` for data or navigation. Actions
+   * that need a capability it does not carry are hidden: inline To Do create, dismiss, email
+   * share, document preview, preferences save (no `preferences.save`), and record links (no
+   * `navigation.openRecord`). Omitted (the Console, the standalone page, the SpaarkeAi host) →
+   * today's BFF calls and Xrm navigation, unchanged.
+   *
+   * Supply the service on the FIRST render. The component decides its mode (injected vs Xrm) when it
+   * mounts; a service that arrives later is used from the next refresh, not retroactively.
+   */
+  dataService?: BriefingDataService;
+  /**
+   * Navigation seam. `openRecord` replaces `Xrm.Navigation.navigateTo` for record links;
+   * `browsePlaybooks` wins over `onBrowsePlaybooks`. See {@link BriefingNavigationHandler}.
+   */
+  navigation?: BriefingNavigationHandler;
 }
 
 /**
@@ -157,6 +178,7 @@ export interface DailyBriefingAppProps {
 type EmailDialogState =
   | { mode: 'briefing'; defaultSubject: string; defaultBody: string }
   | { mode: 'item'; item: HighPriorityItemResult; defaultSubject: string; defaultBody: string };
+// Both modes carry an HTML `defaultBody`: the composer opens in rich text (task 197).
 
 /**
  * A modal's content, whether it is open, and a key per opening (#2658). A Fluent Dialog unmounted while open leaves
@@ -200,7 +222,7 @@ export function buildRecordDeepLink(clientUrl: string, entityType: string, entit
 export function buildItemEmailDraft(
   item: HighPriorityItemResult,
   clientUrl: string
-): { subject: string; body: string } {
+): { subject: string; body: string; html: string } {
   const kind = item.kindLabel ? `${item.kindLabel}: ` : '';
   const subject = `${kind}${item.name || 'Record'}`.slice(0, 200);
   const link = buildRecordDeepLink(clientUrl, item.entityType, item.entityId);
@@ -208,7 +230,17 @@ export function buildItemEmailDraft(
   if (item.description) lines.push('', item.description);
   if (link) lines.push('', `Open the record: ${link}`);
   lines.push('', '— Shared from the Daily Briefing');
-  return { subject, body: lines.join('\n') };
+  // The same draft as HTML for the rich-text composer (task 197 fix round 1): the record URL is a real anchor, as in the
+  // briefing email below, not text a rich editor leaves unlinked. Every field is escaped.
+  const html = [
+    `<p>${esc(item.name || 'Record')}</p>`,
+    item.description ? `<p>${esc(item.description).replace(/\r?\n/g, '<br>')}</p>` : '',
+    link ? `<p><a href="${esc(link)}">Open the record</a></p>` : '',
+    '<p>— Shared from the Daily Briefing</p>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return { subject, body: lines.join('\n'), html };
 }
 
 /** Minimal HTML escaper for the briefing-email builder below. */
@@ -313,8 +345,21 @@ function bulletToNotificationItem(bullet: NarrativeBulletResult, generatedAtUtc?
  * Integrates /render-driven data, AI narration, inline to-do creation,
  * and preferences via a narrative digest layout.
  */
-export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _params, onBrowsePlaybooks }) => {
+export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({
+  params: _params,
+  onBrowsePlaybooks: onBrowsePlaybooksProp,
+  dataService,
+  navigation,
+}) => {
   const styles = useStyles();
+
+  // Data seam (task 010): an injected service means a host with no BFF client, MSAL or Xrm (a sandboxed
+  // MCP widget). In that mode Xrm is never resolved, and every action that needs it or the BFF is hidden.
+  const injected = dataService !== undefined;
+  // Call through `navigation` (not a detached reference) so a host whose handler uses `this` keeps it.
+  const onBrowsePlaybooks = navigation?.browsePlaybooks ? () => navigation.browsePlaybooks?.() : onBrowsePlaybooksProp;
+  // Record links need a way to open the record: the host's handler, or Xrm on the default path.
+  const canOpenRecords = !injected || navigation?.openRecord !== undefined;
 
   // Resolve Xrm via the shared cross-frame `getXrm()` walker (task 081 / C-8),
   // polling for welcome-screen timing: Xrm may not be available immediately
@@ -324,10 +369,11 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
   // cross-origin parent threw before `top` was ever tried; `getXrm()` guards
   // each frame separately.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [xrm, setXrm] = React.useState<any>(() => getXrm(['webApi', 'utility']) ?? null);
+  const [xrm, setXrm] = React.useState<any>(() => (injected ? null : (getXrm(['webApi', 'utility']) ?? null)));
 
   // Poll for Xrm if not available on mount (welcome screen / left nav timing)
   React.useEffect(() => {
+    if (injected) return; // injected host: Xrm is never resolved
     if (xrm?.WebApi) return; // Already available
     let cancelled = false;
     const interval = setInterval(() => {
@@ -346,7 +392,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       clearInterval(interval);
       clearTimeout(timeout);
     };
-  }, [xrm]);
+  }, [xrm, injected]);
 
   const webApi = React.useMemo<IWebApi | null>(() => xrm?.WebApi ?? null, [xrm]);
 
@@ -362,7 +408,13 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
   // Preferences (sprk_userpreference) — drive BOTH the client-side channel-disabled
   // filter AND (r5 settings-wiring, 2026-07-09) the server-side collector date windows.
   // Loaded first so the render call can pass the user's Display Parameters.
-  const { preferences, updatePreferences } = useBriefingPreferences(webApi, userId);
+  const { preferences, updatePreferences } = useBriefingPreferences(webApi, userId, dataService?.preferences);
+  // The Preferences menu persists a change: offered on the default path, and on an injected host only
+  // when it can save (a read-only host would get a menu whose Save does nothing).
+  const canSavePreferences = injected ? Boolean(dataService.preferences?.save) : true;
+  const preferencesSlot = canSavePreferences ? (
+    <PreferencesDropdown preferences={preferences} onUpdatePreferences={updatePreferences} />
+  ) : undefined;
 
   // Translate the user's Display Parameters into the /render window params. Memoized on the
   // primitive fields so a Settings Save re-fetches the briefing with the new windows.
@@ -388,7 +440,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
     unavailableReason,
     error: renderError,
     refetch: refreshBriefing,
-  } = useBriefingRender(briefingWindows);
+  } = useBriefingRender(briefingWindows, dataService);
 
   // Inline To Do creation from narrative bullets — writes first-class sprk_todo
   // records per ADR-024 + smart-todo-decoupling-r3 FR-29.
@@ -456,6 +508,8 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
   // "does this itemId exist", never "is this channel currently visible".
   const tldrResolvableItems = React.useMemo<Record<string, TldrResolvableItem>>(() => {
     const map: Record<string, TldrResolvableItem> = {};
+    // No way to open a record (injected host without `navigation.openRecord`): no TL;DR anchors.
+    if (!canOpenRecords) return map;
     for (const channel of renderData?.channelNarratives ?? []) {
       for (const bullet of channel.bullets) {
         if (!bullet.primaryEntityType || !bullet.primaryEntityId) continue;
@@ -466,7 +520,20 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       }
     }
     return map;
-  }, [renderData]);
+  }, [renderData, canOpenRecords]);
+
+  // What the activity section draws. With no way to open a record the rows drop their record identity,
+  // which is the existing "no primary entity" shape: plain text, no record link, no "Open record" item.
+  const displayNarratives = React.useMemo<ChannelNarrationResult[]>(
+    () =>
+      canOpenRecords
+        ? filteredNarratives
+        : filteredNarratives.map(cn => ({
+            ...cn,
+            bullets: cn.bullets.map(b => ({ ...b, primaryEntityType: '', primaryEntityId: '' })),
+          })),
+    [filteredNarratives, canOpenRecords]
+  );
 
   const generatedAtIso = React.useMemo<string | null>(() => {
     if (!renderData?.generatedAtUtc) return null;
@@ -576,18 +643,19 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
    * Unchanged from pre-cutover: dispatches Xrm.Navigation.navigateTo with
    * 80%×80% sizing and surfaces a non-blocking Toaster toast on rejection.
    */
+  const dispatchAccessToast = React.useCallback((): void => {
+    dispatchToast(
+      <Toast>
+        <ToastTitle>Cannot open record</ToastTitle>
+        <ToastBody>You may not have access.</ToastBody>
+      </Toast>,
+      { intent: 'warning', timeout: 5000 }
+    );
+  }, [dispatchToast]);
+
   const handleOpenRecord = React.useCallback(
     (entityType: string, entityId: string) => {
       if (!entityType || !entityId) return;
-      const dispatchAccessToast = (): void => {
-        dispatchToast(
-          <Toast>
-            <ToastTitle>Cannot open record</ToastTitle>
-            <ToastBody>You may not have access.</ToastBody>
-          </Toast>,
-          { intent: 'warning', timeout: 5000 }
-        );
-      };
       // R7 W12 fix (2026-07-01): call xrm.Navigation.navigateTo as a method (not
       // destructured) — the platform's implementation relies on `this` to access
       // its internal _clientApiExecutor. Destructuring like
@@ -615,8 +683,32 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
           dispatchAccessToast();
         });
     },
-    [xrm, dispatchToast]
+    [xrm, dispatchAccessToast]
   );
+
+  // Injected navigation (task 010): the host opens the record; a throw or rejection shows the same
+  // "Cannot open record" toast. The Xrm path above is not reached.
+  const hostOpenRecord = navigation?.openRecord;
+  const handleOpenRecordViaHost = React.useCallback(
+    (entityType: string, entityId: string) => {
+      if (!entityType || !entityId) return;
+      try {
+        // Called as a method of the host's handler object (it may rely on `this`).
+        Promise.resolve(navigation?.openRecord?.(entityType, entityId)).catch(dispatchAccessToast);
+      } catch {
+        dispatchAccessToast();
+      }
+    },
+    [navigation, dispatchAccessToast]
+  );
+
+  // Which handler record links use: the host's, else Xrm on the default path, else none (an injected
+  // host with no `openRecord`: record links render as plain text and the menu item is not offered).
+  const openRecord: ((entityType: string, entityId: string) => void) | undefined = hostOpenRecord
+    ? handleOpenRecordViaHost
+    : injected
+      ? undefined
+      : handleOpenRecord;
 
   // ---------------------------------------------------------------------------
   // r5 email-share (2026-07-09) — #2 Email Briefing (server-send) + #3 Email Item
@@ -685,8 +777,8 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
 
   const handleEmailItem = React.useCallback(
     (item: HighPriorityItemResult) => {
-      const { subject, body } = buildItemEmailDraft(item, clientUrl);
-      setEmailSlot(prev => openModalSlot(prev, { mode: 'item', item, defaultSubject: subject, defaultBody: body }));
+      const { subject, html } = buildItemEmailDraft(item, clientUrl);
+      setEmailSlot(prev => openModalSlot(prev, { mode: 'item', item, defaultSubject: subject, defaultBody: html }));
     },
     [clientUrl]
   );
@@ -714,7 +806,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       <div className={styles.container}>
         <DigestHeader
           onRefresh={refreshBriefing}
-          preferencesSlot={<PreferencesDropdown preferences={preferences} onUpdatePreferences={updatePreferences} />}
+          preferencesSlot={preferencesSlot}
           onBrowsePlaybooks={onBrowsePlaybooks}
         />
         <div className={styles.scrollContent}>
@@ -741,7 +833,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       <div className={styles.container}>
         <DigestHeader
           onRefresh={refreshBriefing}
-          preferencesSlot={<PreferencesDropdown preferences={preferences} onUpdatePreferences={updatePreferences} />}
+          preferencesSlot={preferencesSlot}
           onBrowsePlaybooks={onBrowsePlaybooks}
         />
         <div className={styles.scrollContent}>
@@ -763,7 +855,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       <div className={styles.container}>
         <DigestHeader
           onRefresh={refreshBriefing}
-          preferencesSlot={<PreferencesDropdown preferences={preferences} onUpdatePreferences={updatePreferences} />}
+          preferencesSlot={preferencesSlot}
           onBrowsePlaybooks={onBrowsePlaybooks}
         />
         <div className={styles.scrollContent}>
@@ -826,9 +918,9 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
       <DigestHeader
         lastUpdated={generatedAtIso}
         onRefresh={refreshBriefing}
-        preferencesSlot={<PreferencesDropdown preferences={preferences} onUpdatePreferences={updatePreferences} />}
+        preferencesSlot={preferencesSlot}
         onBrowsePlaybooks={onBrowsePlaybooks}
-        onEmailBriefing={handleEmailBriefing}
+        onEmailBriefing={injected ? undefined : handleEmailBriefing}
       />
       <div className={styles.scrollContent}>
         {failedSectionLabels.length > 0 && (
@@ -849,22 +941,22 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
           error={null}
           generatedAt={generatedAtIso}
           resolvableItems={tldrResolvableItems}
-          onOpenRecord={handleOpenRecord}
+          onOpenRecord={openRecord}
         />
         <div className={styles.activitySection}>
           <ActivityNotesSection
-            channelNarratives={filteredNarratives}
-            onAddToTodo={handleAddToTodo}
-            onDismiss={handleDismiss}
-            isTodoCreated={isCreated}
-            isTodoPending={isPending}
-            getTodoError={getTodoError}
+            channelNarratives={displayNarratives}
+            onAddToTodo={injected ? undefined : handleAddToTodo}
+            onDismiss={injected ? undefined : handleDismiss}
+            isTodoCreated={injected ? undefined : isCreated}
+            isTodoPending={injected ? undefined : isPending}
+            getTodoError={injected ? undefined : getTodoError}
             isLoading={false}
             // R4 task 046+047 — single Open record path for both the
             // regarding-name link (FR-19) AND the overflow menu item (FR-18).
-            onOpenRecord={handleOpenRecord}
+            onOpenRecord={openRecord}
             // Item D (2026-07-09): file-preview modal for Documents rows.
-            onPreviewDocument={handlePreviewDocument}
+            onPreviewDocument={injected ? undefined : handlePreviewDocument}
           />
         </div>
         <CaughtUpFooter channelLabels={[]} />
@@ -877,7 +969,7 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
           titleOverride={emailDialog.mode === 'briefing' ? 'Email Briefing' : 'Email Item'}
           initialSubject={emailDialog.defaultSubject}
           initialBody={emailDialog.defaultBody}
-          initialBodyFormat={emailDialog.mode === 'briefing' ? 'HTML' : 'PlainText'}
+          initialBodyFormat="HTML"
           onSearchRecipients={handleSearchUsers}
           authenticatedFetch={authenticatedFetch}
           bffBaseUrl=""
@@ -918,8 +1010,35 @@ export const DailyBriefingApp: React.FC<DailyBriefingAppProps> = ({ params: _par
           onClose={closePreview}
           // Same BFF endpoint the Semantic Search PCF uses — SPE preview embed URL.
           fetchPreviewUrl={() => getDocumentPreviewUrl(previewDoc.documentId)}
-          // "Open file": open the SPE preview URL in a new tab (both modes).
-          onOpenFile={async () => {
+          // "Open file" / "Download": desktop mode goes through the shared open-in-desktop behaviour (ISS-004):
+          // the Office app for Word / Excel / PowerPoint, otherwise a download through the BFF. Web mode keeps
+          // opening the SPE preview URL in a new tab.
+          onOpenFile={async mode => {
+            if (mode === 'desktop') {
+              try {
+                const response = await authenticatedFetch(
+                  `/api/documents/${encodeURIComponent(previewDoc.documentId)}/open-links`
+                );
+                const links = await response.json();
+                // Relative base: `authenticatedFetch` resolves `/api/...` against the BFF host set in `initAuth`.
+                await openInDesktopApp({
+                  bffBaseUrl: '',
+                  documentId: previewDoc.documentId,
+                  links,
+                  fetch: authenticatedFetch,
+                  fallbackFileName: previewDoc.documentName,
+                });
+              } catch (err) {
+                console.error('[DailyBriefing] Open in desktop failed:', err);
+                dispatchToast(
+                  <Toast>
+                    <ToastTitle>{OPEN_IN_DESKTOP_FAILED_MESSAGE}</ToastTitle>
+                  </Toast>,
+                  { intent: 'error', timeout: 8000 }
+                );
+              }
+              return;
+            }
             const url = await getDocumentPreviewUrl(previewDoc.documentId);
             if (url && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
           }}

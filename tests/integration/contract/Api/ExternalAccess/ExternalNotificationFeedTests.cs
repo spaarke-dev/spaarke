@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Azure.Core;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -178,6 +179,223 @@ public class ExternalNotificationFeedTests
         _queries.Should().BeEmpty("no message is read without Read on sprk_communication");
     }
 
+    // ── #3154 part 5a: the linked WorkforceHome contact's term is bound per section, as that contact's own feed is ─────────
+    // The ceiling predicate never applies to a systemuser (CeilingForAsync is null), so a licensed user whose Read on a matter
+    // comes ONLY from its A9-linked contact's grants is bound to the messages section's read set (ReadMessagesOn) instead.
+
+    private static CallerPrincipal LinkedSystemUser(Guid matter, bool linkedOnly) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Guid.NewGuid(),
+        SystemUserId = Guid.NewGuid(),
+        Email = "pat.lawyer@customer.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = AccessRights.Read },
+        LinkedContactOnlyRights = linkedOnly
+            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, matter)] = AccessRights.Read }
+            : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+    };
+
+    /// <summary>The feed as the route handler builds it for a systemuser: no table predicate (CanRead of a null ceiling), the role
+    /// read through <paramref name="ceiling"/>.</summary>
+    private Task<IResult> FeedForSystemUser(CallerPrincipal caller, WorkforceRoleCeiling ceiling, EbillingFeedSource? billing = null)
+    {
+        _identity.Setup(r => r.IsExternalAsync(caller.SystemUserId!.Value, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        return ExternalNotificationFeedEndpoints.GetFeedCoreAsync(
+            caller, Tenant, ProductionRegistry(), _data, ReadService(), _cache, Now, NullLogger.Instance, CancellationToken.None,
+            table => WorkforceRoleCeilingGate.CanRead(null, table), _invoiceHiding.Seam, billing,
+            new Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble { Ceiling = ceiling });
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")] // must fire: the contact's own feed reads no message at all
+    [InlineData("sprk_matter")]        // must fire: the contact's own feed skips the matter's records
+    public async Task LinkedTerm_MessagesOnALinkedOnlyMatter_AreNotReported_WhenTheRoleLacksTheMessageReadSet(string missingTable)
+    {
+        var matter = Guid.NewGuid();
+        Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true), EveryRoutePrivilegeWithout(missingTable, AccessRights.Read)));
+
+        feed.Value.Should().BeEmpty("a record read only through the linked contact drops out where that contact's feed skips it");
+        (_queries.Count == 0 || !_queries.Single()!.Contains(matter.ToString())).Should().BeTrue(
+            "the linked-only matter is not asked for messages");
+    }
+
+    [Fact]
+    public async Task LinkedTerm_MessagesOnALinkedOnlyMatter_AreReported_WhenTheRoleHoldsTheMessageReadSet()
+    {
+        // Must not fire: the role lets the linked contact read the matter's messages.
+        var matter = Guid.NewGuid();
+        var row = Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true),
+            WorkforceRoleCeiling.Available(Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite)));
+
+        feed.Value.Select(i => i.Id).Should().Equal(IdOf(row));
+    }
+
+    [Fact]
+    public async Task TheUsersOwnMatter_MessagesAreReported_EvenWhenTheRoleLacksCommunicationRead()
+    {
+        // Control: the user's own rights are never ceiling-bound.
+        var matter = Guid.NewGuid();
+        var row = Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: false), EveryRoutePrivilegeWithout("sprk_communication", AccessRights.Read)));
+
+        feed.Value.Select(i => i.Id).Should().Equal(IdOf(row));
+    }
+
+    // ── #3154 part 5b: the secure-root check on the feed's messages decides on the section's binding, not the unbound principal ──
+    // A message on the user's OWN project, also filed to a SECURE matter read only through the linked contact, is reported only
+    // where that contact's own feed could read the matter's messages (the role reads sprk_matter and sprk_communication).
+
+    /// <summary>A licensed user reading <paramref name="project"/> itself, and Read on the secure <paramref name="matter"/> — only
+    /// through its linked contact's grants when <paramref name="matterLinkedOnly"/>, else its own.</summary>
+    private static CallerPrincipal LinkedSystemUserWithOwnProject(Guid project, Guid matter, bool matterLinkedOnly) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Guid.NewGuid(),
+        SystemUserId = Guid.NewGuid(),
+        Email = "pat.lawyer@customer.test",
+        ProjectAccess = new[] { new CallerProjectAccess { ProjectId = project, Rights = AccessRights.Read } },
+        MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = AccessRights.Read },
+        LinkedContactOnlyRights = matterLinkedOnly
+            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, matter)] = AccessRights.Read }
+            : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+    };
+
+    public static TheoryData<string, bool, string?, bool> SecureRootOnTheLinkedTermCases => new()
+    {
+        // must fire: the contact's own feed could not read the secure matter
+        { "linked-only secure matter, role lacks Read on sprk_matter", true, "sprk_matter", false },
+        { "linked-only secure matter, role lacks Read on sprk_communication", true, "sprk_communication", false },
+        // must not fire: the role lets the contact read the matter's messages
+        { "linked-only secure matter, role holds the message read set", true, null, true },
+        // must not fire: the secure matter is the user's own, never ceiling-bound
+        { "the user's own secure matter, role lacks Read on sprk_matter", false, "sprk_matter", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(SecureRootOnTheLinkedTermCases))]
+    public async Task Part5b_AMessageAlsoFiledToASecureRootReadOnlyThroughTheLinkedTerm_FollowsTheSectionsBinding(
+        string because, bool matterLinkedOnly, string? roleLacksRead, bool expected)
+    {
+        var project = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        _roots.AddSecureRoot(ExternalGrantRootType.Matter, matter);
+        var dual = Message("sprk_regardingproject", project, Now.AddHours(-1));
+        dual["_sprk_regardingmatter_value"] = El(matter.ToString("D"));
+        _data.Name(project, "Project Alpha");
+        _data.Name(matter, "Matter Beta");
+        var ceiling = roleLacksRead is null
+            ? WorkforceRoleCeiling.Available(Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite)
+            : EveryRoutePrivilegeWithout(roleLacksRead, AccessRights.Read);
+
+        var feed = Body(await FeedForSystemUser(LinkedSystemUserWithOwnProject(project, matter, matterLinkedOnly), ceiling));
+
+        if (expected)
+            feed.Value.Select(i => i.Id).Should().Equal(new[] { IdOf(dual) }, because);
+        else
+            feed.Value.Should().BeEmpty(because);
+    }
+
+    [Fact]
+    public async Task LinkedTerm_TheEbillingSection_NeverReadsForASystemUser_WhateverTheRole()
+    {
+        // #3154 part 5a: no binding is needed here. Every holder of a linked term is a systemuser, and the eBilling source answers a
+        // systemuser nothing before it reads (EbillingFeedSource.ReadAsync: "a workforce systemuser reads an outcome through the
+        // internal review"). Pinned so a change to that rule surfaces here.
+        var matter = Guid.NewGuid();
+        var invoice = Guid.NewGuid();
+        _data.Name(invoice, "INV-2026-001");
+        var reads = new List<int>();
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true), EveryRoutePrivilegeWithout("sprk_invoice", AccessRights.Read),
+            BillingSource(invoice, Now.AddHours(-3), reads)));
+
+        feed.Value.Should().BeEmpty();
+        reads.Should().BeEmpty("the source reads nothing for a systemuser");
+    }
+
+    // ── eBilling items (ebilling-r1 task 132, FR-39, EB-D-258): the existing "message" item shape, no new kind ──
+
+    private static EbillingFeedSource BillingSource(Guid invoice, DateTimeOffset at, List<int>? reads = null) => new(
+        () => true,
+        (_, _) => Task.FromResult(((IReadOnlyList<Guid>)[Guid.NewGuid()], false)),
+        (_, _, _) => Task.FromResult<IReadOnlyList<Guid>>([]),
+        (contact, _, _, _, _) =>
+        {
+            reads?.Add(1);
+            // The caller is the invoice's submitter, so the audience re-check passes (the audience rules have their own suite, EbillingFeedSourceTests).
+            return Task.FromResult<IReadOnlyList<Microsoft.Xrm.Sdk.Entity>>([new Microsoft.Xrm.Sdk.Entity("sprk_invoice", invoice)
+            {
+                ["statuscode"] = new Microsoft.Xrm.Sdk.OptionSetValue(659490003),
+                ["modifiedon"] = at.UtcDateTime,
+                ["sprk_submittedby"] = new Microsoft.Xrm.Sdk.EntityReference("contact", contact),
+            }]);
+        },
+        (_, _, rows, _) => Task.FromResult<IReadOnlyDictionary<Guid, InvoiceFeedDecision>>(rows.ToDictionary(r => r.Id, _ => InvoiceFeedDecision.Visible)),
+        (_, _) => Task.FromResult<Sprk.Bff.Api.Services.Finance.FirmOutcome?>(null),
+        NullLogger<EbillingFeedSource>.Instance);
+
+    private Task<IResult> FeedWithBilling(CallerPrincipal caller, EbillingFeedSource? source, Func<string, bool>? canRead = null) =>
+        ExternalNotificationFeedEndpoints.GetFeedCoreAsync(
+            caller, Tenant, ProductionRegistry(), _data, ReadService(), _cache, Now, NullLogger.Instance, CancellationToken.None,
+            canRead, _invoiceHiding.Seam, source);
+
+    [Fact(DisplayName = "132 feed: an eBilling item is a 'message' item on the 'invoices' route with the fixed sender, titled by the invoice's name; the SPA contract is unchanged")]
+    public async Task EbillingItem_HasTheExistingMessageShape()
+    {
+        var invoice = Guid.NewGuid();
+        _data.Name(invoice, "INV-2026-001");
+
+        var feed = Body(await FeedWithBilling(Ciam(Guid.NewGuid()), BillingSource(invoice, Now.AddHours(-3))));
+
+        var item = feed.Value.Should().ContainSingle().Subject;
+        item.Kind.Should().Be("message");
+        item.Id.Should().Be(invoice.ToString("D"));
+        item.RecordType.Should().Be("invoices");
+        item.RecordId.Should().Be(invoice.ToString("D"));
+        item.SenderName.Should().Be("Billing");
+        item.RecordTitle.Should().Be("INV-2026-001", "an invoice is titled by its name (ExternalDataService.GetRecordNamesAsync knows sprk_invoice)");
+        feed.Truncated.Should().BeFalse("a title the read could not give would set truncated; the production read does give this one");
+    }
+
+    [Fact(DisplayName = "132 feed: with no eBilling source registered, or when the ceiling cannot Read sprk_invoice, there is no eBilling item and the source is not read")]
+    public async Task EbillingItem_IsAbsent_WithoutASource_OrWithoutInvoiceRead()
+    {
+        var invoice = Guid.NewGuid();
+        _data.Name(invoice, "INV-2026-001");
+        var reads = new List<int>();
+
+        var noSource = Body(await FeedWithBilling(Ciam(Guid.NewGuid()), null));
+        var noRead = Body(await FeedWithBilling(Ciam(Guid.NewGuid()), BillingSource(invoice, Now.AddHours(-3), reads), table => table != "sprk_invoice"));
+
+        noSource.Value.Should().BeEmpty();
+        noRead.Value.Should().BeEmpty();
+        reads.Should().BeEmpty("a table the role cannot Read is not read");
+    }
+
+    [Fact(DisplayName = "132 feed: an eBilling item whose invoice no longer exists (a complete title read does not return it) is dropped")]
+    public async Task EbillingItem_ForAnInvoiceThatIsGone_IsDropped()
+    {
+        var invoice = Guid.NewGuid();
+        _data.Delete(invoice);
+
+        var feed = Body(await FeedWithBilling(Ciam(Guid.NewGuid()), BillingSource(invoice, Now.AddHours(-3))));
+
+        feed.Value.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Ceiling_WithoutProjectRead_DropsTheProjectsGrantAndMessages()
     {
@@ -251,7 +469,9 @@ public class ExternalNotificationFeedTests
         Mock.Of<ICallerSystemUserResolver>(MockBehavior.Strict),
         _identity.Object,
         Mock.Of<ILogger<CommunicationThreadReadService>>(),
-        _appOnly.Object);
+        _appOnly.Object,
+        // fm task 056: an environment without the private-message reference columns, so the read is unchanged.
+        entities: CommunicationSchemaDouble.WithoutReferenceColumns());
 
     private Task<IResult> Feed(CallerPrincipal caller, ExternalModuleRegistry? registry = null, DateTimeOffset? now = null) =>
         ExternalNotificationFeedEndpoints.GetFeedCoreAsync(
@@ -1340,6 +1560,16 @@ public class ExternalNotificationFeedTests
         json.Should().NotContain(sender.ToString()).And.NotContain("Body").And.NotContain("Subject");
     }
 
+    [Fact]
+    public void ExternalNotificationDto_PropertySet_IsPinned_SoAThreadIdCanNeverLeakIntoTheFeedSilently()
+    {
+        // Task 035 (FR-22) gave ThreadMessageDto a ThreadId that ExternalNotificationFeedEndpoints reads its messages through.
+        // The feed's wire shape is unchanged by it: a property added here (a thread id among them) must be added on purpose.
+        typeof(ExternalNotificationDto).GetProperties()
+            .Select(p => ((JsonPropertyNameAttribute?)Attribute.GetCustomAttribute(p, typeof(JsonPropertyNameAttribute)))?.Name ?? p.Name)
+            .Should().BeEquivalentTo("kind", "id", "recordType", "recordId", "recordTitle", "occurredOn", "senderName", "isUnread");
+    }
+
     // =====================================================================
     // In-memory ExternalDataService: the three feed reads
     // =====================================================================
@@ -1378,6 +1608,12 @@ public class ExternalNotificationFeedTests
         public List<IReadOnlyCollection<Guid>> ServiceRequestReads { get; } = new();
         public List<string> NameReads { get; } = new();
         public bool NamesReadFails { get; set; }
+
+        /// <summary>The entities the production title read knows (<c>ExternalDataService.NameBindingFor</c>).</summary>
+        private static readonly HashSet<string> NamedEntities = new(StringComparer.Ordinal)
+        {
+            "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_invoice",
+        };
 
         public Guid AddGrant(Guid contact, ExternalGrantRootType rootType, Guid rootId, DateTimeOffset grantedOn,
             DateTimeOffset? renewedOn = null)
@@ -1440,6 +1676,11 @@ public class ExternalNotificationFeedTests
         {
             NameReads.Add(entityLogicalName);
             if (NamesReadFails)
+                return Task.FromResult(new RecordNamesRead(new Dictionary<Guid, string?>(), Complete: false));
+
+            // As the production read: only the entities it has a binding for are read; any other entity is an incomplete read (no title),
+            // so a test that names a record the real service could not title cannot pass here (ebilling-r1 132 review F1: sprk_invoice was unknown).
+            if (!NamedEntities.Contains(entityLogicalName))
                 return Task.FromResult(new RecordNamesRead(new Dictionary<Guid, string?>(), Complete: false));
 
             var names = ids.Where(id => !_deleted.Contains(id))

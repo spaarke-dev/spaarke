@@ -33,6 +33,13 @@ namespace Sprk.Bff.Api.Api.Office;
 public static class OfficeEndpoints
 {
     /// <summary>
+    /// The target types an Office save accepts (lower case; the compare is case-insensitive). The ONE list: the save validation and the
+    /// OFFICE_002 detail both read it, so the error never names a type the save refuses (ebilling-r1 task 096 review F2: it still
+    /// listed Invoice and Account).
+    /// </summary>
+    internal static readonly string[] SaveTargetEntityTypes = ["matter", "project", "workassignment", "event", "todo", "contact"];
+
+    /// <summary>
     /// Maps all Office-related endpoints to the application.
     /// </summary>
     /// <param name="app">The endpoint route builder.</param>
@@ -180,7 +187,8 @@ public static class OfficeEndpoints
         //   X-Idempotency-Key response cache is bound to that same key for Document saves
         //   (DocumentSaveIdempotencyBinding), so a reused header can never replay a response for a different document.
         //   A VERSION save is never replayed from that cache (task 047, SaveResponseMayBeReplayed): whether it repeats
-        //   a completed save depends on what the document holds now, which only the service can check.
+        //   a completed save depends on what the document holds now, which only the service can check. Nor is a task 141
+        //   attachments add that names its saved email (the .eml's children may have changed since).
         // Rate Limit: 10 requests/minute/user (per spec.md)
         group.MapPost("/save", SaveAsync)
             .WithName("OfficeSave")
@@ -191,7 +199,7 @@ public static class OfficeEndpoints
                 mayReplayResponse: SaveResponseMayBeReplayed)
             .AddOfficeAuthFilter()   // Task 073 - baseline Office-caller authentication (sets HttpContext.Items[UserIdKey])
             .AddEntityAccessFilter() // Task 073 - entity-scoped: caller must have access to SaveRequest.TargetEntity
-            .AddOfficeVersionSaveAuthorizationFilter() // word-add-in-r1 task 023 - FR-11 version save: "write" on the existing sprk_document
+            .AddOfficeVersionSaveAuthorizationFilter() // task 023 - FR-11 version save, and task 141 - a saved email's attachments add: "write" on the sprk_document the body names
             .Accepts<SaveRequest>("application/json")
             .Produces<SaveResponse>(StatusCodes.Status202Accepted)
             .Produces<SaveResponse>(StatusCodes.Status200OK) // For duplicate detection
@@ -250,9 +258,15 @@ public static class OfficeEndpoints
         HttpContext context,
         // Task 055 (#1005): the collision refusal's display fields are gated on the caller's Read access to
         // the colliding document. The gate lives HERE, not in OfficeService — ADR-008 puts resource
-        // authorization at the endpoint, OfficeService has no authorization concern among its fifteen
-        // dependencies, and every caller-scoped check in this codebase is handler-side
+        // authorization at the endpoint, and every caller-scoped check in this codebase is handler-side
         // (ChatDocumentEndpoints, RecordSearchEndpoints). See notes/055-collision-names-its-target.md §2.
+        // Task 055 found OfficeService had no authorization concern. Since task 138 (#2209) it has one, for ONE path: an email
+        // re-save that would add attachments checks the caller's current "write" on the saved .eml before anything runs
+        // (OfficeService.AuthorizeEmailAttachmentAddAsync), because that path is decided inside the save, after the
+        // idempotency lookup, where no route filter can see it — ADR-008 Amendment A1 (a resource only the service's own
+        // lookup identifies is checked where it is found). Task 141's add that NAMES the saved .eml (email.savedDocumentId) is
+        // not such a path: the version-save filter checks "write" on that named document before the handler runs.
+        // Every other check stays at the endpoint.
         AuthorizationService authorizationService,
         CancellationToken cancellationToken)
     {
@@ -322,6 +336,11 @@ public static class OfficeEndpoints
                     response.JobId,
                     request.ContentType);
 
+                // Task 143 (owner A1): a content-duplicate Attachment save names the existing document only when the caller
+                // may see it — decided here, as the collision refusal's identity is (ADR-008).
+                response = await WithholdContentDuplicateIdentityIfUnauthorizedAsync(
+                    response, userId, context, authorizationService, logger, cancellationToken);
+
                 // Return 202 Accepted for new saves
                 return TypedResults.Accepted(response.StatusUrl, response);
             }
@@ -388,7 +407,8 @@ public static class OfficeEndpoints
 
     /// <summary>
     /// Task 047: may <c>IdempotencyFilter</c> answer this save from its response cache? Not a VERSION save
-    /// (<see cref="OfficeService.IsVersionSave"/>). Everything else may, exactly as before.
+    /// (<see cref="OfficeService.IsVersionSave"/>), and not (task 141 review) an attachments add that names its saved email
+    /// (<see cref="OfficeService.SavedEmailAttachmentAddDocumentId"/>). Everything else may, exactly as before.
     /// </summary>
     /// <remarks>
     /// A version save's key names a document and its content. Whether a request under that key repeats a completed save
@@ -397,10 +417,14 @@ public static class OfficeEndpoints
     /// still takes the in-flight lock (a concurrent double submit gets 409). A sequential retry reaches
     /// <c>OfficeService.SaveAsync</c>, which answers it with the first save's job when the document still holds these
     /// bytes (<c>200</c>, <c>duplicate: true</c>).
+    /// <para>A named attachments add is the same case: whether it repeats a completed add depends on which children the
+    /// <c>.eml</c> has NOW (one was deleted since, or the worker failed to create it), and the cache would replay the first
+    /// add's 202 while nothing is written. It keeps the in-flight lock; a sequential repeat reaches the service, whose
+    /// planner adds only what is missing.</para>
     /// </remarks>
     internal static bool SaveResponseMayBeReplayed(EndpointFilterInvocationContext context) =>
         context.Arguments.OfType<SaveRequest>().FirstOrDefault() is not { } request
-        || !OfficeService.IsVersionSave(request);
+        || (!OfficeService.IsVersionSave(request) && OfficeService.SavedEmailAttachmentAddDocumentId(request) is null);
 
     /// <summary>
     /// Validates a save request for required fields and constraints.
@@ -441,17 +465,26 @@ public static class OfficeEndpoints
             // lookup in either column family, so every account-filed save was persisted unassociated.
             // "todo" ADDED — sprk_relatedtodo exists and always did; the earlier record calling a
             // to-do "unmappable" came from checking only the bare sprk_{type} family.
-            var validEntityTypes = new[]
+            //
+            // 2026-11-23 (ebilling-r1 task 096, owner L): "invoice" REMOVED. An invoice is created and filed onto only by Submit Invoice
+            // (FR-17, FR-20); the add-in dropped its Invoice save target in word-add-in-r1 slice C. The refusal below is its own answer
+            // (OFFICE_023, not OFFICE_002: the type is recognised). The shared DocumentAssociationMap keeps its invoice column (the
+            // collision report, other routes); this list is only what THIS route will file onto.
+            if (EntityAccessFilter.IsRetiredInvoiceTarget(request.TargetEntity.EntityType))
             {
-                "matter", "project", "invoice", "workassignment", "event", "todo", "contact"
-            };
-            if (!validEntityTypes.Contains(request.TargetEntity.EntityType.ToLowerInvariant()))
+                logger.LogWarning(
+                    "Save request names an invoice as its target (OFFICE_023), correlation {CorrelationId}",
+                    correlationId);
+                return ProblemDetailsHelper.OfficeInvoiceTargetRetired(correlationId);
+            }
+
+            if (!SaveTargetEntityTypes.Contains(request.TargetEntity.EntityType.ToLowerInvariant()))
             {
                 logger.LogWarning(
                     "Save request has invalid association type {EntityType}, correlation {CorrelationId}",
                     request.TargetEntity.EntityType,
                     correlationId);
-                return ProblemDetailsHelper.OfficeInvalidAssociationType(correlationId);
+                return ProblemDetailsHelper.OfficeInvalidAssociationType(SaveTargetEntityTypes, correlationId);
             }
 
             // Validate association entity ID is not empty
@@ -495,6 +528,24 @@ public static class OfficeEndpoints
                         "OFFICE_VALIDATION",
                         "Validation Error",
                         "Email metadata is required when ContentType is Email.",
+                        correlationId);
+                }
+
+                // Task 141: an attachments add names the saved email and at least one attachment. Without a name there is
+                // nothing it could add, and it never falls back to an email save. Task 143: the record is optional — with
+                // none, the service adds only under a saved email filed to no record (EmailAttachmentAddPlanner.IsFiledToNoRecord).
+                if (OfficeService.SavedEmailAttachmentAddDocumentId(request) is not null
+                    // Task 145: the names of SelectedAttachments when the request sends it, else SelectedAttachmentFileNames.
+                    && (Sprk.Bff.Api.Services.Office.EmailAttachmentAddPlanner.SelectedNamesOf(request.Email) is not { Count: > 0 } names
+                        || names.Any(string.IsNullOrWhiteSpace)))
+                {
+                    logger.LogWarning(
+                        "Attachments add without attachment names, correlation {CorrelationId}",
+                        correlationId);
+                    return ProblemDetailsHelper.OfficeValidationError(
+                        "OFFICE_VALIDATION",
+                        "Validation Error",
+                        "Adding attachments to a saved email needs the names of the attachments.",
                         correlationId);
                 }
                 break;
@@ -574,35 +625,15 @@ public static class OfficeEndpoints
             return error;
         }
 
-        AccessRights rights;
-        try
-        {
-            var snapshot = await authorizationService.GetCallerAccessAsync(
-                userId,
-                collidingDocumentId.ToString("D"),
-                TokenHelper.ExtractBearerTokenOrNull(context),
-                cancellationToken);
-            rights = snapshot.AccessRights;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex,
-                "Could not evaluate the caller's access to collision target {DocumentId}; withholding its "
-                + "identity from the refusal (fail closed).",
-                collidingDocumentId);
-            rights = AccessRights.None;
-        }
-
         // Task 188 round 4c (F1): Read is the root grant only. THE external document narrowing decides next, so a
         // document it hides from a caller who is not an internal systemuser (own or ancestor Restricted, an internal-only
         // communication's file, a narrowing or caller-lookup fault) is withheld exactly like an unreadable one: the
         // refusal stays a refusal (nothing was written, nothing is overwritten), its identity and the version retry go.
         // The retry itself is refused anyway: OfficeVersionSaveAuthorizationFilter is DocumentAuthorizationFilter, which
         // narrows. Internal systemusers: no narrowing call, no app-only read.
-        if (rights.HasFlag(AccessRights.Read)
-            && (await InternalPlaneDocumentNarrowing.ForCallerAsync(
-                    context, new[] { (string?)collidingDocumentId.ToString("D") }, CollisionNarrowingSurface, logger))
-                .IsShown(collidingDocumentId.ToString("D")))
+        if (await CallerMaySeeDocumentAsync(
+                collidingDocumentId, userId, context, authorizationService, CollisionNarrowingSurface, logger,
+                cancellationToken))
         {
             return error;
         }
@@ -614,6 +645,133 @@ public static class OfficeEndpoints
             error.FileName);
 
         return error with { ExistingDocumentId = null, ExistingDocumentName = null, CanSaveAsVersion = false };
+    }
+
+    /// <summary>The narrowing's log label for an Attachment save that is a content duplicate of an existing document (no ids).</summary>
+    private const string ContentDuplicateNarrowingSurface = "office-save-content-duplicate";
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 143 (owner A1): strips a content-duplicate Attachment save's
+    /// <see cref="SaveResponse.ExistingDocument"/> (the existing document's id and name) unless the caller may see that
+    /// document — the same decision as the name-collision refusal's identity (<see cref="CallerMaySeeDocumentAsync"/>: Read,
+    /// then THE external document narrowing; a fault withholds). <see cref="SaveResponse.ContentDuplicate"/> is kept, so the
+    /// pane still says "Already in Spaarke". Every other response passes through untouched.
+    /// </summary>
+    /// <remarks>
+    /// The content de-dup finds the existing document app-only by hash (<c>ContentDedupDetector</c>), so it may be one the
+    /// caller cannot read or that is hidden from them. This is the only code that puts its identity on the wire, so the
+    /// decision is here (ADR-008), not in <c>OfficeService</c>.
+    /// </remarks>
+    internal static async Task<SaveResponse> WithholdContentDuplicateIdentityIfUnauthorizedAsync(
+        SaveResponse response,
+        string userId,
+        HttpContext context,
+        AuthorizationService authorizationService,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (response.ExistingDocument is not { } existing)
+        {
+            return response;
+        }
+
+        if (await CallerMaySeeDocumentAsync(
+                existing.Id, userId, context, authorizationService, ContentDuplicateNarrowingSurface, logger,
+                cancellationToken))
+        {
+            return response;
+        }
+
+        logger.LogInformation(
+            "Content-duplicate save: the caller holds no Read on the existing document (or the external document narrowing "
+            + "hides it), so its name and id are withheld. The pane says \"Already in Spaarke\" only.");
+
+        return response with { ExistingDocument = null };
+    }
+
+    /// <summary>The narrowing's log label for the status of a save's job that resolved to an existing document (no ids).</summary>
+    private const string ContentDuplicateJobNarrowingSurface = "office-job-content-duplicate";
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 143 (owner A1): the job-status read and stream obey the rule the save's answer obeys. A
+    /// job whose content resolved to an existing document through content de-dup (<see cref="OfficeService.ContentDuplicatePhase"/>)
+    /// names that document in <c>result.artifact</c> (id, file id, container, URL); it is kept only when the caller reading
+    /// the status may see the document (<see cref="CallerMaySeeDocumentAsync"/>: Read, then THE external document narrowing; a
+    /// fault, or no caller identity, withholds). Withheld, the artifact goes and the job's own status, phase and outcome stay,
+    /// so the pane still says the item is already in Spaarke. Every other job passes through untouched, with no access check.
+    /// </summary>
+    /// <remarks>
+    /// The existing document was found app-only by hash (<c>ContentDedupDetector</c>), so it may be one the caller cannot
+    /// read. These two job routes are the only code that put a job's artifact on the wire, so the decision is here (ADR-008).
+    /// </remarks>
+    internal static async Task<JobStatusResponse> WithholdContentDuplicateJobIdentityIfUnauthorizedAsync(
+        JobStatusResponse job,
+        string? userId,
+        HttpContext context,
+        AuthorizationService authorizationService,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (!string.Equals(job.CurrentPhase, OfficeService.ContentDuplicatePhase, StringComparison.Ordinal)
+            || job.Result?.Artifact is not { } existing)
+        {
+            return job;
+        }
+
+        if (!string.IsNullOrEmpty(userId)
+            && await CallerMaySeeDocumentAsync(
+                existing.Id, userId, context, authorizationService, ContentDuplicateJobNarrowingSurface, logger,
+                cancellationToken))
+        {
+            return job;
+        }
+
+        logger.LogInformation(
+            "Status of content-duplicate job {JobId}: the caller holds no Read on the existing document (or the external "
+            + "document narrowing hides it), so the job's artifact is withheld.",
+            job.JobId);
+
+        return job with { Result = job.Result with { Artifact = null } };
+    }
+
+    /// <summary>
+    /// Whether the caller may be told which document <paramref name="documentId"/> is: they hold <see cref="AccessRights.Read"/>
+    /// on it AND THE external document narrowing shows it to them (task 188 round 4c, F1). Fail closed: an access check that
+    /// throws answers <c>false</c> (<c>AuthorizationService</c> itself denies when the bearer token is absent), and a
+    /// narrowing fault hides the document. Shared by the name-collision refusal and the content-duplicate answer.
+    /// </summary>
+    private static async Task<bool> CallerMaySeeDocumentAsync(
+        Guid documentId,
+        string userId,
+        HttpContext context,
+        AuthorizationService authorizationService,
+        string narrowingSurface,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        AccessRights rights;
+        try
+        {
+            var snapshot = await authorizationService.GetCallerAccessAsync(
+                userId,
+                documentId.ToString("D"),
+                TokenHelper.ExtractBearerTokenOrNull(context),
+                cancellationToken);
+            rights = snapshot.AccessRights;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex,
+                "Could not evaluate the caller's access to document {DocumentId} ({Surface}); withholding its "
+                + "identity (fail closed).",
+                documentId, narrowingSurface);
+            rights = AccessRights.None;
+        }
+
+        return rights.HasFlag(AccessRights.Read)
+            && (await InternalPlaneDocumentNarrowing.ForCallerAsync(
+                    context, new[] { (string?)documentId.ToString("D") }, narrowingSurface, logger))
+                .IsShown(documentId.ToString("D"));
     }
 
     /// <summary>
@@ -673,7 +831,11 @@ public static class OfficeEndpoints
             "OFFICE_003" => ProblemDetailsHelper.OfficeAssociationRequired(correlationId),
             "OFFICE_006" => ProblemDetailsHelper.OfficeInvalidAssociationTarget("entity", correlationId),
             "OFFICE_007" => ProblemDetailsHelper.OfficeAssociationTargetNotFound("entity", Guid.Empty, correlationId),
-            "OFFICE_009" => ProblemDetailsHelper.OfficeAccessDenied(correlationId),
+            // Task 138 (#2209): the save's own refusal text is the detail (an email re-save refused for rights it no longer
+            // holds says so, and what was not saved); the fixed sentence stays for a refusal that carries none.
+            "OFFICE_009" => string.IsNullOrWhiteSpace(error.Message)
+                ? ProblemDetailsHelper.OfficeAccessDenied(correlationId)
+                : ProblemDetailsHelper.OfficeForbidden("OFFICE_009", "Access Denied", error.Message, correlationId),
             "OFFICE_012" => ProblemDetailsHelper.OfficeSpeUploadFailed(error.Message, correlationId),
             // FR-11 version save (word-add-in-r1 task 023) — refusals that wrote nothing; see OfficeErrorCodes.
             OfficeErrorCodes.VersionTargetNotFound => ProblemDetailsHelper.OfficeNotFound(
@@ -793,6 +955,7 @@ public static class OfficeEndpoints
     private static async Task<IResult> GetJobStatusAsync(
         Guid jobId,
         IOfficeService officeService,
+        AuthorizationService authorizationService,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken cancellationToken)
@@ -826,6 +989,10 @@ public static class OfficeEndpoints
                     ["jobId"] = jobId
                 });
         }
+
+        // Task 143 (owner A1): a content-duplicate job names the existing document only to a caller who may see it.
+        jobStatus = await WithholdContentDuplicateJobIdentityIfUnauthorizedAsync(
+            jobStatus, userId, context, authorizationService, logger, cancellationToken);
 
         return TypedResults.Ok(jobStatus);
     }
@@ -873,6 +1040,7 @@ public static class OfficeEndpoints
     private static async Task GetJobStatusStreamAsync(
         Guid jobId,
         IOfficeService officeService,
+        AuthorizationService authorizationService,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken cancellationToken)
@@ -980,7 +1148,13 @@ public static class OfficeEndpoints
         try
         {
             // Stream job status updates as SSE events
-            await foreach (var eventData in officeService.StreamJobStatusAsync(jobId, lastEventId, cancellationToken))
+            // Task 143 (owner A1): every status the stream reads is the one the status read would give this caller.
+            await foreach (var eventData in officeService.StreamJobStatusAsync(
+                               jobId,
+                               lastEventId,
+                               (status, ct) => WithholdContentDuplicateJobIdentityIfUnauthorizedAsync(
+                                   status, userId, context, authorizationService, logger, ct),
+                               cancellationToken))
             {
                 // Check if client is still connected before writing
                 if (cancellationToken.IsCancellationRequested)
@@ -1386,7 +1560,7 @@ public static class OfficeEndpoints
         group.MapPost("/quickcreate/{entityType}", QuickCreateAsync)
             .WithName("OfficeQuickCreate")
             .WithSummary("Create a new entity with minimal fields")
-            .WithDescription("Creates a new Matter, Project, or Invoice with minimal required fields, for inline creation from the Office add-in. Matter and Project are created server-side (spaarkeai-word-add-in-r1 FR-13) with a load-bearing owner — an owner the record's place decides (see below; an unresolved caller or team is refused with 403 and no row is written), business-unit defaults, the Field Mapping Framework applied from the optional record context, and for Matter the matter-type lookup when supplied. The matter and project numbers (sprk_matternumber, sprk_projectnumber — each entity's primary name attribute) are assigned by Dataverse's platform autonumber on create (MAT-###### / PRJ-######; interim until a numbering function, task 076); the request never carries one. A create the number's alternate key refuses is retried with the next number; after 3 refusals it is refused with 409 record_number_unavailable and no row is written. A record that comes back without a number is still returned, with a warning. Task 100 adds the create form's fields: practiceAreaId (Matter) and projectTypeId (Project) are set when they resolve and dropped with a warning when they do not (never a rejection, like matterTypeId); assignedToContactId names the Assigned To contact (sprk_assignedtointernal on a Matter or Project, sprk_assignedto1 on an Invoice) and requires the caller to hold Read and Append To on that contact — otherwise 403 OFFICE_009 reasonCode assignee_inaccessible (title Forbidden), with one body whether the contact is unreadable, nonexistent, or readable but not appendable, and no row written. Without it a Matter or Project is assigned to the maker's linked contact and an Invoice is left unassigned. Invoice is written on the minimal path: name, description and Assigned To. Ownership is record-first: an unfiled Matter or Invoice is owned by the caller's business-unit default owner team (task 080); a Project filed under a matter is owned by that matter's business-unit team, or by the Secure Record Owners team under a secure matter; when no team resolves the create is refused with 403 OFFICE_022 and no row is written.")
+            .WithDescription("Creates a new Matter or Project with minimal required fields, for inline creation from the Office add-in. An Invoice is never created here (ebilling-r1 task 096: an invoice is created only by submission): entityType invoice is refused with 400 OFFICE_023 before any read or write. Matter and Project are created server-side (spaarkeai-word-add-in-r1 FR-13) with a load-bearing owner — an owner the record's place decides (see below; an unresolved caller or team is refused with 403 and no row is written), business-unit defaults, the Field Mapping Framework applied from the optional record context, and for Matter the matter-type lookup when supplied. The matter and project numbers (sprk_matternumber, sprk_projectnumber — each entity's primary name attribute) are assigned by Dataverse's platform autonumber on create (MAT-###### / PRJ-######; interim until a numbering function, task 076); the request never carries one. A create the number's alternate key refuses is retried with the next number; after 3 refusals it is refused with 409 record_number_unavailable and no row is written. A record that comes back without a number is still returned, with a warning. Task 100 adds the create form's fields: practiceAreaId (Matter) and projectTypeId (Project) are set when they resolve and dropped with a warning when they do not (never a rejection, like matterTypeId); assignedToContactId names the Assigned To contact (sprk_assignedtointernal on a Matter or Project) and requires the caller to hold Read and Append To on that contact — otherwise 403 OFFICE_009 reasonCode assignee_inaccessible (title Forbidden), with one body whether the contact is unreadable, nonexistent, or readable but not appendable, and no row written. Without it a Matter or Project is assigned to the maker's linked contact. Ownership is record-first: an unfiled Matter is owned by the caller's business-unit default owner team (task 080); a Project filed under a matter is owned by that matter's business-unit team, or by the Secure Record Owners team under a secure matter; when no team resolves the create is refused with 403 OFFICE_022 and no row is written.")
             .AddOfficeRateLimitFilter(OfficeRateLimitCategory.QuickCreate)
             .AddIdempotencyFilter() // Task 030 - Idempotency support per spec.md
             .AddOfficeAuthFilter()  // Task 073 - baseline Office-caller authentication
@@ -1832,14 +2006,24 @@ public static class OfficeEndpoints
             return Results.Problem(
                 type: "https://spaarke.com/errors/office/invalid-entity-type",
                 title: "Invalid Entity Type",
-                detail: $"Entity type '{entityType}' is not valid. Valid types are: matter, project, invoice, account, contact.",
+                detail: $"Entity type '{entityType}' is not valid. Valid types are: matter, project, account, contact.",
                 statusCode: StatusCodes.Status400BadRequest,
                 extensions: new Dictionary<string, object?>
                 {
                     ["errorCode"] = "OFFICE_002",
                     ["correlationId"] = traceId,
-                    ["validTypes"] = new[] { "matter", "project", "invoice", "account", "contact" }
+                    ["validTypes"] = new[] { "matter", "project", "account", "contact" }
                 });
+        }
+
+        // ebilling-r1 task 096 (owner L, FR-17 / FR-20): an invoice is created only by submission, never by this route. A recognised
+        // type with its own stable answer (OFFICE_023), refused before the field validation, the owner lookup or any write.
+        // QuickCreateSourceAccessFilter answers it first (before any read); this is the same answer for a caller that bypasses it.
+        if (parsedEntityType == QuickCreateEntityType.Invoice)
+        {
+            logger.LogWarning(
+                "Quick create requested for an invoice (OFFICE_023), CorrelationId={CorrelationId}", traceId);
+            return ProblemDetailsHelper.OfficeInvoiceTargetRetired(traceId);
         }
 
         // Validate required fields per entity type

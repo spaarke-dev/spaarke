@@ -765,11 +765,11 @@ public class ExternalDocumentNarrowingGuardTests
 
     // ── detector ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private sealed record ScanResult(IReadOnlyDictionary<string, HashSet<string>> Surfaces, IReadOnlySet<string> Reaches);
+    internal sealed record ScanResult(IReadOnlyDictionary<string, HashSet<string>> Surfaces, IReadOnlySet<string> Reaches, IReadOnlyDictionary<string, HashSet<string>> Calls);
 
     private static ScanResult Scan(IEnumerable<Type> types) => Scan(types, IsNarrowing, SurfacePrimitive);
 
-    private static ScanResult Scan(IEnumerable<Type> types, Func<MethodBase, bool> isNarrowing, Func<MethodBase, string?> surfacePrimitive)
+    internal static ScanResult Scan(IEnumerable<Type> types, Func<MethodBase, bool> isNarrowing, Func<MethodBase, string?> surfacePrimitive)
     {
         var surfaces = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var calls = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -806,7 +806,7 @@ public class ExternalDocumentNarrowingGuardTests
             }
         }
 
-        return new ScanResult(surfaces, reaches);
+        return new ScanResult(surfaces, reaches, calls);
     }
 
     /// <summary>
@@ -827,7 +827,7 @@ public class ExternalDocumentNarrowingGuardTests
 
     private static readonly Regex CompilerPrefix = new(@"^<+([^<>]+)>", RegexOptions.Compiled);
 
-    private static string Normalize(string name) => CompilerPrefix.Match(name) is { Success: true } m ? m.Groups[1].Value : name;
+    internal static string Normalize(string name) => CompilerPrefix.Match(name) is { Success: true } m ? m.Groups[1].Value : name;
 
     private static bool IsNarrowing(MethodBase method) =>
         method.DeclaringType is { } declaring
@@ -1135,7 +1135,9 @@ public class ExternalDocumentNarrowingGuardTests
         // using a shape.
         foreach (var site in new[]
                  {
-                     "Sprk.Bff.Api.Api.Office.OfficeEndpoints::WithholdCollisionIdentityIfUnauthorizedAsync",
+                     // Task 143 (word-add-in-r1): the collision refusal's gate moved into the helper it now shares with
+                     // the content-duplicate answer.
+                     "Sprk.Bff.Api.Api.Office.OfficeEndpoints::CallerMaySeeDocumentAsync",
                      "Sprk.Bff.Api.Api.PermissionsEndpoints::GetDocumentPermissionsAsync",
                      "Sprk.Bff.Api.Api.PermissionsEndpoints::GetBatchPermissionsAsync",
                      // Round 4d (#2199, #2200): still a snapshot / a Record-path check on sprk_documents, now narrowed.
@@ -1347,6 +1349,39 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Finance.InvoiceReviewService::RejectInvoiceAsync"] =
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
         ["Sprk.Bff.Api.Services.Finance.SignalEvaluationService::UpsertSignalAsync"] = "Writes sprk_spendsignal only (SignalEntity).",
+        // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
+        // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
+        // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
+            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time (task 023), under the row version read.",
+        // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
+        // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordStatusEmailFailureAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the state column (a status-email-failed entry, codes only), under the row version read.",
+        // spaarke-intake-pipeline-r1 task 017: the claim write, conditional on the row version read. (Approve, reject and, since the
+        // task 016 review, complete-triage write the run and the request as one conditional transaction, not through the generic update.)
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ClaimRequestAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the one claimer column (RequestClaimedBy, a contact reference built here), " +
+            "conditioned on the row version; never an owner, a link column or an Access Permission.",
+        // spaarke-intake-pipeline-r1 task 021c-5: the Front Door submit opens the request and makes its run current, each conditional on
+        // the row version read.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::OpenRequestAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage, sprk_intakechannel and sprk_sendemailupdates (literal keys, " +
+            "values built here), only while the request has no intake stage.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",
@@ -1358,7 +1393,8 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Finance.Coding.CodeSetProposalService::ConfirmAsync"] =
             "Writes only sprk_DefaultBillingCodeSet@odata.bind (DefaultSetBind) on a matter type or practice area reference row.",
         ["Sprk.Bff.Api.Services.Finance.InvoiceLifecycleService::TransitionAsync"] =
-            "Writes only statuscode and statecode on sprk_invoice (InvoiceEntity), conditioned on the row version.",
+            "Writes only statuscode and statecode on sprk_invoice (InvoiceEntity), plus the blanked review detail and (095f-2a) the decision note, " +
+            "conditioned on the row version.",
         ["Sprk.Bff.Api.Services.Finance.InvoiceTotalsService::RecalculateAsync"] =
             "Writes only sprk_amount on an adjustment sprk_billingevent and the five totals columns on sprk_invoice (literal keys).",
         // ebilling-r1 task 103: the approval claim, conditioned on the approval portion's row version.
@@ -1388,7 +1424,8 @@ public class ExternalDocumentNarrowingGuardTests
             "version (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 095g: the firm-assign route's one slot writer, on a matter, project or work assignment only.
         ["Sprk.Bff.Api.Services.Finance.CoreRecordFirmAssignmentService::WriteAsync"] =
-            "Writes only sprk_assignedlawfirm1 / sprk_assignedlawfirm2 (Slot1Column / Slot2Column, an organization reference or DBNull) on " +
+            "Writes only sprk_assignedlawfirm1 / sprk_assignedlawfirm2 (Slot1Column / Slot2Column, an organization reference or DBNull) and, for an " +
+            "add onto a record with no Billing firm, sprk_billingfirm (BillingFirmColumn, an organization reference, DEF-073) on " +
             "sprk_matter, sprk_project or sprk_workassignment (InvoiceCoreRecord.EntityLogicalName), under the version just read; never a document.",
         // ebilling-r1 task 094 (uac-r2 re-check (b)): the submission undo withdraws the invoice's file rows before their blobs go. Task 116
         // moved the write into the shared WithdrawRowsAsync (WithdrawForUndoAsync, and ReplaceForCallerAsync for a version's earlier file).
@@ -1433,6 +1470,10 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep::WriteDirectTeamOwnerAsync"] =
             "fm 054 piece 3a: writes only ownerid (a typed reference to the resolved Direct message owner team), built in this " +
             "member, conditioned on the row version; never a link value.",
+        ["Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep::ClearPrivateFilingAsync"] =
+            "fm 056: writes only clears (DBNull) of a private sprk_communication's filing columns (DirectMessageOwnerStep." +
+            "PrivateFilingColumns), built in this member, conditioned on the row version; never a document, a link value or an " +
+            "Access Permission.",
         ["Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer::ReownAsync"] =
             "uac-r2 task 191c: writes only ownerid (the team a flagged owner's row's own I-6 question gives), conditioned on the " +
             "row version read with the owner check; never a link column.",
@@ -1460,8 +1501,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Jobs.Handlers.AttachmentClassificationJobHandler::WriteClassificationToDataverseAsync"] =
             "Writes literal keys only: sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson, " +
             "sprk_mattersuggestionjson, sprk_mattersuggestedref, sprk_invoicereviewstatus.",
-        ["Sprk.Bff.Api.Services.Jobs.Handlers.InvoiceExtractionJobHandler::UpdateInvoiceExtractionStatusAsync"] =
-            "Writes the literal key sprk_extractionstatus only.",
     };
 
     /// <summary>

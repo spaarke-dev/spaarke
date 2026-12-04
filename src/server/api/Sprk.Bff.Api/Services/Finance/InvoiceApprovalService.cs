@@ -155,8 +155,11 @@ public static class InvoiceApprovalCodes
     /// <see cref="CompletionRefused"/>. A missing currency is the R1 default, USD (D-115), and is not refused.</summary>
     public const string CurrencyUnsupported = "ebilling.approve.currency_unsupported";
 
-    /// <summary>The log reason code of a <see cref="CompletionRefused"/> (K3): the writer answered "already recorded" for a decision no
-    /// writer-created record was found for, so the record it names is not one the writer created under the completion's filter.</summary>
+    /// <summary>The log reason code of a <see cref="CompletionRefused"/> (K3): the writer answered "already recorded" for a decision the
+    /// completion's read found no writer-created record for. Since ontology task 223 (DI-144) both reads apply <see cref="WriterCreatedRecord"/>,
+    /// so the record the writer names is a writer-created one that landed after the completion's read: a concurrent approve of the same
+    /// decision (a double-click, a retry racing the first request), not a forged row. The name predates that and overstates it; it is kept
+    /// because logs and tests key on it.</summary>
     public const string CompletionRecordNotWriterCreated = "ebilling.approve.completion.record_not_writer_created";
 
     /// <summary>409 (task 165b-2, EB-D-200 item 3): a stored total of the invoice differs from what <see cref="InvoiceTotalsCalculator"/> derives from
@@ -193,6 +196,9 @@ public sealed record ApprovalOpenLinesDto(int Pending, int Flagged)
 /// (082c-2, <see cref="InvoiceProcedureHold"/>).</param>
 /// <param name="BlockedSubmissionHeld">The FR-20 blocked-submission hold alone (<see cref="InvoiceBlockedHold"/>): Reject and Return are refused too
 /// (the submission's Override or Return is the way out). False for a Procedure-only hold, which refuses Approve only.</param>
+/// <param name="IncompleteDecision">ISS-032: a reject, return or approve that moved the invoice's status but whose Decision Record was never
+/// written (<see cref="InvoiceIncompleteDecisionDto"/>), reported only to the caller whose repeat finishes it; null otherwise, and null when
+/// the lookup faulted (never a guess).</param>
 public sealed record InvoiceApprovalStateDto(
     Guid InvoiceId,
     Guid? ApprovalId,
@@ -211,7 +217,20 @@ public sealed record InvoiceApprovalStateDto(
     Guid? DecisionRecordId,
     DateTime? EligibleResolvedOn,
     bool FirmNeeded = false,
-    bool BlockedSubmissionHeld = false);
+    bool BlockedSubmissionHeld = false,
+    InvoiceIncompleteDecisionDto? IncompleteDecision = null);
+
+/// <summary>
+/// ISS-032: a decision of the invoice stranded after its status transition, before it was complete (its Decision Record written AND the
+/// approval portion linked to it, the repeat's own definition). A read-only hint: the caller finishes it by repeating the same decision
+/// (approve, reject or return), under that route's own rules.
+/// </summary>
+/// <param name="Verb"><c>Approve</c>, <c>Reject</c> or <c>Return</c>.</param>
+/// <param name="FailedStep">Where it stopped: <c>portion</c> (no Decision Record; the approval portion's status was not moved yet),
+/// <c>record</c> (no Decision Record; the portion's status moved) or <c>link</c> (the Decision Record exists; a step after it did not
+/// finish: its Signals, the portion's link to it, or the portion's status). At <c>link</c> the repeat finishes from the stored record and
+/// ignores the request's reason and note.</param>
+public sealed record InvoiceIncompleteDecisionDto(string Verb, string? FailedStep);
 
 public sealed record ApprovalResult(
     ApprovalOutcome Outcome,
@@ -239,7 +258,8 @@ public sealed record ApprovalResult(
 /// or policy version is taken from the request.</para>
 /// <para><b>Exactly once (074 K-1 / K-4), three layers.</b> (1) Two processing locks, the invoice-decision lock shared with 104 / 105
 /// (<see cref="SubmissionOverrideService.LockKey"/>) and the line-decision lock (<see cref="InvoiceLineDecisionService.LockKeyFor"/>, the
-/// per-invoice <see cref="InvoiceLineDecisionService.LockKeyPrefix"/> key every line decision takes), so one decision runs per invoice. (2) The
+/// per-invoice <see cref="InvoiceLineDecisionService.LockKeyPrefix"/> key every line decision takes), so one decision runs per invoice. The bulk
+/// accepts renew the line-decision lock (at <see cref="LockDuration"/>) while they write and stop when it is lost (ISS-050). (2) The
 /// CLAIM: before the transition, the portion's decider, time and approved amount are written conditional on the portion's row version as read,
 /// and only when the portion names no decider or the caller's own contact (K1); a concurrent approve that read the same version gets 409
 /// <c>ebilling.approval.changed</c>, another person's unfinished claim 409 <c>ebilling.approval.claimed</c>, and nothing else is written. A
@@ -451,17 +471,25 @@ public sealed class InvoiceApprovalService
             }
         }
 
+        // ISS-032: the decision the invoice's status shows (Approved, Rejected, Returned to Firm) and the person the portion names as its decider.
+        // Only they finish an unrecorded one (the claimant's repeat, below); the hint is then asked for them alone.
+        var strandedKind = portion is null ? null : StrandedKindOf(InvoiceStatus(invoice));
+        var claimedBy = portion?.GetAttributeValue<EntityReference>(PortionDecidedBy)?.Id is { } c && c != Guid.Empty ? c : (Guid?)null;
+
         // EB-D-171: eligible only by the caller's own contact. Best effort here: a read fault shows "not eligible"; approve refuses it.
         var callerEligible = false;
-        if (set is not null && callerSystemUserId is { } user && user != Guid.Empty)
+        var claimant = false;
+        if ((set is not null || (strandedKind is not null && claimedBy is not null)) && callerSystemUserId is { } user && user != Guid.Empty)
         {
             var contact = await CallerContactAsync(invoiceId, user, ct).ConfigureAwait(false);
-            callerEligible = contact.Failure is null && set.ForContact(contact.ContactId) is not null;
+            callerEligible = set is not null && contact.Failure is null && set.ForContact(contact.ContactId) is not null;
+            claimant = strandedKind is not null && contact.Failure is null && contact.ContactId is { } own && own == claimedBy;
         }
 
-        // F4: canApprove also needs the decide right (Write on the invoice), asked as the caller; "could not answer" is no.
+        // F4: canApprove also needs the decide right (Write on the invoice), asked as the caller; "could not answer" is no. ISS-032: the claimant's
+        // repeat needs it too (the decide routes' filter), so it is asked for them as well; canApprove still needs eligibility.
         var canDecide = false;
-        if (callerEligible && caller is not null)
+        if ((callerEligible || claimant) && caller is not null)
         {
             try
             {
@@ -478,18 +506,107 @@ public sealed class InvoiceApprovalService
         var approveRecorded = portion is not null && StatusOf(portion) == PortionApproved && IsCountedStatus(InvoiceStatus(invoice))
             && (await InvoicesWithApproveRecordAsync(_entities, [invoiceId], _recorder.WriterUserIdAsync, ct).ConfigureAwait(false)).Contains(invoiceId);
 
+        // ISS-032: asked only for the claimant with the decide right; an approve's record read above (approveRecorded) is reused, not read again.
+        var incomplete = claimant && canDecide && portion is not null
+            ? await IncompleteDecisionAsync(invoiceId, portion, strandedKind!.Value, callerEligible, approveRecorded, ct).ConfigureAwait(false)
+            : null;
+
         return State(invoice, portion, lines, held, correctionsPending, set, eligibilityUnavailable: set is null, callerEligible, canDecide, resolvedOn, firmNeeded,
-            approveRecorded, blockedSubmissionHeld);
+            approveRecorded, blockedSubmissionHeld) with
+        { IncompleteDecision = incomplete };
+    }
+
+    /// <summary>ISS-032: the decision a status shows. Approve has no <see cref="InvoiceDecisionKind"/>; null is any status that is not a decision's target.</summary>
+    private enum StrandedKind
+    {
+        Approve,
+        Reject,
+        Return,
+    }
+
+    private static StrandedKind? StrandedKindOf(int? invoiceStatus) =>
+        invoiceStatus == InvoiceStatusCodes.Approved ? StrandedKind.Approve
+        : InvoiceRejectReturnService.KindOfInvoiceStatus(invoiceStatus) switch
+        {
+            InvoiceDecisionKind.Reject => StrandedKind.Reject,
+            InvoiceDecisionKind.Return => StrandedKind.Return,
+            _ => null,
+        };
+
+    /// <summary>
+    /// ISS-032: the hint that the decision the invoice's status shows is not complete, for the claimant who holds the decide right (checked by
+    /// the caller). "Complete" is the claimant's repeat's own definition: the portion has the decision's status AND names its record. Reject
+    /// and return by <see cref="InvoiceRejectReturnService.UnfinishedStepAsync"/>. Approve: <paramref name="approveRecorded"/> (the
+    /// writer-created approve record, the match completion uses, already read for the state when the portion is Approved) or, for a portion
+    /// still Pending, <see cref="WriterApproveRecordsAsync"/>. With the record, an unlinked portion (or one not yet Approved) is <c>link</c>;
+    /// the repeat finishes it without re-checking eligibility (<see cref="CheckCompletionAsync"/> runs only while no record exists), so neither
+    /// does the hint. Without it, the repeat re-checks eligibility before it writes the record, so <c>record</c> and <c>portion</c> are
+    /// hinted only to an eligible caller. A portion that records another decision is not this one's (none). A lookup fault gives no hint and
+    /// is logged (ids only). Read only.
+    /// </summary>
+    private async Task<InvoiceIncompleteDecisionDto?> IncompleteDecisionAsync(
+        Guid invoiceId, Entity portion, StrandedKind kind, bool callerEligible, bool approveRecorded, CancellationToken ct)
+    {
+        string? step;
+        try
+        {
+            step = kind == StrandedKind.Approve
+                ? await UnfinishedApproveStepAsync(invoiceId, portion, callerEligible, approveRecorded, ct).ConfigureAwait(false)
+                : await InvoiceRejectReturnService.UnfinishedStepAsync(
+                    _recorder, kind == StrandedKind.Reject ? InvoiceDecisionKind.Reject : InvoiceDecisionKind.Return, invoiceId, portion, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Approval state of invoice {InvoiceId}: whether its {Verb} decision is recorded could not be read ({Fault}); no hint is given.",
+                invoiceId, kind, (ex as DecisionRecordRefusedException)?.Reason.ToString() ?? ex.GetType().Name);
+            return null;
+        }
+
+        return step is null ? null : new InvoiceIncompleteDecisionDto(kind.ToString(), step);
+    }
+
+    /// <summary>ISS-032: the approve half of <see cref="IncompleteDecisionAsync"/>. Throws on a lookup fault.</summary>
+    private async Task<string?> UnfinishedApproveStepAsync(Guid invoiceId, Entity portion, bool callerEligible, bool approveRecorded, CancellationToken ct)
+    {
+        // K1 (as reject and return): a portion that records another decision is not this approve's to finish.
+        var portionStatus = StatusOf(portion);
+        if (portionStatus is not (PortionPending or null) && portionStatus != PortionApproved)
+        {
+            return null;
+        }
+
+        // An Approved portion's record was read for the state (approveRecorded: the same match completion makes), so it is not read again (K3);
+        // a Pending portion's was not, so it is read here.
+        var recorded = portionStatus == PortionApproved
+            ? approveRecorded
+            : (await WriterApproveRecordsAsync(invoiceId, DecisionIdFor(portion.Id), ct).ConfigureAwait(false)).Count > 0;
+        if (recorded)
+        {
+            var linked = portion.GetAttributeValue<EntityReference>(PortionRecord)?.Id is { } link && link != Guid.Empty;
+            return portionStatus == PortionApproved && linked ? null : "link";
+        }
+
+        return !callerEligible ? null : portionStatus == PortionApproved ? "record" : "portion";
     }
 
     // ── POST approve ──
 
     /// <summary>Approves the invoice as the caller. See the class remarks for the order and the exactly-once rule.</summary>
-    public async Task<ApprovalResult> ApproveAsync(Guid invoiceId, Guid callerSystemUserId, string? callerBearerToken, CancellationToken ct)
+    /// <param name="note">Task 095f-2a (EB-D-236, design 5.3): the optional approval note; null, empty or whitespace-only means none, and the
+    /// approval then behaves (and its record hashes) exactly as before. Checked by <see cref="InvoiceCorrectionNote.Check"/> before any lock or
+    /// read. Given, it is the record's <c>Values["note"]</c> and the invoice's <see cref="InvoiceCorrectionNote.DecisionColumn"/>, written in the
+    /// transition's own conditional update; with none the column is left unchanged (EB-D-240). Never logged.</param>
+    public async Task<ApprovalResult> ApproveAsync(Guid invoiceId, Guid callerSystemUserId, string? note, string? callerBearerToken, CancellationToken ct)
     {
         if (invoiceId == Guid.Empty || callerSystemUserId == Guid.Empty)
         {
             return new ApprovalResult(ApprovalOutcome.InvalidRequest, LineDecisionCodes.InvalidRequest, "An invoice and a caller are required.");
+        }
+
+        var checkedNote = InvoiceCorrectionNote.Check(note);
+        if (InvoiceCorrectionNote.DecisionRefusalOf(checkedNote.Refusal) is { } noteRefusal)
+        {
+            return new ApprovalResult(ApprovalOutcome.InvalidRequest, noteRefusal.Code, noteRefusal.Detail);
         }
 
         var owner = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
@@ -510,7 +627,7 @@ public sealed class InvoiceApprovalService
 
             try
             {
-                return await ApproveHeldAsync(invoiceId, callerSystemUserId, callerBearerToken, ct).ConfigureAwait(false);
+                return await ApproveHeldAsync(invoiceId, callerSystemUserId, checkedNote.Value, callerBearerToken, owner, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -523,7 +640,8 @@ public sealed class InvoiceApprovalService
         }
     }
 
-    private async Task<ApprovalResult> ApproveHeldAsync(Guid invoiceId, Guid caller, string? callerBearerToken, CancellationToken ct)
+    /// <param name="lockOwner">ISS-050: the owner id under which this approve holds the line-decision lock; its bulk accepts renew that lock.</param>
+    private async Task<ApprovalResult> ApproveHeldAsync(Guid invoiceId, Guid caller, string? note, string? callerBearerToken, string lockOwner, CancellationToken ct)
     {
         Entity? invoice;
         IReadOnlyList<Entity> portions;
@@ -559,7 +677,7 @@ public sealed class InvoiceApprovalService
         // ── Already approved (a second approve, or the claimant completing an interrupted one). ──
         if (portionStatus == PortionApproved || invoiceStatus == InvoiceStatusCodes.Approved)
         {
-            return await CompleteOrNoOpAsync(invoice, portion, caller, callerBearerToken, decisionId, ct).ConfigureAwait(false);
+            return await CompleteOrNoOpAsync(invoice, portion, caller, note, callerBearerToken, decisionId, ct).ConfigureAwait(false);
         }
 
         if (portionStatus is PortionRejected or PortionReturned)
@@ -639,30 +757,40 @@ public sealed class InvoiceApprovalService
         }
 
         // ── F2: an earlier attempt's bulk accept whose lines were written but not recorded is completed first (never skipped). ──
-        if (await CompleteEarlierBulkAcceptAsync(invoiceId, approvalId, caller, callerBearerToken, lineRows, ct).ConfigureAwait(false) is { } bulkIncomplete)
+        // ISS-050 fix round 1: whether THIS approve has written anything yet, so a later refusal never says "nothing was changed".
+        var (bulkIncomplete, approveWrote) =
+            await CompleteEarlierBulkAcceptAsync(invoiceId, approvalId, caller, callerBearerToken, lockOwner, lineRows, ct).ConfigureAwait(false);
+        if (bulkIncomplete is not null)
         {
             return bulkIncomplete;
         }
 
-        // ── D-72 (F-2): undecided Clean lines are accepted in bulk ("Accepted in bulk" rows, not labels). The caller holds the line lock. ──
+        // ── D-72 (F-2): undecided Clean lines are accepted in bulk ("Accepted in bulk" rows, not labels). The caller holds the line lock, which the
+        //    bulk accept renews (ISS-050) and stops on losing: Unavailable before its line write, Incomplete after it (FromLineResult). ──
         if (CleanCount(lineRows) > 0)
         {
             var lineDecisionId = AcceptCleanDecisionIdFor(approvalId);
-            var accepted = await _lines.AcceptCleanHeldAsync(invoiceId, lineDecisionId, caller, callerBearerToken, ct).ConfigureAwait(false);
+            var accepted = await _lines.AcceptCleanHeldAsync(invoiceId, lineDecisionId, caller, callerBearerToken, lockOwner, LockDuration, ct).ConfigureAwait(false);
             if (!accepted.IsApplied)
             {
-                return FromLineResult(accepted, invoiceId, "accept-clean", lineDecisionId);
+                return FromLineResult(accepted, invoiceId, "accept-clean", lineDecisionId, approveWrote);
             }
+
+            approveWrote = true;
         }
 
         // ── D-72: Unreviewed rows for the AI-sourced fields of individually decided lines that no reviewer touched. ──
-        var unreviewed = await _lines.WriteUnreviewedAsync(invoiceId, approvalId, caller, ApproverRole, decidedOn.UtcDateTime, ct).ConfigureAwait(false);
+        var unreviewed = await _lines.WriteUnreviewedAsync(invoiceId, approvalId, caller, ApproverRole, decidedOn.UtcDateTime, lockOwner, LockDuration, ct)
+            .ConfigureAwait(false);
         if (!unreviewed.IsApplied)
         {
-            return FromLineResult(unreviewed, invoiceId, "unreviewed", lineDecisionId: null);
+            return FromLineResult(unreviewed, invoiceId, "unreviewed", lineDecisionId: null, approveWrote);
         }
 
+        approveWrote |= unreviewed.CommittedLineIds is { Count: > 0 };
+
         // ── The approved total to freeze (016 recomputes it from the decided lines). ──
+        // ISS-050 fix round 2: from here on a refusal after this approve wrote says so (ApproveNotFinishedText), never "nothing was changed".
         InvoiceTotalsCalculation totals;
         try
         {
@@ -670,7 +798,7 @@ public sealed class InvoiceApprovalService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(invoiceId, "totals", ex);
+            return Unavailable(invoiceId, "totals", ex, approveWrote);
         }
 
         if (totals.IsRefused)
@@ -679,7 +807,7 @@ public sealed class InvoiceApprovalService
         }
 
         var approvedAmount = totals.ApprovedTotal;
-        var decision = BuildDecision(decisionId, invoice, approvalId, caller, approvedAmount, decidedOn, signals.Set);
+        var decision = BuildDecision(decisionId, invoice, approvalId, caller, approvedAmount, note, decidedOn, signals.Set);
         try
         {
             _recorder.Preflight(decision);
@@ -694,7 +822,8 @@ public sealed class InvoiceApprovalService
         var version = portion.TryGetAttributeValue<long>("versionnumber", out var v) ? v : 0L;
         if (version <= 0)
         {
-            return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.Unavailable, "The approval version could not be read; nothing was changed.");
+            return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.Unavailable,
+                approveWrote ? ApproveNotFinishedText : "The approval version could not be read; nothing was changed.");
         }
 
         try
@@ -709,14 +838,15 @@ public sealed class InvoiceApprovalService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(invoiceId, "claim", ex);
+            return Unavailable(invoiceId, "claim", ex, approveWrote);
         }
 
-        // ── 014: the only status writer. Only Transitioned records. ──
+        // ── 014: the only status writer. Only Transitioned records. 095f-2a (EB-D-240): a note goes to the decision note column in the same
+        //    conditional update; with none (null) the column is left unchanged. ──
         InvoiceTransitionResult transition;
         try
         {
-            transition = await _lifecycle.TransitionAsync(invoiceId, InvoiceLifecycleStatus.Approved, ct).ConfigureAwait(false);
+            transition = await _lifecycle.TransitionAsync(invoiceId, InvoiceLifecycleStatus.Approved, note, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -765,21 +895,23 @@ public sealed class InvoiceApprovalService
     /// (<see cref="WriterApproveRecordsAsync"/>); the portion's link counts only when it names that record. While no such record exists, the
     /// claimant's completion re-runs the approval checks (<see cref="CheckCompletionAsync"/>) before it writes one.</remarks>
     private async Task<ApprovalResult> CompleteOrNoOpAsync(
-        Entity invoice, Entity portion, Guid caller, string? callerBearerToken, Guid decisionId, CancellationToken ct)
+        Entity invoice, Entity portion, Guid caller, string? note, string? callerBearerToken, Guid decisionId, CancellationToken ct)
     {
         var invoiceId = invoice.Id;
         var decidedBy = portion.GetAttributeValue<EntityReference>(PortionDecidedBy);
         var portionStatus = StatusOf(portion);
 
-        IReadOnlyList<Guid> recorded;
+        IReadOnlyList<(Guid Id, decimal? ApprovedAmount)> recordRows;
         try
         {
-            recorded = await WriterApproveRecordsAsync(invoiceId, decisionId, ct).ConfigureAwait(false);
+            recordRows = await WriterApproveRecordRowsAsync(invoiceId, decisionId, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return Unavailable(invoiceId, "read", ex);
         }
+
+        var recorded = recordRows.Select(r => r.Id).ToList();
 
         // Task 165b-3 fix round (F1): the portion's status is a user-writable column. An invoice that is not Approved with no writer-created
         // approve record is not an approved one, whatever the portion says: refused, never answered as "already approved". Nothing is written.
@@ -867,21 +999,41 @@ public sealed class InvoiceApprovalService
         }
 
         var amount = portion.GetAttributeValue<Money>(PortionAmount)?.Value ?? 0m;
-        var decision = BuildDecision(decisionId, invoice, portion.Id, caller, amount, decidedOn, signals.Set);
+        var decision = BuildDecision(decisionId, invoice, portion.Id, caller, amount, note, decidedOn, signals.Set);
         _logger.LogInformation("Approve of invoice {InvoiceId}: completing the caller's interrupted approval.", invoiceId);
-        return await FinishAsync(invoiceId, portion.Id, decision, portionStatus, recordId, decidedBy!.Id, signals.Set, ct,
-            refuseAlreadyRecorded: recorded.Count == 0).ConfigureAwait(false);
+        // 095f-2a review F1 (K-1, design 2 Change 3, as reject and return): once the writer-created record exists it is finished as it is, even
+        // when the portion is not yet linked to it (the first call stopped at "signals" or "link"): its stored set is closed and the link written;
+        // RecordAsync is never asked again, so a repeat with an edited (or no) note completes, and the edited note is dropped. Before the record
+        // exists the record takes the repeat's note, while the decision note column keeps what the first call's transition wrote.
+        var existingRecord = recordId ?? (recorded.Count > 0 ? recorded[0] : null);
+
+        // Review round 2 F2: RecordAsync is not asked again once the record exists, so its hash (which covers approvedAmount) no longer refuses a
+        // changed portion amount. The stored amount is compared here instead; a mismatch (or an unreadable amount) is answered as the writer's
+        // refusal was (Incomplete at "record"), before anything is written, closed or linked. Ids only in the log, never the amounts.
+        if (existingRecord is { } held && recordRows.First(r => r.Id == held).ApprovedAmount != amount)
+        {
+            _logger.LogWarning("Approve of invoice {InvoiceId}: the portion's approved amount is not the one Decision Record {RecordId} holds; nothing was changed.",
+                invoiceId, held);
+            return Incomplete(invoiceId, decisionId, "record", nameof(DecisionRecordRefusalReason.ReviewInvalid));
+        }
+
+        // Review round 2 F1: the closes name the stored record's decider (signals.StoredDeciderUserId), never this caller; the caller only finishes it.
+        return await FinishAsync(invoiceId, portion.Id, decision, portionStatus, existingRecord, decidedBy!.Id,
+            signals.Set, ct, refuseAlreadyRecorded: recorded.Count == 0, storedDeciderUserId: signals.StoredDeciderUserId).ConfigureAwait(false);
     }
 
     /// <summary>After the transition: the portion as Approved (re-asserting the decider), the record, the Signals, the link. Each step is idempotent.
-    /// <paramref name="refuseAlreadyRecorded"/> (task 165b-3 fix round, K3): the completion found no writer-created record, so the writer's
-    /// "already recorded" answer names a record that is not one under the completion's filter; it is refused, not linked or closed against.</summary>
+    /// <paramref name="refuseAlreadyRecorded"/> (task 165b-3 fix round, K3): the completion found no writer-created record, so a writer's
+    /// "already recorded" answer names a record that landed after that read (both reads apply <see cref="WriterCreatedRecord"/> since ontology
+    /// task 223: a concurrent approve of the same decision); it is refused, not linked or closed against.</summary>
     private async Task<ApprovalResult> FinishAsync(
         Guid invoiceId, Guid approvalId, BillingDecision decision, int? portionStatus, Guid? recordId, Guid deciderContactId,
-        InvoiceSubmissionAfterSteps.ResolvedSignalSet signals, CancellationToken ct, bool refuseAlreadyRecorded = false)
+        InvoiceSubmissionAfterSteps.ResolvedSignalSet signals, CancellationToken ct, bool refuseAlreadyRecorded = false, Guid? storedDeciderUserId = null)
     {
         var amount = decision.Facts["approvedAmount"] is decimal d ? d : 0m;
-        var decider = decision.Decider.SystemUserId ?? Guid.Empty;
+        // 095f-2a review round 2 F1 (#2507 K1, as reject and return): a repeat names the closes for the decider the stored record names, never
+        // for whoever repeats; a first attempt (no stored record) is the caller's own decision.
+        var decider = storedDeciderUserId ?? decision.Decider.SystemUserId ?? Guid.Empty;
         if (portionStatus != PortionApproved)
         {
             try
@@ -899,9 +1051,13 @@ public sealed class InvoiceApprovalService
         if (recordId is { } existing && existing != Guid.Empty)
         {
             var notClosed = await HumanDecisionSignalClose.CloseSetAsync(_closeActed, signals, existing, decider, _logger, ct).ConfigureAwait(false);
-            return notClosed > 0
-                ? Incomplete(invoiceId, decision.DecisionId, "signals", $"{notClosed} Signals not closed")
-                : Approved(invoiceId, decision.DecisionId, existing);
+            if (notClosed > 0)
+            {
+                return Incomplete(invoiceId, decision.DecisionId, "signals", $"{notClosed} Signals not closed");
+            }
+
+            // 095f-2a review F1: the record may exist without its link (a repeat that found it by its key): the link is written here, idempotently.
+            return await LinkAsync(invoiceId, approvalId, decision.DecisionId, existing, ct).ConfigureAwait(false);
         }
 
         BillingDecisionRecordResult recorded;
@@ -916,29 +1072,38 @@ public sealed class InvoiceApprovalService
 
         if (refuseAlreadyRecorded && recorded.AlreadyRecorded)
         {
+            // K3: a writer-created record the completion's read did not see, so one that landed after it (a concurrent approve; ontology task
+            // 223 made both reads WriterCreatedRecord). Refused rather than linked or closed against; the reason code keeps its older name.
             return CompletionRefused(invoiceId, reasonCode: InvoiceApprovalCodes.CompletionRecordNotWriterCreated);
         }
 
         // ── D-122: the stored set, closed as Acted by the record (a repeat: AlreadyClosedByThisRecord). A close that failed (a fault or a
-        //    change since the read) leaves the approve Incomplete at "signals" BEFORE the link, so the claimant's repeat comes back through
-        //    here: the record answers AlreadyRecorded (no second record) and the remaining closes run over the same stored set. ──
+        //    change since the read) leaves the approve Incomplete at "signals" BEFORE the link, so the claimant's repeat finds the record by
+        //    its key and finishes it in the existing-record branch above (no second record): the remaining closes run over the same stored set,
+        //    then the link (095f-2a review F1). ──
         var failedCloses = await HumanDecisionSignalClose.CloseSetAsync(_closeActed, signals, recorded.RecordId, decider, _logger, ct).ConfigureAwait(false);
         if (failedCloses > 0)
         {
             return Incomplete(invoiceId, decision.DecisionId, "signals", $"{failedCloses} Signals not closed");
         }
 
+        return await LinkAsync(invoiceId, approvalId, decision.DecisionId, recorded.RecordId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The portion to its Decision Record; the last step, so Approved is answered only once it is written. Idempotent.</summary>
+    private async Task<ApprovalResult> LinkAsync(Guid invoiceId, Guid approvalId, Guid decisionId, Guid recordId, CancellationToken ct)
+    {
         try
         {
             await _entities.UpdateAsync(EligibleApproverResolver.ApprovalEntity, approvalId,
-                new Dictionary<string, object> { [PortionRecord] = new EntityReference(InvoiceReviewReadService.DecisionRecordEntity, recorded.RecordId) }, ct).ConfigureAwait(false);
+                new Dictionary<string, object> { [PortionRecord] = new EntityReference(InvoiceReviewReadService.DecisionRecordEntity, recordId) }, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Incomplete(invoiceId, decision.DecisionId, "link", ex.GetType().Name);
+            return Incomplete(invoiceId, decisionId, "link", ex.GetType().Name);
         }
 
-        return Approved(invoiceId, decision.DecisionId, recorded.RecordId);
+        return Approved(invoiceId, decisionId, recordId);
     }
 
     private ApprovalResult Approved(Guid invoiceId, Guid decisionId, Guid recordId)
@@ -1014,7 +1179,9 @@ public sealed class InvoiceApprovalService
 
     // ── EB-D-172: the invoice's Signals ──
 
-    private sealed record SignalRead(InvoiceSubmissionAfterSteps.ResolvedSignalSet Set, ApprovalResult? Failure);
+    /// <param name="StoredDeciderUserId">095f-2a review round 2 F1: the stored record's <c>sprk_confirmedby</c> when the set was read from it (as
+    /// reject and return carry it); null on a first attempt.</param>
+    private sealed record SignalRead(InvoiceSubmissionAfterSteps.ResolvedSignalSet Set, ApprovalResult? Failure, Guid? StoredDeciderUserId = null);
 
     /// <summary>The invoice-level Open or Acknowledged Signals created at or before <paramref name="decidedOnUtc"/>, ordered by id (the record's hash).</summary>
     private async Task<SignalRead> ReadInvoiceSignalsAsync(Guid invoiceId, DateTime decidedOnUtc, CancellationToken ct)
@@ -1059,7 +1226,8 @@ public sealed class InvoiceApprovalService
                 new InvoiceSubmissionAfterSteps.ResolvedSignalSet(
                     stored.SetReadAtUtc ?? DateTime.MinValue,
                     stored.Signals.Select(s => new InvoiceSubmissionAfterSteps.ResolvedSignal(s.SignalId, s.PolicyCode)).ToList()),
-                null);
+                null,
+                StoredDeciderUserId: stored.ConfirmedByUserId);
         }
 
         return await ReadInvoiceSignalsAsync(invoiceId, decidedOnUtc, ct).ConfigureAwait(false);
@@ -1388,7 +1556,12 @@ public sealed class InvoiceApprovalService
     /// record's key (<see cref="BillingDecisionKey.IdOf"/>). Read app-only. Whether an approval is complete is decided from these, never from
     /// the portion's columns. Throws on a read fault (the caller answers Unavailable).
     /// </summary>
-    private async Task<IReadOnlyList<Guid>> WriterApproveRecordsAsync(Guid invoiceId, Guid decisionId, CancellationToken ct)
+    private async Task<IReadOnlyList<Guid>> WriterApproveRecordsAsync(Guid invoiceId, Guid decisionId, CancellationToken ct) =>
+        (await WriterApproveRecordRowsAsync(invoiceId, decisionId, ct).ConfigureAwait(false)).Select(r => r.Id).ToList();
+
+    /// <summary><see cref="WriterApproveRecordsAsync"/> with each record's stored approved amount (<see cref="StoredApprovedAmount"/>; null
+    /// when unreadable), from the same read (095f-2a review round 2 F2).</summary>
+    private async Task<IReadOnlyList<(Guid Id, decimal? ApprovedAmount)>> WriterApproveRecordRowsAsync(Guid invoiceId, Guid decisionId, CancellationToken ct)
     {
         var writer = await _recorder.WriterUserIdAsync(ct).ConfigureAwait(false);
         // Task 165b-4: the same record read the spend readers and InvoicesWithApproveRecordAsync use (InvoiceApproveRecord), here for one invoice.
@@ -1398,8 +1571,44 @@ public sealed class InvoiceApprovalService
         var key = BillingDecisionKey.IdOf(InvoiceReviewReadService.InvoiceEntity, invoiceId, decisionId);
         return (await InvoiceReviewReadService.ReadPagedAsync(_entities, query, ct).ConfigureAwait(false))
             .Where(row => row.Id != Guid.Empty && InvoiceLineOrigin.ReviewIdOf(row) == key)
-            .Select(row => row.Id)
+            .Select(row => (row.Id, StoredApprovedAmount(row)))
             .ToList();
+    }
+
+    /// <summary>
+    /// 095f-2a review round 2 F2: the approved amount an approve record holds (<c>sprk_steps</c>: the taken <c>approve-invoice</c> step's
+    /// <c>values.approvedAmount</c>, which the record's hash covers). Null when it cannot be read; the caller then refuses (fail closed).
+    /// </summary>
+    private static decimal? StoredApprovedAmount(Entity row)
+    {
+        try
+        {
+            using var steps = System.Text.Json.JsonDocument.Parse(row.GetAttributeValue<string>(InvoiceLineOrigin.RecordSteps) ?? "{}");
+            if (steps.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !steps.RootElement.TryGetProperty("steps", out var list) || list.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            foreach (var step in list.EnumerateArray())
+            {
+                if (step.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && step.TryGetProperty("code", out var code) && code.ValueKind == System.Text.Json.JsonValueKind.String && code.GetString() == ApproveActionCode
+                    && step.TryGetProperty("taken", out var taken) && taken.ValueKind == System.Text.Json.JsonValueKind.True
+                    && step.TryGetProperty("values", out var values) && values.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && values.TryGetProperty("approvedAmount", out var amount) && amount.ValueKind == System.Text.Json.JsonValueKind.Number
+                    && amount.TryGetDecimal(out var stored))
+                {
+                    return stored;
+                }
+            }
+
+            return null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -1442,10 +1651,11 @@ public sealed class InvoiceApprovalService
     /// Decision Record. Those the CALLER decided (<c>sprk_reviewedby</c>) are completed now under the approval's bulk decision id
     /// (<see cref="AcceptCleanDecisionIdFor"/>): same values, the "Accepted in bulk" correction rows, the missing records. One decided by
     /// another person is theirs to repeat: 409 until it is recorded. A line with no reviewer is not a decision this service can complete
-    /// and is left alone. Null when nothing is outstanding.
+    /// and is left alone. Failure null when nothing is outstanding or it completed;
+    /// Wrote tells whether this call wrote anything (ISS-050 fix round 1: a later refusal then never says "nothing was changed").
     /// </summary>
-    private async Task<ApprovalResult?> CompleteEarlierBulkAcceptAsync(
-        Guid invoiceId, Guid approvalId, Guid caller, string? callerBearerToken, IReadOnlyList<Entity> lineRows, CancellationToken ct)
+    private async Task<(ApprovalResult? Failure, bool Wrote)> CompleteEarlierBulkAcceptAsync(
+        Guid invoiceId, Guid approvalId, Guid caller, string? callerBearerToken, string lockOwner, IReadOnlyList<Entity> lineRows, CancellationToken ct)
     {
         var accepted = lineRows
             .Where(l => l.GetAttributeValue<OptionSetValue>(InvoiceTotalsService.LineStatus)?.Value == (int)InvoiceLineStatus.Accepted
@@ -1454,7 +1664,7 @@ public sealed class InvoiceApprovalService
             .ToList();
         if (accepted.Count == 0)
         {
-            return null;
+            return (null, false);
         }
 
         HashSet<Guid> recorded;
@@ -1464,21 +1674,21 @@ public sealed class InvoiceApprovalService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(invoiceId, "read", ex);
+            return (Unavailable(invoiceId, "read", ex), false);
         }
 
         var unrecorded = accepted.Where(l => !recorded.Contains(l.Id)).ToList();
         if (unrecorded.Count == 0)
         {
-            return null;
+            return (null, false);
         }
 
         var others = unrecorded.Where(l => l.GetAttributeValue<EntityReference>(InvoiceReviewReadService.LineReviewedBy).Id != caller).Select(l => l.Id).ToList();
         if (others.Count > 0)
         {
             _logger.LogWarning("Approve of invoice {InvoiceId}: {Count} lines were decided by another person and not recorded; nothing changed.", invoiceId, others.Count);
-            return new ApprovalResult(ApprovalOutcome.Conflict, InvoiceApprovalCodes.LineDecisionIncomplete,
-                "A line decision on this invoice has not finished. Its reviewer repeats it, then the invoice can be approved.", CommittedLineIds: others);
+            return (new ApprovalResult(ApprovalOutcome.Conflict, InvoiceApprovalCodes.LineDecisionIncomplete,
+                "A line decision on this invoice has not finished. Its reviewer repeats it, then the invoice can be approved.", CommittedLineIds: others), false);
         }
 
         var lineDecisionId = AcceptCleanDecisionIdFor(approvalId);
@@ -1487,14 +1697,14 @@ public sealed class InvoiceApprovalService
         for (var offset = 0; offset < ids.Count; offset += InvoiceLineDecisionService.MaxLinesPerRequest)
         {
             var chunk = ids.Skip(offset).Take(InvoiceLineDecisionService.MaxLinesPerRequest).ToList();
-            var result = await _lines.CompleteBulkAcceptHeldAsync(invoiceId, lineDecisionId, chunk, caller, callerBearerToken, ct).ConfigureAwait(false);
+            var result = await _lines.CompleteBulkAcceptHeldAsync(invoiceId, lineDecisionId, chunk, caller, callerBearerToken, lockOwner, LockDuration, ct).ConfigureAwait(false);
             if (!result.IsApplied)
             {
-                return FromLineResult(result, invoiceId, "accept-clean", lineDecisionId);
+                return (FromLineResult(result, invoiceId, "accept-clean", lineDecisionId, approveWrote: offset > 0), offset > 0);
             }
         }
 
-        return null;
+        return (null, ids.Count > 0);
     }
 
     /// <summary>The lines among <paramref name="lineIds"/> that have a line-decision record (accept, reduce or disallow; any decision id).</summary>
@@ -1529,7 +1739,7 @@ public sealed class InvoiceApprovalService
     // ── Builders ──
 
     private static BillingDecision BuildDecision(
-        Guid decisionId, Entity invoice, Guid approvalId, Guid caller, decimal approvedAmount, DateTimeOffset decidedOn,
+        Guid decisionId, Entity invoice, Guid approvalId, Guid caller, decimal approvedAmount, string? note, DateTimeOffset decidedOn,
         InvoiceSubmissionAfterSteps.ResolvedSignalSet signals)
     {
         // Ids and amounts only (ADR-015). K3: the approved amount is in Values, so the record's hash covers what was approved (074 K-5: the
@@ -1547,6 +1757,14 @@ public sealed class InvoiceApprovalService
             facts[DecisionRecordWriter.BillingResolvedSetFact] = InvoiceLineDecisionService.SetFact(signals);
         }
 
+        // 095f-2a (design 1.2, 5.3): the catalog's optional "note", only when one is given; never a null-valued key, so an approve without a
+        // note hashes exactly as before.
+        var values = new Dictionary<string, object?> { ["approvedAmount"] = approvedAmount };
+        if (note is not null)
+        {
+            values["note"] = note;
+        }
+
         return new BillingDecision(
             decisionId,
             ApproveActionCode,
@@ -1554,7 +1772,7 @@ public sealed class InvoiceApprovalService
             BillingDecider.Human(caller, ApproverRole),
             facts,
             "Approved",
-            Values: new Dictionary<string, object?> { ["approvedAmount"] = approvedAmount },
+            Values: values,
             ResolvedSignalIds: signals.Signals.Count > 0 ? signals.Signals.Select(s => s.Id).ToList() : null,
             Written: [new DecisionRecordRef(InvoiceReviewReadService.InvoiceEntity, invoice.Id), new DecisionRecordRef(EligibleApproverResolver.ApprovalEntity, approvalId)],
             DecidedOn: decidedOn);
@@ -1648,10 +1866,13 @@ public sealed class InvoiceApprovalService
 
     // ── Results ──
 
-    private ApprovalResult Unavailable(Guid invoiceId, string step, Exception ex)
+    /// <param name="approveWrote">ISS-050 fix round 2: this approve already wrote (the bulk accept or the Unreviewed rows), so the text is
+    /// <see cref="ApproveNotFinishedText"/>, never "nothing was changed". The outcome and code are the same either way.</param>
+    private ApprovalResult Unavailable(Guid invoiceId, string step, Exception ex, bool approveWrote = false)
     {
         _logger.LogWarning("Approve of invoice {InvoiceId}: the {Step} step failed ({ExceptionType}); nothing was changed by this step.", invoiceId, step, ex.GetType().Name);
-        return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.Unavailable, "The approval could not be completed; nothing was changed. Try again.", FailedStep: step);
+        return new ApprovalResult(ApprovalOutcome.Unavailable, InvoiceApprovalCodes.Unavailable,
+            approveWrote ? ApproveNotFinishedText : "The approval could not be completed; nothing was changed. Try again.", FailedStep: step);
     }
 
     private ApprovalResult Incomplete(Guid invoiceId, Guid decisionId, string step, string detail)
@@ -1662,12 +1883,26 @@ public sealed class InvoiceApprovalService
             "The invoice was approved but a later step did not finish. Approve again to complete it.", DecisionId: decisionId, FailedStep: step);
     }
 
+    /// <summary>ISS-050 fix round 1: the text of a refusal after this approve already wrote (the line service's "nothing was changed" is then false).</summary>
+    internal const string ApproveNotFinishedText = "The approval did not finish; part of it was saved. Approve again to complete it.";
+
     /// <summary>A refusal of the bulk accept or the Unreviewed rows: nothing was approved.</summary>
-    private static ApprovalResult FromLineResult(LineDecisionResult result, Guid invoiceId, string step, Guid? lineDecisionId) => result.Status switch
+    /// <param name="approveWrote">ISS-050 fix round 1: this approve already wrote (an earlier chunk, the completion of an earlier bulk accept, or
+    /// the bulk accept itself). Every answer but Incomplete (whose text already says the lines were updated) and not-found then gets
+    /// <see cref="ApproveNotFinishedText"/>, never the line service's "nothing was changed".</param>
+    private static ApprovalResult FromLineResult(LineDecisionResult result, Guid invoiceId, string step, Guid? lineDecisionId, bool approveWrote = false)
+    {
+        var mapped = MapLineResult(result, step, lineDecisionId);
+        return approveWrote && mapped.Outcome is not (ApprovalOutcome.Incomplete or ApprovalOutcome.InvoiceNotFound) ? mapped with { Detail = ApproveNotFinishedText } : mapped;
+    }
+
+    private static ApprovalResult MapLineResult(LineDecisionResult result, string step, Guid? lineDecisionId) => result.Status switch
     {
         LineDecisionStatus.Forbidden => new(ApprovalOutcome.Forbidden, result.Code, result.Detail, FailedStep: step),
         LineDecisionStatus.Busy or LineDecisionStatus.Changed or LineDecisionStatus.TotalsRefused or LineDecisionStatus.NotInReview
             or LineDecisionStatus.LineNotDecidable or LineDecisionStatus.FirmRequired => new(ApprovalOutcome.Conflict, result.Code, result.Detail, FailedStep: step),
+        // The approver's decision id is derived, not chosen, so the line route's "use a new decision id" does not apply: a neutral text, same code.
+        LineDecisionStatus.IdReused => new(ApprovalOutcome.Conflict, result.Code, "This decision was already recorded with other content; nothing was changed. Reload the invoice.", FailedStep: step),
         LineDecisionStatus.InvoiceNotFound or LineDecisionStatus.LineNotFound => new(ApprovalOutcome.InvoiceNotFound, result.Code),
         LineDecisionStatus.OwnerUnresolved or LineDecisionStatus.InvalidRequest => new(ApprovalOutcome.Failed, result.Code, result.Detail, FailedStep: step),
         // The lines were written and a later line step failed: the caller's next approve completes the bulk accept (F2) before anything

@@ -12,7 +12,6 @@
  * These tests prove the SPA offers Download only where it can name a parent, asks the parents in the BFF's order, saves the
  * bytes under the document's name, and never hides a refusal.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -32,45 +31,48 @@ vi.mock('@spaarke/ui-components/utils/themeStorage', () => ({
   resolveCodePageTheme: () => null,
   setupCodePageThemeListener: () => () => undefined,
 }));
-vi.mock('../src/services/gridDataverseClient', () => ({ gridDataverseClient: {} }));
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
 // The shared grid, as in RecordTemplateSections.test.tsx: reports its rows and opens one through `onRecordOpen`.
 vi.mock('../src/widgets/ExternalDataGrid', async () => {
   const R = await import('react');
+  const { documentsGridOr } = await import('./documentsGridHarness');
   return {
-    ExternalDataGrid: (props: {
-      configId: string;
-      onRecordsLoaded?: (rows: ReadonlyArray<Record<string, unknown>>) => void;
-      onRecordOpen?: (id: string, row: Record<string, unknown>, ctx: Record<string, unknown>) => void;
-    }) => {
-      const spec = gridSpecs[props.configId];
-      const { onRecordsLoaded } = props;
-      R.useEffect(() => {
-        onRecordsLoaded?.(spec.rows);
-      }, [onRecordsLoaded, spec.rows]);
-      return R.createElement(
-        'ul',
-        { 'data-testid': 'fake-grid' },
-        spec.rows.map(row =>
-          R.createElement(
-            'li',
-            { key: String(row.sprk_documentid) },
+    ExternalDataGrid: await documentsGridOr(
+      (props: {
+        configId: string;
+        onRecordsLoaded?: (rows: ReadonlyArray<Record<string, unknown>>) => void;
+        onRecordOpen?: (id: string, row: Record<string, unknown>, ctx: Record<string, unknown>) => void;
+      }) => {
+        const spec = gridSpecs[props.configId];
+        const { onRecordsLoaded } = props;
+        R.useEffect(() => {
+          onRecordsLoaded?.(spec.rows);
+        }, [onRecordsLoaded, spec.rows]);
+        return R.createElement(
+          'ul',
+          { 'data-testid': 'fake-grid' },
+          spec.rows.map(row =>
             R.createElement(
-              'button',
-              {
-                onClick: () =>
-                  props.onRecordOpen?.(String(row.sprk_documentid), row, {
-                    configId: props.configId,
-                    entityName: 'sprk_document',
-                    selectedIds: [],
-                  }),
-              },
-              String(row.sprk_documentname)
+              'li',
+              { key: String(row.sprk_documentid) },
+              R.createElement(
+                'button',
+                {
+                  onClick: () =>
+                    props.onRecordOpen?.(String(row.sprk_documentid), row, {
+                      configId: props.configId,
+                      entityName: 'sprk_document',
+                      selectedIds: [],
+                    }),
+                },
+                String(row.sprk_documentname)
+              )
             )
           )
-        )
-      );
-    },
+        );
+      }
+    ),
   };
 });
 
@@ -78,12 +80,24 @@ import { ApiError, AccessLevel } from '../src/types';
 import DocumentsWidgetBody from '../src/widgets/DocumentsWidget';
 import { DocumentLibrary } from '../src/components/DocumentLibrary';
 import { documentParentCandidates } from '../src/components/detail/RecordDetailFields';
+import { documentRow as libraryRow, rowAction } from './documentsGridHarness';
 
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 10000 };
+
+/**
+ * The record bar's Download button. The bar is the labelled variant, so the button is named by its text ("Download"); the
+ * longer "Download Contract.pdf" is its accessible description.
+ */
+const downloadButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Download' },
+    SLOW
+  );
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const DOCUMENTS_GRID = '3af4102c-1092-f111-b8dc-7ced8ddc4a05';
@@ -124,7 +138,14 @@ async function openDocumentDetail(): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
-  documentRow = { sprk_documentid: DOC_ID, sprk_documentname: 'Contract.pdf', sprk_documenttype: 'Contract' };
+  // `sprk_filetype: 'DOCX'` keeps this file about Download: a file type that is present decides over the name's ".pdf", so the
+  // Preview section (R4 task 022) reads nothing and the content route is called only by Download.
+  documentRow = {
+    sprk_documentid: DOC_ID,
+    sprk_documentname: 'Contract.pdf',
+    sprk_documenttype: 'Contract',
+    sprk_filetype: 'DOCX',
+  };
   gridSpecs[DOCUMENTS_GRID] = { rows: [{ sprk_documentid: DOC_ID, sprk_documentname: 'grid-row' }] };
   bffApiCall.mockReset();
   bffApiBlob.mockReset();
@@ -189,7 +210,7 @@ describe('document detail', () => {
       bffApiBlob.mockResolvedValue(new Blob(['bytes']));
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(bffApiBlob).toHaveBeenCalledTimes(1);
@@ -216,7 +237,7 @@ describe('document detail', () => {
       });
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(bffApiBlob.mock.calls.map(c => c[0])).toEqual([
@@ -236,7 +257,7 @@ describe('document detail', () => {
       bffApiBlob.mockRejectedValue(new ApiError(500, problem(500)));
 
       const dialog = await openDocumentDetail();
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
 
       const error = await screen.findByTestId('record-detail-download-error', undefined, SLOW);
       expect(error.textContent).toMatch(/could not be downloaded just now/i);
@@ -256,7 +277,7 @@ describe('document detail', () => {
       bffApiBlob.mockRejectedValue(new ApiError(403, problem(403)));
 
       const dialog = await openDocumentDetail();
-      const button = await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW);
+      const button = await downloadButton(dialog);
       fireEvent.click(button);
 
       const error = await screen.findByTestId('record-detail-download-error', undefined, SLOW);
@@ -266,7 +287,7 @@ describe('document detail', () => {
       // A retry clears the old message and succeeds.
       bffApiBlob.mockReset();
       bffApiBlob.mockResolvedValue(new Blob(['bytes']));
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(await downloadButton(dialog));
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(screen.queryByTestId('record-detail-download-error')).toBeNull();
     },
@@ -315,7 +336,7 @@ describe('DocumentLibrary download failure', () => {
       bffApiBlob.mockRejectedValue(new ApiError(status, problem(status)));
       renderLibrary();
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(rowAction(await libraryRow('Contract.pdf'), 'Download')!);
 
       const error = await screen.findByTestId('document-download-error', undefined, SLOW);
       expect(error.textContent).toMatch(text);
@@ -334,10 +355,10 @@ describe('DocumentLibrary download failure', () => {
       bffApiBlob.mockResolvedValue(new Blob(['bytes']));
       renderLibrary();
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Download Contract.pdf' }, SLOW));
+      fireEvent.click(rowAction(await libraryRow('Contract.pdf'), 'Download')!);
       await screen.findByTestId('document-download-error', undefined, SLOW);
 
-      fireEvent.click(screen.getByRole('button', { name: 'Download Contract.pdf' }));
+      fireEvent.click(rowAction(await libraryRow('Contract.pdf'), 'Download')!);
       await waitFor(() => expect(downloadedAs).toEqual(['Contract.pdf']));
       expect(screen.queryByTestId('document-download-error')).toBeNull();
     },

@@ -27,14 +27,12 @@ using Moq;
 using Spaarke.Core.Auth;
 using Spaarke.Core.Auth.Rules;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Api.Agent;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Caching;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
-using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
@@ -43,14 +41,14 @@ namespace Sprk.Bff.Api.Tests.Api.Ai;
 
 /// <summary>
 /// The per-record authorization of the playbook-surface sweep routes of unified-access-control-r2 task 164,
-/// exercised through the REAL <c>MapPlaybookEndpoints</c>, <c>MapPlaybookRunEndpoints</c> and
-/// <c>MapAgentEndpoints</c>: <c>GET /api/ai/playbooks/by-id/{id}</c> (sweep #55), <c>POST
-/// /api/ai/playbooks/{id:guid}/execute</c> (#29), <c>POST /api/agent/run-playbook</c> (#19), <c>GET
-/// /api/agent/playbooks/status/{jobId:guid}</c> (#78), and the owner-round-12-item-6 owned-playbook list.
+/// exercised through the REAL <c>MapPlaybookEndpoints</c> and <c>MapPlaybookRunEndpoints</c>:
+/// <c>GET /api/ai/playbooks/by-id/{id}</c> (sweep #55), <c>POST /api/ai/playbooks/{id:guid}/execute</c> (#29), and the
+/// owner-round-12-item-6 owned-playbook list. (The legacy M365 Copilot gateway's run and status routes, #19 and #78, were
+/// removed by spaarkeai-mcp-bff-api-r2 task 001; every Run-mode rule their tests proved is proven here on execute.)
 /// </summary>
 /// <remarks>
 /// <para><b>What is real and what is substituted.</b> The endpoint mappers, <see cref="PlaybookAuthorizationFilter"/>,
-/// <see cref="AgentAuthorizationFilter"/>, <see cref="AuthorizationService"/>, <see cref="OperationAccessRule"/>,
+/// <see cref="AuthorizationService"/>, <see cref="OperationAccessRule"/>,
 /// <see cref="OperationAccessPolicy"/> and <see cref="EndpointResponseCache"/> are the production types. The
 /// substitution is at the <see cref="IAccessDataSource"/> boundary (a recording fake answering "what may this caller
 /// do to record X of set S"), at <see cref="CallerRecordAccessProbe"/>'s virtual WhoAmI seam, and at the playbook,
@@ -462,125 +460,6 @@ public class PlaybookRouteAuthorizationContractTests
     }
 
     // =========================================================================================
-    // POST /api/agent/run-playbook  (sweep #19)
-    // =========================================================================================
-
-    [Fact]
-    public async Task AgentRunPlaybook_DeniedUnknownAndFaultingPlaybook_AreOneUniform404_AndNothingRuns()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var documentId = host.ReadableDocument();
-        var deniedId = Guid.NewGuid();
-        var unknownId = Guid.NewGuid();
-        var faultingId = Guid.NewGuid();
-        host.PrivatePlaybook(deniedId);
-        host.Playbooks.Setup(p => p.GetPlaybookAsync(unknownId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((PlaybookResponse?)null);
-        host.Playbooks.Setup(p => p.GetPlaybookAsync(faultingId, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("dataverse down"));
-
-        var denied = await host.SendAsync(RunPlaybook(deniedId, documentId));
-        var unknown = await host.SendAsync(RunPlaybook(unknownId, documentId));
-        var faulting = await host.SendAsync(RunPlaybook(faultingId, documentId));
-
-        denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var deniedBody = Normalize(await denied.Content.ReadAsStringAsync());
-        deniedBody.Should().Be(Normalize(await unknown.Content.ReadAsStringAsync()));
-        deniedBody.Should().Be(Normalize(await faulting.Content.ReadAsStringAsync()));
-        DetailAndExtensions(await denied.Content.ReadAsStringAsync()).Should().NotContain(deniedId.ToString());
-        host.VerifyNothingRan();
-    }
-
-    [Fact]
-    public async Task AgentRunPlaybook_UnreadableDocument_Is403_AndNothingRuns()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var playbookId = host.ReadOnlyPublicPlaybook();
-        var unreadable = Guid.NewGuid();
-
-        var response = await host.SendAsync(RunPlaybook(playbookId, unreadable));
-
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        DetailAndExtensions(await response.Content.ReadAsStringAsync()).Should().NotContain(unreadable.ToString());
-        host.VerifyNothingRan();
-    }
-
-    [Fact]
-    public async Task AgentRunPlaybook_ReaderOfThePlaybookAndTheDocument_Gets202()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var playbookId = Guid.NewGuid();
-        host.PrivatePlaybook(playbookId);
-        host.Access.Grant(Playbooks, playbookId, AccessRights.Read);
-        host.NodesOf(playbookId, ExecutorType.AiAnalysis);
-        var documentId = host.ReadableDocument();
-        host.RunSucceeds();
-
-        var response = await host.SendAsync(RunPlaybook(playbookId, documentId));
-
-        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        host.Orchestration.Verify(o => o.ExecuteAsync(
-            It.Is<PlaybookRunRequest>(r => r.PlaybookId == playbookId),
-            It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()), Times.Once());
-    }
-
-    [Fact]
-    public async Task AgentRunPlaybook_EmptyPlaybookId_Is400_BeforeAnyRightsQuery()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-
-        var response = await host.SendAsync(RunPlaybook(Guid.Empty, Guid.NewGuid()));
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await response.Content.ReadAsStringAsync()).Should().Contain(AgentEndpoints.PlaybookIdRequiredDetail);
-        host.Access.Calls.Should().BeEmpty();
-        host.VerifyNothingRan();
-    }
-
-    // =========================================================================================
-    // GET /api/agent/playbooks/status/{jobId:guid}  (sweep #78)
-    // =========================================================================================
-
-    [Fact]
-    public async Task AgentStatus_AnotherCallersRun_AnOwnerlessRun_AndAnUnknownRun_AreOneUniform404_WithNoJobId()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var othersRun = Guid.NewGuid();
-        var ownerlessRun = Guid.NewGuid();
-        var unknownRun = Guid.NewGuid();
-        host.RunStatus(othersRun, startedByOid: OtherOid);
-        host.RunStatus(ownerlessRun, startedByOid: null);
-        host.Orchestration.Setup(o => o.GetRunStatusAsync(unknownRun, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((PlaybookRunStatus?)null);
-
-        var others = await host.SendAsync(Get($"/api/agent/playbooks/status/{othersRun}"));
-        var ownerless = await host.SendAsync(Get($"/api/agent/playbooks/status/{ownerlessRun}"));
-        var unknown = await host.SendAsync(Get($"/api/agent/playbooks/status/{unknownRun}"));
-
-        foreach (var (response, id) in new[] { (others, othersRun), (ownerless, ownerlessRun), (unknown, unknownRun) })
-        {
-            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-            (await response.Content.ReadAsStringAsync()).Should().NotContain(id.ToString());
-        }
-
-        var othersBody = Normalize(await others.Content.ReadAsStringAsync());
-        othersBody.Should().Be(Normalize(await ownerless.Content.ReadAsStringAsync()));
-        othersBody.Should().Be(Normalize(await unknown.Content.ReadAsStringAsync()));
-    }
-
-    [Fact]
-    public async Task AgentStatus_TheCallerWhoStartedTheRun_Gets200()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var runId = Guid.NewGuid();
-        host.RunStatus(runId, startedByOid: CallerOid);
-
-        var response = await host.SendAsync(Get($"/api/agent/playbooks/status/{runId}", CallerOid));
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-    }
-
-    // =========================================================================================
     // GET /api/ai/playbooks — owned list keyed by the caller's systemuserid (owner round 12 item 6)
     // =========================================================================================
 
@@ -685,7 +564,7 @@ public class PlaybookRouteAuthorizationContractTests
     }
 
     // =========================================================================================
-    // Playbook parameters on execute and agent run-playbook — the shared policy (owner round 16 item 3, task 164 r1)
+    // Playbook parameters on execute — the shared policy (owner round 16 item 3, task 164 r1)
     // =========================================================================================
 
     [Theory]
@@ -842,72 +721,9 @@ public class PlaybookRouteAuthorizationContractTests
         host.VerifyNothingRan();
     }
 
-    [Fact]
-    public async Task AgentRunPlaybook_ParameterPolicy_AppliesTheSame_AndTheRunUserIsTheCaller()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var playbookId = host.ReadOnlyPublicPlaybook();
-        var documentId = host.ReadableDocument();
-        var unreadableMatter = Guid.NewGuid();
-        host.RunSucceeds();
-
-        var serverOwned = await host.SendAsync(RunPlaybook(playbookId, documentId, new Dictionary<string, string> { ["userId"] = Guid.NewGuid().ToString() }));
-        var unreadable = await host.SendAsync(RunPlaybook(playbookId, documentId, MatterParameter(unreadableMatter)));
-        host.VerifyNothingRan();
-        var allowed = await host.SendAsync(RunPlaybook(playbookId, documentId, new Dictionary<string, string> { ["focus"] = "risk" }));
-
-        serverOwned.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        unreadable.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        allowed.StatusCode.Should().Be(HttpStatusCode.Accepted);
-        host.Orchestration.Verify(o => o.ExecuteAsync(
-            It.Is<PlaybookRunRequest>(r => r.RunUserId == host.Probe.SystemUserId),
-            It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()), Times.Once());
-    }
-
     // =========================================================================================
-    // GET /api/agent/playbooks/status/{jobId:guid} — a lookup fault is the same uniform 404 (task 164 r1)
+    // Owner round 12 item 6 — the caller's systemuserid on share / unshare (task 164 r1)
     // =========================================================================================
-
-    [Fact]
-    public async Task AgentStatus_ALookupFault_IsTheSameUniform404_AsAnUnknownRun()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var unknownRun = Guid.NewGuid();
-        var faultingRun = Guid.NewGuid();
-        host.Orchestration.Setup(o => o.GetRunStatusAsync(unknownRun, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((PlaybookRunStatus?)null);
-        host.Orchestration.Setup(o => o.GetRunStatusAsync(faultingRun, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("run store unavailable"));
-
-        var unknown = await host.SendAsync(Get($"/api/agent/playbooks/status/{unknownRun}"));
-        var faulting = await host.SendAsync(Get($"/api/agent/playbooks/status/{faultingRun}"));
-
-        faulting.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var faultingBody = await faulting.Content.ReadAsStringAsync();
-        faultingBody.Should().NotContain(faultingRun.ToString()).And.NotContain("run store unavailable");
-        Normalize(faultingBody).Should().Be(Normalize(await unknown.Content.ReadAsStringAsync()));
-    }
-
-    // =========================================================================================
-    // Owner round 12 item 6 — the caller's systemuserid on the agent list and on share / unshare (task 164 r1)
-    // =========================================================================================
-
-    [Fact]
-    public async Task AgentOwnedPlaybookList_FiltersByTheCallersSystemUserId_NotTheEntraOid()
-    {
-        await using var host = await PlaybookAuthHost.StartAsync();
-        var systemUserId = Guid.NewGuid();
-        host.Probe.SystemUserId = systemUserId;
-        host.Playbooks.Setup(p => p.ListUserPlaybooksAsync(It.IsAny<Guid>(), It.IsAny<PlaybookQueryParameters>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PlaybookListResponse { Items = [], TotalCount = 0, Page = 1, PageSize = 50 });
-        host.Playbooks.Setup(p => p.ListPublicPlaybooksAsync(It.IsAny<PlaybookQueryParameters>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PlaybookListResponse { Items = [], TotalCount = 0, Page = 1, PageSize = 50 });
-
-        (await host.SendAsync(Get("/api/agent/playbooks"))).StatusCode.Should().Be(HttpStatusCode.OK);
-
-        host.Playbooks.Verify(p => p.ListUserPlaybooksAsync(systemUserId, It.IsAny<PlaybookQueryParameters>(), It.IsAny<CancellationToken>()), Times.Once());
-        host.Playbooks.Verify(p => p.ListUserPlaybooksAsync(Guid.Parse(CallerOid), It.IsAny<PlaybookQueryParameters>(), It.IsAny<CancellationToken>()), Times.Never());
-    }
 
     [Fact]
     public async Task Share_And_Unshare_PassTheCallersSystemUserId_NotTheEntraOid()
@@ -1118,6 +934,70 @@ public class PlaybookRouteAuthorizationContractTests
         }
     }
 
+    public enum WriteDenial { NoWritePrivilege, NotOwner }
+
+    // Ordering (uac-r2 review of #3278): the authorization filters decide BEFORE the read-only guard. A caller without
+    // Write, or a non-owner, gets the usual 403 even on a playbook whose guard would refuse, and the guard is never asked
+    // (it reads the playbook and its nodes app-only, so asking it first would read for a caller who may not write).
+    [Theory]
+    [InlineData(WriteRoute.Canvas, WriteDenial.NoWritePrivilege)]
+    [InlineData(WriteRoute.Canvas, WriteDenial.NotOwner)]
+    [InlineData(WriteRoute.NodeDelete, WriteDenial.NoWritePrivilege)]
+    [InlineData(WriteRoute.NodeDelete, WriteDenial.NotOwner)]
+    public async Task Write_DeniedCaller_OnProtectedPlaybook_Is403_AndTheReadOnlyGuardIsNeverAsked(WriteRoute route, WriteDenial denial)
+    {
+        await using var host = await PlaybookAuthHost.StartAsync();
+        var request = ArrangeWriteRoute(host, route, storedIsPublic: false, requestIsPublic: false);
+        host.Nodes.Setup(n => n.EnsureCanvasSyncAllowedAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProtectedPlaybookCanvasSyncException(Guid.NewGuid(), "matter-health-single", ProtectedPlaybookReason.SystemFlag));
+        if (denial == WriteDenial.NotOwner)
+        {
+            host.Probe.HeldPrivileges.Add(WritePlaybookPrivilege);
+            host.Probe.SystemUserId = Guid.NewGuid(); // the arranged playbook is owned by another user
+        }
+
+        var response = await host.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        host.Nodes.Verify(n => n.EnsureCanvasSyncAllowedAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Playbooks.Verify(p => p.SaveCanvasLayoutAsync(It.IsAny<Guid>(), It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.DeleteNodeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    // D-97 / PB-08 (#1698) and #1498: after the caller passes Write and ownership, the canvas save and every per-node
+    // write route refuse a repo-deployed system playbook (409) or one the guard cannot verify (503), before any write.
+    [Theory]
+    [InlineData(WriteRoute.Canvas, ProtectedPlaybookReason.SystemFlag, HttpStatusCode.Conflict, "playbook_read_only")]
+    [InlineData(WriteRoute.NodeCreate, ProtectedPlaybookReason.SystemFlag, HttpStatusCode.Conflict, "playbook_read_only")]
+    [InlineData(WriteRoute.NodeUpdate, ProtectedPlaybookReason.NotificationType, HttpStatusCode.Conflict, "playbook_read_only")]
+    [InlineData(WriteRoute.NodeDelete, ProtectedPlaybookReason.RepoDeployedNodes, HttpStatusCode.Conflict, "playbook_read_only")]
+    [InlineData(WriteRoute.NodeScopes, ProtectedPlaybookReason.SystemFlag, HttpStatusCode.Conflict, "playbook_read_only")]
+    [InlineData(WriteRoute.Canvas, ProtectedPlaybookReason.Unverifiable, HttpStatusCode.ServiceUnavailable, "playbook_canvas_unverifiable")]
+    [InlineData(WriteRoute.NodeCreate, ProtectedPlaybookReason.Unverifiable, HttpStatusCode.ServiceUnavailable, "playbook_canvas_unverifiable")]
+    [InlineData(WriteRoute.NodeUpdate, ProtectedPlaybookReason.Unverifiable, HttpStatusCode.ServiceUnavailable, "playbook_canvas_unverifiable")]
+    [InlineData(WriteRoute.NodeDelete, ProtectedPlaybookReason.Unverifiable, HttpStatusCode.ServiceUnavailable, "playbook_canvas_unverifiable")]
+    [InlineData(WriteRoute.NodeScopes, ProtectedPlaybookReason.Unverifiable, HttpStatusCode.ServiceUnavailable, "playbook_canvas_unverifiable")]
+    public async Task Write_OnRepoDeployedSystemPlaybook_IsRefused_AndNothingIsWritten(
+        WriteRoute route, ProtectedPlaybookReason reason, HttpStatusCode expected, string errorCode)
+    {
+        await using var host = await PlaybookAuthHost.StartAsync();
+        var request = ArrangeWriteRoute(host, route, storedIsPublic: false, requestIsPublic: false);
+        host.Probe.HeldPrivileges.Add(WritePlaybookPrivilege);
+        host.Nodes.Setup(n => n.EnsureCanvasSyncAllowedAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ProtectedPlaybookCanvasSyncException(Guid.NewGuid(), "matter-health-single", reason));
+
+        var response = await host.SendAsync(request);
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(errorCode);
+        host.Playbooks.Verify(p => p.SaveCanvasLayoutAsync(It.IsAny<Guid>(), It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.SyncCanvasToNodesAsync(It.IsAny<CanvasSyncPermit>(), It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.CreateNodeAsync(It.IsAny<Guid>(), It.IsAny<CreateNodeRequest>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.UpdateNodeAsync(It.IsAny<Guid>(), It.IsAny<UpdateNodeRequest>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.DeleteNodeAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Nodes.Verify(n => n.UpdateNodeScopesAsync(It.IsAny<Guid>(), It.IsAny<NodeScopesRequest>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
     [Theory]
     [InlineData(WriteRoute.Update)]
     [InlineData(WriteRoute.Canvas)]
@@ -1202,6 +1082,9 @@ public class PlaybookRouteAuthorizationContractTests
             .ReturnsAsync(new PlaybookResponse { Id = playbookId, Name = "Owned", IsPublic = storedIsPublic, OwnerId = systemUserId });
         var node = new PlaybookNodeDto { Id = nodeId, PlaybookId = playbookId, Name = "Node" };
         host.Nodes.Setup(n => n.GetNodeAsync(nodeId, It.IsAny<CancellationToken>())).ReturnsAsync(node);
+        // A user-authored playbook: the read-only guard (D-97 / PB-08, #1498) lets the canvas and node writes through.
+        host.Nodes.Setup(n => n.EnsureCanvasSyncAllowedAsync(playbookId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CanvasSyncPermit(playbookId, Array.Empty<object>()));
 
         HttpRequestMessage request;
         switch (route)
@@ -1217,7 +1100,7 @@ public class PlaybookRouteAuthorizationContractTests
             case WriteRoute.Canvas:
                 host.Playbooks.Setup(p => p.SaveCanvasLayoutAsync(playbookId, It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new CanvasLayoutResponse { PlaybookId = playbookId });
-                host.Nodes.Setup(n => n.SyncCanvasToNodesAsync(playbookId, It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()))
+                host.Nodes.Setup(n => n.SyncCanvasToNodesAsync(It.Is<CanvasSyncPermit>(p => p.PlaybookId == playbookId), It.IsAny<CanvasLayoutDto>(), It.IsAny<CancellationToken>()))
                     .Returns(Task.CompletedTask);
                 request = Authenticated(HttpMethod.Put, $"/api/ai/playbooks/{playbookId}/canvas", CallerOid);
                 request.Content = JsonContent.Create(new { layout = new { } });
@@ -1315,24 +1198,10 @@ public class PlaybookRouteAuthorizationContractTests
         return request;
     }
 
-    private static HttpRequestMessage RunPlaybook(Guid playbookId, Guid documentId)
-    {
-        var request = Authenticated(HttpMethod.Post, "/api/agent/run-playbook", CallerOid);
-        request.Content = JsonContent.Create(new { playbookId, documentId });
-        return request;
-    }
-
     private static HttpRequestMessage Execute(Guid playbookId, IReadOnlyDictionary<string, string> parameters, params Guid[] documentIds)
     {
         var request = Authenticated(HttpMethod.Post, $"/api/ai/playbooks/{playbookId}/execute", CallerOid);
         request.Content = JsonContent.Create(new { documentIds, parameters });
-        return request;
-    }
-
-    private static HttpRequestMessage RunPlaybook(Guid playbookId, Guid documentId, IReadOnlyDictionary<string, string> parameters)
-    {
-        var request = Authenticated(HttpMethod.Post, "/api/agent/run-playbook", CallerOid);
-        request.Content = JsonContent.Create(new { playbookId, documentId, parameters });
         return request;
     }
 
@@ -1540,10 +1409,6 @@ public class PlaybookRouteAuthorizationContractTests
             // Handler parameter types of routes these tests never call (the mappers need them to be services).
             builder.Services.AddSingleton(Sharing.Object);
             builder.Services.AddSingleton(new Mock<IChatClient>(MockBehavior.Strict).Object);
-            builder.Services.AddScoped<ChatSessionManager>(_ =>
-                throw new InvalidOperationException("POST /api/agent/message is not exercised by this host"));
-            builder.Services.AddScoped<SprkChatAgentFactory>(_ =>
-                throw new InvalidOperationException("POST /api/agent/message is not exercised by this host"));
 
             configureServices?.Invoke(builder.Services);
 
@@ -1557,7 +1422,6 @@ public class PlaybookRouteAuthorizationContractTests
             _app.MapPlaybookEndpoints();
             _app.MapNodeEndpoints();
             _app.MapPlaybookRunEndpoints();
-            _app.MapAgentEndpoints();
 
             await _app.StartAsync();
             _client = _app.GetTestClient();
@@ -1619,6 +1483,7 @@ public class PlaybookRouteAuthorizationContractTests
                 .Setup(o => o.ExecuteAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
                 .Returns((PlaybookRunRequest r, HttpContext _, CancellationToken ct) => SucceedingStream(r.PlaybookId, ct));
 
+        /// <summary>A stored run for <paramref name="runId"/> (used by PlaybookRunStreamTerminalErrorContractTests).</summary>
         public void RunStatus(Guid runId, string? startedByOid) =>
             Orchestration.Setup(o => o.GetRunStatusAsync(runId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PlaybookRunStatus

@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// </summary>
 /// <remarks>The lookup is the real <see cref="DirectMessageOwnerTeam"/> over <see cref="DirectMessageOwnerTeamDouble"/>; Dataverse is
 /// an in-memory row store behind <see cref="IGenericEntityService"/>.</remarks>
-public class DirectMessageOwnerStepTests
+public partial class DirectMessageOwnerStepTests
 {
     private static readonly Guid MessageId = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000001");
     private static readonly Guid ThreadId = Guid.Parse("a1a1a1a1-0000-0000-0000-000000000002");
@@ -275,6 +275,23 @@ public class DirectMessageOwnerStepTests
         await Step(Resolved()).GrantThenOwnDirectAsync(MessageId, Direct(), CancellationToken.None);
 
         OwningTeam("sprk_communication", MessageId).Should().BeNull();
+        _log.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APrivateMessage_CarryingOnlyAContextReference_HasNoOwnershipParent_AndMovesToTheDirectTeam()
+    {
+        // fm task 056: the context reference cites a record; it never files the message under it.
+        var row = DirectMessage();
+        row[PrivateContextColumns.Matter] = new EntityReference("sprk_matter", Guid.NewGuid());
+        Store(row);
+
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Should().BeEmpty();
+        DirectMessageOwnerStep.WhyFiledUnderARecord(row).Should().BeNull();
+
+        await Step(Resolved()).GrantThenOwnDirectAsync(MessageId, Direct(), CancellationToken.None);
+
+        OwningTeam("sprk_communication", MessageId).Should().Be(DirectTeam);
         _log.Errors.Should().BeEmpty();
     }
 
@@ -910,7 +927,7 @@ public class DirectMessageOwnerStepTests
             return Task.FromException(new InvalidOperationException("Refused."));
 
         var row = _rows[(table, id)];
-        row.GetAttributeValue<long>("versionnumber").ToString(System.Globalization.CultureInfo.InvariantCulture).Should().Be(version);
+        DirectMessageOwnerStep.VersionOf(row)!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture).Should().Be(version);
         var team = (EntityReference)fields["ownerid"];
         row["ownerid"] = team;
         row["owningteam"] = team;

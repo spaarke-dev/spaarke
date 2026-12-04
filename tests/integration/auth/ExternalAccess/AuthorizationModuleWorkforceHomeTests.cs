@@ -541,6 +541,7 @@ public sealed class AuthorizationModuleWorkforceHomeTests
                 ["AzureAd:TenantId"] = SpaarkeTenantId,
                 ["AzureAd:ClientId"] = BffClientId,
                 ["AzureAd:Audience"] = "api://" + BffClientId,
+                // Retired setting, left SET on purpose: no scheme may accept it (the default scheme ignores it since 2026-12-01).
                 ["AgentToken:CopilotAudience"] = CopilotAudience,
                 ["Ciam:Instance"] = $"https://{CiamTenantId}.ciamlogin.com/",
                 ["Ciam:TenantId"] = CiamTenantId,

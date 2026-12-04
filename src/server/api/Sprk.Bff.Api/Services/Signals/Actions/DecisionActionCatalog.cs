@@ -155,6 +155,30 @@ public static class DecisionActionCatalog
     /// <summary>The <see cref="DecisionActionDefinition.Composer"/> value for the shared EmailComposer (task 160, D-179).</summary>
     public const string EmailComposer = "email";
 
+    /// <summary>spaarke-intake-pipeline-r1 task 017: the intake approval actions. A plan that offers either is an intake decision plan
+    /// (<see cref="IsIntakeDecisionPlan"/>), which the commit route never lets be dismissed or resolved alongside other items.</summary>
+    public const string ApproveIntakeCode = "approve-intake";
+
+    /// <inheritdoc cref="ApproveIntakeCode"/>
+    public const string RejectIntakeCode = "reject-intake";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 016: the intake triage Work Item's one action (moves the request from Needs triage to In
+    /// review). An intake decision code (<see cref="IsIntakeDecisionPlan"/>), and the one that leaves its Signal open
+    /// (<see cref="DecisionActionDefinition.ResolvesSignal"/> false): the re-evaluation closes it ConditionCleared.</summary>
+    public const string CompleteTriageCode = "complete-triage";
+
+    /// <summary>Tasks 016/017: every intake decision code, the ONE list <see cref="IsIntakeDecisionPlan"/> reads. Only the intake policies'
+    /// definition kind (<c>scripts/Apply-DoLanePolicies.ps1</c>, <c>intake-approval-policies</c>) may author them.</summary>
+    public static readonly IReadOnlyList<string> IntakeDecisionCodes = [ApproveIntakeCode, RejectIntakeCode, CompleteTriageCode];
+
+    /// <summary>
+    /// True when <paramref name="actionCodes"/> names an intake decision action (task 017's approve/reject, task 016's complete-triage). THE
+    /// one rule (ontology-r1, 2026-11-28) behind three refusals that must never drift apart: the plan offers no dismissal reason
+    /// (<see cref="DecisionPlanService"/>), and the commit route refuses a dismissal and any Also resolve of such an item.
+    /// </summary>
+    public static bool IsIntakeDecisionPlan(IEnumerable<string> actionCodes) =>
+        actionCodes.Any(code => IntakeDecisionCodes.Contains(code, StringComparer.Ordinal));
+
     private const string ApproveVarianceEffect = "The Decision Record is the approval; nothing else is written";
 
     private static readonly DecisionActionParameter[] MessageParameters =
@@ -180,12 +204,12 @@ public static class DecisionActionCatalog
                 new("bcc", "Bcc", DecisionParameterKind.Text, Required: false,
                     Hint: "Blind-copied recipients; hidden from the others"),
                 // Task 043 / 070: which of the matter's outside firms the inquiry is to (sprk_regardingorganization).
-                new("outsideFirm", "Outside firm", DecisionParameterKind.Lookup, Required: false,
-                    Hint: "The outside firm the inquiry is to; recorded on the inquiry so replies are tracked per firm",
+                new("outsideFirm", "Addressee firm", DecisionParameterKind.Lookup, Required: false,
+                    Hint: "The outside firm this inquiry is addressed to; replies are tracked per firm",
                     LookupEntity: "sprk_organization"),
             ],
             [
-                "Sends the message above to the recipient",
+                "Sends the message to the recipient",
                 "Records the inquiry against the matter",
                 "The item stays open until the budget is revised or the variance approved",
             ],
@@ -196,7 +220,7 @@ public static class DecisionActionCatalog
         new("revise-budget", "Revise budget", DecisionLane.Decide, IsNextStep: false, WorkType: "fund",
             [
                 new("budget", "Budget to revise", DecisionParameterKind.Lookup, Required: true,
-                    Hint: "Pre-selected when the matter has one budget; the user picks one when it has several (D-18)",
+                    Hint: "Chosen automatically when the matter has one budget; pick the budget to revise when it has several.",
                     LookupEntity: "sprk_budget"),
                 new("amount", "New budget", DecisionParameterKind.Money, Required: true),
                 new("reason", "Reason for revision", DecisionParameterKind.TextArea, Required: true),
@@ -250,6 +274,45 @@ public static class DecisionActionCatalog
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
 
+        // spaarke-intake-pipeline-r1 task 017 (owner decision 2026-11-28, ontology-r1 condition (a)4): the intake approval Work Item's two
+        // actions, about the request (sprk_servicerequest). Exactly one is taken (mutual Excludes). Approve releases the AI output to the
+        // requester through the door's return, which cannot be called back (Tier4, external). WorkType is null on purpose: the Console's
+        // card comes from the intake POLICY's work type (reviewIntake, task 019), not from this action's.
+        new(ApproveIntakeCode, "Approve", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("note", "Approval note", DecisionParameterKind.TextArea, Required: false)],
+            [
+                "Records the approved version of each output document",
+                "Continues the request: the output is returned to the requester",
+            ],
+            Excludes: [RejectIntakeCode],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true, RecordOfTruthImpact: true) },
+
+        new(RejectIntakeCode, "Reject", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("reason", "Reason for rejecting", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [
+                "Ends this run without returning its output",
+                "Moves the request back to In review",
+            ],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
+
+        // spaarke-intake-pipeline-r1 task 016 (owner decision 2026-11-28; ontology-r1 guidance): the intake triage Work Item's one action,
+        // about the request. ResolvesSignal = false, the non-resolving Decide semantics (D-119's inquiry, D-128's reminder): the Signal stays
+        // open, Acknowledged and linked to the review's record, and the re-evaluation the executor queues closes it ConditionCleared once the
+        // stage has left Needs triage. Never Acted, so a later Needs triage of the same request raises a NEW episode (no #3340 re-raise gap).
+        // WorkType null for the same reason as the approval's (task 019).
+        new(CompleteTriageCode, "Complete triage", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [new("note", "Triage note", DecisionParameterKind.TextArea, Required: false)],
+            [
+                "Moves the request from Needs triage to In review",
+                "The item closes once the request has left Needs triage",
+            ],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true), ResolvesSignal = false },
+
         // D-178 (task 159): the no-budget decision creates a Task (a sprk_event of type Task), not a Work Assignment. A Decide-lane plan
         // action only: Add To Do and Assign Work are what the plan offers as its Next steps.
         new("assign-task", "Assign Task", DecisionLane.Decide, IsNextStep: false, WorkType: null,
@@ -262,7 +325,7 @@ public static class DecisionActionCatalog
                     Hint: "Emails the person the task, and notifies them in Spaarke", DefaultValue: "true"),
             ],
             [
-                "Creates a task (an event of type Task) linked to the record, assigned to the person above, when the decision is recorded",
+                "Creates a task (an event of type Task) linked to the record, assigned to the person you choose, when the decision is recorded",
                 "With Send email notification on, emails the person the task and notifies them in Spaarke",
             ],
             Excludes: [],
@@ -292,14 +355,14 @@ public static class DecisionActionCatalog
                 new("assignee", "Reassign to", DecisionParameterKind.Person, Required: true),
                 new("note", "Note to them", DecisionParameterKind.TextArea, Required: false),
             ],
-            ["Assigns the item to the person above"],
+            ["Assigns the item to the person you choose"],
             Excludes: [],
             DecisionRecordClass.Routine)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier3, Reversible: true, RecordOfTruthImpact: true) },
 
         new("send-reminder", "Send a reminder", DecisionLane.Do, IsNextStep: false, WorkType: null,
             MessageParameters,
-            ["Sends the message above to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
+            ["Sends the message to the recipient", "The response date is unchanged", "The item stays open until the work is done or its due date moves"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), ResolvesSignal = false, SendsMessage = true, Composer = EmailComposer },
@@ -355,7 +418,7 @@ public static class DecisionActionCatalog
 
         new("send-email", "Send Notification Email", PlanLane: null, IsNextStep: true, WorkType: null,
             MessageParameters,
-            ["Sends the message above when the decision is recorded"],
+            ["Sends the message when the decision is recorded"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true), SendsMessage = true, Composer = EmailComposer },
@@ -388,8 +451,11 @@ public static class DecisionActionCatalog
     private static readonly DecisionActionDefinition[] DeclaredBilling =
     [
         // ---- Line decisions (subject: the invoice line) ------------------------------------------------------
+        // ebilling-r1 095f-2d1 (EB-D-236; design 8, Q6): "note" declared optional on the three line decisions, the Values key the line decision
+        // service writes on each line's own record when a note is given. The writer reads only required parameters, so declaring it changes no
+        // behaviour. (Accepted in bulk writes accept-line records with no note.)
         new("accept-line", "Accept line", DecisionLane.Decide, IsNextStep: false, WorkType: null,
-            [],
+            [NoteParameter()],
             ["Accepts the line at its billed amount"],
             Excludes: ["reduce-line", "disallow-line"],
             DecisionRecordClass.Routine)
@@ -399,6 +465,7 @@ public static class DecisionActionCatalog
             [
                 new("approvedAmount", "Approved amount", DecisionParameterKind.Money, Required: true),
                 new("reason", "Reason for reduction", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint),
+                NoteParameter(),
             ],
             ["Sets the line's approved amount below its billed amount", "Recomputes the invoice totals"],
             Excludes: ["disallow-line"],
@@ -406,7 +473,7 @@ public static class DecisionActionCatalog
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
 
         new("disallow-line", "Disallow line", DecisionLane.Decide, IsNextStep: false, WorkType: null,
-            [new("reason", "Reason for disallowing", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [new("reason", "Reason for disallowing", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint), NoteParameter()],
             ["Sets the line's approved amount to zero", "Recomputes the invoice totals"],
             Excludes: [],
             DecisionRecordClass.Judgement)
@@ -420,23 +487,27 @@ public static class DecisionActionCatalog
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, RecordOfTruthImpact: true) },
 
+        // ebilling-r1 095f-2a (EB-D-236; design 8, Q6 answered by ontology-r1): "note" declared optional, the Values key the service writes when
+        // a note is given. The writer reads only required parameters, so declaring it changes no behaviour.
         new("reject-invoice", "Reject invoice", DecisionLane.Decide, IsNextStep: false, WorkType: null,
-            [new("reason", "Reason for rejection", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [new("reason", "Reason for rejection", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint), NoteParameter()],
             ["Rejects the whole invoice; the rejection is final", "The firm sees the reason"],
             Excludes: ["return-to-firm"],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true, RecordOfTruthImpact: true) },
 
         new("return-to-firm", "Return to firm", DecisionLane.Decide, IsNextStep: false, WorkType: null,
-            [new("reason", "Reason for returning", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [new("reason", "Reason for returning", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint), NoteParameter()],
             ["Returns the invoice to the firm to correct and resubmit", "The firm sees the reason"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true, RecordOfTruthImpact: true) },
 
         // ---- Override (D-24; subject: the invoice the accepted submission created) ----------------------------
+        // ebilling-r1 095f-2c (EB-D-236; design 8, Q6): "note" declared optional, the Values key the Override service writes when a note is given.
+        // The writer reads only required parameters, so declaring it changes no behaviour. (return-to-firm, the blocked return's code too, has it from 095f-2a.)
         new("override-submission", "Override blocking failure", DecisionLane.Decide, IsNextStep: false, WorkType: null,
-            [new("reason", "Reason for overriding", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint)],
+            [new("reason", "Reason for overriding", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint), NoteParameter()],
             ["Accepts the submission despite its blocking failure", "The overridden finding stays visible to the reviewer"],
             Excludes: [],
             DecisionRecordClass.Judgement)
@@ -466,6 +537,55 @@ public static class DecisionActionCatalog
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
+
+        // ---- Invoice-level adjustments (ebilling-r1 095f-2b, EB-D-241; design 3 option A; subject: the invoice) --------------------------
+        // Recorded only by the adjustment service, after the adjustment line and the totals land, never through the Signals commit route
+        // (BillingActions only). The gates follow add-line: a reviewer-made change to the invoice's totals that a later decision can undo; the
+        // firm sees the resulting totals, not the record. Each parameter code is its Values key. remove-adjustment declares no reason: the
+        // remove route takes none.
+        new("add-adjustment", "Add adjustment", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [
+                new("method", "Method", DecisionParameterKind.Choice, Required: true,
+                    Options: [new("percent", "Percent of fees after line adjustments"), new("fixed", "Fixed amount")]),
+                new("value", "Value", DecisionParameterKind.Money, Required: true),
+                new("rule", "Billing rule", DecisionParameterKind.Lookup, Required: false, LookupEntity: "sprk_policyversion"),
+                new("reason", "Reason for the adjustment", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint),
+                NoteParameter(),
+            ],
+            ["Adds an invoice-level adjustment (a percent of fees or a fixed amount)", "Recomputes the invoice totals"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
+
+        new("remove-adjustment", "Remove adjustment", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [
+                new("adjustment", "Adjustment", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_billingevent"),
+                NoteParameter(),
+            ],
+            ["Removes an invoice-level adjustment (the line is kept, inactive)", "Recomputes the invoice totals"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true) },
+
+        // ---- Operator finish of a stranded decision (ebilling-r1 ISS-034 / iss034a, EB-D-244; subject: the invoice) ----------------------
+        // Recorded only by SubmissionOverrideService's operator finish, never through the Signals commit route (BillingActions only). The
+        // operator's own step when finishing ANOTHER person's recorded-but-unfinished override-submission or blocked return-to-firm exactly as
+        // it was recorded: the finished record keeps its decider, reason, note and resolved Signals; this record names it ("finishedDecision",
+        // the finished code; "finishedRecord", its Decision Record) with the operator's required reason and optional note. Not reversible (the
+        // finish releases or returns the invoice), a record-of-truth change, and externally visible (a finished return reaches the firm, as
+        // return-to-firm's does), so it gates Tier4 as the most serious decision it can finish (ontology-r1 review: Tier4 and Judgement confirmed).
+        new("finish-stranded-decision", "Finish stranded decision", DecisionLane.Decide, IsNextStep: false, WorkType: null,
+            [
+                new("finishedDecision", "Finished decision", DecisionParameterKind.Choice, Required: true,
+                    Options: [new("override-submission", "Override blocking failure"), new("return-to-firm", "Return to firm")]),
+                new("finishedRecord", "Finished Decision Record", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_decisionrecord"),
+                new("reason", "Reason for finishing it", DecisionParameterKind.TextArea, Required: true, Hint: ReasonHint),
+                NoteParameter(),
+            ],
+            ["Finishes another person's recorded override or return exactly as it was recorded", "Records who finished it; the original decision and its decider are unchanged"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier4, Reversible: false, ExternallyVisible: true, RecordOfTruthImpact: true) },
     ];
 
     /// <summary>The billing set with every exclusion made mutual. Its codes never overlap <see cref="Definitions"/> (checked at static
@@ -566,14 +686,14 @@ public static class DecisionActionCatalog
 
         new("pin-procedure", "Pin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Applies the Procedure to the record at the version above"],
+            ["Applies the Procedure to the record at the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },
 
         new("unpin-procedure", "Unpin Procedure version", PlanLane: null, IsNextStep: false, WorkType: null,
             [ProcedureParameter(required: true), VersionParameter(), NoteParameter()],
-            ["Removes the record's pin of the Procedure to the version above"],
+            ["Removes the record's pin of the Procedure to the version you choose"],
             Excludes: [],
             RecordProcedureRoutine)
         { Gate = RecordProcedureGate },

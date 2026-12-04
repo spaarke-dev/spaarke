@@ -1,7 +1,7 @@
 # sprk_invoicesubmission (Invoice Submission)
 
 > **Project**: ebilling-r1, task 020 (FR-10, FR-05, FR-17, FR-20, D-37)
-> **Last Updated**: 2026-10-19
+> **Last Updated**: 2026-11-25 (task 189: files section); 2026-10-19
 > **Script**: `scripts/ebilling/Deploy-EbillingSubmissionSchema.ps1` (idempotent, additive; a second run changes nothing)
 > **Solution**: `SpaarkeMaster` (unmanaged, in dev). Solution source, forms and views are synced by task 029.
 
@@ -22,7 +22,7 @@ User-owned, entity set `sprk_invoicesubmissions`, primary name `sprk_name` (text
 | `sprk_processingstatus` | Choice (local) | Received 100000000, Processing 100000001, Accepted 100000002, Rejected 100000003, Failed 100000004. |
 | `sprk_outcomereasoncode` | Text (100) | Stable reason code for Failed or Rejected (FR-21). |
 | `sprk_findingsjson` | Multiline (1,048,576), **field-secured, BFF only** | Findings that caused a rejection, as JSON, Duplicate detail included. Field-secured (task 122, #2235): only "Spaarke BFF-Managed Field Writers" (the BFF application users) reads, creates and updates it, and no reader profile is granted, so every other user reads null on the form and the Web API. Not on any form. Every BFF reader reads it app-only (`FindingsJsonAppOnlyReadGuardTests`); the D-176 Duplicate check is applied on `/review` and `/blocked`. Set by `scripts/ebilling/Set-EbillingFindingsJsonFieldSecurity.ps1`. |
-| `sprk_firmnoticetext` | Multiline (100,000) | The notice text sent to the firm (FR-50). |
+| `sprk_firmnoticetext` | Multiline (100,000), **field-secured, BFF only** | The notice sent to the firm (FR-50), stored as ONE JSON object written by the BFF after the email goes out (task 132, EB-D-259): `{ "v": 1, "source": "Reviewer" \| "Action" \| "Template", "kind": "ReturnedToFirm" \| "InvoiceRejected" \| "SubmissionRejected" \| "ApprovedWithAdjustments", "subject": "<as sent>", "prose": "<the screened prose, plain text>", "html": "<the body as sent>" \| null, "htmlOmitted": false \| true }`. `prose` is what the reviewer confirmed and is always kept; `html` is dropped (`htmlOmitted` true) only when it would not fit. Firm-facing source data, so a reader (task 130g) re-screens `prose` with `FirmNoticeProse` before showing it and never renders the stored `html`. Field-secured (task 132): only "Spaarke BFF-Managed Field Writers" (the BFF application users) reads, creates and updates it, no reader profile is granted, and it is on no form. Set by `scripts/ebilling/Set-EbillingFirmNoticeTextFieldSecurity.ps1`. |
 | `sprk_ponumber` | Text (100) | PO number as entered at submission (FR-18). |
 | `sprk_receivedon` | Date and time (user local) | When the submission was received. |
 | `sprk_correlationid` | Text (100) | Correlation id, same shape as on `sprk_invoice`. |
@@ -46,7 +46,7 @@ All are optional except `sprk_vendororg`, which is **SystemRequired** (alternate
 |---|---|---|---|
 | `sprk_submitter` | `contact` | `sprk_invoicesubmission_submitter_contact` | Who submitted (persons are contacts). |
 | `sprk_vendororg` | `sprk_organization` | `sprk_invoicesubmission_vendororg_organization` | The firm. Same name as on `sprk_invoice`. Part of the alternate key. |
-| `sprk_document` | `sprk_document` | `sprk_invoicesubmission_document_document` | The submitted PDF. |
+| `sprk_document` | `sprk_document` | `sprk_invoicesubmission_document_document` | Set only on a from-document submission (channel Internal): the existing Document the intake read the PDF from. It is the source, not the invoice's file; the invoice's PDF is its Stored File (see "Files" below). Empty on every other channel. |
 | `sprk_reportdocument` | `sprk_document` | `sprk_invoicesubmission_reportdocument_document` | The rejection or adjustment report PDF. |
 | `sprk_invoice` | `sprk_invoice` | `sprk_invoicesubmission_invoice_invoice` | The resulting invoice; empty unless accepted. |
 | `sprk_resubmissionof` | `sprk_invoicesubmission` (self) | `sprk_invoicesubmission_resubmissionof` | The earlier submission a Correction replaces (task 097b, EB-D-179 item 1); empty for a New submission. **Field-secured, readable by everyone, settable only by the server** (task 097 second review F2, owner decision 2026-10-30). **Writes:** only "Spaarke BFF-Managed Field Writers" (the BFF application users) hold read, create and update; the BFF sets it once, on the submission's create, after the intake's Correction checks (`InvoiceSubmissionService` and `SubmitInvoiceFromEmailOperation`, through `ITrackingNumberAllocator`, i.e. the app-only `IGenericEntityService`), and no BFF code updates it. Any other profile that can create or update it is a FAIL in the script, the platform System Administrator profile excepted. **Reads:** "Spaarke BFF-Managed Field Readers" (on every business unit's default team) holds read only, so every user still sees it on the form and the Web API, and the BFF's own reads (commit gate, after-steps, evaluation snapshot) are app-only. Every BFF write is pinned app-only by `ResubmissionOfAppOnlyWriteGuardTests`; the script and the SpaarkeMaster source are pinned to each other by `ResubmissionOfFieldSecurityAgreementTests`. Set by `scripts/ebilling/Set-EbillingResubmissionOfFieldSecurity.ps1`. |
@@ -77,3 +77,7 @@ Lengths follow `projects/spaarke-ontology-platform-r1/notes/140-schema-delta.md`
 
 - The Web API navigation names follow the lookup schema names: `sprk_VendorOrg@odata.bind`, `sprk_Document@odata.bind`, `sprk_ReportDocument@odata.bind`, `sprk_Invoice@odata.bind`, `sprk_ResubmissionOf@odata.bind`, `sprk_Submitter@odata.bind`, `sprk_RegardingMatter@odata.bind`, and so on; value properties are `_sprk_vendororg_value` etc.
 - Secure-record family (task 013, for unified-access-control-r2 review): a child table in `config/secure-record-owner-role.json`, `SecureChildLineage` (every core-record lookup plus its invoice / line / document parents) and `RecordOwnerAssignmentCensusTests.ChildTables`; the Secure Record Owner role holds Read on it (dev, 2026-10-15). It carries `sprk_createdbyperson` (lookup to systemuser, field-secured so only the BFF writes it; created by this table's schema script, secured by `scripts/Set-ChildRecordCreatorPersonSchema.ps1`, which lists the table with SpaarkeMaster as its solution home).
+
+## Files (EB-D-148, task 189)
+
+Since the file-store model the invoice's PDF is its [Stored File](sprk_storedfile.md) (purpose Invoice PDF) on every channel (`InvoiceSubmissionPersister`, task 094). `sprk_document` above names only the source Document of a from-document submission, which the job copies from; it does not hold the file. A from-email submission still records its `.eml` as `sprk_sourceemaildocument`, equal to the `sprk_sourcedocument` of the invoice's Stored Files. The all-or-nothing Submit Invoice sequence is in [EBILLING-FILE-STORE.md](../architecture/EBILLING-FILE-STORE.md).

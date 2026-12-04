@@ -219,6 +219,26 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("title").GetString().Should().Be("Forbidden");
         doc.RootElement.GetProperty("detail").GetString().Should().Be($"You do not have access to this {noun}");
+        // ADR-019 (review F2): the out-of-scope-root deny carries the stable code its sibling denies carry.
+        doc.RootElement.GetProperty("reasonCode").GetString().Should().Be("sdap.access.deny.insufficient_rights");
+    }
+
+    [Theory]
+    [MemberData(nameof(Roots))]
+    public async Task Events_ForACallerWithRead_AnswerNoProblemBody_AndNoReasonCode(string segment)
+    {
+        // Must not fire: the deny code belongs to the 403 only; an allowed read is a 200 collection, not a problem.
+        _fixture.Principal = Principal(segment, ExternalAccessLevel.ViewOnly, RecordA);
+        _fixture.Data.Add(segment, RecordA, "Hearing");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/events");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("reasonCode", out _).Should().BeFalse();
+        doc.RootElement.TryGetProperty("title", out _).Should().BeFalse();
+        doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(1);
     }
 
     // =====================================================================

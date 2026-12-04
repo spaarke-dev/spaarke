@@ -63,26 +63,106 @@ public record SaveResponse
     [JsonConverter(typeof(JsonStringEnumConverter))]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public EmailFilingOutcome? EmailFiling { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 138 (#2209): a re-save of an email already saved to the same record that named
+    /// attachments not yet saved under its <c>.eml</c> — the file names of those attachments, which this save's job adds as
+    /// documents under the existing <c>.eml</c> (no second <c>.eml</c>). Omitted (<c>null</c>) on every other answer,
+    /// including "already saved" (<see cref="Duplicate"/>). Additive: clients that do not know the field ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AttachmentsAdded { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 138 (#2209): the attachments a re-save of an already saved email named that its stored
+    /// <c>.eml</c> does not hold (the first save left them out), by file name. They are NOT added: the app creates attachment
+    /// documents only from the stored <c>.eml</c>, never from the request's bytes. Present on the add answer and on the
+    /// "already saved" (<see cref="Duplicate"/>) one; omitted (<c>null</c>) when empty. Additive: clients that do not know the
+    /// field ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AttachmentsNotStored { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 141 review: the attachments a save of an already saved email named that its stored
+    /// <c>.eml</c> holds but no email save ever creates a document for (the attachment noise filter drops them: a calendar
+    /// file, a blocked extension, an inline or signature image, a tiny image, an oversized file; or they have no content), by
+    /// file name. They are NOT added, and saving the email again would not add them either. Present on the add answer and on
+    /// the "already saved" (<see cref="Duplicate"/>) one; omitted (<c>null</c>) when empty. Additive: clients that do not
+    /// know the field ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AttachmentsNotSaveable { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 143 (owner A1): an Attachment save whose bytes are identical to an existing Spaarke
+    /// document (content de-dup, FR-C3). <c>true</c> on that success answer only: nothing was created, nothing was written to
+    /// the existing document, and nothing was re-filed. Omitted (<c>false</c>) on every other answer. Additive: clients that
+    /// do not know the field ignore it.
+    /// </summary>
+    /// <remarks>
+    /// Stays <c>true</c> when <see cref="ExistingDocument"/> is withheld, so the pane can still say "Already in Spaarke".
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ContentDuplicate { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 143 (owner A1): the existing document a <see cref="ContentDuplicate"/> Attachment save
+    /// matched, so the pane can say "Already in Spaarke as {name}" and open it. Omitted (<c>null</c>) on every other answer.
+    /// Additive.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Withheld unless the caller may see that document</b> — decided at the ENDPOINT (ADR-008), as the
+    /// name-collision refusal's identity is (<see cref="SaveError.ExistingDocumentName"/>): the content de-dup finds it
+    /// app-only by hash, so the caller may not be allowed to see it. The caller must hold <c>Read</c> on it AND the external
+    /// document narrowing must show it; without Read, a hidden document, or a check that faults, the field is omitted (fail
+    /// closed) and <see cref="ContentDuplicate"/> alone remains.</para>
+    /// <para>Also omitted when the document's name could not be read: the pane then says "Already in Spaarke".</para>
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExistingDocumentReference? ExistingDocument { get; init; }
+}
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 143: an existing <c>sprk_document</c> a save answer names (<see cref="SaveResponse.ExistingDocument"/>).
+/// </summary>
+public record ExistingDocumentReference
+{
+    /// <summary>The existing <c>sprk_document</c> id. The pane opens it through <c>GET /api/documents/{id}/open-links</c>, which re-checks Read.</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>Its display name (<c>sprk_documentname</c>).</summary>
+    public required string Name { get; init; }
 }
 
 /// <summary>
 /// Task 131 (#2171): the outcome of filing the reconciled email communication to the save's record. Serialized by name
-/// (<c>"Filed"</c>, <c>"AlreadyFiled"</c>, <c>"NotPermitted"</c>, <c>"Failed"</c>), as <see cref="ArtifactType"/> is.
-/// "Nothing to report" is not a member: the property is omitted instead.
+/// (<c>"Filed"</c>, <c>"AlreadyFiled"</c>, <c>"NotPermitted"</c>, <c>"Failed"</c>, <c>"FiledUnconfirmed"</c>), as
+/// <see cref="ArtifactType"/> is. "Nothing to report" is not a member: the property is omitted instead. A client ignores a
+/// value it does not know (task 131's reader), so a new member is additive.
 /// </summary>
 public enum EmailFilingOutcome
 {
     /// <summary>The email's communication was unfiled and is now filed to the save's record.</summary>
     Filed,
 
-    /// <summary>The communication was already filed (to any record) and was left as it was.</summary>
+    /// <summary>The communication was already filed and was not moved. Task 140: when the save's record is its only regarding
+    /// and it was not yet confirmed, the save confirmed it (Resolved); otherwise — filed to other records only, or already
+    /// confirmed — it was left as it was. A row the save's record is on that could not be confirmed is
+    /// <see cref="FiledUnconfirmed"/>.</summary>
     AlreadyFiled,
 
     /// <summary>The caller may not change the communication, so it was left unfiled.</summary>
     NotPermitted,
 
     /// <summary>The filing could not be completed; the communication was left as it was.</summary>
-    Failed
+    Failed,
+
+    /// <summary>Task 140: the communication is filed to the save's record, unconfirmed, and the save could not confirm it (the
+    /// caller may not change it, the confirmation failed, or the row may not be confirmed by a save: another record is filed
+    /// beside it, it is Ambiguous, or its pair type does not name the record's table); it was left as it was and still needs
+    /// confirming in Spaarke.</summary>
+    FiledUnconfirmed,
 }
 
 /// <summary>

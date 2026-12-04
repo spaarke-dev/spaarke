@@ -380,7 +380,7 @@ describe('buildQuickSaveRecordLink / isUrlOnConfiguredOrigin (task 110 — the "
 
   it('builds the sprk_document record URL with the shared builder, tolerating a trailing slash on ORG_URL', () => {
     expect(buildQuickSaveRecordLink('https://org.crm.dynamics.com/', 'sprk_MatterManagement', ID)).toBe(
-      `https://org.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${ID}&pagetype=entityrecord&navbar=off`
+      `https://org.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${ID}&pagetype=entityrecord`
     );
   });
 

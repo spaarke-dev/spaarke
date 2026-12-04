@@ -9,6 +9,7 @@
  *     the card selects it (radio semantics); the parent renders the `Confirm`
  *     button directly BENEATH the selected card via the `showConfirm` slot. The
  *     auto-matched primary (needs-confirmation) renders green (`tone="primary"`).
+ *     The `{REC#}` is a link that opens the record in a new tab (task 153).
  *   - `BlankCard`     — an empty slot for a candidate below the 70% floor.
  *   - `ConfirmedChip` — the confirmed primary as a "{Type}: {number}" chip with a
  *     remove (×) that returns the reviewer to candidate selection.
@@ -22,11 +23,54 @@
 import * as React from 'react';
 import { mergeClasses, Text, Button, Tooltip } from '@fluentui/react-components';
 import { Checkmark16Filled, Dismiss12Regular, ArrowUndo16Regular } from '@fluentui/react-icons';
+import { buildRecordUrl, buildRegardingRecordUrl } from '@spaarke/ui-components';
 import { entityLabel, looksLikeGuid, type PrimaryCandidate } from '../../logic/connections';
 import type { ConnectionsReviewStyles } from './EmailConnectionsReview.styles';
 
 function pct(confidence: number): string {
   return `${Math.round(confidence * 100)}%`;
+}
+
+/**
+ * The URL that opens a candidate's record (task 153), or `undefined` when its table name or id is not valid — then the
+ * number stays plain text. `buildRegardingRecordUrl` validates both (ADR-044 canonical GUID); `buildRecordUrl` gives the
+ * absolute URL in the current Spaarke app (Xrm `clientUrl` + the page's `appid`), falling back to a relative one.
+ */
+function candidateRecordHref(candidate: PrimaryCandidate): string | undefined {
+  if (!buildRegardingRecordUrl(candidate.entity, candidate.targetId)) return undefined;
+  return buildRecordUrl(candidate.entity.trim().toLowerCase(), candidate.targetId);
+}
+
+/**
+ * The record number as a link that opens the record in a NEW tab (owner 2026-12-04: "the number should be linked to
+ * open the record which should open in another tab"). Click and key events stop here, so following the link never
+ * selects, confirms or undoes the card it sits on.
+ */
+function RecordNumberLink({
+  href,
+  number,
+  className,
+}: {
+  href: string;
+  number: string;
+  className: string;
+}): React.ReactElement {
+  return (
+    <a
+      className={className}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={`Open ${number} in a new tab`}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        // Only the keys the card acts on stop here; Escape and the rest still reach a host dialog.
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+      }}
+    >
+      {number}
+    </a>
+  );
 }
 
 // ── One 2-line candidate card (click to select; Confirm shows under the selection) ──
@@ -79,6 +123,13 @@ export function CandidateCard({
     ? (candidate.matchReason ?? (candidate.entity ? entityLabel(candidate.entity) : 'Record'))
     : candidate.targetName;
   const displayNumber = nameIsGuid ? undefined : candidate.recordNumber;
+  const numberHref = displayNumber ? candidateRecordHref(candidate) : undefined;
+  const numberNode = (className: string): React.ReactNode =>
+    displayNumber && numberHref ? (
+      <RecordNumberLink href={numberHref} number={displayNumber} className={mergeClasses(className, s.recNumLink)} />
+    ) : (
+      <span className={className}>{displayNumber}</span>
+    );
 
   // ── Compact (reconcile) — one row: meta on the left, inline Confirm on the right ──
   if (compact) {
@@ -91,7 +142,13 @@ export function CandidateCard({
         >
           <div className={s.compactMeta} onClick={() => !readOnly && onSelect()}>
             <Text className={s.compactName} title={displayName}>
-              {displayNumber ? `${displayNumber} : ${displayName}` : displayName}
+              {displayNumber ? (
+                <>
+                  {numberNode(s.compactNumber)} : {displayName}
+                </>
+              ) : (
+                displayName
+              )}
             </Text>
             <Text className={s.compactScore}>
               {type} · {pct(candidate.confidence)} match
@@ -128,33 +185,35 @@ export function CandidateCard({
     );
   }
 
+  // The radio is the identity text, not the whole card, so the record-number link is never inside it (a link nested in
+  // a radio is hidden from or misread by screen readers; task 153 review). The card box stays the mouse target and
+  // draws the focus ring while its radio has keyboard focus.
   return (
     <div className={s.cardCell}>
-      <div
-        role="radio"
-        aria-checked={selected}
-        aria-label={`${displayNumber ? displayNumber + ' ' : ''}${displayName}`}
-        tabIndex={readOnly ? -1 : 0}
-        className={mergeClasses(s.card, selected && selectedClass)}
-        onClick={() => !readOnly && onSelect()}
-        onKeyDown={e => {
-          if (readOnly) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect();
-          }
-        }}
-      >
+      <div className={mergeClasses(s.card, selected && selectedClass)} onClick={() => !readOnly && onSelect()}>
         <div className={s.cardHeadRow}>
           <Text className={s.cardIdentity}>
-            {displayNumber ? (
-              <>
-                <span className={s.recNum}>{displayNumber}</span>
+            {displayNumber ? numberNode(s.recNum) : null}
+            <span
+              role="radio"
+              aria-checked={selected}
+              aria-label={`${displayNumber ? displayNumber + ' ' : ''}${displayName}`}
+              tabIndex={readOnly ? -1 : 0}
+              className={s.cardRadio}
+              onKeyDown={e => {
+                if (readOnly) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect();
+                }
+              }}
+            >
+              {displayNumber ? (
                 <span className={s.cardName}> : {displayName}</span>
-              </>
-            ) : (
-              <span className={s.recNum}>{displayName}</span>
-            )}
+              ) : (
+                <span className={s.recNum}>{displayName}</span>
+              )}
+            </span>
           </Text>
           <span className={s.pctTag}>{pct(candidate.confidence)}</span>
         </div>

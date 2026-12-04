@@ -156,6 +156,11 @@ export interface IPushResponse {
    * invoice's attorney columns, which only the create sets). Carried on the preview and the apply.
    */
   skippedRuleCount: number;
+  /**
+   * #2181: the target columns of the Copy rules the push skipped because their Sync Mode is One-time (copied at create only),
+   * a structured list (the server's warning text is never shown). Carried on the preview and the apply; an empty list when absent.
+   */
+  oneTimeRuleColumns: string[];
   changes: IPushPreviewChange[];
   errors: IPushError[];
   /** Preview: ticked ids the server will not update (not children of the source for this person). */
@@ -278,6 +283,9 @@ export function parsePushResponse(body: unknown): IPushResponse {
     skippedNoWriteCount: count(b.skippedNoWriteCount),
     truncated: b.truncated === true,
     skippedRuleCount: count(b.skippedRuleCount),
+    oneTimeRuleColumns: Array.isArray(b.oneTimeRuleColumns)
+      ? b.oneTimeRuleColumns.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [],
     changes: Array.isArray(b.changes) ? b.changes.map(asChange) : [],
     errors: Array.isArray(b.errors) ? b.errors.map(asError) : [],
     refusedChildIds: Array.isArray(b.refusedChildIds)

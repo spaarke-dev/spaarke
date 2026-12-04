@@ -6,8 +6,15 @@ using Azure.Search.Documents.Models;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Cache;
 
 namespace Sprk.Bff.Api.Services.Ai.Visualization;
+
+/// <summary>
+/// An uploaded file's embedding, held for comparison (GitHub #3405). It is stored in the tenant cache under a key made of the
+/// uploader's Entra object id and the upload id, so only the uploader can reach it.
+/// </summary>
+internal sealed record UploadedContentEntry(string FileName, string? FileType, float[] Vector, DateTimeOffset UploadedAt);
 
 /// <summary>
 /// Provides document relationship visualization using Azure AI Search vector similarity.
@@ -42,14 +49,21 @@ public class VisualizationService : IVisualizationService
     // Maximum nodes to prevent exponential growth
     private const int MaxTotalNodes = 100;
 
-    // Prefix for temporary document IDs to identify them for cleanup
-    private const string TempDocumentPrefix = "temp-viz-";
+    // An uploaded file's embedding is held here, tenant-scoped, for UploadedContentLifetime (GitHub #3405).
+    private const string UploadedContentResource = "viz-upload";
+    private const int UploadedContentCacheVersion = 1;
+
+    /// <summary>How long an uploaded file's embedding is held for comparison.</summary>
+    internal static readonly TimeSpan UploadedContentLifetime = TimeSpan.FromHours(1);
+
+    private readonly ITenantCache _cache;
 
     public VisualizationService(
         IKnowledgeDeploymentService deploymentService,
         IDocumentDataverseService documentService,
         ITextExtractor textExtractor,
         IOpenAiClient openAiClient,
+        ITenantCache cache,
         IOptions<DataverseOptions> dataverseOptions,
         ILogger<VisualizationService> logger)
     {
@@ -57,6 +71,7 @@ public class VisualizationService : IVisualizationService
         _documentService = documentService;
         _textExtractor = textExtractor;
         _openAiClient = openAiClient;
+        _cache = cache;
         _dataverseOptions = dataverseOptions.Value;
         _logger = logger;
     }
@@ -222,23 +237,24 @@ public class VisualizationService : IVisualizationService
     }
 
     /// <inheritdoc />
-    public async Task<ContentUploadResult> IndexTemporaryContentAsync(
+    public async Task<ContentUploadResult> PrepareUploadedContentAsync(
         Stream fileStream,
         string fileName,
         string tenantId,
+        string ownerUserId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(fileStream);
         ArgumentException.ThrowIfNullOrEmpty(fileName);
         ArgumentException.ThrowIfNullOrEmpty(tenantId);
+        ArgumentException.ThrowIfNullOrEmpty(ownerUserId);
 
         var stopwatch = Stopwatch.StartNew();
-        var tempDocumentId = Guid.NewGuid().ToString();
-        var searchDocId = $"{TempDocumentPrefix}{tempDocumentId}";
+        var uploadId = Guid.NewGuid();
 
         _logger.LogInformation(
-            "[VISUALIZATION] Indexing temporary content: FileName={FileName}, TenantId={TenantId}, TempDocId={TempDocId}",
-            fileName, tenantId, tempDocumentId);
+            "[VISUALIZATION] Preparing uploaded content: TenantId={TenantId}, UploadId={UploadId}",
+            tenantId, uploadId);
 
         try
         {
@@ -247,9 +263,10 @@ public class VisualizationService : IVisualizationService
 
             if (!extractionResult.Success || string.IsNullOrWhiteSpace(extractionResult.Text))
             {
+                // The file name and the extractor's message can carry the upload's content, so neither is logged.
                 _logger.LogWarning(
-                    "[VISUALIZATION] Text extraction failed: FileName={FileName}, Error={Error}",
-                    fileName, extractionResult.ErrorMessage);
+                    "[VISUALIZATION] Text extraction failed: UploadId={UploadId}, Extension={Extension}",
+                    uploadId, Path.GetExtension(fileName)?.ToLowerInvariant());
 
                 return new ContentUploadResult
                 {
@@ -271,57 +288,32 @@ public class VisualizationService : IVisualizationService
                 };
             }
 
-            // Step 3: Write temp entry to Azure AI Search index
-            var searchClient = await _deploymentService.GetSearchClientAsync(tenantId, cancellationToken);
+            // Step 3: Hold the embedding for the comparison, tied to the tenant and the uploader. Nothing is written to the search
+            // index: an index entry here was never readable by GET /related and was never removed (GitHub #3405).
+            var extension = Path.GetExtension(fileName)?.TrimStart('.').ToLowerInvariant();
+            var entry = new UploadedContentEntry(
+                fileName, string.IsNullOrEmpty(extension) ? null : extension, embedding.ToArray(), DateTimeOffset.UtcNow);
 
-            var extension = Path.GetExtension(fileName)?.TrimStart('.').ToLowerInvariant() ?? "unknown";
-            var tempDocument = new VisualizationDocument
-            {
-                Id = searchDocId,
-                DocumentId = tempDocumentId,
-                FileName = fileName,
-                FileType = extension,
-                DocumentType = $"Uploaded {extension.ToUpperInvariant()}",
-                TenantId = tenantId,
-                DocumentVector3072 = embedding,
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-                Tags = new List<string> { "temporary", "find-similar-upload" }
-            };
-
-            var batch = Azure.Search.Documents.Models.IndexDocumentsBatch.MergeOrUpload(new[] { tempDocument });
-            var indexResponse = await searchClient.IndexDocumentsAsync(batch, cancellationToken: cancellationToken);
-
-            var result = indexResponse.Value.Results.FirstOrDefault();
-            if (result is { Succeeded: false })
-            {
-                _logger.LogError(
-                    "[VISUALIZATION] Failed to index temp document: TempDocId={TempDocId}, Error={Error}",
-                    tempDocumentId, result.ErrorMessage);
-
-                return new ContentUploadResult
-                {
-                    Success = false,
-                    ErrorMessage = "Failed to index content for similarity search"
-                };
-            }
+            await _cache.SetAsync(
+                tenantId, UploadedContentResource, UploadKey(ownerUserId, uploadId), UploadedContentCacheVersion, entry,
+                UploadedContentLifetime, ct: cancellationToken);
 
             stopwatch.Stop();
             _logger.LogInformation(
-                "[VISUALIZATION] Temporary content indexed: TempDocId={TempDocId}, FileName={FileName}, Latency={Latency}ms",
-                tempDocumentId, fileName, stopwatch.ElapsedMilliseconds);
+                "[VISUALIZATION] Uploaded content prepared: UploadId={UploadId}, Latency={Latency}ms",
+                uploadId, stopwatch.ElapsedMilliseconds);
 
             return new ContentUploadResult
             {
-                DocumentId = tempDocumentId,
+                DocumentId = uploadId.ToString(),
                 Success = true
             };
         }
         catch (Exception ex)
         {
             _logger.LogError(ex,
-                "[VISUALIZATION] Failed to index temporary content: FileName={FileName}, TempDocId={TempDocId}",
-                fileName, tempDocumentId);
+                "[VISUALIZATION] Failed to prepare uploaded content: UploadId={UploadId}",
+                uploadId);
 
             return new ContentUploadResult
             {
@@ -330,6 +322,91 @@ public class VisualizationService : IVisualizationService
             };
         }
     }
+
+    /// <inheritdoc />
+    public async Task<bool> IsUploadHeldForAsync(
+        Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(tenantId);
+        ArgumentException.ThrowIfNullOrEmpty(ownerUserId);
+
+        return await GetUploadedContentAsync(uploadId, tenantId, ownerUserId, cancellationToken) is not null;
+    }
+
+    /// <inheritdoc />
+    public async Task<DocumentGraphResponse> GetRelatedToUploadAsync(
+        Guid uploadId,
+        string ownerUserId,
+        VisualizationOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrEmpty(options.TenantId);
+        ArgumentException.ThrowIfNullOrEmpty(ownerUserId);
+
+        var stopwatch = Stopwatch.StartNew();
+
+        var entry = await GetUploadedContentAsync(uploadId, options.TenantId, ownerUserId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Upload {uploadId} is not held (it expired or was never made).");
+
+        var uploadKey = uploadId.ToString();
+        var sourceDocument = new VisualizationDocument
+        {
+            Id = uploadKey,
+            DocumentId = uploadKey,
+            FileName = entry.FileName,
+            FileType = entry.FileType,
+            DocumentType = entry.FileType is null ? "Uploaded file" : $"Uploaded {entry.FileType.ToUpperInvariant()}",
+            TenantId = options.TenantId,
+            CreatedAt = entry.UploadedAt,
+            UpdatedAt = entry.UploadedAt,
+        };
+
+        // An upload has no Dataverse record, so it has no matter, project, invoice or email to relate by: similarity is the only
+        // relationship it can have. The tenant's default index is the one the upload is compared against.
+        var related = new List<(VisualizationDocument Document, double Score, string RelationType)>();
+        if (ShouldIncludeRelationshipType(options, RelationshipTypes.Semantic) && entry.Vector.Length > 0)
+        {
+            var searchClient = await _deploymentService.GetSearchClientAsync(options.TenantId, cancellationToken);
+            var similar = await SearchRelatedDocumentsAsync(
+                searchClient, entry.Vector, uploadKey, options, cancellationToken);
+            related = similar.Select(r => (r.Document, r.Score, RelationshipTypes.Semantic)).ToList();
+        }
+
+        var metadata = await GetDocumentMetadataAsync(
+            sourceDocument, related.Select(r => (r.Document, r.Score)).ToList(), cancellationToken, sourceIsStored: false);
+
+        // The upload has no Dataverse record: marked as such, the viewer offers no preview or record link for it, the same as for
+        // an indexed file with no record.
+        metadata[sourceDocument.GetUniqueId()] = new DocumentMetadata
+        {
+            IsOrphanFile = true,
+            RecordUrl = string.Empty,
+            FileUrl = string.Empty,
+            ExtractedKeywords = [],
+        };
+
+        var response = BuildGraphResponseWithHubTopology(
+            sourceDocument, sourceDataverseDoc: null, related, metadata, options, stopwatch.ElapsedMilliseconds);
+
+        _logger.LogInformation(
+            "[VISUALIZATION] Similar documents for upload {UploadId}: {NodeCount} nodes in {ElapsedMs}ms",
+            uploadId, response.Nodes.Count, stopwatch.ElapsedMilliseconds);
+
+        return response;
+    }
+
+    private Task<UploadedContentEntry?> GetUploadedContentAsync(
+        Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken) =>
+        _cache.GetAsync<UploadedContentEntry>(
+            tenantId, UploadedContentResource, UploadKey(ownerUserId, uploadId), UploadedContentCacheVersion, ct: cancellationToken);
+
+    /// <summary>
+    /// The cache id of an upload: the uploader's object id and the server-generated upload id. The tenant cache adds the tenant, so
+    /// another tenant or another user can never reach the same entry.
+    /// </summary>
+    private static string UploadKey(string ownerUserId, Guid uploadId) =>
+        $"{ownerUserId.Trim().ToLowerInvariant()}-{uploadId:N}";
 
     #region Relationship Type Methods
 
@@ -668,7 +745,7 @@ public class VisualizationService : IVisualizationService
     /// </summary>
     private DocumentGraphResponse BuildGraphResponseWithHubTopology(
         VisualizationDocument sourceDocument,
-        DocumentEntity sourceDataverseDoc,
+        DocumentEntity? sourceDataverseDoc,
         List<(VisualizationDocument Document, double Score, string RelationType)> relatedDocuments,
         Dictionary<string, DocumentMetadata> metadata,
         VisualizationOptions options,
@@ -692,8 +769,9 @@ public class VisualizationService : IVisualizationService
         // For each relationship type that has documents, create parent hub node and edges
         foreach (var (relType, docs) in documentsByRelType)
         {
-            // Create parent hub node for non-semantic relationships
-            if (relType != RelationshipTypes.Semantic)
+            // Create parent hub node for non-semantic relationships. Those come only from the source's own Dataverse record, so a
+            // source without one (an uploaded file) has none.
+            if (relType != RelationshipTypes.Semantic && sourceDataverseDoc is not null)
             {
                 var parentHub = CreateParentHubNode(relType, sourceDataverseDoc);
                 if (parentHub != null && !parentHubNodes.ContainsKey(parentHub.Id))
@@ -1090,12 +1168,17 @@ public class VisualizationService : IVisualizationService
     private async Task<Dictionary<string, DocumentMetadata>> GetDocumentMetadataAsync(
         VisualizationDocument sourceDocument,
         List<(VisualizationDocument Document, double Score)> relatedDocuments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool sourceIsStored = true)
     {
         var metadata = new Dictionary<string, DocumentMetadata>();
 
-        // Collect all documents (source + related)
-        var allDocuments = new List<VisualizationDocument> { sourceDocument };
+        // Collect all documents (source + related). An uploaded source has no Dataverse record to read.
+        var allDocuments = new List<VisualizationDocument>();
+        if (sourceIsStored)
+        {
+            allDocuments.Add(sourceDocument);
+        }
         allDocuments.AddRange(relatedDocuments.Select(r => r.Document));
 
         // Note: Individual Dataverse fetches are acceptable here due to the limit cap

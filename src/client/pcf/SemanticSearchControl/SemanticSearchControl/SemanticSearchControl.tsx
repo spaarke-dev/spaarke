@@ -54,8 +54,14 @@ import {
   type ListSortDirection,
 } from './components';
 import { useSemanticSearch, useFilters, useFilterOptions, useDocumentListPrefs } from './hooks';
-import { SemanticSearchApiService, NavigationService, DataverseMetadataService } from './services';
+import {
+  SemanticSearchApiService,
+  NavigationService,
+  DataverseMetadataService,
+  supportsAssociatedOnly,
+} from './services';
 import { resolveSearchIndexNameAsync } from './services/SearchIndexResolver';
+import { resolveRecordSearchScope, UNSUPPORTED_RECORD_TYPE_MESSAGE } from './services/recordSearchScope';
 import {
   bulkDownloadFailureForStatus,
   bulkDownloadFailureForThrown,
@@ -72,7 +78,12 @@ import {
 } from '@spaarke/ui-components/dist/components/DocumentEmailWizard';
 import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
 import { AppInsightsService } from '@spaarke/ui-components/dist/services/AppInsightsService';
+import { openInDesktopApp, OPEN_IN_DESKTOP_FAILED_MESSAGE } from '@spaarke/ui-components/dist/utils/openInDesktopApp';
+import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
 import type { IDataService } from '@spaarke/ui-components/dist/types/serviceInterfaces';
+
+/** The version footer (mandatory on every PCF control); bump it with ControlManifest.Input.xml. */
+const VERSION_FOOTER_TEXT = 'v1.1.97 • Built 2026-12-04';
 
 /**
  * Styles using makeStyles with Fluent design tokens.
@@ -175,6 +186,16 @@ const useStyles = makeStyles({
     ...shorthands.borderTop(tokens.strokeWidthThin, 'solid', tokens.colorNeutralStroke1),
   },
 
+  // Inline note at the end of the list when loading a further page failed: the rows stay, this offers a retry.
+  loadMoreError: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: tokens.spacingHorizontalM,
+    ...shorthands.padding(tokens.spacingVerticalS, tokens.spacingHorizontalM),
+    ...shorthands.borderTop(tokens.strokeWidthThin, 'solid', tokens.colorNeutralStroke2),
+  },
+
   // Centered content container for states
   centeredState: {
     flex: 1,
@@ -273,54 +294,18 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
   // Page context detection — debug log removed per FR-DOC-07 (telemetry-only
   // logging in production code path; structured properties only, no PII).
 
-  // Map Dataverse entity logical names to API entity types
-  const getEntityTypeFromLogicalName = (logicalName: string | null): string | null => {
-    if (!logicalName) return null;
-    const mapping: Record<string, string> = {
-      sprk_matter: 'matter',
-      sprk_project: 'project',
-      sprk_invoice: 'invoice',
-      sprk_document: 'document',
-      account: 'account',
-      contact: 'contact',
-    };
-    // Return mapped name, or fall back to the raw logical name so any entity
-    // form still scopes correctly (the BFF accepts arbitrary entityType values).
-    return mapping[logicalName.toLowerCase()] ?? logicalName.toLowerCase();
-  };
-
-  // Determine search scope and entity context
-  // Priority: 1) Page context auto-detection, 2) Configured scope parameter
-  // When configured as "entity" (or legacy "matter"), auto-detect from form context.
-  // When configured as "all" or "custom", use as-is.
+  // Determine search scope and entity context (#3635): on a record form of a supported table, search within that
+  // record; on any other record form, an all-records search when that is configured, otherwise "not available"
+  // (the BFF refuses a search within an unsupported record type). Off a form, the configured scope as before;
+  // "entity" without a scopeId returns no results (safe default).
   const configuredScope = (context.parameters.searchScope?.raw ?? 'entity') as SearchScope;
   const parameterScopeId = context.parameters.scopeId?.raw ?? null;
-
-  // Auto-detect entity type from page context (works on any entity form)
-  const detectedEntityType = getEntityTypeFromLogicalName(pageEntityTypeName);
-
-  // Resolve final search scope:
-  // - If on a record form with a page entity ID → always scope to that entity
-  // - If configured as "entity" but NOT on a form → keep "entity" (will show no results
-  //   rather than searching all documents unscoped)
-  // - If configured as "all" or "custom" → use as-is
-  // - Legacy: "matter" configured value still works (auto-detection overrides when on form)
-  let searchScope: SearchScope;
-  if (pageEntityId && detectedEntityType) {
-    // On a record form → auto-detect overrides any configured scope
-    searchScope = detectedEntityType as SearchScope;
-  } else if (pageEntityId && !detectedEntityType) {
-    // On a record form but entity type not mapped → use configured scope
-    // (scopeId below will still be set to pageEntityId)
-    searchScope = configuredScope;
-  } else {
-    // Not on a record form → use configured scope as-is
-    // Note: "entity" scope without a scopeId will return no results (safe default)
-    searchScope = configuredScope;
-  }
-
-  // Use page entityId (GUID) when on a record form, otherwise use bound parameter
-  const scopeId = pageEntityId ?? parameterScopeId;
+  // scopeId: the form's record when searching within it, otherwise the bound parameter.
+  const {
+    scope: searchScope,
+    scopeId,
+    unsupportedRecordType,
+  } = resolveRecordSearchScope(pageEntityTypeName, pageEntityId, configuredScope, parameterScopeId);
 
   // Scope determination — debug log removed per FR-DOC-07.
 
@@ -567,8 +552,38 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
   const boundSearchIndexName = resolvedSearchIndexName;
 
   // Search state management — declared BEFORE auth effects so useEffect can reference search
-  const { results, totalCount, isLoading, isLoadingMore, error, hasMore, query, search, loadMore, reset } =
-    useSemanticSearch(apiService, searchScope, scopeId, boundSearchIndexName);
+  const {
+    results,
+    totalCount,
+    isLoading,
+    isLoadingMore,
+    error,
+    loadMoreError,
+    hasMore,
+    query,
+    search: runSearch,
+    loadMore,
+    reset,
+  } = useSemanticSearch(apiService, searchScope, scopeId, boundSearchIndexName);
+
+  // On a record type search does not support, no search is sent (#3635): the BFF would refuse it, and the control
+  // shows "not available" instead (see the render below). Every search path in this control goes through here.
+  const search = useCallback(
+    (searchQuery: string, searchFilters: SearchFilters): Promise<void> =>
+      unsupportedRecordType ? Promise.resolve() : runSearch(searchQuery, searchFilters),
+    [unsupportedRecordType, runSearch]
+  );
+
+  // The associated-only toggle is a setting for a search within a record. An all-records or document-set search
+  // has no such toggle, so whatever `filters.associatedOnly` still holds is not in effect there (the service sends
+  // false). Everything below that branches on 'associated only' uses this effective value.
+  const associatedOnlyApplies = supportsAssociatedOnly(searchScope);
+  const associatedOnlyActive = associatedOnlyApplies && filters.associatedOnly === true;
+
+  // The lazy-load sentinel's callback: attached when there is more to load, nothing is loading, and no failed page
+  // is waiting for the user's retry (otherwise the sentinel, still in view, would request the failed page again in
+  // a loop).
+  const loadMoreOnSentinel = hasMore && !isLoadingMore && !loadMoreError ? loadMore : undefined;
 
   // Auto-load all documents once auth is ready (shows documents without requiring a search query).
   // search and filters intentionally omitted from deps — we only want to fire once on auth ready.
@@ -649,11 +664,10 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     setSelectedTags([]);
   }, [filters, setFilters]);
 
-  // Handle retry after error
+  // Handle retry after error. An empty query is a search too (it lists every document in scope), so this always
+  // searches again, like handleReload.
   const handleRetry = useCallback(() => {
-    if (query.trim()) {
-      void search(query, filters);
-    }
+    void search(query || '', filters);
   }, [query, filters, search]);
 
   // Handle result click
@@ -673,37 +687,21 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     (result: SearchResult, mode: 'web' | 'desktop') => {
       apiService
         .getOpenLinks(result.documentId)
-        .then(async openLinks => {
-          // Desktop protocol available (Word, Excel, PowerPoint) — open in native app
-          if (openLinks.desktopUrl) {
-            return window.open(openLinks.desktopUrl, '_self');
-          }
-          // No desktop protocol — download via BFF and let OS open with default app
-          // (e.g. Adobe Acrobat for PDFs). SPE webUrl requires SharePoint permissions
-          // users may not have, so we stream through the BFF's /content endpoint.
-          try {
-            const contentUrl = `${apiBaseUrl}/api/documents/${encodeURIComponent(result.documentId)}/content`;
-            const response = await authenticatedFetch(contentUrl);
-            if (response.ok) {
-              const blob = await response.blob();
-              const objectUrl = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = objectUrl;
-              a.download = openLinks.fileName ?? result.name ?? 'document';
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              URL.revokeObjectURL(objectUrl);
-              return;
-            }
-          } catch (err) {
-            console.error('[SemanticSearchControl] Download failed, falling back:', err);
-          }
-          // Final fallback to webUrl
-          return window.open(openLinks.webUrl, '_blank', 'noopener,noreferrer');
-        })
+        .then(openLinks =>
+          // Office files open in the Office app; anything else downloads through the BFF (shared
+          // behaviour, ISS-004). No SharePoint webUrl fallback: a read-only user on a secure record
+          // cannot open it.
+          openInDesktopApp({
+            bffBaseUrl: apiBaseUrl,
+            documentId: result.documentId,
+            links: openLinks,
+            fetch: authenticatedFetch,
+            fallbackFileName: result.name ?? undefined,
+          })
+        )
         .catch(err => {
           console.error('[SemanticSearchControl] Failed to open file:', err);
+          void getXrm('openErrorDialog')?.Navigation?.openErrorDialog?.({ message: OPEN_IN_DESKTOP_FAILED_MESSAGE });
         });
     },
     [apiService, apiBaseUrl]
@@ -827,7 +825,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         // PCF surfaces tag filtering via `selectedTags` (FR-DOC-05/07); the
         // code-page parser supports `tags` so we forward it for parity.
         tags: selectedTags,
-        associatedOnly: filters.associatedOnly,
+        associatedOnly: associatedOnlyActive,
       },
       boundSearchIndexName ?? undefined
     );
@@ -839,6 +837,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     scopeId,
     isDarkMode,
     filters,
+    associatedOnlyActive,
     selectedTags,
     boundSearchIndexName,
   ]);
@@ -1646,8 +1645,9 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
               // v1.1.50 (Item 1) — Lazy-load sentinel parity with the
               // card view. Same gating as ResultsList: only attach when
               // there's more to load AND we're not already loading.
-              onLoadMoreSentinel={!filters.associatedOnly && hasMore && !isLoadingMore ? loadMore : undefined}
+              onLoadMoreSentinel={loadMoreOnSentinel}
             />
+            {renderLoadMoreError()}
           </>
         );
       }
@@ -1663,7 +1663,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
             results={filteredResults}
             isLoading={isLoading}
             isLoadingMore={isLoadingMore}
-            hasMore={!filters.associatedOnly && hasMore}
+            hasMore={hasMore}
             totalCount={filteredTotalCount}
             threshold={filters.threshold}
             onLoadMore={loadMore}
@@ -1693,9 +1693,10 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
             hideToolbar
             // v1.1.49 — Item 9: lazy-load sentinel — fires loadMore when the
             // bottom of the card grid enters the viewport.
-            onLoadMoreSentinel={!filters.associatedOnly && hasMore && !isLoadingMore ? loadMore : undefined}
+            onLoadMoreSentinel={loadMoreOnSentinel}
             compactMode={compactMode}
           />
+          {renderLoadMoreError()}
         </>
       );
     }
@@ -1709,6 +1710,22 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
           <Text>Enter a search query to find documents</Text>
         </div>
       </>
+    );
+  };
+
+  // A page that failed to load: the rows stay, and this says so at the end of the list with a retry (the same page
+  // is asked for again). Null when there is no failure.
+  const renderLoadMoreError = () => {
+    if (!loadMoreError) {
+      return null;
+    }
+    return (
+      <div className={styles.loadMoreError} role="alert">
+        <Text size={200}>More results could not be loaded.</Text>
+        <Button appearance="subtle" size="small" onClick={() => void loadMore()}>
+          Try again
+        </Button>
+      </div>
     );
   };
 
@@ -1740,6 +1757,29 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
 
   // Combine root styles based on mode
   const rootClassName = compactMode ? `${styles.root} ${styles.rootCompact}` : styles.root;
+
+  // A record type search does not support (#3635): say so, with nothing to search or act on.
+  if (unsupportedRecordType) {
+    return (
+      <div className={rootClassName}>
+        <div className={styles.header}>
+          <div className={styles.titleRow}>
+            <Text size={300} weight="semibold">
+              Documents
+            </Text>
+          </div>
+        </div>
+        <div className={styles.centeredState}>
+          <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+            {UNSUPPORTED_RECORD_TYPE_MESSAGE}
+          </Text>
+        </div>
+        <div className={styles.versionFooter}>
+          <Text size={100}>{VERSION_FOOTER_TEXT}</Text>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={rootClassName}>
@@ -1800,8 +1840,8 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         </div>
         {hasSearched && !isLoading && totalCount > 0 && (
           <Text size={200} style={{ color: tokens.colorNeutralForeground3, marginTop: '4px' }}>
-            {filters.associatedOnly
-              ? `${filteredResults?.length ?? 0} associated document${(filteredResults?.length ?? 0) !== 1 ? 's' : ''}`
+            {associatedOnlyActive
+              ? `${totalCount} associated document${totalCount !== 1 ? 's' : ''}`
               : `${totalCount} document${totalCount !== 1 ? 's' : ''} found`}
           </Text>
         )}
@@ -1824,7 +1864,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         <CommandBar
           filters={filters}
           onFiltersChange={handleFiltersChange}
-          showAssociatedOnly={searchScope !== 'all' && searchScope !== 'custom'}
+          showAssociatedOnly={associatedOnlyApplies}
           fileTypeOptions={fileTypeOptions}
           tagOptions={tagOptions}
           optionsLoading={filterOptionsLoading}
@@ -1864,7 +1904,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
 
       {/* Version Footer (always visible) */}
       <div className={styles.versionFooter}>
-        <Text size={100}>v1.1.87 • Built 2026-11-15</Text>
+        <Text size={100}>{VERSION_FOOTER_TEXT}</Text>
       </div>
 
       {/* Host-mounted preview dialog. Single instance per PCF surface so

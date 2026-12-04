@@ -94,6 +94,8 @@ public sealed partial class DecisionRecordWriterTests
         steps.RootElement.GetProperty("reviewId").GetString().Should().Be(GateDecisionKey.IdOf(CommunicationId, authorize: true).ToString("D"),
             "task 149: the record's key is the decision's (communication + outcome), never the per-run evaluation id");
         steps.RootElement.GetProperty("resolvedSignalIds").GetArrayLength().Should().Be(0);
+        // Task 226 (fix round 1): the Decision Records tab finds gate records by this exact text (a LIKE on sprk_steps), so it is pinned here.
+        row.GetAttributeValue<string>("sprk_steps").Should().Contain(SignalReadService.NoResolvedSignalsText);
         var step = steps.RootElement.GetProperty("steps").EnumerateArray().Single();
         step.GetProperty("code").GetString().Should().Be("communication-ri-action");
         step.GetProperty("taken").GetBoolean().Should().BeTrue();
@@ -138,6 +140,7 @@ public sealed partial class DecisionRecordWriterTests
         row.Contains("sprk_policyversion").Should().BeFalse();
 
         using var steps = JsonDocument.Parse(row.GetAttributeValue<string>("sprk_steps"));
+        row.GetAttributeValue<string>("sprk_steps").Should().Contain(SignalReadService.NoResolvedSignalsText, "task 226: the tab's gate read");
         var step = steps.RootElement.GetProperty("steps").EnumerateArray().Single();
         step.GetProperty("code").GetString().Should().Be("communication-ri-action");
         step.GetProperty("taken").GetBoolean().Should().BeFalse();
@@ -260,9 +263,9 @@ public sealed partial class DecisionRecordWriterTests
             .WithUser(BasicColleague, Guid.NewGuid(), ChildBu)
             .WithRecord("sprk_communication", CommunicationId, ChildBu);
         var world = SharedCommunication();
-        var h = new Harness(realResolver: directory.Resolver(), participantShares: world.Sharing);
+        var h = new Harness(realResolver: directory.Resolver(), participantShares: world.Sharing, derivedRecordIds: DerivedIdOptIn);
         CommunicationOwnedBy(h, UserRef(CommunicationOwner));
-        world.WithGateRecord(h.NewId, CommunicationId, CommunicationOwner); // the row as Dataverse holds it after the create (its owner is read back)
+        world.WithGateRecord(GateRecordId(), CommunicationId, CommunicationOwner); // the row as Dataverse holds it after the create (its owner is read back; 084h-5: under its derived id)
 
         var result = await h.Writer.WriteGateDecisionAsync(Gate());
 
@@ -310,13 +313,13 @@ public sealed partial class DecisionRecordWriterTests
         var directory = Standard().WithRecord("sprk_communication", CommunicationId, ChildBu);
         var world = SharedCommunication();
         world.Shares.FailReadFor.Add(GateSharingWorld.Communication);
-        var h = new Harness(realResolver: directory.Resolver(), participantShares: world.Sharing);
+        var h = new Harness(realResolver: directory.Resolver(), participantShares: world.Sharing, derivedRecordIds: DerivedIdOptIn);
         CommunicationOwnedBy(h, UserRef(CommunicationOwner));
-        world.WithGateRecord(h.NewId, CommunicationId, CommunicationOwner);
+        world.WithGateRecord(GateRecordId(), CommunicationId, CommunicationOwner);
 
         var result = await h.Writer.WriteGateDecisionAsync(Gate());
 
-        result.RecordId.Should().Be(h.NewId, "the record is written");
+        result.RecordId.Should().Be(GateRecordId(), "the record is written (084h-5: under its derived id)");
         h.Row.GetAttributeValue<EntityReference>("ownerid").Should().BeEquivalentTo(UserRef(CommunicationOwner), "and owner-visible");
         world.RecordSharees(result.RecordId).Should().BeEmpty("a failed read never widens");
         world.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.EventId == DecisionRecordEvents.ParticipantShareFailed);

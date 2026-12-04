@@ -36,6 +36,7 @@ import { composeIssueLine } from '../Worklist/composeIssueLine';
 import {
   actionScope,
   clearDecision,
+  hasDismissalPath,
   isDismissal,
   nextScope,
   reviewReady,
@@ -46,7 +47,12 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, needsSendChoice } from './decisionRecording';
-import type { DecisionItemContextValue, DecisionLookup, DecisionOpenLookupForItem } from './decisionItemContext';
+import type {
+  DecisionItemContextValue,
+  DecisionLookup,
+  DecisionOpenLookupForItem,
+  DecisionClaimState,
+} from './decisionItemContext';
 import type {
   DecisionSendChoice,
   DecisionCommitFailure,
@@ -61,6 +67,14 @@ import { ActionStepView } from './steps/ActionStepView';
 import { ConfirmStep } from './steps/ConfirmStep';
 import { FoundStep } from './steps/FoundStep';
 import { NextStepsStep } from './steps/NextStepsStep';
+
+/**
+ * How long the Confirm step must have been showing before it can record, for a host that asks for the guard (`confirmGuardMs`). A
+ * double click on Next at the last action step would otherwise record: Next and Record decision are the same button, so the second
+ * click lands on Record before the user has seen Confirm (NFR-06). A pointer double click and a held Enter are both over well inside
+ * this; a person who reads the step is not slowed (the guard ends before they could have read it).
+ */
+export const CONFIRM_GUARD_MS = 500;
 
 const FOUND = 'found';
 const NEXT = 'next';
@@ -126,6 +140,12 @@ export interface DecisionItemReady {
   openItemsLeft: number | null;
   /** Go to the next open item; undefined when there is none. */
   onNextOpenItem?: () => void;
+  /** Optional seam (FR-15): Confirm shows an optional "because" box. Absent or false: none, as before. */
+  collectBecause?: boolean;
+  /** Optional seam: What was found offers "Open in Spaarke" on an evidence line that names a record (needs `openRecord`). Absent or false: none, as before. */
+  evidenceLinks?: boolean;
+  /** The item's claim prerequisite from its plan (task 025). Absent or null: none, as before. */
+  claim?: DecisionClaimState | null;
 }
 
 /** What the dialog shows for the current item: its steps once loaded, else a single Loading / Unavailable step. */
@@ -143,9 +163,45 @@ export interface DecisionItemWizardProps {
   onClose: () => void;
   uiScale?: number;
   today: Date;
+  /**
+   * Optional seam: render in the page, with no modal envelope (the shell's `embedded` mode), for a host whose frame cannot hold a
+   * dialog (the MCP widget's master-detail fallback). Absent or false: the SprkModal wizard, as before.
+   */
+  embedded?: boolean;
+  /** Optional seam: the modal wizard opens maximized (restorable). Ignored when `embedded`. Absent or false: the wizard size, as before. */
+  defaultMaximized?: boolean;
+  /**
+   * Optional seam: the Confirm step cannot record until it has been showing this many milliseconds (see `CONFIRM_GUARD_MS`), and keyboard
+   * focus moves onto it when it appears, so a held Enter or a second tap on the button that brought the user here records nothing.
+   * Absent or 0: no guard, as before. A fake timer drives it in tests.
+   */
+  confirmGuardMs?: number;
+  /**
+   * Optional seam: do not draw the shell's own title bar (and its Close), for an `embedded` host whose frame already carries the title
+   * (ADR-050: a wizard under platform chrome). Pass-through to `WizardShell`'s `hideTitle`. Absent or false: the title bar, as before.
+   * A host that hides it supplies its own way out through `contentHeader`.
+   */
+  hideTitle?: boolean;
+  /**
+   * Optional seam: content drawn above the shell, in the host's own layout (for a host that hid the title bar and needs a way back). It
+   * is given the title the title bar would show (`title`, the one value the shell is given) and the wizard's close (`requestClose`, the
+   * same path as the title bar's Close: the host's discard check runs first). Absent: nothing is drawn, as before. For an `embedded` host
+   * only: it is drawn outside the shell, so under a modal host it would sit outside the dialog frame.
+   */
+  contentHeader?: (context: DecisionContentHeaderContext) => React.ReactNode;
+}
+
+/** What `contentHeader` is given. */
+export interface DecisionContentHeaderContext {
+  /** The text the shell's title bar would show for the item now showing. */
+  title: string;
+  /** Close the wizard through the discard check (a no-op while a request is out). */
+  requestClose: () => void;
 }
 
 const useStyles = makeStyles({
+  // The Confirm step is a programmatic focus target (not a tab stop), so it shows no focus ring of its own.
+  confirmFocus: { outlineStyle: 'none' },
   center: {
     display: 'flex',
     flexDirection: 'column',
@@ -231,6 +287,40 @@ const ShellSync: React.FC<{ handle: IWizardShellHandle; syncRef: React.MutableRe
   return null;
 };
 
+/**
+ * Wraps the Confirm step's content. While it is mounted (the step is showing) and a guard is asked for, the step cannot record until
+ * `guardMs` has passed, and keyboard focus is on the step, not on the button that brought the user here (the button is the same node
+ * as Record decision, so a held Enter would otherwise reach it). Layout effect: the guard is up before the browser can deliver another
+ * event. Without a guard it adds no behaviour (a plain wrapper).
+ * `choiceShown` is true while the footer offers the send-choice buttons (Send again, Record without sending, Retry recording): the
+ * guard is armed again when they appear, so a click aimed at the button they replace (or the second click of a double click) cannot land on them.
+ */
+const ConfirmArrival: React.FC<{
+  guardMs: number;
+  choiceShown: boolean;
+  setReady: (ready: boolean) => void;
+  children: React.ReactNode;
+}> = ({ guardMs, choiceShown, setReady, children }) => {
+  const styles = useStyles();
+  const ref = React.useRef<HTMLDivElement>(null);
+  const guarded = guardMs > 0;
+  React.useLayoutEffect(() => {
+    if (!guarded) return undefined;
+    setReady(false);
+    ref.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setReady(true), guardMs);
+    return () => {
+      window.clearTimeout(timer);
+      setReady(true);
+    };
+  }, [guarded, guardMs, choiceShown, setReady]);
+  return (
+    <div ref={ref} tabIndex={guarded ? -1 : undefined} className={guarded ? styles.confirmFocus : undefined}>
+      {children}
+    </div>
+  );
+};
+
 export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   itemId,
   view,
@@ -238,6 +328,11 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   onClose,
   uiScale,
   today,
+  embedded,
+  defaultMaximized,
+  confirmGuardMs,
+  hideTitle,
+  contentHeader,
 }) => {
   const styles = useStyles();
   const ready = view.status === 'ready' ? view.ready : null;
@@ -260,6 +355,16 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   // last ready render: the predicates are only reached from a ready item's steps.
   const latest = React.useRef<DecisionItemReady | null>(ready);
   if (ready) latest.current = ready;
+
+  // The Confirm guard (optional seam): false while the step has not been showing long enough. Read through a ref, like `latest`.
+  const [confirmReady, setConfirmReady] = React.useState(true);
+  const confirmReadyRef = React.useRef(true);
+  confirmReadyRef.current = confirmReady;
+  // No guard on a closed item (nothing to record), and none unless the host asked for one. A ref: the step's content keeps the closure it was added with.
+  const guardMsRef = React.useRef(0);
+  guardMsRef.current = readOnly ? 0 : (confirmGuardMs ?? 0);
+  // True while the footer offers the send-choice buttons; the step's content keeps its first closure, so this too is read through a ref.
+  const choiceShownRef = React.useRef(false);
 
   // The draft updater of every item this dialog has shown, by item id. A field hands `update` to an async path (the side-pane
   // lookup), and that pick can come back after the person moved on: `update` is bound to the item it was rendered for, so the
@@ -332,7 +437,12 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         return {
           id: FOUND,
           label: 'What was found',
-          canAdvance: () => true,
+          // The claim prerequisite (task 025): the item's actions are not reachable until the plan says the caller holds the claim.
+          // No prerequisite: always true, as before.
+          canAdvance: () => {
+            const claim = latest.current?.claim;
+            return !claim || claim.satisfied;
+          },
           renderContent: handle => (
             <>
               <ShellSync handle={handle} syncRef={syncRef} />
@@ -361,6 +471,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
           canAdvance: () => {
             const l = latest.current;
             if (!l || l.resolution || l.recording) return false;
+            if (!confirmReadyRef.current) return false;
             // A message went out and the first attempt cannot be resumed: the owner decides, not another click (task 043).
             const pinned = l.pinnedFailure ?? l.failure;
             if (pinned?.sentButNotRecorded && !pinned.resumable) return false;
@@ -371,7 +482,13 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
           renderContent: handle => (
             <>
               <ShellSync handle={handle} syncRef={syncRef} />
-              <ConfirmStep />
+              <ConfirmArrival
+                guardMs={guardMsRef.current}
+                choiceShown={choiceShownRef.current}
+                setReady={setConfirmReady}
+              >
+                <ConfirmStep />
+              </ConfirmArrival>
             </>
           ),
         };
@@ -384,6 +501,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
           id: stepId,
           label: action.label,
           isSkippable: true,
+          // A recorded decision replays with the action the person left out still marked skipped (dashed), not ticked.
+          settledSkipped: replayable && resolution.steps?.find(s => s.code === code)?.taken !== true,
           canAdvance: () => {
             const l = latest.current;
             return l ? (l.resolution ? true : stepValid(action, l.draft, actionScope(code))) : false;
@@ -410,7 +529,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
       }
       return null;
     },
-    [plan, cards, canonicalOrder]
+    [plan, cards, canonicalOrder, replayable, resolution]
   );
 
   syncRef.current = {
@@ -466,7 +585,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   }, [justRecorded, resetKey]);
 
   const title = ready ? composeIssueLine(ready.item.row, today).headline : 'Decision';
-  const dismissal = plan && draft ? isDismissal(plan, draft) : false;
+  // A plan with no dismissal reasons has no dismissal path (task 019, A): its Record button never says "Dismiss and record".
+  const dismissal = plan && draft ? isDismissal(plan, draft) && hasDismissalPath(plan) : false;
 
   const statusBar = resolution ? (
     <StatusBar
@@ -505,6 +625,9 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         openRecord: ready.openRecord ?? null,
         openItemsLeft: ready.openItemsLeft,
         today,
+        collectBecause: ready.collectBecause,
+        evidenceLinks: ready.evidenceLinks,
+        claim: ready.claim ?? null,
       }
     : null;
 
@@ -530,6 +653,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   // can also be recorded without sending, next to Retry recording, so the item is never stuck.
   const notSentOffer = !readOnly && !choiceRequired && canRecordWithoutSending(pinnedFailure ?? failure);
   const recording = ready?.recording ?? false;
+  choiceShownRef.current = choiceRequired || notSentOffer;
   const choose = React.useCallback(
     (choice: DecisionSendChoice) => {
       void onRecord?.(choice);
@@ -539,6 +663,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
 
   return (
     <DecisionItemContext.Provider value={contextValue}>
+      {contentHeader ? contentHeader({ title, requestClose: onClose }) : null}
       <WizardShell
         ref={shellRef}
         open
@@ -554,6 +679,9 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         showSkippedSteps
         dismiss="explicit"
         uiScale={uiScale}
+        embedded={embedded}
+        hideTitle={hideTitle}
+        defaultMaximized={defaultMaximized}
         nav={nav}
         statusBar={statusBar}
         footer={
@@ -569,7 +697,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
                     <Button
                       appearance="secondary"
                       onClick={() => choose('record-without-sending')}
-                      disabled={recording}
+                      disabled={recording || !confirmReady}
                       data-testid="record-without-sending"
                     >
                       Record without sending
@@ -578,7 +706,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
                       <Button
                         appearance="primary"
                         onClick={() => choose('send-again')}
-                        disabled={recording}
+                        disabled={recording || !confirmReady}
                         data-testid="send-again"
                       >
                         Send again
@@ -587,7 +715,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
                       <Button
                         appearance="primary"
                         onClick={() => void onRecord?.()}
-                        disabled={recording}
+                        disabled={recording || !confirmReady}
                         data-testid="retry-recording"
                       >
                         Retry recording

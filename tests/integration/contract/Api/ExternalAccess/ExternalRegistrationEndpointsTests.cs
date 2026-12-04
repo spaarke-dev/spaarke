@@ -644,8 +644,10 @@ public sealed class ExternalRegistrationEndpointsTests : IClassFixture<ExternalR
         inactive.Flag.Should().BeNull();
         _store.Contacts.Should().ContainSingle();
         log.Entries.Should().NotContain(e => e.Message.Contains("Set-ContactIdentityBindingSchema"));
-        log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("503: service unavailable"),
-            "the generic error log still carries the status and text");
+        // #3313: the generic error log carries the write's status and the Dataverse error code, never the error's text.
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("could NOT be flagged")
+            && e.Message.Contains(nameof(StoreWriteStatus.Failed)) && e.Message.Contains("(no error code)"));
+        log.Entries.Should().NotContain(e => e.Message.Contains("service unavailable"));
     }
 
     // ── The bind's own faults (fix round 1 leftover) ───────────────────────────────────────────────
@@ -720,6 +722,22 @@ public sealed class ExternalRegistrationEndpointsTests : IClassFixture<ExternalR
     public async Task FailedLicensedUserRead_Is503Unavailable_NothingWritten()
     {
         _store.FailLicensedUserLookup = true;
+
+        var response = await Post(Body());
+
+        await ShouldBeProblem(response, HttpStatusCode.ServiceUnavailable, ExternalRegistrationEndpoints.ErrorUnavailable);
+        _store.Writes.Should().BeEmpty();
+        _store.Contacts.Should().BeEmpty();
+    }
+
+    // R4 task 043 (FR-28): a home link or contact lookup that cannot be read is retryable, as on /me - not a 403.
+    [Theory]
+    [InlineData("link")]
+    [InlineData("contact")]
+    public async Task FailedHomeLookup_BeforeRegistering_Is503Unavailable_NotA403_NothingWritten(string step)
+    {
+        if (step == "link") _store.HomeLinkLookupStatus = LookupStatus.Failed;
+        else _store.HomeContactLookupStatus = LookupStatus.Failed;
 
         var response = await Post(Body());
 

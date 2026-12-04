@@ -6,6 +6,7 @@
  */
 
 import { canRecordWithoutSending } from './decisionRecording';
+import { splitEmailParameters } from './emailActionParameters';
 import type {
   DecisionAction,
   DecisionCommitFailure,
@@ -48,7 +49,8 @@ function formatValue(
 }
 
 /**
- * The values of one step as rows, in the catalog's parameter order, then any value the record holds that the plan no longer
+ * The values of one step as rows, in the catalog's parameter order (an email-composer action lists its own fields, such as the
+ * Addressee firm, before To, Subject and Message, as the step shows them), then any value the record holds that the plan no longer
  * describes (shown under its code, so a replay never hides what was sent).
  */
 export function describeValues(
@@ -59,7 +61,8 @@ export function describeValues(
   if (!values) return [];
   const rows: ValueRow[] = [];
   const seen = new Set<string>();
-  for (const p of action?.parameters ?? []) {
+  const { own, composer } = action ? splitEmailParameters(action) : { own: [], composer: [] };
+  for (const p of [...own, ...composer]) {
     if (!(p.code in values)) continue;
     const text = formatValue(p, values[p.code], nameOf);
     if (text.trim() !== '') rows.push({ code: p.code, label: p.label, text });
@@ -243,6 +246,10 @@ const WARNING_TEXT: Record<string, string> = {
     'This item had been closed automatically after the earlier attempt; it is now closed with this decision.',
   // Task 176 (D-216): the inquiry email went out; its copy was not filed in the matter's documents.
   inquiry_email_not_archived: 'The inquiry email was sent, but a copy of it could not be saved to the matter.',
+  inquiry_replies_not_tracked:
+    'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.',
+  inquiry_reply_routing_not_checked:
+    "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand.",
   // Task 168 (D-194): the task was created and the decision recorded; only the email did not go.
   assignee_email_not_sent: 'The task was assigned, but the email to the assignee could not be sent.',
   assignee_email_missing: 'The task was assigned, but the assignee has no email address, so no email was sent.',
@@ -253,6 +260,9 @@ const WARNING_TEXT: Record<string, string> = {
     "The task was assigned, but no email was sent: the assignee's contact is linked to more than one user.",
   assignee_email_not_sent_unverified:
     'The task was assigned, but no email was sent: whether the assignee can see this record could not be checked.',
+  // Task 207 (#3063, DI-171): the assignee's user account is Administrative-only, so Dataverse gives it no Read on the task.
+  assignee_email_not_sent_admin_account:
+    "The task was assigned, but no email was sent: the assignee's user account is set up for administration only and cannot use the app.",
 };
 
 /** A warning from the commit answer as a sentence; a code this build does not know reads generically. */

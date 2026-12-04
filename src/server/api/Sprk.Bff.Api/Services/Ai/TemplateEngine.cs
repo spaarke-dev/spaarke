@@ -618,7 +618,7 @@ public sealed class TemplateEngine : ITemplateEngine
                 .Select(ConvertJsonElement)
                 .ToList() as object,
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             _ => null

@@ -1,6 +1,8 @@
 /**
- * FoundStep - "What was found": the rule's sentence (literal), the evidence behind it, how it was determined, and the other
- * open items on the same core record in the same lane.
+ * FoundStep - the first step (its stepper label is "What was found"): the finding as the heading (the rule's short name,
+ * else the Signal's title, else the subject; owner decision D-227), a meta line (the subject when it adds something, the
+ * timing, the core record), the rule's sentence (literal), the evidence behind it, how it was determined, and the other
+ * open items on the same core record in the same lane. The step has no "What was found" heading: the finding is the heading.
  *
  * D-23: the sentence stays literal and carries no witness value; the values are EVIDENCE LINES (FR-48). A closed item shows the
  * Decision Record's fact snapshot - the facts as they stood when the record was written - NOT today's data. A fact that is
@@ -8,6 +10,10 @@
  * its type (D-34); a Not filed item (D-35) has no core and shows no other items. The subject's name is a link that opens the
  * record in a modal above the wizard when the host provides `openRecord` and the subject has an id (D-182); the wizard keeps
  * its place and its typed values. Otherwise it is plain text.
+ *
+ * Two optional seams for a host that cannot hold every line or open a record in a modal (the MCP widget): `evidenceLinks` gives an evidence
+ * line that names a record (`ref` = `{table}:{guid}`, as the evaluator writes it) an "Open in Spaarke" link through `openRecord`, and
+ * `item.evidenceTruncation` says "Showing N of M" under the lines. A line the server withheld never links. Absent: neither, as before.
  */
 
 import * as React from 'react';
@@ -18,16 +24,22 @@ import {
   AccordionPanel,
   Badge,
   Body1,
+  Button,
   Caption1,
   Link,
-  Subtitle2,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
   Text,
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { cleanGuid } from '../../../utils/guid';
 import { EvidenceLine } from '../../ConsoleKit/EvidenceLine';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import { useDecisionItem } from '../decisionItemContext';
+import { refusedEditLabel } from '../refusedEditLabels';
+import type { DecisionEvidenceRef } from '../decisionWizardTypes';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalL },
@@ -43,38 +55,126 @@ const useStyles = makeStyles({
   clause: { display: 'flex', flexDirection: 'column', paddingBlock: tokens.spacingVerticalXS },
   formal: { fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 },
   otherList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
+  lineLink: { alignSelf: 'flex-start' },
+  // The edits left to make by hand (intake approval item, task 015b): a count, a short list, and the cap note.
+  byHand: {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: tokens.spacingVerticalXS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
+  byHandList: { margin: 0, paddingLeft: tokens.spacingHorizontalXL },
+  // The claim prerequisite (task 025): a prompt, one button and the answer.
+  claim: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    rowGap: tokens.spacingVerticalS,
+    padding: tokens.spacingVerticalM,
+    borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground2,
+  },
 });
 
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LOGICAL_NAME = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * The record an evidence line names: its `ref` is `{table}:{guid}` (`SignalEvaluator`). Anything else (a snapshot, a document, a ref that
+ * is not that shape) names no record, so it gets no link: the type is never guessed.
+ */
+function evidenceTarget(ref: string): { entity: string; id: string } | null {
+  const at = ref.indexOf(':');
+  if (at <= 0) return null;
+  const entity = ref.slice(0, at).trim().toLowerCase();
+  const id = cleanGuid(ref.slice(at + 1));
+  return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
+}
+
+/** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `all[0].path`, `when`): internal, never shown as it is. */
+const PREDICATE_PATH = /^(?:(?:all|any|none)\[\d+\](?:\.[\w[\]]+)*|when)$/i;
+
+/**
+ * What an evidence line says it tested, in words. The server cites the clause by its path (`all[N]`); the rule's description
+ * has the same clause in words under that id, so the line shows that. A path the description does not hold reads as a
+ * generic "a condition of this rule" (never the path itself); any other text is already words and is shown as it is.
+ */
+function clauseInWords(clause: string | undefined, described: ReadonlyMap<string, string>): string | undefined {
+  const id = clause?.trim();
+  if (!id) return undefined;
+  const words = described.get(id)?.trim();
+  if (words) return words;
+  return PREDICATE_PATH.test(id) ? 'a condition of this rule' : id;
+}
+
+/**
+ * A witness line that names a row (`ref` = `{table}:{guid}`) and is not withheld, but whose display text is empty (a communication
+ * with no subject): the row exists, so the line must not read "Missing". Says what is blank, by the kind of record. A line with no
+ * row ref, a Missing tier, or withheld text is not a witness with a blank title and keeps what it was.
+ */
+function blankTitleOf(kind: string): string {
+  const k = kind
+    .trim()
+    .toLowerCase()
+    .replace(/^sprk_/, '');
+  if (k === 'communication') return '(no subject)';
+  if (k === 'budgetrevision') return '(no name)';
+  return '(no title)';
+}
+
+function witnessText(e: DecisionEvidenceRef): string | null {
+  if (e.text?.trim() || e.withheld) return e.text;
+  return e.tier !== 'Missing' && !e.subject && evidenceTarget(e.ref) ? blankTitleOf(e.kind) : e.text;
+}
+
 export const FoundStep: React.FC = () => {
-  const { item, plan, resolution, closedIds, today, openRecord } = useDecisionItem();
+  const { item, plan, resolution, closedIds, today, openRecord, evidenceLinks, claim } = useDecisionItem();
+  // Task 015b: the edits left to make by hand (an intake approval item); none, nothing shows.
+  const refusedEdits = plan.refusedEdits && plan.refusedEdits.count > 0 ? plan.refusedEdits : null;
   // Items closed in this session (recorded here, or resolved by Also resolve) are no longer open.
   const otherOpen = item.otherOpenItems.filter(o => !closedIds.has(o.signalId));
   const styles = useStyles();
   const line = composeIssueLine(item.row, today);
   const closed = resolution != null;
   const evidence = resolution?.factSnapshot ?? item.evidence;
+  // The note is about the item's own lines: a closed item shows its stored snapshot, which the host does not bound.
+  const truncation = !resolution?.factSnapshot ? (item.evidenceTruncation ?? null) : null;
   const clauses = plan.ruleDescription?.clauses ?? [];
+  const clauseWords = new Map(clauses.map(c => [c.clauseId, c.text] as const));
   const coreName = item.core?.name?.trim() || null;
   const coreLabel = item.core?.typeLabel?.trim() || 'record';
   const coreType = item.core?.recordType.trim() || '';
   const coreId = item.core?.recordId.trim() || '';
   // D-182: the subject is a link only when the host can open it and the subject has an entity and an id.
   const canOpenSubject = openRecord != null && coreName != null && coreType !== '' && coreId !== '';
-  const openSubject = () => {
+  // A host that refuses to open the record says so, once, until an open succeeds (a click that does nothing reads as a dead link).
+  const [openFailed, setOpenFailed] = React.useState(false);
+  const itemId = item.row.signalId;
+  React.useEffect(() => setOpenFailed(false), [itemId]);
+  const open = (entity: string, id: string) => {
     if (!openRecord) return;
-    // The record opens in a platform modal above the wizard; a dialog that fails to open changes nothing here.
+    const failed = (err: unknown) => {
+      console.warn('[DecisionWizard] openRecord failed', err);
+      setOpenFailed(true);
+    };
+    // The record opens in a platform modal above the wizard (or wherever the host sends it); a failure to open changes nothing but the note.
     try {
-      void Promise.resolve(openRecord(coreType, coreId)).catch(err => {
-        console.warn('[DecisionWizard] openRecord failed', err);
-      });
+      void Promise.resolve(openRecord(entity, id)).then(() => setOpenFailed(false), failed);
     } catch (err) {
       // The wizard keeps its place.
-      // eslint-disable-next-line no-restricted-syntax -- opening the record is a convenience link; the wizard keeps its step and values, and the failure is logged
-      console.warn('[DecisionWizard] openRecord failed', err);
+      // eslint-disable-next-line no-restricted-syntax -- opening the record is a convenience link; the wizard keeps its step and values, and the failure is logged and shown
+      failed(err);
     }
   };
+  const openSubject = () => open(coreType, coreId);
+  // The subject's name goes in the meta line only when it adds something: not when it is the finding, nor the core record's name.
+  const subjectName = line.headline !== line.finding && line.headline !== coreName ? line.headline : null;
   const metaParts: React.ReactNode[] = [
-    ...[line.ruleShortName, line.timing.text].filter(Boolean),
+    ...[subjectName, line.timing.text].filter(Boolean),
     coreName ? (
       canOpenSubject ? (
         <React.Fragment key="subject">
@@ -91,10 +191,9 @@ export const FoundStep: React.FC = () => {
   return (
     <div className={styles.root} data-testid="step-found">
       <div className={styles.header}>
-        <Text as="h2" size={500} weight="semibold">
-          What was found
+        <Text as="h2" size={500} weight="semibold" data-testid="found-finding">
+          {line.finding}
         </Text>
-        <Subtitle2>{line.headline}</Subtitle2>
         <Caption1 className={styles.meta} data-testid="found-meta">
           {metaParts.map((part, i) => (
             <React.Fragment key={i}>
@@ -104,6 +203,77 @@ export const FoundStep: React.FC = () => {
           ))}
         </Caption1>
       </div>
+
+      {claim && !closed ? (
+        <div className={styles.claim} data-testid="claim-prerequisite">
+          {claim.satisfied ? (
+            <Caption1 className={styles.meta} data-testid="claim-held">
+              Claimed by you
+            </Caption1>
+          ) : claim.claimedByOther ? (
+            <Body1 data-testid="claim-other">
+              {claim.claimedByName ? `Claimed by ${claim.claimedByName}.` : 'Claimed by someone else.'}
+            </Body1>
+          ) : (
+            <>
+              <Body1>
+                {claim.canClaim
+                  ? 'Claim this item before you decide it.'
+                  : claim.callerCanClaim
+                    ? 'Claim this item in Spaarke before you decide it.'
+                    : "Someone in the request's legal team must claim this item before it is decided."}
+              </Body1>
+              {claim.canClaim ? (
+                <Button
+                  appearance="primary"
+                  disabled={claim.running}
+                  icon={claim.running ? <Spinner size="tiny" /> : undefined}
+                  onClick={claim.run}
+                  data-testid="claim-button"
+                >
+                  Claim
+                </Button>
+              ) : null}
+            </>
+          )}
+          {claim.failure ? (
+            <MessageBar intent="error" role="status" data-testid="claim-failure">
+              <MessageBarBody>{claim.failure}</MessageBarBody>
+            </MessageBar>
+          ) : null}
+        </div>
+      ) : null}
+
+      {refusedEdits && !closed ? (
+        <div className={styles.byHand} data-testid="by-hand">
+          <Text weight="semibold" data-testid="by-hand-heading">
+            Changes to make by hand ({refusedEdits.count})
+          </Text>
+          <Caption1 className={styles.meta}>
+            These changes could not be placed in the document, so the copy you approve does not contain them.
+          </Caption1>
+          <ul className={styles.byHandList}>
+            {refusedEdits.edits.map((edit, i) => (
+              <li key={`${edit.index}-${edit.code}-${i}`} data-testid="by-hand-edit">
+                {/* The edit's plan index is deliberately not shown: it is not the clause table's row number (1..N). */}
+                <Body1>
+                  {/* Task 021c-3: a run with several subject documents names the document; one subject shows exactly as before. */}
+                  {typeof edit.subject === 'number' ? `Document ${edit.subject + 1}: ` : null}
+                  {edit.topicId ? edit.topicId : 'Topic not named'}
+                  {' - '}
+                  {refusedEditLabel(edit.code)}
+                </Body1>
+              </li>
+            ))}
+          </ul>
+          {refusedEdits.shown < refusedEdits.count ? (
+            <Caption1 className={styles.meta} data-testid="by-hand-capped" role="status">
+              Showing {refusedEdits.shown} of {refusedEdits.count}. The clause table filed with the outputs lists every
+              one.
+            </Caption1>
+          ) : null}
+        </div>
+      ) : null}
 
       {item.sentence ? (
         <blockquote className={styles.sentence} data-testid="rule-sentence">
@@ -119,21 +289,62 @@ export const FoundStep: React.FC = () => {
           </Caption1>
         ) : null}
         {evidence.length === 0 ? (
-          <Caption1 className={styles.meta}>No evidence was recorded for this item.</Caption1>
+          // Nothing shown is not "nothing recorded" when the host could not bring the lines (the note below says so).
+          truncation ? null : (
+            <Caption1 className={styles.meta}>No evidence was recorded for this item.</Caption1>
+          )
         ) : (
-          evidence.map((e, i) => (
-            <EvidenceLine
-              key={`${e.kind}-${e.ref}-${i}`}
-              tier={e.tier}
-              text={e.text}
-              subject={e.subject}
-              withheld={e.withheld}
-              source={e.source}
-              asOf={e.asOf}
-              clause={e.clause}
-            />
-          ))
+          evidence.map((e, i) => {
+            // A withheld line is on a record the reader may not see: it never links.
+            const target = evidenceLinks && openRecord && !e.withheld ? evidenceTarget(e.ref) : null;
+            return (
+              <EvidenceLine
+                key={`${e.kind}-${e.ref}-${i}`}
+                tier={e.tier}
+                text={witnessText(e)}
+                subject={e.subject}
+                withheld={e.withheld}
+                source={e.source}
+                // A witness line's date is the date of the record it names (the email, the invoice), not when the item was
+                // evaluated: it reads "dated", and a line with no value to date shows no date.
+                asOf={witnessText(e)?.trim() || e.withheld ? e.asOf : undefined}
+                asOfLabel="dated"
+                clause={clauseInWords(e.clause, clauseWords)}
+                actions={
+                  target ? (
+                    <Link
+                      className={styles.lineLink}
+                      aria-label={e.text ? `Open in Spaarke: ${e.text}` : undefined}
+                      onClick={() => open(target.entity, target.id)}
+                    >
+                      Open in Spaarke
+                    </Link>
+                  ) : undefined
+                }
+              />
+            );
+          })
         )}
+        {openFailed ? (
+          <Caption1 className={styles.meta} data-testid="open-record-failed" role="status">
+            Could not open the record in Spaarke.
+          </Caption1>
+        ) : null}
+        {truncation ? (
+          <Caption1 className={styles.meta} data-testid="evidence-truncated" role="status">
+            {truncation.total != null && truncation.total > evidence.length
+              ? `Showing ${evidence.length} of ${truncation.total} evidence lines.`
+              : evidence.length === 0
+                ? 'The evidence for this item is too large to show here.'
+                : `Showing the first ${evidence.length} evidence lines; more are not shown.`}
+            {truncation.openAll ? (
+              <>
+                {' '}
+                <Link onClick={truncation.openAll}>Open in Spaarke</Link>
+              </>
+            ) : null}
+          </Caption1>
+        ) : null}
       </div>
 
       {clauses.length > 0 ? (

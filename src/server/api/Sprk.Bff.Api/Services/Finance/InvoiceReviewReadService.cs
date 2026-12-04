@@ -7,6 +7,8 @@ using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Finance.Coding;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Finance.Procedures;
 using Sprk.Bff.Api.Services.Finance.Submission;
@@ -117,7 +119,9 @@ public sealed record ReviewTimekeeperDto(Guid Id, string? Name, int? Classificat
 /// <param name="Code">The resolved code the AI chose from the line's code set; null when none.</param>
 /// <param name="FirmCode">The code the firm supplied, when present.</param>
 /// <param name="Mismatch">The AI code and the firm's code differ.</param>
-public sealed record ReviewCodeDto(string? AsBilled, string? Code, string? FirmCode, bool Mismatch);
+/// <param name="Description">The description of <paramref name="Code"/> in the code set the line was coded with; null when the set, the code or its description is not known.</param>
+/// <param name="FirmDescription">The same for <paramref name="FirmCode"/>.</param>
+public sealed record ReviewCodeDto(string? AsBilled, string? Code, string? FirmCode, bool Mismatch, string? Description = null, string? FirmDescription = null);
 
 /// <param name="Confidence">The coding confidence (<c>sprk_codingconfidence</c>), 0 to 1.</param>
 /// <param name="CodeSetNeedsReview">The code set was an AI suggestion (FR-22).</param>
@@ -206,7 +210,14 @@ public sealed record ReviewDecisionRecordDto(
     string? Outcome,
     DateTimeOffset? DecidedOn,
     ReviewRefDto? DecidedBy,
-    string? Reason);
+    string? Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReviewCompletedByDto? CompletedBy = null);
+
+/// <summary>
+/// ISS-034 iss034d (EB-D-257): who completed a blocked Override or Return that someone else recorded (the name only, no id). Present only when the
+/// submission's stamp for that verb names this record and carries a completer who is not the decider.
+/// </summary>
+public sealed record ReviewCompletedByDto(string Name);
 
 /// <summary>What 049 stored on one line's <c>sprk_extractionconfidence</c> (FR-04), parsed tolerantly.</summary>
 internal sealed record LineExtraction(
@@ -218,7 +229,9 @@ internal sealed record LineExtraction(
     (string? Code, string? FirmCode, bool Mismatch) Task,
     (string? Code, string? FirmCode, bool Mismatch) Activity,
     (string? Code, string? FirmCode, bool Mismatch) Expense,
-    IReadOnlyList<string> Refused)
+    IReadOnlyList<string> Refused,
+    Guid? CodeSetId = null,
+    CodeSetSource CodeSetSource = CodeSetSource.SettingsDefault)
 {
     public static LineExtraction Empty { get; } = new(
         new Dictionary<string, ReviewFieldDto>(), null, false, false, null, default, default, default, []);
@@ -288,7 +301,9 @@ internal sealed record LineExtraction(
                 Code(coding, "task"),
                 Code(coding, "activity"),
                 Code(coding, "expense"),
-                refused);
+                refused,
+                Text(coding, "codeSetId") is { } setText && System.Guid.TryParse(setText, CultureInfo.InvariantCulture, out var setId) ? setId : null,
+                Enum.TryParse<CodeSetSource>(Text(coding, "codeSetSource"), out var setSource) ? setSource : CodeSetSource.SettingsDefault);
         }
         catch (JsonException)
         {
@@ -352,6 +367,8 @@ public sealed class InvoiceReviewReadService
     internal const string SubmissionEntity = "sprk_invoicesubmission";
     internal const string DecisionRecordEntity = "sprk_decisionrecord";
     internal const string TimekeeperEntity = "sprk_timekeeper";
+    private const string SystemUserEntity = "systemuser";
+    private const string SystemUserName = "fullname";
 
     internal const string LineReason = "sprk_adjustmentreason";
     internal const string LineReviewedBy = "sprk_reviewedby";
@@ -401,10 +418,12 @@ public sealed class InvoiceReviewReadService
     private readonly IDataverseUserClient _user;
     private readonly EarlierInvoiceReadability _earlierInvoices;
     private readonly ProcedureChangeBanner _procedureChange;
+    private readonly CodeSetResolver _codeSets;
     private readonly ILogger<InvoiceReviewReadService> _logger;
 
     /// <param name="user">The CALLER's Dataverse client (OBO): the D-176 earlier-invoice check reads with it, never app-only (ADR-028).</param>
     /// <param name="procedureChange">Task 113: the read-time Procedure-change banner, computed app-only for an internal caller of an open invoice.</param>
+    /// <param name="codeSets">Loads the code set a line was coded with, so the review can show each code with its description.</param>
     public InvoiceReviewReadService(
         IGenericEntityService entities,
         AuthorizationService authorization,
@@ -412,6 +431,7 @@ public sealed class InvoiceReviewReadService
         IDataverseUserClient user,
         EarlierInvoiceReadability earlierInvoices,
         ProcedureChangeBanner procedureChange,
+        CodeSetResolver codeSets,
         ILogger<InvoiceReviewReadService> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -420,6 +440,7 @@ public sealed class InvoiceReviewReadService
         _user = user ?? throw new ArgumentNullException(nameof(user));
         _earlierInvoices = earlierInvoices ?? throw new ArgumentNullException(nameof(earlierInvoices));
         _procedureChange = procedureChange ?? throw new ArgumentNullException(nameof(procedureChange));
+        _codeSets = codeSets ?? throw new ArgumentNullException(nameof(codeSets));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -460,11 +481,14 @@ public sealed class InvoiceReviewReadService
         var pdfTask = ReadInvoicePdfFileIdAsync(_entities, invoiceId, ct);
         var canWriteTask = CallerReadCheck.CheckAsync(
             _authorization, caller, FinanceAuthorizationFilter.InvoiceEntitySet, "ebilling.invoice.decide", invoiceId, _logger, "Invoice review", ct);
-        await Task.WhenAll(submissionTask, historyTask, rosterTask, thresholdTask, pdfTask, canWriteTask).ConfigureAwait(false);
+        // The recorded code set does not depend on the reliability threshold, so the sets load beside the other reads, off the critical path.
+        var descriptionsTask = LoadCodeDescriptionsAsync(
+            lineRows.Select(l => LineExtraction.Parse(l.GetAttributeValue<string>(InvoiceSubmissionPersister.LineExtractionConfidence), null)), ct);
+        await Task.WhenAll(submissionTask, historyTask, rosterTask, thresholdTask, pdfTask, canWriteTask, descriptionsTask).ConfigureAwait(false);
 
         var submission = submissionTask.Result;
-        var history = historyTask.Result;
         var threshold = thresholdTask.Result;
+        var history = await WithCompletersAsync(invoiceId, historyTask.Result, submission?.FindingsJson, ct).ConfigureAwait(false);
 
         var statusCode = invoice.GetAttributeValue<OptionSetValue>("statuscode")?.Value ?? 0;
         var known = InvoiceStatusCodes.TryFromStatusCode(statusCode, out var lifecycle);
@@ -474,6 +498,9 @@ public sealed class InvoiceReviewReadService
         var parsed = submission?.Findings;
         var withheld = await DuplicateGroupsWithheldAsync(parsed, invoiceId, ct).ConfigureAwait(false);
         var bySequence = lineRows.ToDictionary(l => l.Id, l => l.GetAttributeValue<int?>(InvoiceSubmissionPersister.LineSequence) ?? 0);
+        var extractions = lineRows.ToDictionary(
+            l => l.Id, l => LineExtraction.Parse(l.GetAttributeValue<string>(InvoiceSubmissionPersister.LineExtractionConfidence), threshold));
+        var descriptions = descriptionsTask.Result;
         var lines = new List<ReviewLineDto>(lineRows.Count);
         foreach (var row in lineRows.OrderBy(l => bySequence[l.Id]).ThenBy(l => l.Id))
         {
@@ -481,7 +508,7 @@ public sealed class InvoiceReviewReadService
             // The plan and the findings are both keyed on the line INDEX (D-176 K4): a row whose sequence differs from the findings' index cannot pair one index's findings with another's plan sentence.
             var planSubject = submission is null ? row.Id : InvoiceSubmissionPersister.LineIdFor(submission.Dto.SubmissionId, sequence - 1);
             var findings = FindingsFor(parsed, "Line", sequence - 1, planSubject, overridden, withheld);
-            lines.Add(ToLine(row, sequence, findings, LineFindingsFor(parsed, sequence - 1), roster: rosterTask.Result, threshold));
+            lines.Add(ToLine(row, sequence, findings, LineFindingsFor(parsed, sequence - 1), roster: rosterTask.Result, extractions[row.Id], descriptions));
         }
 
         var invoiceFindings = FindingsFor(parsed, "Invoice", null, invoiceId, overridden, withheld);
@@ -659,6 +686,68 @@ public sealed class InvoiceReviewReadService
         }).ToList();
     }
 
+    /// <summary>
+    /// ISS-034 iss034d (EB-D-257): adds <c>completedBy</c> to the history entry of a blocked Override or Return that an operator finished for its
+    /// decider. The submission's stamp for the verb (<see cref="SubmissionOverrideService.ReadStamp"/>, read from the findings this request already
+    /// holds) must name that very record and carry a completer other than its decider. The names come from ONE batched read of the completers (none
+    /// when no entry qualifies; never one per history row). Read-only. A fault reading either leaves the history as it was, logged with ids only.
+    /// </summary>
+    private async Task<IReadOnlyList<ReviewDecisionRecordDto>> WithCompletersAsync(
+        Guid invoiceId, IReadOnlyList<ReviewDecisionRecordDto> history, string? findingsJson, CancellationToken ct)
+    {
+        try
+        {
+            var completers = new Dictionary<Guid, Guid>(); // history record id -> completer
+            if (history.Count > 0 && !string.IsNullOrWhiteSpace(findingsJson))
+            {
+                var root = SubmissionOverrideService.ParseRoot(findingsJson);
+                foreach (var (member, actionCode) in new[]
+                {
+                    (SubmissionOverrideService.OverrideMember, SubmissionOverrideService.OverrideActionCode),
+                    (SubmissionOverrideService.ReturnMember, SubmissionOverrideService.ReturnActionCode),
+                })
+                {
+                    if (SubmissionOverrideService.ReadStamp(root, member) is { CompletedBySystemUserId: { } completer } stamp
+                        && completer != stamp.BySystemUserId
+                        && history.Any(h => h.RecordId == stamp.RecordId
+                            && string.Equals(h.ActionCode, actionCode, StringComparison.Ordinal)
+                            && h.DecidedBy?.Id != completer))
+                    {
+                        completers[stamp.RecordId] = completer;
+                    }
+                }
+            }
+
+            if (completers.Count == 0)
+            {
+                return history;
+            }
+
+            var query = new QueryExpression(SystemUserEntity)
+            {
+                ColumnSet = new ColumnSet(SystemUserName),
+                Criteria = new FilterExpression(LogicalOperator.And),
+                PageInfo = new PagingInfo { PageNumber = 1, Count = PageSize },
+            };
+            query.Criteria.AddCondition($"{SystemUserEntity}id", ConditionOperator.In, completers.Values.Distinct().OrderBy(id => id).Cast<object>().ToArray());
+            query.AddOrder($"{SystemUserEntity}id", OrderType.Ascending);
+            var names = (await ReadPagedAsync(_entities, query, ct).ConfigureAwait(false))
+                .ToDictionary(r => r.Id, r => r.GetAttributeValue<string>(SystemUserName));
+
+            return history.Select(h =>
+                completers.TryGetValue(h.RecordId, out var completer) && names.TryGetValue(completer, out var name) && !string.IsNullOrWhiteSpace(name)
+                    ? h with { CompletedBy = new ReviewCompletedByDto(name) }
+                    : h).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Invoice review: who finished a blocked decision could not be read for invoice {InvoiceId} ({ExceptionType}); the history shows no completer.",
+                invoiceId, ex.GetType().Name);
+            return history;
+        }
+    }
+
     private async Task<Dictionary<Guid, (string? Name, int? Classification)>> ReadRosterAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0)
@@ -676,6 +765,56 @@ public sealed class InvoiceReviewReadService
         query.AddOrder($"{TimekeeperEntity}id", OrderType.Ascending);
         var rows = await ReadPagedAsync(_entities, query, ct).ConfigureAwait(false);
         return rows.ToDictionary(r => r.Id, r => ((string?)r.GetAttributeValue<string>("sprk_name"), (int?)r.GetAttributeValue<OptionSetValue>("sprk_classification")?.Value));
+    }
+
+    /// <summary>
+    /// The descriptions of the codes the lines were coded with: each DISTINCT recorded code set is loaded once through
+    /// <see cref="CodeSetResolver.LoadRecordedAsync"/> (the set the coding recorded, no second resolution order). A set that is missing, inactive or
+    /// unreadable leaves its lines with no descriptions (a warning, once per set): the page still loads.
+    /// </summary>
+    private async Task<CodeDescriptions> LoadCodeDescriptionsAsync(IEnumerable<LineExtraction> extractions, CancellationToken ct)
+    {
+        var keys = extractions.Where(e => e.CodeSetId is { } id && id != Guid.Empty).Select(e => (e.CodeSetId!.Value, e.CodeSetSource)).Distinct().ToList();
+        // The distinct sets (usually one per invoice) load in parallel: each load is several sequential Dataverse reads.
+        var loaded = await Task.WhenAll(keys.Select(async key =>
+        {
+            try
+            {
+                var set = await _codeSets.LoadRecordedAsync(key.Item1, key.Item2, ct).ConfigureAwait(false);
+                return (Key: key, Set: set is null ? null : new SetDescriptions(Index(set.TaskCodes), Index(set.ActivityCodes), Index(set.ExpenseCodes)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Invoice review: the code set {CodeSetId} could not be read ({ExceptionType}); its codes are shown without descriptions.", key.Item1, ex.GetType().Name);
+                return (Key: key, Set: (SetDescriptions?)null);
+            }
+        })).ConfigureAwait(false);
+
+        return new CodeDescriptions(loaded.ToDictionary(l => l.Key, l => l.Set));
+    }
+
+    private static Dictionary<string, string> Index(IReadOnlyList<InvoiceCodeOption> options)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var option in options)
+        {
+            if (!string.IsNullOrWhiteSpace(option.Description))
+            {
+                map.TryAdd(option.Code.Trim(), option.Description.Trim());
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>One code set's descriptions by code (case-insensitive), per kind.</summary>
+    private sealed record SetDescriptions(IReadOnlyDictionary<string, string> Task, IReadOnlyDictionary<string, string> Activity, IReadOnlyDictionary<string, string> Expense);
+
+    /// <summary>The loaded sets of one review, by the (set, source) a line recorded; null where the set could not be loaded.</summary>
+    private sealed class CodeDescriptions(Dictionary<(Guid, CodeSetSource), SetDescriptions?> sets)
+    {
+        public SetDescriptions? For(LineExtraction extraction) =>
+            extraction.CodeSetId is { } id && sets.TryGetValue((id, extraction.CodeSetSource), out var set) ? set : null;
     }
 
     /// <summary>The reliability threshold of the eBilling settings (a cached read). A fault yields null: the low-confidence marker is then off, the page still loads.</summary>
@@ -741,18 +880,25 @@ public sealed class InvoiceReviewReadService
             held);
     }
 
+    private static ReviewCodeDto CodeOf(string? asBilled, (string? Code, string? FirmCode, bool Mismatch) coded, IReadOnlyDictionary<string, string>? descriptions) =>
+        new(asBilled, coded.Code, coded.FirmCode, coded.Mismatch, DescriptionOf(descriptions, coded.Code), DescriptionOf(descriptions, coded.FirmCode));
+
+    private static string? DescriptionOf(IReadOnlyDictionary<string, string>? descriptions, string? code) =>
+        descriptions is not null && code?.Trim() is { Length: > 0 } key && descriptions.TryGetValue(key, out var text) ? text : null;
+
     private static ReviewLineDto ToLine(
         Entity row,
         int sequence,
         IReadOnlyList<ReviewFindingDto> findings,
         IReadOnlyList<ReviewLineFindingDto> lineFindings,
         Dictionary<Guid, (string? Name, int? Classification)> roster,
-        decimal? threshold)
+        LineExtraction extraction,
+        CodeDescriptions descriptions)
     {
         var type = row.GetAttributeValue<OptionSetValue>(InvoiceTotalsService.LineCostType)?.Value;
         var status = row.GetAttributeValue<OptionSetValue>(InvoiceTotalsService.LineStatus)?.Value;
         var statusName = status is { } s && Enum.IsDefined(typeof(InvoiceLineStatus), s) ? ((InvoiceLineStatus)s).ToString() : "Unknown";
-        var extraction = LineExtraction.Parse(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineExtractionConfidence), threshold);
+        var catalog = descriptions.For(extraction);
         var timekeeperId = row.GetAttributeValue<EntityReference>(InvoiceSubmissionPersister.LineResolvedTimekeeper)?.Id;
         var by = row.GetAttributeValue<EntityReference>(LineReviewedBy);
         var severity = findings.Select(f => f.Severity).Where(v => v is not null).OrderByDescending(SeverityRank).FirstOrDefault();
@@ -772,9 +918,9 @@ public sealed class InvoiceReviewReadService
             Money(row, InvoiceTotalsService.LineAmount) ?? 0m,
             row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineDescription),
             new ReviewCodesDto(
-                new ReviewCodeDto(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineTaskCodeAsBilled), extraction.Task.Code, extraction.Task.FirmCode, extraction.Task.Mismatch),
-                new ReviewCodeDto(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineActivityCodeAsBilled), extraction.Activity.Code, extraction.Activity.FirmCode, extraction.Activity.Mismatch),
-                new ReviewCodeDto(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineExpenseCodeAsBilled), extraction.Expense.Code, extraction.Expense.FirmCode, extraction.Expense.Mismatch),
+                CodeOf(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineTaskCodeAsBilled), extraction.Task, catalog?.Task),
+                CodeOf(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineActivityCodeAsBilled), extraction.Activity, catalog?.Activity),
+                CodeOf(row.GetAttributeValue<string>(InvoiceSubmissionPersister.LineExpenseCodeAsBilled), extraction.Expense, catalog?.Expense),
                 DecimalOf(row, InvoiceSubmissionPersister.LineCodingConfidence) ?? extraction.CodingConfidence,
                 extraction.CodeSetNeedsReview,
                 extraction.NotCoded,

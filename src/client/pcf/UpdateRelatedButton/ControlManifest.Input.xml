@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="Spaarke.Controls" constructor="UpdateRelatedButton" version="1.0.0" display-name-key="Update Related Button" description-key="Triggers update of related records based on configured field mappings" control-type="standard">
+  <control namespace="Spaarke.Controls" constructor="UpdateRelatedButton" version="1.0.2" display-name-key="Update Related Button" description-key="Triggers update of related records based on configured field mappings" control-type="standard">
     <external-service-usage enabled="false">
     </external-service-usage>
 

@@ -9,6 +9,8 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { PeopleRegular } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { listContactGrants, problemMessage, revokeContactGrant, type ContactIssuedGrant } from '../auth/bff-client';
 import { accessLevelLabel } from './InviteUserDialog';
 
@@ -44,6 +46,8 @@ const useStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     flexShrink: 0,
   },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
 });
 
 interface IssuedGrantsListProps {
@@ -53,6 +57,11 @@ interface IssuedGrantsListProps {
   recordId: string;
   /** Bump to reload (e.g. after a new grant). */
   refreshKey?: number;
+  /**
+   * Whether each row offers Revoke: the record's `/me` entry says `canRevokeIssuedGrants: true` (the revoke route's own
+   * ceiling and record decision, #3576; owner rule: no action the UI offers may answer 403). Absent is no (hidden).
+   */
+  canRevoke?: boolean;
 }
 
 /**
@@ -60,12 +69,14 @@ interface IssuedGrantsListProps {
  *
  * Reads GET /api/v1/external/contact-grants (only the caller's own issued grants come back) and revokes through
  * POST /api/v1/external/contact-grants/revoke. A revoke never touches access somebody else gave; when the colleague
- * keeps such access, that is said. Every server refusal is shown with the server's own message.
+ * keeps such access, that is said. Every server refusal is shown with the server's own message. Revoke is shown only with
+ * `canRevoke` (the list itself follows `canListIssuedGrants`, decided by the host).
  */
 export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
   recordType = 'project',
   recordId,
   refreshKey = 0,
+  canRevoke = false,
 }) => {
   const styles = useStyles();
   const [grants, setGrants] = React.useState<ContactIssuedGrant[] | null>(null);
@@ -137,7 +148,11 @@ export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
       {grants === null && <Spinner size="tiny" label="Loading..." />}
 
       {grants !== null && grants.length === 0 && !loadError && (
-        <Text className={styles.meta}>You have not given anyone access to this project.</Text>
+        <EmptyState
+          size="compact"
+          icon={<PeopleRegular className={styles.emptyIcon} />}
+          heading="You have not given anyone access to this project."
+        />
       )}
 
       {grants?.map(grant => (
@@ -153,15 +168,17 @@ export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
             <Badge appearance="tint" color="informative">
               {accessLevelLabel(grant.accessLevel)}
             </Badge>
-            <Button
-              appearance="subtle"
-              size="small"
-              disabled={revoking !== null}
-              onClick={() => void handleRevoke(grant)}
-              aria-label={`Revoke access for ${grant.fullName ?? grant.email ?? 'this colleague'}`}
-            >
-              {revoking === grant.accessRecordId ? 'Revoking...' : 'Revoke'}
-            </Button>
+            {canRevoke && (
+              <Button
+                appearance="subtle"
+                size="small"
+                disabled={revoking !== null}
+                onClick={() => void handleRevoke(grant)}
+                aria-label={`Revoke access for ${grant.fullName ?? grant.email ?? 'this colleague'}`}
+              >
+                {revoking === grant.accessRecordId ? 'Revoking...' : 'Revoke'}
+              </Button>
+            )}
           </div>
         </div>
       ))}

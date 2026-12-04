@@ -213,12 +213,10 @@ internal sealed class UpdateRecordActionCore
             && InheritedAccessPermission.RefuseAppOnlyWrite(
                 input.EntityLogicalName, updatePayload.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
         {
-            // The writer-only column refusal (EB-D-207) is about an update to an existing row: not the owner constructor, whose
-            // message is about a create's owner. The update's own words, the same as the fixed-after-create refusal below.
-            throw documentRefusal.RefusalCode == RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode
-                ? new RecordOwnerUnresolvedException(input.EntityLogicalName, documentRefusal.RefusalCode,
-                    $"The update was NOT written: {documentRefusal.Reason} ({documentRefusal.RefusalCode}).")
-                : new RecordOwnerUnresolvedException(input.EntityLogicalName, documentRefusal);
+            // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
+            // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own
+            // words, the same as the fixed-after-create refusal below.
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, documentRefusal);
         }
 
         // The core record pair (sprk_corerecordtype + sprk_corerecordid) is fixed after create on BFF update paths
@@ -374,6 +372,23 @@ internal sealed class UpdateRecordActionCore
         // A filing lookup bound to something that names no row of its target is refused here, before anything is read or
         // written (#2091 round 3; RecordOwnerUnresolvedException, like an unresolved owner).
         var parentChanges = ParentChangesOf(input, updatePayload);
+
+        // fm task 056 (owner 2026-11-22, Q5): a private message is never filed or moved to another thread, by any payload source
+        // (a confirmed proposal written as its person included). An update that sets only a typed regarding that is no ownership
+        // parent, or only the regarding pair, is either a plain PATCH or a reparent the reparent's own rule does not see as a
+        // filing, so the rule is asked here, on the columns this PATCH sends, for both paths, after the bind check above and
+        // before anything is written (app-only read; a fault, or no app-only reader, refuses). The scope is made only for an
+        // update the guard reads for.
+        if (Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.Triggers(input.EntityLogicalName, updatePayload.Keys))
+        {
+            using var privateScope = _scopeFactory.CreateScope();
+            if (await Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.RefuseUpdateAsync(
+                    privateScope.ServiceProvider.GetService<IGenericEntityService>(), input.EntityLogicalName, input.RecordId,
+                    updatePayload.Keys, _logger, cancellationToken).ConfigureAwait(false) is { } privateRefusal)
+            {
+                throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused(input.EntityLogicalName, privateRefusal);
+            }
+        }
 
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated

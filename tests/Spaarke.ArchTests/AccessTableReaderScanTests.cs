@@ -38,6 +38,8 @@ public class AccessTableReaderScanTests
             ["systemuser"] = "A user: its home link, task-141 link, external flag, business unit, identity and eligibility are refused per column (AccessColumns).",
             ["businessunit"] = "A business unit: its container, name and parent (a plain Update can re-parent it) are refused per column (AccessColumns).",
             ["team"] = "A team: its owner-team predicates are refused per column (AccessColumns); membership is teammembership (refused).",
+            ["audit"] = "Column audit history, written only by the platform (Dataverse refuses a create or update of it); the repair pass's core-pair report (task 052d) reads it and decides no access.",
+            ["activitypointer"] = "Every activity, read by the repair pass (task 052f) top 1 on regardingobjectid only to tell whether a row has an activity child before an owner write; it decides no access and writes nothing to an activity.",
             ["sprk_document"] = "A child record: its Access Permission, own narrowing, D7 links and BFF-owned columns are refused per column.",
             ["sprk_communication"] = "A child record: its internal-only flag is refused per column (AccessColumns), its owner is refused (OwnerColumns); the rest follows its parents.",
             ["sprk_event"] = "A child record; its access follows its parents, its owner and creator are refused (OwnerColumns, CreatorColumns).",
@@ -86,6 +88,8 @@ public class AccessTableReaderScanTests
             // ebilling-r1 merge of master cae791a743: ontology task 167 (D-193) added DecisionParameterSources under Services/Signals,
             // which this scan takes in since UAC review F4.
             ["transactioncurrency"] = "A platform currency row: DecisionParameterSources reads the active currencies' name and ISO code to offer a budget's Currency choice, and checks that a chosen or defaulted currency is active with an ISO code before a budget is written. No access decision reads its columns.",
+            // spaarke-intake-pipeline-r1 task 024 (uac-r2 ruling (a)): the run-status route's workforce ceiling names the table.
+            ["sprk_processingjob"] = "A processing job (an intake run is job type 7): WorkforceRoleCeilingGate names it only to require the caller's role holds table Read before GET /servicerequests/{id}/runs (ReadServiceRequestRuns, ADR-008 endpoint filter); no access decision reads its columns. Every reader of a run is behind one of four gates, none of them a run column: the internal GET /api/intake/requests/{requestId}/runs needs the caller's own Read on the parent request (IntakeRunStatusAuthorizationFilter -> IntakeRunStatusService.GetCallerRightsAsync, OBO); the external GET /servicerequests/{id}/runs needs the requester decision on the parent request (ExternalIntakeRunStatusAuthorizationFilter -> ExternalMessageEndpoints.GetRecordRightsDecisionAsync); the admin run reads need SystemAdmin (IntakeRunsAdminEndpoints, RequireAuthorization(\"SystemAdmin\")); and the Office job read needs the caller to be the job's recorded creator and answers any intake run as not found (OfficeJobStatusService.GetAsync). Runs are read only by the route's request id, never by their own id from a caller, and the run rows are written only by the intake job's typed writer (IntakeRunStore, ADR-004).",
         };
 
     /// <summary>

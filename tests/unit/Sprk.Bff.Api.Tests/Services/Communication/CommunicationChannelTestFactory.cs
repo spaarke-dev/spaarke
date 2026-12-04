@@ -19,7 +19,8 @@ internal static class CommunicationChannelTestFactory
         IGraphClientFactory graphClientFactory,
         EmlGenerationService? emlGenerationService = null)
     {
-        var sender = new EmailChannelSender(graphClientFactory, Mock.Of<ILogger<EmailChannelSender>>());
+        // The clock fires the sender's Sent Items retry wait at once (task 243): these fakes answer a Sent Items read with no message.
+        var sender = new EmailChannelSender(graphClientFactory, Mock.Of<ILogger<EmailChannelSender>>(), InstantTimeProvider.Instance);
         var archiver = new EmailArchiver(
             emlGenerationService ?? new EmlGenerationService(Mock.Of<ILogger<EmlGenerationService>>()));
         return new CommunicationChannelDispatcher(

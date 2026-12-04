@@ -21,7 +21,7 @@
  * (its own §11 justification). Semantic tokens only — zero hardcoded hex (ADR-021).
  */
 import * as React from 'react';
-import { makeStyles, tokens, mergeClasses, Text, Title3, Button, Tooltip } from '@fluentui/react-components';
+import { makeStyles, tokens, mergeClasses, Text, Button, Tooltip } from '@fluentui/react-components';
 import {
   AddRegular,
   AppsAddInRegular,
@@ -34,12 +34,23 @@ import {
   PanelLeftExpandRegular,
   PanelRightExpandRegular,
 } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { TabStrip, type TabItem } from './TabStrip';
 import { QUICK_START_TAB, type WidgetTab } from './useWorkspaceTabs';
+import { PHONE_MEDIA } from '../phoneLayout';
 
+// At phone width (task 048, FR-32) the shell is one column: the tab bar, then the tab body; the collapsed assistant is a
+// bar across the full width, and the open assistant takes the whole body (the workspace comes back when it collapses).
 const useStyles = makeStyles({
-  bodyRow: { display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0 },
-  main: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 },
+  bodyRow: {
+    display: 'flex',
+    flexGrow: 1,
+    minHeight: 0,
+    minWidth: 0,
+    [PHONE_MEDIA]: { flexDirection: 'column' },
+  },
+  main: { display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 },
+  mainBehindAssistant: { [PHONE_MEDIA]: { display: 'none' } },
   tabBar: {
     display: 'flex',
     alignItems: 'flex-end',
@@ -51,6 +62,7 @@ const useStyles = makeStyles({
     borderBottomStyle: 'solid',
     borderBottomColor: tokens.colorNeutralStroke2,
     flexWrap: 'wrap',
+    [PHONE_MEDIA]: { paddingLeft: tokens.spacingHorizontalM, paddingRight: tokens.spacingHorizontalM },
   },
   tabActions: {
     display: 'flex',
@@ -68,18 +80,11 @@ const useStyles = makeStyles({
     paddingBottom: tokens.spacingVerticalXXL,
     paddingLeft: tokens.spacingHorizontalXL,
     paddingRight: tokens.spacingHorizontalXL,
+    [PHONE_MEDIA]: { paddingLeft: tokens.spacingHorizontalM, paddingRight: tokens.spacingHorizontalM },
   },
-  empty: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: tokens.spacingVerticalM,
-    minHeight: '300px',
-    textAlign: 'center',
-    color: tokens.colorNeutralForeground3,
-  },
-  emptyIcon: { fontSize: '40px', color: tokens.colorNeutralForeground3 },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17); the band keeps its old height.
+  empty: { minHeight: '300px' },
+  emptyIcon: { color: tokens.colorNeutralForeground3 },
   // ── Assistant dock (left OR right) ─────────────────────────────────────────
   dock: {
     width: '400px',
@@ -88,17 +93,22 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     minHeight: 0,
     backgroundColor: tokens.colorNeutralBackground1,
+    [PHONE_MEDIA]: { width: '100%', flexGrow: 1, flexShrink: 1 },
   },
   dockRight: {
     borderLeftWidth: tokens.strokeWidthThin,
     borderLeftStyle: 'solid',
     borderLeftColor: tokens.colorNeutralStroke2,
+    [PHONE_MEDIA]: { borderLeftWidth: 0 },
   },
   dockLeft: {
     borderRightWidth: tokens.strokeWidthThin,
     borderRightStyle: 'solid',
     borderRightColor: tokens.colorNeutralStroke2,
+    [PHONE_MEDIA]: { borderRightWidth: 0 },
   },
+  // Left or right means nothing in one column.
+  moveDock: { [PHONE_MEDIA]: { display: 'none' } },
   dockHead: {
     display: 'flex',
     alignItems: 'center',
@@ -134,16 +144,36 @@ const useStyles = makeStyles({
     paddingTop: tokens.spacingVerticalM,
     gap: tokens.spacingVerticalS,
     backgroundColor: tokens.colorNeutralBackground2,
+    [PHONE_MEDIA]: {
+      width: '100%',
+      flexDirection: 'row',
+      paddingTop: 0,
+      paddingLeft: tokens.spacingHorizontalM,
+      paddingRight: tokens.spacingHorizontalM,
+      gap: tokens.spacingHorizontalS,
+    },
   },
   railRight: {
     borderLeftWidth: tokens.strokeWidthThin,
     borderLeftStyle: 'solid',
     borderLeftColor: tokens.colorNeutralStroke2,
+    [PHONE_MEDIA]: {
+      borderLeftWidth: 0,
+      borderTopWidth: tokens.strokeWidthThin,
+      borderTopStyle: 'solid',
+      borderTopColor: tokens.colorNeutralStroke2,
+    },
   },
   railLeft: {
     borderRightWidth: tokens.strokeWidthThin,
     borderRightStyle: 'solid',
     borderRightColor: tokens.colorNeutralStroke2,
+    [PHONE_MEDIA]: {
+      borderRightWidth: 0,
+      borderBottomWidth: tokens.strokeWidthThin,
+      borderBottomStyle: 'solid',
+      borderBottomColor: tokens.colorNeutralStroke2,
+    },
   },
 });
 
@@ -156,8 +186,11 @@ export interface PortalWorkspaceShellProps {
   onCloseTab: (id: string) => void;
   /** Invoked by the "Add widget" affordance (task 012 opens the widget library). */
   onAddWidget: () => void;
-  /** Quick Start home node — rendered in the body when the pinned Quick Start tab is active. */
-  quickStart: React.ReactNode;
+  /**
+   * Quick Start home node — rendered in the body when the pinned Quick Start tab is active. Omit it and there is NO Quick
+   * Start tab (partners, owner 2026-11-17): the widget tabs stand alone and the first one shows when none is active.
+   */
+  quickStart?: React.ReactNode;
   /** Assistant pane body — omit when the persona has no assistant (FR-26 gating). */
   assistant?: React.ReactNode;
   /** Render the active widget's body (task 012 supplies real widgets). */
@@ -186,14 +219,19 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
 }) => {
   const s = useStyles();
 
-  // Quick Start home is always available; fall back to it when no valid widget tab is active.
-  const active =
-    activeTabId === QUICK_START_TAB || widgetTabs.some(t => t.id === activeTabId) ? activeTabId : QUICK_START_TAB;
-  const isQuickStart = active === QUICK_START_TAB;
+  // With a Quick Start home, fall back to it when no valid widget tab is active; without one (partners), fall back to the
+  // first widget tab, or to nothing (the empty state) when no widget tab is open.
+  const hasQuickStart = quickStart != null;
+  const active: string | null = widgetTabs.some(t => t.id === activeTabId)
+    ? activeTabId
+    : hasQuickStart
+      ? QUICK_START_TAB
+      : (widgetTabs[0]?.id ?? null);
+  const isQuickStart = hasQuickStart && active === QUICK_START_TAB;
 
-  // Pinned Quick Start (home) tab first + the open widget tabs (closable).
+  // Pinned Quick Start (home) tab first, when there is one, + the open widget tabs (closable).
   const tabs: TabItem[] = [
-    { id: QUICK_START_TAB, title: 'Quick Start', icon: HomeRegular, closable: false },
+    ...(hasQuickStart ? [{ id: QUICK_START_TAB, title: 'Quick Start', icon: HomeRegular, closable: false }] : []),
     ...widgetTabs.map(w => ({ id: w.id, title: w.title, icon: w.icon, closable: true })),
   ];
 
@@ -215,6 +253,7 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
               relationship="label"
             >
               <Button
+                className={s.moveDock}
                 appearance="subtle"
                 size="small"
                 icon={assistantDock === 'left' ? <PanelRightRegular /> : <PanelLeftRegular />}
@@ -253,14 +292,14 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
       </div>
     ) : null;
 
-  const activeWidgetBody = !isQuickStart ? renderWidget?.(active) : null;
+  const activeWidgetBody = !isQuickStart && active !== null ? renderWidget?.(active) : null;
 
   return (
     <div className={s.bodyRow}>
       {/* Assistant docked LEFT (expanded or collapsed rail). */}
       {assistantDock === 'left' && (dockNode ?? railNode)}
 
-      <main className={s.main}>
+      <main className={mergeClasses(s.main, dockNode !== null && s.mainBehindAssistant)}>
         <div className={s.tabBar}>
           <TabStrip tabs={tabs} activeId={active} onSelect={onSelectTab} onClose={onCloseTab} />
           <div className={s.tabActions}>
@@ -276,14 +315,20 @@ export const PortalWorkspaceShell: React.FC<PortalWorkspaceShellProps> = ({
           ) : activeWidgetBody ? (
             activeWidgetBody
           ) : (
-            <div className={s.empty}>
-              <AppsAddInRegular className={s.emptyIcon} aria-hidden="true" />
-              <Title3>Nothing to show here</Title3>
-              <Text>Add a widget, or head back to Quick Start.</Text>
-              <Button appearance="primary" icon={<AddRegular />} onClick={onAddWidget}>
-                Add widget
-              </Button>
-            </div>
+            <EmptyState
+              className={s.empty}
+              icon={<AppsAddInRegular className={s.emptyIcon} />}
+              heading="Nothing to show here"
+              headingAs="h3"
+              description={
+                hasQuickStart ? 'Add a widget, or head back to Quick Start.' : 'Add a widget to get started.'
+              }
+              footer={
+                <Button appearance="primary" icon={<AddRegular />} onClick={onAddWidget}>
+                  Add widget
+                </Button>
+              }
+            />
           )}
         </div>
       </main>

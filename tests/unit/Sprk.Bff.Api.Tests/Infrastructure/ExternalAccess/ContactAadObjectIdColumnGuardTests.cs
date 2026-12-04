@@ -16,7 +16,8 @@ namespace Sprk.Bff.Api.Tests.Infrastructure.ExternalAccess;
 /// next one for the same reason. The binding key is <c>contact.sprk_externalobjectid</c>; the Entra oid column
 /// belongs to <c>systemuser</c>, where it is legitimately read in dozens of places.</para>
 ///
-/// <para><b>How it classifies.</b> Comments are stripped. Each code occurrence of the column (or of a constant
+/// <para><b>How it classifies.</b> Comment lines and blocks are stripped; an occurrence in a trailing <c>//</c> comment is
+/// not counted, but a marker there still attributes its line (<c>// a systemuser row</c>). Each code occurrence of the column (or of a constant
 /// whose value is the column) is attributed to the NEAREST preceding entity marker — <c>"contact"</c> /
 /// <c>contacts(</c> / <c>contacts?</c> / <c>ContactEntitySet</c> versus <c>"systemuser"</c> / <c>systemusers</c>
 /// / <c>SystemUserEntitySet</c> — within a bounded window. A contact attribution fails; an occurrence with no
@@ -72,6 +73,7 @@ public class ContactAadObjectIdColumnGuardTests
     [InlineData("await client.QueryAsync<Row>(ContactEntitySet,\n    filter: $\"azureactivedirectoryobjectid eq {oid}\");")]
     [InlineData("private const string Col = \"azureactivedirectoryobjectid\";\nvar q = new QueryExpression(\"contact\");\nq.Criteria.AddCondition(Col, ConditionOperator.Equal, oid);")]
     [InlineData("var orphan = \"azureactivedirectoryobjectid\";")]
+    [InlineData("var url = $\"https://org.crm.dynamics.com/api/data/v9.2/contacts?$filter=azureactivedirectoryobjectid eq '{oid}'\"; // a URL's // is code")]
     public void TheClassifier_FlagsAContactQuery_OrAnUnattributableOccurrence(string seeded)
         => Classify(seeded).Should().NotBeEmpty();
 
@@ -79,6 +81,8 @@ public class ContactAadObjectIdColumnGuardTests
     [InlineData("var q = new QueryExpression(\"systemuser\");\nq.Criteria.AddCondition(\"azureactivedirectoryobjectid\", ConditionOperator.Equal, oid);")]
     [InlineData("var url = $\"systemusers?$filter=azureactivedirectoryobjectid eq '{oid}'\";")]
     [InlineData("// contact.azureactivedirectoryobjectid is retired — a comment is not a query\nvar x = 1;")]
+    [InlineData("RunInput.Output(nameof(InterStepState.WriterObjectId)),   // the App User's azureactivedirectoryobjectid")]
+    [InlineData("var oid = user.GetAttributeValue<Guid?>(\"azureactivedirectoryobjectid\"); // a systemuser row")]
     [InlineData("var c = new QueryExpression(\"contact\");\nvar s = new QueryExpression(\"systemuser\");\ns.Criteria.AddCondition(\"azureactivedirectoryobjectid\", ConditionOperator.Equal, oid);")]
     public void TheClassifier_PassesSystemUserQueriesAndComments(string seeded)
         => Classify(seeded).Should().BeEmpty();
@@ -99,7 +103,9 @@ public class ContactAadObjectIdColumnGuardTests
                 continue; // the declaration; its USES are classified
             }
 
-            var positions = Occurrences(line, aliases).ToList();
+            // An occurrence in a trailing comment is not a query; a marker there still attributes the line ("// a systemuser row").
+            var codeEnd = CodeLength(line);
+            var positions = Occurrences(line, aliases).Where(p => p < codeEnd).ToList();
             foreach (var pos in positions)
             {
                 var marker = NearestMarker(lines, i, pos);
@@ -221,6 +227,60 @@ public class ContactAadObjectIdColumnGuardTests
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The length of a line's code: where its trailing <c>//</c> comment starts, or the whole line. A <c>//</c> inside a string or character literal
+    /// (a URL such as <c>"https://…/contacts?$filter=…"</c>) is code.
+    /// </summary>
+    private static int CodeLength(string line)
+    {
+        var inString = false;
+        var verbatim = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (inString)
+            {
+                if (!verbatim && c == '\\')
+                {
+                    i++; // the escaped character
+                }
+                else if (c == '"')
+                {
+                    if (verbatim && i + 1 < line.Length && line[i + 1] == '"')
+                    {
+                        i++; // "" inside a verbatim string
+                    }
+                    else
+                    {
+                        inString = false;
+                    }
+                }
+
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = true;
+                verbatim = (i > 0 && line[i - 1] == '@') || (i > 1 && line[i - 1] == '$' && line[i - 2] == '@');
+            }
+            else if (c == '\'')
+            {
+                var close = line.IndexOf('\'', i + (i + 1 < line.Length && line[i + 1] == '\\' ? 3 : 2));
+                if (close > i)
+                {
+                    i = close; // a character literal, e.g. '"'
+                }
+            }
+            else if (c == '/' && i + 1 < line.Length && line[i + 1] == '/')
+            {
+                return i;
+            }
+        }
+
+        return line.Length;
     }
 
     private static IEnumerable<string> SourceFiles()

@@ -13,6 +13,8 @@
 import * as React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { ScopeConfigEditorApp } from '../components/ScopeConfigEditorApp';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -175,8 +177,13 @@ describe('ScopeConfigEditorApp — entity routing', () => {
   it('renders version footer (CLAUDE.md version footer requirement)', () => {
     renderWithProvider(<ScopeConfigEditorApp {...makeDefaultProps('sprk_analysisaction')} />);
 
-    // Version footer must be present per CLAUDE.md requirement
-    expect(screen.getByText(/v1\.3\.0/)).toBeInTheDocument();
+    // The footer shows the control's version, the one in the manifest, so a
+    // version bump that misses the footer fails here (and a bump that updates
+    // both needs no test edit).
+    const manifest = readFileSync(join(__dirname, '..', 'ControlManifest.Input.xml'), 'utf8');
+    const version = /constructor="ScopeConfigEditor"\s+version="([\d.]+)"/.exec(manifest)?.[1];
+    expect(version).toBeDefined();
+    expect(screen.getByText(new RegExp(`^v${version!.replace(/\./g, '\\.')} `))).toBeInTheDocument();
   });
 
   it('calls onValueChange when ActionEditor changes', () => {

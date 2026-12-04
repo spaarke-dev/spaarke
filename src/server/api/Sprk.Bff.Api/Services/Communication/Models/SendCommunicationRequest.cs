@@ -136,6 +136,17 @@ public sealed record SendCommunicationRequest
     public bool? IsInternalOnly { get; init; }
 
     /// <summary>
+    /// fm task 056 (private messages in a record's context): the one core record a private message is about, or <c>null</c> for
+    /// every other send (the default; every other send is unchanged). Valid only on a <see cref="Models.CommunicationType.Message"/>
+    /// send into the caller's own strict 1:1 Direct thread (<see cref="ThreadId"/>), with no To/Cc/Bcc, no
+    /// <see cref="Associations"/>, no <see cref="InheritRegardingFromCommunicationId"/> and no reply into another thread; anything
+    /// else is a 400. The message stays a Direct message of that pair: the reference decides where it is shown to the two
+    /// participants, never who reads it. Both participants must hold Read on the record before anything is sent
+    /// (<c>Access.PrivateMessageSendGate</c>). Optional.
+    /// </summary>
+    public PrivateMessageContext? PrivateContext { get; init; }
+
+    /// <summary>
     /// Task 185 (owner round 98 Q4): the system-mail (secret-bearing) send option, or <c>null</c> for a normal send (the
     /// default; every other send is unchanged). See <see cref="SystemMailOptions"/>. Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>:
     /// server code sets it, a request body never can.
@@ -152,6 +163,17 @@ public sealed record SendCommunicationRequest
     internal ServerSendOptions? ServerSend { get; init; }
 
     /// <summary>
+    /// Spaarke-intake-pipeline-r1 task 006 (uac-r2): when true, <see cref="InReplyToMessageId"/> was set by server code (the intake
+    /// return, which replies on its run's own inbound message), not taken from a request body. Shared-mailbox email only, with a
+    /// non-blank <see cref="InReplyToMessageId"/>; any other send is refused before anything is sent. The reply-parent access check
+    /// (the caller must be able to read the parent's <c>sprk_communication</c>) is skipped for it. False for every other send (the
+    /// default). Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body
+    /// never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ReplyParentSetByServer { get; init; }
+
+    /// <summary>
     /// Ontology task 176 (D-216; review round 2 item 7): when the send's find-or-create step CREATES the email's thread, it is
     /// created Private (<see cref="ThreadResolutionRequest.CreatePrivate"/>), so a follow-up posted into it with the composer's
     /// External default is still stored internal-only. Only the budget inquiry send sets it (<c>InquiryEmailSender.Build</c>).
@@ -160,4 +182,38 @@ public sealed record SendCommunicationRequest
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool CreateThreadPrivate { get; init; }
+
+    /// <summary>
+    /// DI-195 (#3617): the Reply-To addresses of the message, or <c>null</c> for a normal send (the default; every other send is
+    /// unchanged and carries no Reply-To). Set by the budget inquiry send when the signed-in sender's own mailbox is not one Spaarke
+    /// polls, so a reply also reaches one that is. Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>:
+    /// server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<string>? ReplyTo { get; init; }
+
+    /// <summary>
+    /// ISS-010 part E (#3184; spaarkeai-mcp-bff-api-r1 spec ADR Tensions, ADR-052 row): the work after a successful send (thread,
+    /// .eml archive, enrichment, participant index, communication-arrived) runs in the queued <c>CommunicationPostSend</c> job
+    /// instead of in the request. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the archive opt-in
+    /// read and the attachment rows stay inline. Set only by the decision senders (Assign Task, the budget inquiry, the decision's
+    /// send-email / send-reminder). Email only, and never with attachments, a thread, system mail or server-send options (refused
+    /// before anything is sent). Internal and <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it,
+    /// a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool DeferPostSend { get; init; }
+}
+
+/// <summary>
+/// fm task 056: the record a private message is about (<see cref="SendCommunicationRequest.PrivateContext"/>). JSON
+/// <c>{ "entityType": "sprk_matter", "id": "…" }</c>.
+/// </summary>
+public sealed record PrivateMessageContext
+{
+    /// <summary>The record's table: <c>sprk_matter</c>, <c>sprk_project</c> or <c>sprk_workassignment</c>. Anything else is a 400.</summary>
+    public string? EntityType { get; init; }
+
+    /// <summary>The record's id. An empty id is a 400.</summary>
+    public Guid Id { get; init; }
 }

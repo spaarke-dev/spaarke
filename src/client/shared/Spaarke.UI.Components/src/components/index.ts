@@ -45,6 +45,13 @@ export * from './FindSimilarViewer';
 // RelationshipCountCard - Document relationship count with drill-through
 export * from './RelationshipCountCard';
 
+// DocumentRelationshipGraph - graph data, API hook and node card shared by the
+// DocumentRelationshipViewer code page and PCF (#3093)
+export * from './DocumentRelationshipGraph';
+
+// SearchFilters - FilterDropdown + DateRangeFilter shared by the SemanticSearch code page and PCF (#3093)
+export * from './SearchFilters';
+
 // Playbook - Shared playbook card grid, scope configuration, and analysis services
 export * from './Playbook';
 
@@ -271,12 +278,13 @@ export * from './ConversationWorkspace';
 // (forwardRef) to scroll + transiently highlight the bubble (task 023, FR-05).
 export * from './MessageQuickView';
 
-// NewThreadModal - Fluent v9 modal to start (find-or-create) a 1:1 direct thread
-// via POST /threads/direct; reuses RecipientField/BodyEditor/AssociationChips
-// (no dup impl). Optional regarding (read-only AssociationChips) + optional body
-// (posted as the first Message via the existing send engine). name/description
-// omitted — the shipped endpoint persists neither (§6.5 Path A, see task-024 notes).
+// NewThreadModal - Fluent v9 modal to create a named, record-anchored thread
+// (POST /threads) with an optional first message via the existing send engine.
 export * from './NewThreadModal';
+
+// NewDirectMessageModal - start (find-or-create) a 1:1 Direct conversation with one
+// internal user (POST /threads/direct) and an optional first message (fm task 055).
+export * from './NewDirectMessageModal';
 
 // ModalWindowControls - the standard Spaarke modal window-controls cluster
 // (maximize/restore + close ×), right-aligned in a dialog header. Shared so all
@@ -358,3 +366,12 @@ export * from './DecisionWizard';
 // registered by the host only when the probe says the caller can author policies (D-22). spaarke-ontology-platform-r1
 // task 104 (FR-56).
 export * from './OntologyAdmin';
+
+// RecordDecisions - one record's open Decide items decided in the embedded DecisionWizard, hosted by the Record Decisions dialog
+// code page (spaarke-intake-pipeline-r1 task 018, FR-11). Main barrel only: not pcf-safe.
+export * from './RecordDecisions';
+
+// DocumentSubjectPicker - "choose what Legal reviews": a table of uploaded files with their recognised type, 1-3 ticks, an
+// inline warning and optional reason for a file not recognised as the request type. Generic over the request type; hosts pass
+// rows and callbacks. spaarke-intake-pipeline-r1 task 021c-6. Main barrel only: not pcf-safe.
+export * from './DocumentSubjectPicker';

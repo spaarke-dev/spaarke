@@ -46,8 +46,13 @@ public abstract record DataverseHealthProbeResult
 {
     private DataverseHealthProbeResult() { }
 
-    /// <summary>WhoAmI returned 200 with a valid response body. Env is usable.</summary>
-    public sealed record Reachable() : DataverseHealthProbeResult;
+    /// <summary>
+    /// WhoAmI returned 200 with a valid response body. Env is usable. <paramref name="OrganizationId"/> is the
+    /// environment's Dataverse organization id from the same response (<c>OrganizationId</c>, "D" format) — the
+    /// organizations row id, NOT the Entra tenant — or null when the body did not carry a GUID there. H5 records it for
+    /// H4b's <c>Finance__FileStore__TenantId</c> (eBilling).
+    /// </summary>
+    public sealed record Reachable(string? OrganizationId = null) : DataverseHealthProbeResult;
 
     /// <summary>
     /// WhoAmI returned a signal that env is still replicating (e.g. 503 with

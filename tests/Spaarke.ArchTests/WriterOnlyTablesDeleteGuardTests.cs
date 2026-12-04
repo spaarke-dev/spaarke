@@ -39,6 +39,9 @@ public class WriterOnlyTablesDeleteGuardTests
     {
         (typeof(Sprk.Bff.Api.Api.Ai.AnalysisEndpoints), "CompensatePromoteAnalysisDeleteAsync",
             "Compensates a promote: removes the sprk_analysis row it just created (AnalysisEntityLogicalName)."),
+        (typeof(Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner), "DeleteEmptyAnalysisAsync",
+            "Removes the sprk_analysis row (PlaybookRunResultsReader.AnalysisEntitySet) THIS playbook start just created, as the caller (the caller's OBO client, never app-only), "
+            + "when the start did not end Started and nothing will ever fill it (spaarkeai-mcp-bff-api-r2 task 037d, D-037-cleanup)."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "CreateReport",
             "Rolls back the sprk_report row this create just wrote; a fixed table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "DeleteReport",
@@ -53,6 +56,14 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes rows of its own junction table (JunctionEntityLogicalName)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), "DeleteRowAsync",
             "Removes a stored-file row (StoredFileSchema.Entity)."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileService), "RemoveOwnUploadAsync",
+            "Removes the stored-file row (StoredFileSchema.Entity) an upload just wrote, when it left its invoice over the file limit (ebilling-r1 task 123 fix round 2)."),
+        // ebilling-r1 task 117 (O-17): uac-r2 core-record-delete design §14 — "an assignment row left with no core lookup ... is removed by
+        // ebilling's O-17 sweep". uac-r2 to agree this entry in its review of the 117 hand-off.
+        (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "DeleteOrphanAssignmentsAsync",
+            "Removes a sprk_procedureassignment row (AssignmentTable) left with every core lookup null, after a re-read (the O-17 sweep, task 117). "
+            + "ADR-002: no plugin cleans up after a core-record delete, so the BFF's scheduled sweep does; uac-r2 core-record-delete design §14 "
+            + "(projects/unified-access-control-r2/notes/core-record-delete-design.md) assigns this delete to ebilling's O-17 sweep."),
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "CompensateAsync",
             "Rolls back rate-card rows this import just created; the tables are the import's own."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CreateDraftRuleAsync",

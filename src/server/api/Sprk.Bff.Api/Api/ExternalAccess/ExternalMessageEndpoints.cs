@@ -527,6 +527,14 @@ public static class ExternalMessageEndpoints
         if (!ceilingAdmits || !ExternalDataService.CanStampCreator(principal))
             return false;
 
+        // #3154 review round 2 (#3619): decided on the principal the post route would hand its handler, so a right only the
+        // linked WorkforceHome contact's grants give is not offered where the role does not let that contact post. With no checker
+        // nothing linked-only is offered (fail closed).
+        principal = privileges is null
+            ? principal.WithoutLinkedContactOnlyRights()
+            : await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+                principal, privileges, WorkforceRoleCeilingGate.PostMessageOn(root.EntityLogicalName), ct).ConfigureAwait(false);
+
         var rights = RightsFromGate(root, id, principal, gate).Rights;
         if (DataverseConfirmedEntitySet(root) is { } entitySet)
         {
@@ -1068,5 +1076,7 @@ public static class ExternalMessageEndpoints
         SenderName = message.SentByName,
         Createdon = message.CreatedOn,
         IsMine = IsAuthoredBy(message, principal),
+        // FR-22: the opaque grouping key only; the thread's name and every other column stay server-side.
+        ThreadId = message.ThreadId?.ToString("D"),
     };
 }

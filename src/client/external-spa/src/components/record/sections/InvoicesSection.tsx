@@ -11,24 +11,21 @@
  */
 import * as React from 'react';
 import { makeStyles, tokens, MessageBar, MessageBarBody, Spinner } from '@fluentui/react-components';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { TruncatedListNotice } from '../../TruncatedListNotice';
 import { EMPTY_VALUE, formatDetailValue, type DetailRecord } from '../../detail/RecordDetailFields';
 import { childRecordAttributesOf, useChildRecordOpener, type OpenChildRecord } from '../childRecord';
 import { useRelatedRows, type ListState } from '../recordReads';
 import type { RecordSectionContext } from '../recordTemplate.types';
+import { REVIEW_DETAIL_COLUMN, reviewDetailCellText } from '../reviewDetail';
 import { RecordSectionCard } from './RecordSectionCard';
+import { PHONE_MEDIA } from '../../phoneLayout';
 
 const useStyles = makeStyles({
   body: {
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalS,
-  },
-  empty: {
-    color: tokens.colorNeutralForeground3,
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderRadius: tokens.borderRadiusMedium,
-    padding: tokens.spacingVerticalM,
   },
   list: {
     listStyleType: 'none',
@@ -69,6 +66,8 @@ const useStyles = makeStyles({
     font: 'inherit',
     textAlign: 'start',
     cursor: 'pointer',
+    // D-49: at phone width the app-wide rule makes this row at least 44px high; centre its content in that height.
+    [PHONE_MEDIA]: { alignItems: 'center' },
     ':hover': { backgroundColor: tokens.colorSubtleBackgroundHover },
     ':focus-visible': {
       outlineStyle: 'solid',
@@ -105,6 +104,8 @@ export const INVOICE_COLUMNS = [
   'sprk_invoicenumber',
   'sprk_invoicedate',
   'statuscode',
+  // R4 task 020 (FR-11): on the invoice module's ReadableColumns (ebilling 082c-2, live on dev); shown only while In Review.
+  REVIEW_DETAIL_COLUMN,
   'sprk_totalamount',
 ] as const;
 const INVOICE_ORDER = { attribute: 'sprk_invoicedate', descending: true };
@@ -113,6 +114,8 @@ interface RelatedListProps {
   testId: string;
   idAttribute: string;
   noun: string;
+  /** The empty list (shared `EmptyState`, R4 task 024): a short heading, then today's sentence. */
+  emptyHeading: string;
   emptyText: string;
   state: ListState;
   primary: (row: DetailRecord) => string;
@@ -126,6 +129,7 @@ const RelatedList: React.FC<RelatedListProps> = ({
   testId,
   idAttribute,
   noun,
+  emptyHeading,
   emptyText,
   state,
   primary,
@@ -145,9 +149,7 @@ const RelatedList: React.FC<RelatedListProps> = ({
         <>
           <TruncatedListNotice truncated={state.truncated} shown={state.rows.length} noun={noun} />
           {state.rows.length === 0 && !state.truncated && (
-            <div className={styles.empty} role="status">
-              {emptyText}
-            </div>
+            <EmptyState size="compact" heading={emptyHeading} description={emptyText} />
           )}
           {state.rows.length > 0 && (
             <ul className={styles.list}>
@@ -197,6 +199,7 @@ const InvoiceList: React.FC<{ parentAttribute: string; parentId: string }> = ({ 
       testId="record-detail-invoices"
       idAttribute="sprk_invoiceid"
       noun="invoices"
+      emptyHeading="No invoices"
       emptyText="No invoices for this record."
       state={state}
       open={opener ? { entity: 'sprk_invoice', label: 'invoice', opener, section: 'invoices' } : undefined}
@@ -207,8 +210,12 @@ const InvoiceList: React.FC<{ parentAttribute: string; parentId: string }> = ({ 
       meta={row =>
         [
           formatDetailValue(row, { attribute: 'statuscode' }),
+          // Task 020: the Review detail label sits after the status, only while In Review (the one gate, `reviewDetail.ts`).
+          reviewDetailCellText(row),
           formatDetailValue(row, { attribute: 'sprk_totalamount', kind: 'money' }),
-        ].join(' · ')
+        ]
+          .filter(part => part !== '')
+          .join(' · ')
       }
     />
   );

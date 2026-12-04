@@ -1,0 +1,111 @@
+using FluentAssertions;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Signals;
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 025: the pure rules of the claim fact. Which state a request is in for the caller
+/// (<see cref="IntakeWorkItemClaimHandler.ClaimOf"/>), how the plan states it (<see cref="DecisionPlanPrerequisite.ForClaim"/>), and
+/// which Work Items have a claim at all (<see cref="WorkItemClaims.HandlerFor"/>: the Decide lane and a handler for the core table).
+/// </summary>
+public sealed class WorkItemClaimsTests
+{
+    private static readonly Guid Holder = Guid.Parse("c0250000-0000-4000-8000-000000000101");
+    private static readonly Guid Caller = Guid.Parse("c0250000-0000-4000-8000-000000000102");
+    private const int AwaitingApproval = IntakeRequestStages.AwaitingApproval;
+
+    [Fact]
+    public void ClaimOf_NoIntakeStage_IsNoClaim_WhateverTheClaimer() =>
+        IntakeWorkItemClaimHandler.ClaimOf(null, Holder, "Name", Caller).Should().BeNull();
+
+    [Fact]
+    public void ClaimOf_NoClaimer_IsUnclaimed_WithNoName() =>
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, null, "Stale Name", Caller).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+
+    [Theory]
+    [InlineData(IntakeRequestStages.AwaitingApproval, true, true)]
+    [InlineData(IntakeRequestStages.NeedsTriage, true, true)]
+    [InlineData(IntakeRequestStages.AwaitingApproval, false, false)]
+    [InlineData(IntakeRequestStages.InReview, true, false)]
+    [InlineData(IntakeRequestStages.Submitted, true, false)]
+    [InlineData(IntakeRequestStages.Returned, true, false)]
+    [InlineData(IntakeRequestStages.Closed, true, false)]
+    public void ClaimOf_NoClaimer_CanBeClaimedOnlyAtAClaimableStage_WhenTheCallerPassedTheClaimChecks(int stage, bool passedChecks, bool expectedCanClaim) =>
+        IntakeWorkItemClaimHandler.ClaimOf(stage, null, null, Caller, passedChecks).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: expectedCanClaim));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ClaimOf_AClaimedRequest_NeverCarriesCanClaim(bool passedChecks)
+    {
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Caller, null, Caller, passedChecks)!.CanClaim.Should().BeFalse();
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Holder, "Team Member B", Caller, passedChecks)!.CanClaim.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ClaimOf_TheCallersOwnContact_IsMine_WithNoName() =>
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Caller, "Own Name", Caller).Should().Be(new WorklistClaim(WorkItemClaimStates.Mine));
+
+    [Theory]
+    [InlineData("  Team Member B ", "Team Member B")]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void ClaimOf_SomeoneElse_IsOther_NamedOnlyByTrimmedDisplayText(string? display, string? expected) =>
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Holder, display, Caller).Should().Be(new WorklistClaim(WorkItemClaimStates.Other, expected));
+
+    [Fact]
+    public void ClaimOf_ACallerWithNoOwnContact_NeverSeesMine() =>
+        IntakeWorkItemClaimHandler.ClaimOf(AwaitingApproval, Holder, "Team Member B", null)!.State.Should().Be(WorkItemClaimStates.Other);
+
+    [Theory]
+    [InlineData(WorkItemClaimStates.Mine, true, null, false)]
+    [InlineData(WorkItemClaimStates.Unclaimed, false, null, false)]
+    [InlineData(WorkItemClaimStates.Other, false, "Team Member B", true)]
+    public void ForClaim_IsSatisfiedOnlyWhenMine_AndNamesOnlyAnotherHolder(string state, bool satisfied, string? name, bool byOther) =>
+        DecisionPlanPrerequisite.ForClaim(new WorklistClaim(state, "Team Member B"))
+            .Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, satisfied, name, byOther));
+
+    [Theory]
+    [InlineData(WorkItemClaimStates.Unclaimed, true, true)]
+    [InlineData(WorkItemClaimStates.Unclaimed, false, false)]
+    [InlineData(WorkItemClaimStates.Mine, true, false)]
+    [InlineData(WorkItemClaimStates.Other, true, false)]
+    public void ForClaim_CarriesCanClaimOnlyForAnUnclaimedItemTheCallerCouldClaim(string state, bool canClaim, bool expected) =>
+        DecisionPlanPrerequisite.ForClaim(new WorklistClaim(state, CanClaim: canClaim)).CanClaim.Should().Be(expected);
+
+    [Fact]
+    public void ForClaim_AnotherHolderWhoseNameTheCallersReadMasked_IsStillHeldByAnother_NeverLooksUnclaimed()
+    {
+        var masked = DecisionPlanPrerequisite.ForClaim(new WorklistClaim(WorkItemClaimStates.Other));
+        var unclaimed = DecisionPlanPrerequisite.ForClaim(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+
+        masked.Should().Be(new DecisionPlanPrerequisite(DecisionPlanPrerequisite.ClaimKind, false, null, ClaimedByOther: true));
+        masked.Should().NotBe(unclaimed, "uac-r2 pin 2: a masked holder shows \"Claimed\" with no name, never an offer to claim");
+    }
+
+    private sealed class TableOnly(string table) : IWorkItemClaimHandler
+    {
+        public string CoreTable => table;
+        public Task<IReadOnlyDictionary<Guid, WorklistClaim>?> DescribeAsync(Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient caller, IReadOnlyCollection<Guid> coreIds, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WorkItemClaimResult> ClaimAsync(Microsoft.AspNetCore.Http.HttpContext http, Guid coreId, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void HandlerFor_TheDecideLaneAndAHandledTable_PicksThatHandler_CaseInsensitively()
+    {
+        var requests = new TableOnly("sprk_servicerequest");
+
+        WorkItemClaims.HandlerFor([new TableOnly("sprk_matter"), requests], DecisionLane.Decide, "SPRK_ServiceRequest").Should().BeSameAs(requests);
+    }
+
+    [Theory]
+    [InlineData(DecisionLane.Do, "sprk_servicerequest")]
+    [InlineData(DecisionLane.Decide, "sprk_project")]
+    [InlineData(DecisionLane.Decide, null)]
+    [InlineData(DecisionLane.Decide, " ")]
+    public void HandlerFor_AnotherLane_OrATableWithNoHandler_HasNoClaim(DecisionLane lane, string? table) =>
+        WorkItemClaims.HandlerFor([new TableOnly("sprk_servicerequest")], lane, table).Should().BeNull();
+}

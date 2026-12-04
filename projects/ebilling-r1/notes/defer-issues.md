@@ -100,7 +100,7 @@ The order of checks on a firm named in the request body does not yet give NFR-01
 
 | Field | Value |
 |---|---|
-| **Status** | In progress. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. Remaining: add both columns to the next SpaarkeMaster version, and put the script on task 112's apply list. |
+| **Status** | Done 2026-12-02: SpaarkeMaster 1.3.4.0 published 2026-12-01 from master 30c3880a96 (publish run 46670343203), #2777 closed. Source done 2026-12-01: PR #3499 (merge 666ba9a61e, owner "Yes auto merge") adds both columns to SpaarkeMaster source, together with three more that also existed only on dev (`sprk_invoice.sprk_correctionnote`, `sprk_invoice.sprk_decisionnote`, `sprk_invoicecorrection.sprk_note`), all copied unchanged from a dev export. They ship in SpaarkeMaster 1.3.4.0, which provisioning-r1 is preparing for ACME, so no customer environment runs the scripts. Dev DONE 2026-11-13 (owner OK in session; uac-r2 before and after notices): WhatIf, then apply created 2 and published both tables; read-back Money, precision 2, not secured; a re-run skipped 2. |
 | **Urgency** | now |
 | **Filed** | 2026-11-13 (reported by ontology-r1 from the dev log) |
 | **Source** | Dev log, 2026-11-13 03:27:38Z: `POST /api/finance/matters/{id}/recalculate` → Dataverse 400 `0x80048d19` on the Pending Spend PATCH |
@@ -238,7 +238,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (master PR #3174, fbde7ef9a1, 2026-11-25 23:06Z; #2643 closed). Was: fixed on work (merged 2d8aa1d59b from task/ebilling-def064 cde47c85a9; review + 2 fix rounds + re-check).  Enforced by: `InvoiceFamilyCoreLookupWriterGuardTests` |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-09 |
 | **Source** | ebilling-r1 task 130b fix round 4, review question Q1 (uac-r2 ruling (ii)) |
@@ -260,7 +260,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (master PR #3155, 6a968b2a00, 2026-11-25; issue closed). Was: fixed on work (merged 2026-11-25 from task/ebilling-def063 32a5f8a388: -AllowNothingToPublish on the import paths; exit 0 'Nothing to publish; import complete'; app-settings-only plans still throw; Pester 96/0). |
 | **Urgency** | someday |
 | **Filed** | 2026-11-09 |
 | **Source** | ebilling-r1 DEF-059 dev apply (a role-only solution import) |
@@ -392,7 +392,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done 2026-12-02: #3543 merged as 41ccd8c97d (uac-r2 passed df3b0b0514; owner "Yes, merge"), #2631 closed. Reaches dev with the next BFF deploy. Fix: `RecordOwnerUnresolvedException.UpdateNotWritten` gives every RefuseAppOnlyWrite refusal at both update sites the update's own words ("The update was NOT written: {reason} ({code})."); codes unchanged. Regression test `tests/integration/regression/Issue2631_UpdateRefusalWordingTests.cs`. |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-07 |
 | **Source** | ebilling-r1 task 165d adversarial review (pre-existing; not introduced by 165d) |
@@ -452,7 +452,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (master PR #3155, 6a968b2a00, 2026-11-25; issue closed; BFF part reaches dev with the next dev BFF deploy). Job: over-limit source document is Failed `ebilling.submission.too_large` (permanent, refused before download when `sprk_filesize` is over). From-email: a marked file over the limit is 413 `too_large` at step 1 (`FromEmailMarkRules.Check`), before the `.eml`, its `sprk_document` row or its Communication row is written (the reader check stays as a backstop). Regression: `tests/integration/regression/Ebilling/Issue2553_SubmissionFileSizeLimitTests.cs` |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-03 |
 | **Source** | 118b adversarial review (finding 2, parity) |
@@ -560,7 +560,7 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 | Field | Value |
 |---|---|
-| **Status** | Open - handed off; **partly superseded by task 092** (output-files half; see Update below) |
+| **Status** | **Resolved 2026-11-22 (task 124, EB-D-163)** - no per-customer SPE container is needed; the main session closes #1967 |
 | **Urgency** | before eBilling is enabled on any customer stamp (blocks FR-16 outside dev) |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 028 |
@@ -572,11 +572,13 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 **Update (task 092, 2026-10-27)**: the E-Billing Output Files half is **superseded** by task 091's storage hand-off (Finance file store, `Finance__FileStore__*`): 092 retired `Finance:EbillingOutputContainerId` from the BFF, so customer environments need neither that container nor its setting, and no manifest entry should be added for it. The Procedure Library half stays open: `Finance:ProcedureLibraryContainerId` is still read by `RuleSetService.cs:406` (CreateAsync upload), `RuleSetService.cs:655` (draft source) and `RateCardImportService.cs:158` (workbook), and retires only when those move to Procedure Version Stored Files (no task owns that yet; escalated in `notes/092-submission-on-files.md` §6). Comment on #1967.
 
+**Resolution (task 124, 2026-11-22; EB-D-163)**: 092 retired the output key, 124 retires this one (`notes/124-retire-procedure-library-key.md`). Task 116 moved the three readers to Procedure Version Stored Files, so no code reads the key or names a Procedure Library container. eBilling needs no SPE container on a customer stamp: every eBilling file is a Stored File in the Finance file store that task 091 provisions (`Finance__FileStore__*`). No `per_env_settings` manifest entry is to be added for either container. A setting of either name left on an App Service binds to nothing and the BFF starts normally (tested). The main session closes #1967 and tells customer-provisioning-orchestration-r1; nothing was done on GitHub from this task.
+
 ### DEF-014 — The document-pointer check refuses app-only reads of `sprk_document` rows whose file is in an eBilling container
 
 | Field | Value |
 |---|---|
-| **Status** | Open - decide in task 075 / 078 (first consumers) |
+| **Status** | **Resolved 2026-11-22 (task 124)** - the eBilling SPE containers no longer exist; see Resolution below |
 | **Urgency** | before 075 / 078 create Procedure Library documents; also 133 / 150 |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 028 (CIAM trace) |
@@ -590,11 +592,13 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 **Warning for option 1**: the pointer check is the ONLY thing that keeps CIAM callers from the Procedure Library's bytes today. If the derivation starts serving the eBilling containers, the external download routes would serve them too. Option 1 therefore needs an explicit refusal of the eBilling containers on the `/api/v1/external` routes in the same change, and `ProcedureLibraryExternalDownloadTests` must stay green.
 
+**Resolution (task 124, 2026-11-22)**: the premise is gone. There is no eBilling SPE container: Procedure sources are Stored Files (116) and the output files are Stored Files (092), so no `sprk_document` row of the eBilling kind exists and nothing needs an internal read of one. Option 1 was the #2151 declared-unfiled-home mechanism in `RecordContainerResolver`; task 124 removed it with its only key (`notes/124-retire-procedure-library-key.md`, "#2151 declared unfiled home - retired"). The Procedure sources that are drafted and indexed are read from the file store by `BillingRuleDraftJobHandler` and the rule-set pipeline, not through the document-pointer check. The deny proof that task note named survives under its general name (`ExternalDownloadUnderivedContainerDenyTests`, restored in review fix round 1) and stays green. The general rule it pins, that the pointer check serves only a container a record derives, is unchanged.
+
 ### DEF-015 — External document lists still show the name and summary of a Procedure Library row filed under a firm-readable record
 
 | Field | Value |
 |---|---|
-| **Status** | Open - design discussion with the owner (2026-10-15) |
+| **Status** | **Narrowed 2026-11-22 (task 124)** - the eBilling-specific exposure is gone; the general limit stays recorded in the two deny tests; see Resolution below |
 | **Urgency** | before 075 / 078 create Procedure Library `sprk_document` rows linked to matters or projects |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 028 (adversarial review pass 1) |
@@ -607,6 +611,8 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 **Options**: (1) the eBilling consumers (075 / 078) never link Procedure Library rows to a matter or project (a convention, with a test in those tasks); (2) the external list and fetch routes exclude rows whose `sprk_graphdriveid` is a configured eBilling container (a change to shared external-access code owned by SPA-external-access-platform-r3 / unified-access-control-r2).
 
 **Owner (2026-10-15)**: needs more discussion. Procedure files need not be `sprk_document` rows at all: a dedicated Procedures table with its own SPE file association, or Documents that cannot be linked to matters / projects. Today every environment writes to one container, so the container is never checked; eBilling introduces the first internal-only containers. Until decided, no task creates Procedure Library `sprk_document` rows linked to a core record (constraint on 075 / 078). The independent 028 review adds a second exposure route: the external module-data documents grid (`ExternalAccessModule.cs:397-421`), which cannot filter on `sprk_graphdriveid`.
+
+**Resolution / narrowing (task 124, 2026-11-22)**: the eBilling part is closed by evidence. Procedure files are no longer `sprk_document` rows: 116's census (dev, 2026-11-10) found 0 `sprk_sourcedocument` rows on `sprk_ruleset` and `sprk_ratecard`, the writers (`RuleSetService`, `RateCardImportService`) create Stored Files with purpose Procedure source and a Procedure Version parent, and dev holds 0 `sprk_document` rows in the former Procedure Library container (`notes/124-retire-procedure-library-key.md` section 3). A Procedure Stored File is refused to an external caller by the firm file gate (`ExternalInvoiceFileRoutesTests`, `IsFirmFile` single-defect cases, the route census guard's call-closure check). What remains is the general fact the two deny tests still cite, in their assertion messages: the module-data route can return `sprk_documentname` for a document filed under a firm-readable record. That is how any document filed under a record the firm can read behaves, and with no internal-only container left it concerns no eBilling content. No eBilling task waits on it; the owner may close it or hand it to unified-access-control-r2.
 
 ### ISS-010 — Generic child-record create route bypasses the FR-05 invoice-family core-record guard
 
@@ -722,7 +728,7 @@ Owner choice: (1) separate batches for secure invoices, owned by the Secure Reco
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (master PR #3174, fbde7ef9a1, 2026-11-25 23:06Z; #2755 closed). Was: fixed on work (merged 6444b25adb from task/ebilling-iss016 8d802b9102; review + fix round 1). |
 | **Urgency** | someday |
 | **Filed** | 2026-11-12 |
 | **Source** | ebilling-r1 task 084b adversarial review (finding 2) |
@@ -743,7 +749,7 @@ Owner choice: (1) separate batches for secure invoices, owned by the Secure Reco
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done on work/ebilling-r1 at dbbad24b09 (task iss015: InvoiceFiles, InvoiceReview, CreateInvoiceWizard, RuleReview and RecordProcedures under client-lint locally and in CI; 39 found, 2 fixed, 37 ratcheted); closes with the master PR |
 | **Urgency** | someday |
 | **Filed** | 2026-11-12 |
 | **Source** | ebilling-r1 task 084a quality gate (the Step 9.5 lint check could not run) |
@@ -764,7 +770,7 @@ Owner choice: (1) separate batches for secure invoices, owned by the Secure Reco
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (master PR #3155, 6a968b2a00, 2026-11-25; issue closed). Was: fixed on work (merged 2026-11-25 from task/ebilling-iss014 aa80d83b99: approval re-read every pollIntervalMs while firmNeeded, one review re-read when it clears; jest 667/0).; reaches dev with the next Invoice Review page deploy. |
 | **Urgency** | someday |
 | **Filed** | 2026-11-12 |
 | **Source** | ebilling-r1 task 095d0 review (Codex P2 fix `546296be5c` covers only the re-read case) |
@@ -785,7 +791,7 @@ Owner choice: (1) separate batches for secure invoices, owned by the Secure Reco
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (fixed by task 015, e0df773395: the resolver reads sprk_totalamount and statuscode; closed 2026-11-25) |
 | **Urgency** | next-round |
 | **Filed** | 2026-10-15 |
 | **Source** | `/project-pipeline` task authoring (POML 015 discovery) |
@@ -874,7 +880,7 @@ The deployment name misdescribes its model and the model retires 2027-04-14. eBi
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Resolved 2026-11-22: task 050b deleted the legacy extraction path, so there is nothing left to run (#1918 closed) |
 | **Urgency** | next-round |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 001 (baseline; escalation trigger 1) |
@@ -904,7 +910,7 @@ None before 044: the path is replaced by Content Understanding + Actions (D-52) 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Resolved 2026-11-22: task 050b deleted the legacy extraction path and its output mapping (#1919 closed) |
 | **Urgency** | next-round (superseded by 050 deletion) |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 001 (baseline) |
@@ -1557,6 +1563,8 @@ Each restamps afterwards, but none refuses any of these:
 
 **UAC context (2026-10-20, also on #2132)**: the UAC delete design D1 keeps RemoveLink deliberately. D6 removes `prvDelete` on the core tables from Core User and replaces the model-driven app's Delete with the BFF flow. After UAC delete task 1 ships, only admins and holders of the named delete role can delete a core record outside the BFF. That narrows the defect but does not close it: a D-120 preview check or a sweep is still worth having, and (b) remains the structural fix.
 
+**Columns retired by task 193 (branch task/ebilling-193)** (not closed: the live dev run and the other environments follow).
+
 ---
 
 ### DEF-028 — Rate-card import does not check AppendTo on the scoped core record
@@ -1572,6 +1580,8 @@ Each restamps afterwards, but none refuses any of these:
 **Description**: `RateCardImportService.cs:173` checks only that the scoped matter, project or work assignment exists. It does not check that the caller holds AppendTo on it. The rule-set scope work (081) requires AppendTo on the core record for a record-scoped set.
 
 **Suggested fix**: before any write, probe AppendTo on the core record as the caller. A caller without it gets a 403 and nothing is written. Add a must-fire and a must-not-fire test.
+
+Moot once task 193's columns are gone on every environment; close then.
 
 ---
 
@@ -1814,7 +1824,7 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 | Field | Value |
 |---|---|
-| **Status** | Open; worked around by task 122's -FormsOnly |
+| **Status** | Done (master PR #3174, fbde7ef9a1, 2026-11-25 23:06Z; #2312 closed; a live full run still needs the owner's go). Was: fixed on work (merged caac9a518d from task/ebilling-def046 3c91bceba7: navigation anchors in the Invoice group, read-only preflight of both sitemaps, early refusal; Pester 49/0) |
 | **Urgency** | medium |
 | **Filed** | 2026-10-23 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2312 |
@@ -1884,7 +1894,7 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 | Field | Value |
 |---|---|
-| **Status** | Open: found in the task 095d-2b-1 fix round (adversarial access review); predates the task |
+| **Status** | Done on work/ebilling-r1 at 6e9054434c (task iss025: scheduled re-send with back-off 1, 2, 4, 8 min capped at 15, logical attempt count, on sdap-jobs and sdap-communication; the communication HOLD final branch now fires); closes with the master PR |
 | **Urgency** | next-round |
 | **Filed** | 2026-11-06 |
 | **Source** | ebilling-r1 task 095d-2b-1 fix round |
@@ -1944,6 +1954,70 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 ---
 
+### DEF-070 — Invoice Review: no next/previous invoice in the dialog (owner review)
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered by task 195 (master #3274 at c55b9812d8; Console and page live on dev 2026-11-27). Close once owner checklist AA passes |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-25 |
+| **Source** | Owner review of the Invoice Review page on dev, 2026-11-25 (point 1 of 4; points 2-4 fixed on branch `task/ebilling-ir-review`) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3124 |
+
+**Description**
+
+The Invoice Review dialog opens one invoice and has no `<` `>` to move to the next or previous invoice of the worklist it was opened from. The page is launched with a single `invoiceId` and an optional `lineId`; the worklist launcher passes one invoice. The only "next" in the page is `nextToDecide`, which moves between lines of one invoice. Not in spec FR-31.
+
+Failure without it: a reviewer working through a queue must close the dialog and open each next invoice from the worklist. No wrong data, no access effect.
+
+**Entry-points**
+
+- `src/solutions/InvoiceReview/src/services/launch.ts` (launch parameters)
+- `src/client/shared/Spaarke.UI.Components/src/components/Worklist/openInvoiceReview.ts` (the launcher)
+- `.claude/patterns/ui/record-modal-selection.md` (use `BrowseModal` with `nav` and `onBeforeNavigate`)
+
+**Suggested fix** (if known)
+
+The worklist passes its ordered invoice ids; the page hosts the review in `BrowseModal`, guards an unsaved decision or note with `onBeforeNavigate`, and keeps the line selection per invoice. Rebuild the Console bundle for the launcher change.
+
+**Estimated effort**: 1-2 days
+**Blockers**: none
+**Related**: FR-31, ADR-050, tasks 108 and 112
+
+---
+### DEF-069 — Rule set main form: no command that opens the Rule Review page for that rule set (D-114, second half)
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339 c767c2a663), page + web resource live on dev via uac-r2 from 486146eb53, sprk_ruleset ribbon-only import applied and verified (scripts/ebilling/Deploy-EbillingRuleSetRibbon.ps1). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-25 |
+| **Source** | Task 079 (owner chose the least-impact path, 2026-11-25; notes/079-wp3-deploy.md) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3112 |
+
+**Description**
+
+D-114 asked for two ways into the Rule Review page (`sprk_rulereviewpage`, task 077): a "Rule Review" entry in the Spaarke Administration sitemap and a command on the `sprk_ruleset` main form that opens the page for that rule set. Task 079 delivered the sitemap entry by script (2026-11-25) and did not build the form command, which needs ribbon XML on `sprk_ruleset` (its `RibbonDiff.xml` is empty today) plus a script function that calls `Xrm.Navigation.navigateTo` with the rule set id, and the page has to open that rule set directly when given an id (today `App.tsx` starts on the list; `openId` is set only by a click).
+
+Failure without it: an administrator working on a rule set record has no way into its review from the record; they must go to Spaarke Administration > Rule Review and find the same rule set in the list again. No wrong data, no access effect.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_RuleSet/RibbonDiff.xml` (empty)
+- `src/solutions/RuleReview/src/App.tsx:51` (`openId` state; no URL parameter read)
+- `.claude/skills/ribbon-edit/SKILL.md` (export/import of a temporary solution holding the entity's ribbon)
+- Precedent for a code page opened with a record id: `docs/architecture/ASSISTANT-SURFACE-LAUNCH-MECHANISM.md`, `docs/standards/MODAL-DECISION-CRITERIA.md`
+
+**Suggested fix** (if known)
+
+Read a `ruleSetId` from the page's `data` parameter and open that rule set; add a form command (display rule: form, existing record) through the ribbon-edit procedure, imported with `scripts/Import-SolutionScoped.ps1` as a temporary solution holding only `sprk_ruleset`; sync the ribbon into SpaarkeMaster source.
+
+**Estimated effort**: 0.5-1 day
+**Blockers**: none
+**Related**: D-114, task 077, task 079
+
+---
+
 ### DEF-068 — Client resolver: `PolymorphicResolverService.ts` warns where it could refuse; consider refusing
 
 | Field | Value |
@@ -1970,7 +2044,7 @@ K1 (ontology): a D-96 re-file across core records withholds line Duplicates perm
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress (fix d7f36ddd6d on work; PR to master next) |
+| **Status** | Done (2026-11-16). Fix #2846 (c88ed7105a) live on dev BFF f451e0874d; the dev index got task 152's fields; the sweep re-run indexed all 12 invoices (uac-r2: 12 "Indexed invoice" traces, 12 distinct invoices, no exceptions). #2844 closed |
 | **Urgency** | now |
 | **Filed** | 2026-11-15, by uac-r2 (its 30-minute gate on dev BFF aa7d6345f3) |
 | **Source** | `InvoiceIndexingJobHandler` faulted on dev at 18:51:58Z |
@@ -1992,11 +2066,1080 @@ Task 094 (merged 2026-10-27) removed `sprk_document` from the invoice, but `Invo
 
 **After deploy**
 
-Re-index every `sprk_invoice` with modifiedon ≥ 2026-10-27 through the normal indexing job. This writes to the dev search index, so it needs the owner's go here. Report the count and the result to uac-r2.
+Re-index every `sprk_invoice` with modifiedon ≥ 2026-10-27 through the normal indexing job: `scripts/ebilling/Invoke-EbillingInvoiceReindexSweep.ps1 -Apply` (12 invoices on dev, dry run 2026-11-15). This writes to the dev search index, so it needs the owner's go here. Report the count and the result to uac-r2.
+
+Done 2026-11-16 on the owner's go. The first `-Apply` was refused 401 with nothing sent, because the account had no Service Bus data role. The owner granted "Azure Service Bus Data Sender" on the dev namespace, and the retry queued 12 with 0 failed (correlation id `ebilling-iss022-sweep-20261116T005512Z`). uac-r2 was told before and after.
+
+**Second fault (found 2026-11-16 by uac-r2's gate)**
+
+With `sprk_document` gone, all 12 sweep jobs failed with a 400 from AI Search: `coreRecordType` is not on the index. The live dev `spaarke-invoices-index` predates task 152, which added 14 fields, all additive. `Deploy-AllIndexes.ps1 -Environment dev -Indexes invoices-index -VerifyOnly` reports 7 required fields missing. The checked-in `infrastructure/ai-search/spaarke-invoices-index.json` matches `InvoiceIndexDocument` (31 fields each), which 152's document-vs-JSON test already enforces. The index deploy was task 153's step, but 152's BFF code reached dev through master before it. The first fault hid this one, so invoice indexing on dev has not worked since 152 reached dev.
+
+- Fix (needs the owner's go here; uac-r2 notified before and after): run `Deploy-AllIndexes.ps1 -Environment dev -Indexes invoices-index` (an in-place PUT, no recreate), then `-VerifyOnly`, then re-run the sweep.
+- Guard for live vs code: no offline test can see the live index. uac-r2's post-deploy gate now runs `-VerifyOnly` across all indexes; the stronger place, inside `Deploy-BffApi.ps1`, is ISS-023 / #2849.
+- Done 2026-11-16 ~01:16Z on the owner's go: the index PUT succeeded in place, `-VerifyOnly` passes, and the sweep re-run queued 12 with 0 failed (correlation `ebilling-iss022-sweep-20261116T011634Z`). uac-r2 confirmed all 12 ran clean: 12 handler traces for 12 distinct invoices, sum(itemCount) 12, no exceptions. The search dependency telemetry shows only 3 rows because it under-counts the SDK calls; the handler traces are the authoritative count.
 
 **Known limits**
 
 - K2: the guard checks the exported solution source, not live dev.
 - K3: `documentId` is now always null. The index field and `InvoiceSearchDocument.DocumentId` could later be removed with a schema change.
+
+---
+
+### ISS-023 — BFF deploy should verify live AI Search indexes match their checked-in definitions
+
+| Field | Value |
+|---|---|
+| **Status** | Open. Interim: uac-r2's post-deploy gate on dev runs `Deploy-AllIndexes.ps1 -VerifyOnly` (2026-11-16) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-16 |
+| **Source** | ISS-022's second fault: the dev invoice index lacked task 152's fields while the BFF wrote them |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2849 |
+
+**Description**
+
+A BFF deploy can ship code that writes index fields the live index doesn't have. Task 152's code reached dev through master, but its additive fields waited for task 153's index deploy, so every invoice index write failed with a 400. Repo-side consistency is already tested; the gap is between the repo and the live service, which no offline test can see.
+
+**Entry-points**
+
+- `scripts/Deploy-BffApi.ps1`
+- `scripts/ai-search/Deploy-AllIndexes.ps1 -Environment <env> -VerifyOnly` (read-only; exit 0 = pass, 6 = drift)
+
+**Suggested fix**: call `-VerifyOnly` from `Deploy-BffApi.ps1` before the swap, with must-fire and must-not-fire controls.
+
+**Estimated effort**: about half a day.
+**Blockers**: none.
+**Related**: ISS-022 / #2844; task 153.
+
+---
+
+### ISS-024 — Dev BFF selects `sprk_policyversion.sprk_rejectionreason`, which was never created on dev
+
+| Field | Value |
+|---|---|
+| **Status** | Done on dev 2026-11-16 (owner "Yes, add both"; uac-r2 and ontology-r1 notified before and after): column created (Memo 2000, not secured), a read naming it returns 200; #2858 closed. SpaarkeMaster source sync is task 079 (the guard's pending list holds it) |
+| **Urgency** | now |
+| **Filed** | 2026-11-16 |
+| **Source** | uac-r2's review of 130e-1 (the guard's pending entry said "Deployed"); confirmed by a read-only metadata GET (404) and the script's -WhatIf (would create 1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2858 |
+
+**Description**: task 077 (2026-10-18) added the column to `RuleSetService.VersionColumns`, but `Deploy-EbillingRuleRejectionReasonSchema.ps1` was never applied to dev (077 notes :91). The dev BFF (master ce6c241964) selects it, so every `VersionColumns` read (Rule Review, accept/reject, publish, copy-forward, the Procedure-version publish plan and redraft) fails on dev. This is the #2844 class. **Impact so far (uac-r2, App Insights):** no /rulesets requests on dev in 7 days, so no user has hit it yet. The dev "drafting 503" is unrelated (a package mismatch in POST /api/communications/draft, fixed by uac-r2's pending deploy). uac-r2 closed its duplicate #2857 in favour of #2858.
+
+**Entry-points**: `RuleSetService.cs` (`VersionColumns`); `scripts/ebilling/Deploy-EbillingRuleRejectionReasonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -WhatIf`.
+
+**Suggested fix**: apply the script on dev with the owner's go, then 079 syncs SpaarkeMaster. `PolicyVersionColumnsGuardTests` (130e-1) keeps it on the pending list until then.
+
+**Estimated effort**: minutes. **Blockers**: owner go. **Related**: ISS-022 / #2844, ISS-023 / #2849, task 130e-1.
+
+---
+
+### ISS-025 — Job pipeline redelivers failed jobs back to back; repair jobs dead-letter during short outages
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work/ebilling-r1 at 6e9054434c (task iss025: scheduled re-send with back-off 1, 2, 4, 8 min capped at 15, logical attempt count, on sdap-jobs and sdap-communication; the communication HOLD final branch now fires); closes with the master PR |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | Opus adversarial review of task 084h-3 (`RecordProcedureDecisionJob`), finding 6 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2876 |
+
+**Description**: `ServiceBusJobProcessor` abandons a failed job's message with no delay, so all `JobContract.MaxDeliveryCount` deliveries happen within seconds. A repair job (084h-3's `RecordProcedureDecisionJob`, ontology's `GateDecisionRecordJob`) that fails because Dataverse or Redis is down for a minute or more uses up every delivery and is dead-lettered as `MaxRetriesExceeded`; the decision is then recorded only if someone replays it by hand, and no resubmit tool exists. #2848 covers the missing dead-letter alert.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Jobs/ServiceBusJobProcessor.cs` (retry branch: `AbandonMessageAsync(args.Message, null, ...)`); `JobContract.MaxDeliveryCount`.
+
+**Suggested fix**: on a retryable failure, complete and re-send with `ScheduledEnqueueTime` on an exponential backoff (or defer); add an operator resubmit tool by job type; coordinate with #2848.
+
+**Estimated effort**: 1-2 days. **Blockers**: none. **Related**: #2848, ADR-004, task 084h-3.
+
+---
+
+### ISS-026 — RecordProcedures page has a `lint` script but no ESLint config, and is outside client-lint
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work/ebilling-r1 at dbbad24b09 (task iss015: InvoiceFiles, InvoiceReview, CreateInvoiceWizard, RuleReview and RecordProcedures under client-lint locally and in CI; 39 found, 2 fixed, 37 ratcheted); closes with the master PR |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | Sonnet review of task 084h-4 (found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2877 |
+
+**Description**: `src/solutions/RecordProcedures/package.json` declares `"lint": "eslint src --ext .ts,.tsx"`, but the folder has no ESLint config, so `npm run lint` cannot run, and `.github/workflows/client-lint.yml` does not list the page. Hooks-rule and unused-code mistakes in this page (seven wizards, the Procedures grid) reach master unchecked; 084h-4's review could not run lint at all.
+
+**Entry-points**: `src/solutions/RecordProcedures/package.json:14`; `.github/workflows/client-lint.yml:30-34,64-68` (path lists); compare a listed page such as `src/solutions/Reporting/`.
+
+**Suggested fix**: add the page to client-lint's shared config (the way Reporting and LegalWorkspace are covered), fix what it reports, and drop or repoint the local `lint` script. CI workflow edits are a hot path: coordinate with the CI owner.
+
+**Estimated effort**: half a day (unknown finding count). **Blockers**: none. **Related**: task 084h-4.
+
+---
+
+### ISS-027 — RecordProcedures Reason boxes silently cut pasted text at 2,000 characters
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work (fbba523806, 2026-11-24); #2878 closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | Sonnet review of task 084h-4 (the Note box had the same flaw and was fixed in 084h-4's fix round; the Reason boxes are pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2878 |
+
+**Description**: the Reason textareas set `maxLength={MAX_REASON_CHARS}`. A paste longer than 2,000 characters is truncated by the browser with no message, and the cut reason is saved as the Procedure change's reason; the user never learns part of it was lost.
+
+**Entry-points**: `src/solutions/RecordProcedures/src/components/wizards/AssignProcedureWizard.tsx:417`, `ProcedureWizard.tsx:213`, `RuleWizard.tsx:300`.
+
+**Suggested fix**: do what 084h-4 did for the Note box: remove `maxLength`, show a character counter, and let the existing validation hold Finish over the limit; test that a 2,600-character paste keeps all 2,600 characters and sends nothing.
+
+**Estimated effort**: 1-2 hours. **Blockers**: merge 084h-4 first (same files). **Related**: task 084h-4.
+
+---
+
+### ISS-028 — Correction rows are not marked writer-only in the record table rules
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owner question: mark the table writer-only, or keep and guard) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | Opus adversarial review of task 095f-2d2 (found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2879 |
+
+**Description**: `sprk_invoicecorrection`'s entry in `RecordTableRules` sets neither `CreatedOnlyByItsWriter` nor `GenericCreateOnlyRefused`, unlike `sprk_decisionrecord` and `sprk_signal`. The BFF's generic record create and update paths therefore accept this table, so a row (and, since 095f-2d2, its note) can be written outside `InvoiceCorrectionService`: a later update can change a note that EB-D-242 says the first writer keeps, and a generic create can add a row carrying a label, which pollutes the D-47/D-64 calibration data. The second part predates 095f-2d2.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs` (the `sprk_invoicecorrection` rule, ~line 437; compare the `CreatedOnlyByItsWriter = true` rules ~489-515); `InvoiceCorrectionNote.cs` (`CorrectionRowColumn` doc).
+
+**Suggested fix**: set `CreatedOnlyByItsWriter = true` on the rule (check that no generic caller writes correction rows today), with a must-fire test on the create and update refusals; or, if a generic writer must stay, a writers guard like `InvoiceDecisionNoteWritersGuardTests`.
+
+**Estimated effort**: 2-4 hours. **Blockers**: owner choice. **Related**: task 095f-2d2, EB-D-242, D-64.
+
+---
+
+### ISS-029 — Line decision repeat with other content answers 503 "repeat to complete", which can never complete
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work (5f75e3e930, 2026-11-24); #2880 closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | Opus adversarial review of task 095f-2d1 (extends existing behaviour for a changed reason or amount) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2880 |
+
+**Description**: a line decision repeated with the same `decisionId` but another reason, amount or (since 095f-2d1) note is refused by the Decision Record writer as other content. The route answers 503 `ebilling.decision.incomplete` with `failedStep` `record` and the detail "Repeat the same decision ... to complete it", but repeating never succeeds. Each refused repeat:
+- rewrites the line's reviewed fields;
+- recalculates the invoice totals;
+- skips that line's Signal close;
+- counts a writer failure.
+
+In a multi-line call whose earlier lines were recorded, the remaining lines take the new content, so the lines disagree. The shipped InvoiceReview client cannot reach this today (it mints a new `decisionId` per submit and its Repeat resends the exact request), but any other client or a future change can.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceLineDecisionService.cs` (the record loop, ~802-825, `Incomplete(..., "record", ...)`); `Api/Finance/InvoiceLineReviewEndpoints.cs` (route description); compare `ebilling.adjustment.id_reused`.
+
+**Suggested fix**: map the writer's other-content refusal on a repeat to 409 (e.g. `ebilling.decision.id_reused`), checked before the line rewrite so nothing is written; keep 503 only for retryable faults.
+
+**Estimated effort**: half a day. **Blockers**: none. **Related**: task 095f-2d1, 095f-2f (client).
+
+---
+
+### ISS-030 — A refused totals recalculation after an adjustment removal leaves the line deactivated and the totals stale
+
+| Field | Value |
+|---|---|
+| **Status** | Done (task iss030, merged 46bd83d459) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | 095f-2b build and Opus review (found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2881 |
+
+**Description**: the add path undoes its new adjustment row when the totals recalculation is refused, but the remove path does not. If the recalculation after a removal is refused, the adjustment line stays deactivated, the invoice totals stay stale (they still include the removed adjustment), and no undo runs. Since 095f-2b the removal's Decision Record and note are also never written, because every repeat hits the same deterministic refusal. The trigger is narrow: removing an adjustment raises the total, so the negative-total check cannot fire; it needs lines changed outside the lock, or a dry run that disagrees with the stored rows.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceAdjustmentService.cs` (remove path, ~1004-1007 at 22d4c29d36; compare the add path's undo).
+
+**Suggested fix**: on a refused recalculation after the deactivation, reactivate the row in the same pattern the add path uses to undo, and answer the refusal; test both paths.
+
+**Estimated effort**: 2-4 hours. **Blockers**: merge 095f-2b first (same file). **Related**: task 095f-2b.
+
+---
+### ISS-031 — A blocked Return can run after a stranded Override (and the reverse), leaving two conflicting decisions
+
+| Field | Value |
+|---|---|
+| **Status** | Done (task iss031, merged ececf32dbd) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | 095f-2ui round-1 re-check (Opus; found in passing; pre-existing server behaviour) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2882 |
+
+**Description**: an Override writes its Decision Record and closes the open Signals as Acted before it releases the hold. If the release then fails (503 `ebilling.blocked.unavailable`, or 409 `ebilling.blocked.concurrent_change` after the retries), the invoice stays In Review and held. A Return sent now looks up a stored record only under its own decision id (`ReturnDecisionIdFor`), finds none, reads the open Signals (none are left, because the Override closed them) and goes ahead. The invoice ends up Returned to Firm while carrying an Override Decision Record and Signals closed by that Override. The reverse order (a stranded Return, then an Override) has the same gap. The 095f-2ui client now blocks the switch while it holds the page lock, but a reload, another tab or another reviewer still reaches it.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/SubmissionOverrideService.cs`: the stored-record lookup at ~916-920 (it checks only the calling verb's id); the decision ids `OverrideDecisionIdFor` / `ReturnDecisionIdFor` at ~430-433.
+
+**Suggested fix**: before deciding, look up the OTHER verb's stored record as well. If it exists, refuse with 409 (a new code, e.g. `ebilling.blocked.other_decision_pending`) and tell the caller to repeat that decision to finish it. Test both orders, plus a must-not-fire case where neither record exists.
+
+**Estimated effort**: 3-5 hours. **Blockers**: none. **Related**: tasks 095f-2c, 095f-2ui.
+
+---
+
+### ISS-032 — An invoice decision stranded after its transition cannot be finished from Invoice Review once the wizard is closed
+
+| Field | Value |
+|---|---|
+| **Status** | Done (task iss032; on master in #2904, merge commit fe51619cfc, 2026-11-18) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | 095f-2ui round-1 re-check (Opus; found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2883 |
+
+**Description**: reject, return and approve make the status transition before they write the Decision Record and the after-steps. If a later step fails (503 incomplete, `failedStep` `record` or later), the invoice already shows Rejected, Returned or Approved. The open wizard can repeat the request, but once it is closed (or the page reloads), the page treats the invoice as decided and the wizard reopens read-only ("View decision"). Nothing in the UI then sends the repeat that writes the record and the note. The server's repeat would finish it; only the client has lost the path. The state is not visible to the reviewer.
+
+**Entry-points**: `src/solutions/InvoiceReview/src/components/decision/DecideInvoiceAction.tsx` (`decided` and `decisionAccess`); `src/solutions/InvoiceReview/src/services/decisionModel.ts`; server: `InvoiceRejectReturnService.cs` (~539, transition before the record), `InvoiceApprovalService.cs`.
+
+**Suggested fix**: let the approval-state read report "decision incomplete" (status changed, but no Decision Record yet for the decision id the server derives). The page then offers "Finish decision", which sends the repeat. Alternatively, have a repair job finish stranded decisions. Decide the approach with the 095f-2c known limits.
+
+**Estimated effort**: 1 day (server signal + client affordance). **Blockers**: none. **Related**: tasks 095f-2a, 095f-2c, 095f-2ui.
+
+---
+### ISS-033 — RuleReview `assignmentPanelFirmPicker.test.ts` cannot start without a built shared library
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owner: ontology-r1, ontology 187) |
+| **Urgency** | someday |
+| **Filed** | 2026-11-17 |
+| **Source** | 130e-2 build and review (found in passing; pre-existing since e9208abc5e) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2885 |
+
+**Description**: the test mocks `@spaarke/ui-components` with `jest.mock(...)` but without `{ virtual: true }`. Jest resolves the real module first, so in a fresh worktree, where the shared library has no `dist`, the suite fails to start with "Cannot find module". The other RuleReview suites run. CI or a developer with a fresh checkout sees a red suite that has nothing to do with their change.
+
+**Entry-points**: `src/solutions/RuleReview/src/__tests__/assignmentPanelFirmPicker.test.ts:15`.
+
+**Suggested fix**: pass `{ virtual: true }` to the mock, or map the module in the package's Jest config the way the other suites get their stub. Check that the suite starts in a fresh worktree.
+
+**Estimated effort**: under 1 hour. **Blockers**: none. **Related**: ontology 187 (#2754), task 130e-2.
+
+---
+### ISS-034 — No operator path for a blocked decision stranded by a decider who is gone
+
+| Field | Value |
+|---|---|
+| **Status** | Done (EB-D-244; iss034a–d; on master in #2904, merge commit fe51619cfc, 2026-11-18) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | iss031 review (Opus): made reachable by the ISS-031 guard |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2888 |
+
+**Description**: suppose decider A's Override (or blocked Return) writes its Decision Record and then fails before it finishes, and A then leaves or loses the privilege. Today:
+- nobody else can finish it: the stored-decider rule from 095f-2c answers 409 `decision_conflict`;
+- since the ISS-031 guard, nobody can take the other verb either: 409 `other_decision_pending`;
+- invoice-level decisions are refused while the hold is on.
+
+The invoice stays held for good. Before ISS-031 the other verb was a wrong but working way out (it produced two conflicting decisions). Decision Records are append-only, and there is no admin route or script that finishes a stranded decision.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/SubmissionOverrideService.cs` (the stored-decider check after the other-verb guard); `notes/095f-2c-override-blocked-return-notes.md` (the decider rule).
+
+**Suggested fix (owner decides)**: (1) an admin "finish as operator" route that repeats the stranded decision from its stored record, with the operator recorded as a step; or (2) let any caller holding the same privilege finish another person's stranded decision from the stored text; or (3) an operator script. Option 1 keeps the audit trail clearest.
+
+**Estimated effort**: 1 day. **Blockers**: owner decision. **Related**: ISS-031, task 095f-2c.
+
+---
+
+### ISS-035 — Invoice upload joins a repeated firmInvoiceNumber or poNumber field with a comma
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work (263aa4c674, 2026-11-24, task iss043); closes when it reaches master |
+| **Urgency** | someday |
+| **Filed** | 2026-11-17 |
+| **Source** | 095f-2e2a review (Opus), found in passing |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2889 |
+
+**Description**: the shared multipart reader (`InvoiceSubmissionHttp.ReadSubmissionFormAsync`, used by the internal upload routes and the external SPA route) reads `firmInvoiceNumber` and `poNumber` with `form[...].ToString()`, so a field sent twice becomes `"A,B"` and is validated and stored as one value. The invoice then gets a tracking number from `"A,B"` and does not match a later resubmission or Correction of `A`. The 095f-2e2a Correction fields already refuse a repeated field.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Api/Finance/InvoiceSubmissionHttp.cs:66-67`; `InvoiceSubmissionCorrectionFields.ReadForm` in `InvoiceSubmissionEndpoints.cs` (the "sent at most once" rule to reuse).
+
+**Suggested fix**: refuse a repeated `firmInvoiceNumber` or `poNumber` with a field error. It touches the external route, so spa-r4 reviews it.
+
+**Estimated effort**: 2 hours. **Blockers**: none. **Related**: task 095f-2e2a.
+
+---
+
+### ISS-036 — Invoice Review: open decision form may be hidden from screen readers when the hold clears under it
+
+| Field | Value |
+|---|---|
+| **Status** | Not a browser bug (checked 2026-11-28); closes with the next push. The related real bug is ISS-058 |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | 095f-2e2b test-flake investigation (finishAsOperator.test.tsx) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2891 |
+
+**Description**: when an open Override, blocked Return or Finish form stays open while a re-read clears the hold (iss034b round 1), its surface carries `aria-hidden="true"` in jsdom once the banner unmounts. If a browser does the same, a screen reader loses the form and its "saved in part: repeat it" message. Unconfirmed in a browser.
+
+**Entry-points**: `src/solutions/InvoiceReview/src/components/decision/BlockedBanner.tsx`; `src/solutions/InvoiceReview/src/__tests__/finishAsOperator.test.tsx` ("re-read shows the hold gone").
+
+**Outcome (2026-11-28)**: checked in a focused Chromium with the shared `FormModal` on a local page, through this exact sequence (busy submit, the banner unmounts, the error is shown): the open form is never aria-hidden and stays the active modal. The jsdom result is a test-environment artifact: Fluent's focus manager (tabster) hides every registered modal that is not the active one and activates a modal only on a focus event, which an unfocused document (jsdom, or a hidden browser pane) does not fire. In a focused browser 8 of 8 close-and-reopen patterns (keyed or not, 0 to 1500 ms apart) stayed visible; in an unfocused one, even a plain Fluent `Dialog` is hidden. The tests keep `hidden: true` for that reason (comment in `finishAsOperator.test.tsx` updated). The same check found a real, related bug: focus is lost to the page after a busy submit, filed and fixed as ISS-058.
+
+**Suggested fix**: browser check on dev first; if it reproduces, keep the modal container mounted independently of the banner.
+
+**Estimated effort**: half a day. **Blockers**: Invoice Review deployed to dev. **Related**: iss034b, 095f-2e2b.
+
+---
+
+### ISS-038 — Firm clause visibility for record-scoped billing rules must also check the base rule set
+
+| Field | Value |
+|---|---|
+| **Status** | Done (PR 2902 merged to master e5da41db7a; ISS-039 is the write side) |
+| **Urgency** | now |
+| **Filed** | 2026-11-17 |
+| **Source** | Opus adversarial review of task 135 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2896 |
+
+**Description**
+
+Per-record visibility uses both rule sets' flags (see uac-r2 thread). `RuleSetService.GetFirmClauseAsync` decides a record-scoped rule's firm clause from the record set's flag alone. It must also require the base rule's own set to be visible, through one shared helper that 135's per-record view also calls, with a source-scan guard. Without it a firm user can in some cases see clause text meant to stay internal (D-66, FR-28, EB-D-209). The fix goes to master on its own PR (it is live there); 135 waits for the helper.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/RuleSetService.cs` (`ReadFirmClauseAsync`)
+
+**Estimated effort**: half a day
+**Related**: ISS-039 (write side), task 135
+
+---
+
+### ISS-039 — Record-scoped billing rule sets: one per base rule set, flag copied from the base
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-17 |
+| **Source** | uac-r2 review of ISS-038 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2897 |
+
+**Description**
+
+Write side of ISS-038 (see uac-r2 thread). Record sets should be keyed (record, firm, base rule set) with the flag copied from the base set; not "most restrictive", which would retroactively hide rules already shown. Until then ISS-038's read helper is the enforcement point and existing data needs no repair.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/Procedures/ProcedureAssignmentService.cs` (record rule set creation)
+
+**Estimated effort**: 1-2 days
+**Blockers**: ISS-038
+
+---
+
+### ISS-040 — Rule set visibility: native write hardening
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress (on master in #2904, fe51619cfc; applied to dev 2026-11-17, Verify PASS; closes when SpaarkeMaster 1.3.2.0 is released and imported) |
+| **Urgency** | now |
+| **Filed** | 2026-11-17 |
+| **Source** | ISS-038 review; uac-r2 thread |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2901 |
+
+**Description**
+
+Every firm-visibility reader trusts `sprk_ruleset.sprk_visibletofirms`, so only the BFF paths that own it may change it (see uac-r2 thread). Field-secure the column: "Spaarke BFF-Managed Field Writers" (and System Administrator) read/create/update; "Spaarke BFF-Managed Field Readers" read only, so the form and the "Visible to Firms" view column still show it. Pinned by an ArchTest. The BFF writers (RuleSetService create and visibility update, ProcedureService type change, ProcedureAssignmentService record-set create) run as the app user, which is in the writers profile. A rule set created natively by anyone else keeps the default No.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ruleset/Entity.xml` (`sprk_visibletofirms`)
+- `scripts/ebilling/Set-EbillingFindingsJsonFieldSecurity.ps1` (pattern)
+- `tests/Spaarke.ArchTests/FindingsJsonFieldSecuredGuardTests.cs` (pattern)
+
+**Suggested fix**: script + Entity.xml IsSecured 1 + guard; dev apply with the owner's typed OK and uac-r2 notices before and after.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: ISS-038 (#2896)
+
+### ISS-041 — Stranded reject/return finished after a page reload sends no firm notice
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work (efab4736b6, task iss041); closes when the next master PR merges |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-20 |
+| **Source** | Adversarial review of task 132ui (finding 2) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2930 |
+
+**Description**
+
+A reject or return carrying the reviewer-confirmed notice can stop part way: a 503 `decision_incomplete`, or no answer. 132ui makes the "Finish decision…" banner repeat carry the notice from the page's in-memory lock. After a page reload the lock is gone, so the banner repeats only reason and note. The server answers `Decided` and enqueues without the notice (`InvoiceRejectReturnEndpoints.cs:121` uses the repeat's body), and the firm silently gets no email although the reviewer confirmed one.
+
+**Entry-points**
+
+- `src/solutions/InvoiceReview/src/components/decision/DecideInvoiceAction.tsx` (IncompleteDecisionBanner)
+- `src/server/api/Sprk.Bff.Api/Api/Finance/InvoiceRejectReturnEndpoints.cs:121`
+- `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceRejectReturnService.cs` (`CompleteOrNoOpAsync`)
+
+**Suggested fix**: one of two options.
+- (a) Client-only: the banner's finish form for a reject or return offers the Notify fields (draft route plus the 132ui NotifyStep).
+- (b) Server: the first attempt stores the screened notice, and the finishing repeat uses it. This also covers a repeat from another tab.
+
+**Estimated effort**: half a day for (a)
+**Blockers**: none
+**Related**: task 132ui, EB-D-258, #2930. Not a security issue.
+
+---
+
+### ISS-042 — Firm rejection findings show raw valuesRead keys (e.g. line.rate)
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work (1b756a83d3, 2026-11-24); #2933 closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-20 |
+| **Source** | Adversarial review of task 134 (found in passing, server side) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2933 |
+
+**Description**
+
+A rejected submission's firm outcome (130c) carries each rejecting finding's `valuesRead` as `{ name, value }`, and `name` is the raw internal key the rule read (for example `line.rate`, `FirmOutcomeScopeTests.cs:1365`). The SPA (134) shows the list as received, so a firm reads "line.rate: 650" instead of "Rate: 650". The data is firm-safe; the defect is presentation only.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/FirmRejectionFindings.cs` (`ValueRead`, the parse at about line 288)
+- `src/server/api/Sprk.Bff.Api/Services/Finance/FirmFindingsProjection.cs` (`FirmOutcomeValueRead`)
+- `src/client/external-spa/src/components/ebilling/InvoiceOutcomeReport.tsx` (where the list is rendered)
+
+**Suggested fix**: the projection maps each known key to a firm label from a closed table in code. An unknown key falls back to a generic label (or the entry is dropped), as `FirmRejectionReasonText` does. The client is not changed.
+
+**Estimated effort**: half a day
+**Blockers**: none
+**Related**: tasks 130c and 134, #2933. Not a security issue.
+
+### ISS-043 — Multipart upload routes answer a malformed body with 500 instead of 400
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work (263aa4c674, 2026-11-24, task iss043); closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-23 |
+| **Source** | Task 123 adversarial review, pass B (found in passing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2978 |
+
+**Description**
+
+Three existing multipart routes catch only `InvalidDataException` and `BadHttpRequestException` around `ReadFormAsync`. A malformed multipart body makes `ReadFormAsync` throw `System.IO.IOException`. The three inputs are a body with no closing boundary, truncated part headers, and a non-multipart body with a multipart content type. The exception reaches the global handler. The client gets 500 `server_error`, logged at Error, instead of the route's 400. Task 123's new upload route handles it (fix round 1).
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Api/Finance/InvoiceSubmissionHttp.cs:60`
+- `src/server/api/Sprk.Bff.Api/Api/Finance/ProcedureEndpoints.cs:543`
+- `src/server/api/Sprk.Bff.Api/Api/Finance/RateCardImportEndpoints.cs:385`
+
+**Suggested fix**: add `IOException` to each route's 400 mapping, keeping the pass-through for a cancelled request. Add one regression test per route with a body that has no closing boundary.
+
+**Estimated effort**: 1–2 hours
+**Blockers**: none
+**Related**: task 123 (`notes/123-invoice-supporting-file-upload.md`)
+
+---
+
+### ISS-044 — D-170 Signal close reads not-in-force policies without paging (stops past 5,000)
+
+| Field | Value |
+|---|---|
+| **Status** | Done by spaarke-ontology-platform-r1 (DI-162): fixed on master by PR #3011 (merge 33d7c6a6ad), #2982 closed 2026-11-23. Id-cursor paging, no 5,000 cap; a truncated or failed read counts as a PolicyFailure. Follow-up cost item DI-164 #3014 (one Signal query per not-in-force policy). |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-23 |
+| **Source** | Task 117 adversarial review, pass A (found in passing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2982 |
+
+**Description**
+
+`SignalClosureService.ReadPoliciesNotInForceAsync` reads the Off and the Inactive policies with one `RetrieveMultipleAsync` each, with no paging and no `MoreRecords` check; `IGenericEntityService` does not page either. Once more than 5,000 policies are not in force, the rest never have their open Signals closed (D-170), silently. Task 117's sweep switches record rules Off on every core-record delete, so the count grows.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Signals/SignalClosureService.cs:200-216`
+- `src/server/api/Sprk.Bff.Api/Services/Signals/SignalReevaluationJob.cs` (`ClosePoliciesNotInForceAsync`)
+
+**Suggested fix**: page with the id cursor (as `SecureChildReconciliationJob.cs:1384`) and report a truncated read; consider limiting to policies that still have open Signals.
+
+**Estimated effort**: half a day.
+**Blockers**: none; ontology-r1 owns `Services/Signals/**`.
+**Related**: D-170; task 117.
+
+### ISS-045 — Invoice forms still show the retired extraction fields; PB-013 seed and verify script describe the deleted playbook
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed in work 96bcf65dbb, dev forms cleaned 2026-11-23; closes when the next eBilling master PR merges |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-23 |
+| **Source** | ontology-r1 review of #2992 (050b follow-up 3) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2997 |
+
+**Description**
+
+Task 050b deleted the legacy invoice extraction path, so nothing writes `sprk_invoice.sprk_extractionstatus` or `sprk_extractedjson` any more. Both columns are still on the invoice main and quick-create forms, so users see an "Extraction Status" that never changes. The PB-013 playbook seed and `Verify-Finance-Playbook.ps1` still describe the deleted extraction playbook. 050b notes §9 lists the rows, not the forms.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Invoice/FormXml/main/{93aa1c69-0406-f111-8406-7c1e525abd8b}.xml` (+ `_managed`)
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Invoice/FormXml/quickCreate/{c5e5807d-e20c-f111-8342-7c1e520aa4df}.xml` (+ `_managed`)
+- `scripts/seed-data/playbooks.json` (PB-013), `scripts/seed-data/Verify-Finance-Playbook.ps1`
+
+**Suggested fix**: take both controls off both forms through 079's export-to-temp procedure and publish on dev with the owner's OK; drop PB-013 from the seed and verify script. Deleting the columns is a separate, destructive owner decision.
+
+**Estimated effort**: half a day plus the dev form publish.
+**Blockers**: the dev form change is a live step (owner OK).
+**Related**: 050b, #2263.
+
+### ISS-046 — Deploy-EbillingFormsViews.ps1 Section mode would delete the invoice main form's Batch quick view on re-run
+
+| Field | Value |
+|---|---|
+| **Status** | Done in work/ebilling-r1 (task iss046, merge 234828cfb2; Sonnet review + fix round 1). #3001 closes when it reaches master |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-23 |
+| **Source** | Task 194 adversarial review, finding 7 (found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3001 |
+
+**Description**
+
+In Section mode the forms script rebuilds `section_ebilling` from its `Cols` list and replaces the whole section, which drops the `qv_billingexport` "Batch" quick view that 151e added to the source and that no script creates. Once the 151e form is on an environment, a later run there silently removes the quick view.
+
+**Entry-points**
+
+- `scripts/ebilling/Deploy-EbillingFormsViews.ps1:350-352`, `:176-186`
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Invoice/FormXml/main/{93aa1c69-0406-f111-8406-7c1e525abd8b}.xml` (`qv_billingexport`)
+
+**Suggested fix**: keep the existing section's non-managed cells (quick views, subgrids), or list the quick view; add a re-run test.
+
+**Estimated effort**: half a day.
+**Blockers**: none. Task 194 does not use the forms script for its removal.
+
+### ISS-047 — Task-status drift check misreads iss-prefixed and hyphen-suffixed task ids
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work (219c0c6207, task iss047); closes when the next master PR merges |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-24 |
+| **Source** | Index tidy-up (2026-11-24): running `scripts/check-task-status-drift.ps1` on this project |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3042 |
+
+**Description**
+
+The status-first row pattern lets `[^\s|]+` take the letters of `iss028` as a marker and reads `028` as the id. So the `iss028` and `iss040` rows overwrite the real `028` and `040` rows, which gives a phantom status drift on 028 and 040. Ids with hyphenated suffixes (`084h-1`, `095f-2e2a`, `130-0`) match neither pattern, so their POMLs are reported as having no index row: 62 unpaired entries here, mostly phantoms. The check is the task-completion gate, and noise hides real drift. The 7 real drifts were resolved by hand on 2026-11-24:
+- POML set to completed: 084d, 093, 113.
+- 053: the POML is now in-progress, and its index marker is now 🔄 (the script reads 🟡 as done).
+- 161: index marker now 🔄.
+
+**Entry-points**
+
+- `scripts/check-task-status-drift.ps1` around :134 (`$rowPattern`) and :146 (`$idFirstPattern`)
+- `pwsh scripts/check-task-status-drift.ps1` on `work/ebilling-r1`
+
+**Suggested fix**: forbid a letter right before the id (lookbehind), extend the id grammar to a letter prefix and hyphenated suffixes, add must-fire and must-not-fire cases, and compare `-All` parse counts before and after.
+
+**Estimated effort**: half a day.
+**Blockers**: none.
+**Related**: the shared script is used by every project's task-execute Steps 10-11.
+
+---
+
+### ISS-049 — Chat document, visualization and SPE admin upload routes mishandle a broken multipart body
+
+(ISS-048 is not used: the task id `iss048` was a checklist-Q fix, not an issue entry, and reusing the number would read as related.)
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work/ebilling-r1 at 7affeb4768 (task iss049: 400 for a broken body, 499 for an abandoned or reset upload, on all three routes); closes with the master PR |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-24 |
+| **Source** | Task iss043 Opus adversarial review (found in passing, outside Finance) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3057 |
+
+**Description**
+
+Task iss043 fixed the Finance multipart routes. Three routes elsewhere in the BFF still mishandle a broken upload body:
+- `ChatDocumentEndpoints` and `VisualizationEndpoints` catch nothing around `ReadFormAsync`. A truncated multipart body throws `IOException`, which reaches the global handler: 500 logged at Error, instead of 400.
+- The SPE admin upload catches every exception except `SdapProblemException`, including `OperationCanceledException`, so an abandoned upload is logged at Warning with a stack trace and answered 400.
+
+Concrete failure: an authenticated caller who sends a truncated upload gets a server error, and the BFF logs an Error for a client fault.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Api/Ai/ChatDocumentEndpoints.cs:377`
+- `src/server/api/Sprk.Bff.Api/Api/Ai/VisualizationEndpoints.cs:281`
+- `src/server/api/Sprk.Bff.Api/Api/SpeAdmin/ContainerItemEndpoints.cs:1036-1039`
+- Reference: the Finance routes after iss043 (`Api/Finance/InvoiceSubmissionHttp.cs`, `StoredFileEndpoints.cs`)
+
+**Suggested fix**: the iss043 catch (`IOException` when the request is not cancelled and is not a connection reset, answering 400 and logging a Warning with type and HResult only) on the first two; add `and not OperationCanceledException` plus the request-token check to the SPE admin catch-all. One regression test per route with a body that has no closing boundary.
+
+**Estimated effort**: 2–3 hours.
+**Blockers**: none.
+**Related**: task iss043, ISS-043 (#2978). `IFormFile`-bound routes are not affected. Not a security issue.
+
+---
+
+### ISS-054 — External-visibility registry: no marker for never-external reference tables outside the lineage (sprk_procedure, sprk_procedureversion)
+
+| Field | Value |
+|---|---|
+| **Status** | Fixed on work 2026-12-02: both tables declared `ExternalMarker.HardDeny` in `SecureChildLineage.OutsideLineage` (the existing hard-deny kind of policy, rule set, Procedure assignment; not the communication-content Never set, so `RefusedContentTables` and the duplicate-list guard are unchanged); `ExternalVisibility` hides an outside-lineage HardDeny row as Hidden/HardDeny (was Undecided/UnknownTable; neither is ever visible, and UnknownTable is not transient, so no consumer behaves differently). uac-r2 decides the registry semantics on the PR. |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-25 |
+| **Source** | Task 189 (docs) model-vs-code check; option (c) agreed with uac-r2 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3143 |
+
+**Description**
+
+`sprk_procedure` and `sprk_procedureversion` sit outside the secure-child lineage, and the external-visibility registry declares no marker for them. Today this fails closed: `SecureChildLineage.ExternalMarkerOf` returns null, `ExternalVisibility` decides the row Undecided (`UnknownTable`), and every consumer treats Undecided as hidden. They cannot be added as `ExternalMarker.Never`, because there "Never" means communication content: the 191b duplicate-list ArchTest flags nine BFF types that name the Procedure tables, three unit tests pin the set, and `ExternalCallerCommunicationGuard.RefusedContentTables` is the same set. The concrete gap: the registry is meant to be the one map of never-external tables, and these two rely on the unknown-table default instead, so a consumer that reads the markers directly would not see them as never-external.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Access/SecureChildLineage.cs` (`OutsideLineage`, `ExternalMarkerOf`, `NeverExternalTables`)
+- `src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalVisibility.cs` (`DecideAsync`)
+- `tests/Spaarke.ArchTests/ExternalDocumentNarrowingGuardTests.cs`; `tests/unit/domain/Access/SecureChildLineageTests.cs`
+
+**Suggested fix**: a separate "outside the lineage, never external, not communication content" marker, kept out of `RefusedContentTables` and the duplicate-list guard; declare both tables with it and test `ExternalMarkerOf` for both. Revisit with or after task 121.
+
+**Estimated effort**: half a day, including the registry decision (uac-r2 reviews).
+**Blockers**: the registry semantics decision (uac-r2).
+**Related**: task 189, task 121. Not a security exposure (fails closed).
+
+---
+
+### ISS-053 — Nothing checks that duplicate detection stays off on the BFF job queues (ISS-025's retry copy relies on it)
+
+| Field | Value |
+|---|---|
+| **Status** | Done (master PR #3155, 6a968b2a00, 2026-11-25; issue closed). Was: fixed on work (merged 2026-11-25 from task/ebilling-iss053 8b9d8c0aa6: ArchTest JobQueueDuplicateDetectionOffGuardTests, 8/0; jobs.md names it). Live stamps checked 2026-11-25 by customer-provisioning-orchestration-r1: ACME (the only live stamp) is false on all 7 queues; new stamps are covered by the Bicep guard (create-time property), so no per-run check. |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-25 |
+| **Source** | uac-r2 review of master PR #3084 (ISS-025), 2026-11-25 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3106 |
+
+**Description**
+
+ISS-025 (#2876, in #3084) retries a failed job by scheduling a copy of the same message with the same `MessageId`, then completing the original. That is safe only while Service Bus duplicate detection is off on the queues the BFF processors read (`sdap-jobs` via `ServiceBusJobProcessor`, `sdap-communication` via `CommunicationJobProcessor`). With it on, the broker silently drops the copy inside the detection window, the original is already completed, and the job is lost with no dead-letter and no log.
+
+Today the rule is prose only (`JobSubmissionService.cs` comment, `.claude/constraints/jobs.md`). `infrastructure/bicep/modules/service-bus.bicep:42` sets `requiresDuplicateDetection: false` for every queue it creates (customer stamps take the queue list from `customer.bicep:90-93`), but no test pins that value, and the property is create-time only, so a later edit would only reach new stamps, where nothing would notice. uac-r2 confirmed dev live, read-only: False on both queues (max delivery 10). `sprk-provisioning-jobs` has it True on purpose, but no BFF processor reads that queue.
+
+**Entry-points**
+
+- `infrastructure/bicep/modules/service-bus.bicep:36-48` (the queue resource)
+- `infrastructure/bicep/customer.bicep:90-93` (stamp queue list)
+- `src/server/api/Sprk.Bff.Api/Services/Jobs/JobMessageRetry.cs`, `JobSubmissionService.cs` (the assumption)
+- Precedent for a live check: `scripts/provisioning-prereqs/prereqs.yaml:671-689` (asserts the opposite value on `sprk-provisioning-jobs`)
+
+**Suggested fix** (enforcement ladder, root CLAUDE.md §16)
+
+A source-scan ArchTest that fails when the queue resource in `service-bus.bicep` sets `requiresDuplicateDetection` to anything but `false` (must-fire control: a fixture with `true`; must-not-fire: the real file), plus a read-only prereq/verify recipe for stamps that reads the live value on `sdap-jobs` and `sdap-communication` (like the `sprk-provisioning-jobs` recipe). customer-provisioning-orchestration-r1 owns the stamp side.
+
+**Estimated effort**: 2-4 hours
+**Blockers**: none
+**Related**: ISS-025 (#2876), DEF-055 (#2600), ADR-004, customer-provisioning-orchestration-r1
+
+---
+
+### ISS-052 — The SPA "Invoice received" screen has no link to the invoice or its record
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work/ebilling-r1 at 45e2db2bb8 (task iss052: Open invoice / Open record on the result screen, resume view and record modal; the external status route returns the invoice id only for an Accepted invoice the caller may see; uac-r2 PASS. Fixed in passing: the firm-facing Rejected bar no longer shows the raw reason code); closes with the master PR |
+| **Urgency** | now |
+| **Filed** | 2026-11-24 |
+| **Source** | Owner checklist Q (2026-11-24): "the 'invoice received' should have navigation to the Invoice and to the related record (e.g., project or matter)" |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3082 |
+
+**Description**
+
+After a firm submits an invoice in the external SPA, the result screen ("Invoice received", then Accepted / Rejected / Failed) shows the status, the tracking number and the outcome report, but offers no way to open the invoice or the matter / project / work assignment it was filed against. The same is true of the resume view (`/invoices/submit?submissionId=`) and of the record modal's Submit invoice action. The firm has to leave the screen and find both by hand. The SPA already opens either by id (`useOpenRecord`; `intakeSuccess.tsx` does this for a new service request). The BFF's external status route already returns the core record (`InvoiceSubmissionView.CoreRecord`); the invoice id is read but `[JsonIgnore]`d.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.UI.Components/src/components/InvoiceSubmission/InvoiceSubmissionOutcome.tsx`, `InvoiceSubmissionWizard.tsx`, `types.ts` (`InvoiceSubmissionStatusView`)
+- `src/client/external-spa/src/pages/InvoiceSubmitPage.tsx`, `src/client/external-spa/src/components/record/actions/SubmitInvoiceAction.tsx`
+- `src/client/external-spa/src/components/detail/RecordOpener.tsx` (`useOpenRecord`), `src/client/external-spa/src/intake/intakeSuccess.tsx`
+- `src/server/api/Sprk.Bff.Api/Services/Finance/Submission/InvoiceSubmissionContracts.cs` (`InvoiceSubmissionView.InvoiceId`), `Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs` (`GetAsync`)
+
+**Suggested fix**: optional open-invoice / open-record callbacks on the shared result screen, wired in the SPA to `useOpenRecord`; the external status route returns the invoice id only for an Accepted submission whose invoice the caller may see under the existing predicate. Task iss052.
+
+**Estimated effort**: half a day. **Blockers**: none. **Related**: FR-17, FR-38 (SPA invoice detail), D-70; uac-r2 reviews the route change, spa-r4 gets a copy.
+
+---
+### ISS-051 — Resolved UTBMS codes are never written to the Invoice Line code lookups
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work/ebilling-r1 at be99e31311 (task iss051: every writer of a resolved code also sets the lookup; backfill scripts/ebilling/Backfill-EbillingLineCodeLookups.ps1 report run 2026-11-24: 80 open-invoice lines, 139 slots; -Apply and the re-index sweep wait for the owner's OK); closes with the master PR |
+| **Urgency** | now |
+| **Filed** | 2026-11-24 |
+| **Source** | Owner checklist Q (invoice INV-123.1.1 on MAT-000113): read-only check of the created lines on dev |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3080 |
+
+**Description**
+
+FR-04 gives `sprk_billingevent` UTBMS task / activity / expense code lookups (`sprk_taskcode`, `sprk_activitycode`, `sprk_expensecode`) next to the as-billed text. The coding step (FR-22) resolves a code per line and stores it only in the `coding` member of `sprk_extractionconfidence`. No BFF code writes the three lookups: 0 lines on dev have one, including the 42 lines of the checklist-Q invoice, whose coding JSON says Coded (e.g. expense E118). Readers of the lookups therefore never see the resolved code. `ApExportService.CodeAsync` falls back to the firm's as-billed text, so the AP export sends what the firm typed, not the resolved code, and a line with no as-billed code exports nothing. `InvoiceIndexDocument` indexes the lookups (`LineTaskCode` and the others), so the invoice index has no codes. The Invoice Review page reads the JSON, so the page itself is not affected.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/Submission/InvoiceSubmissionPersister.cs` (~1820, as-billed text only; ~2109 coding JSON)
+- `src/server/api/Sprk.Bff.Api/Services/Finance/ApExportService.cs:1287` (`CodeAsync`)
+- `src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceIndexDocument.cs:42-44`
+- Line-decision code corrections (`InvoiceLineDecisionService` ~1486): check whether a corrected code updates the lookup
+
+**Suggested fix**: write the lookups when the line is persisted (resolve code + code set to the `sprk_billingcode` row; an unresolvable code leaves the lookup empty and keeps the finding), and update them when a reviewer corrects a code; or make export and index read the coding JSON. Decide by checking how `sprk_billingcode` rows are keyed and which readers exist.
+
+**Estimated effort**: half a day to a day. **Blockers**: none. **Related**: FR-04, FR-22, FR-30, D-56.
+
+---
+### ISS-050 — Line-decision lock expires after 2 minutes while a 1,000-line call can still be writing
+
+| Field | Value |
+|---|---|
+| **Status** | Done on work (7da8f29320, task iss050); closes when the next master PR merges. The 1,000-line duration on dev is still not measured |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-24 |
+| **Source** | Task iss029 Opus adversarial review (found in passing, pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3059 |
+
+**Description**
+
+A line-decision call holds the invoice's processing lock for a fixed 2 minutes and never renews it. One call can cover up to 1,000 lines (Accept all Clean), and the record step writes one Decision Record per line with several Dataverse round trips each. If a large call outlives the lock, a second reviewer's decision can write a line the bulk call already updated but has not recorded; the bulk call then records "accept" on a line that shows Reduced, so line and record disagree. The real duration of a 1,000-line call on dev is not measured.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceLineDecisionService.cs:194` (`MaxLinesPerRequest`), `:210` (`LockDuration`), `:315` (acquire), the record loop (~843)
+- The approval path shares the lock (`RunAsync`)
+
+**Suggested fix**: measure a 1,000-line Accept all Clean on dev; then renew the lock per record chunk, size it to the call, or cap lines per call to what fits.
+
+**Estimated effort**: half a day plus the measurement.
+**Blockers**: none.
+**Related**: task iss029 (its pre-check relies on the lock between check and write). Not a security issue.
+
+---
+
+### ISS-055 — SprkModal browse nav drops keyboard focus when the pressed button becomes disabled at either end
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-26 |
+| **Source** | Task 195 adversarial review (2026-11-26), finding 4 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3262 |
+
+**Description**
+
+In the shared `SprkModal` header nav group, the previous/next button the user just pressed becomes `disabled` when the move reaches the first or last record, while it still has focus. Chrome and Edge then move focus to the document body, so a keyboard or screen-reader user who reaches either end loses their place in the dialog. Every `nav` consumer is affected (BrowseModal, WizardShell browse, task 195's Invoice Review modal). Task 195 works around it locally in `InvoiceReviewModal` (after a move, focus the other enabled nav button) because it may not edit `SprkModal`.
+
+**Entry-points**
+
+- `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx:401` (`disabled={nav.disabled || nav.index <= 0}`) and `:414` (`disabled={nav.disabled || nav.index >= nav.total - 1}`)
+- `src/client/shared/Spaarke.UI.Components/src/components/Worklist/InvoiceReviewModal.tsx` (the local workaround to remove once fixed)
+
+**Suggested fix**
+
+After `onNavigate`, if the focused nav button is now disabled, move focus to the other nav button (or the title or close); or use `aria-disabled` so the button keeps focus. Hypothesis only.
+
+**Estimated effort**: 1-2 hours with tests.
+**Blockers**: none. Stale open PR #1293 also edits `SprkModal.tsx`.
+**Related**: ADR-050; ebilling task 195. Owner of `SprkModal`: the modal-system / ontology area.
+
+---
+
+### ISS-056 — Billing Decision Records on secure matters are not shared inline (DI-178)
+
+| Field | Value |
+|---|---|
+| **Status** | Done (PR #3290 merged to master 2026-11-27, merge commit 6f4d7bc7e4; not yet on dev) |
+| **Urgency** | now |
+| **Filed** | 2026-11-26 (by ontology-r1 as DI-178; taken by ebilling-r1 the same day, owner go) |
+| **Source** | PR #3270 review (ontology task 225). Fix: PR #3290 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3276 |
+
+**Description**
+
+PR #3270 made the decision commit route share a new secure-child Decision Record inline. The billing entry points (`BillingDecisionRecorder.RecordAsync` and `RecordProcedureAsync`) do not, so on a secure matter the matter's sharees cannot read an Invoice Review or Procedure decision's record until the secure-child reconcile runs (up to about 2 minutes).
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Finance/BillingDecisionRecorder.cs:165` and `:185`
+- Reference: `src/server/api/Sprk.Bff.Api/Services/Signals/DecisionCommitService.cs` `ShareSecureRecordAsync` (#3270)
+
+**Suggested fix**
+
+After each write, call `SecureChildShareSynchronizer.SyncChildAsync` for the one record when it was written Secure-team-owned or already existed. Use app-only access and `CancellationToken.None`. Log a fault and never fail the decision. The recorder is a singleton and the synchronizer is scoped, so resolve it in a fresh scope.
+
+**Estimated effort**: half a day with tests.
+**Blockers**: none (#3270 merged 2026-11-26 at 77433e5660).
+**Related**: ontology D-229, D-106; branch `fix/ebilling-3276-billing-dr-inline-share`; uac-r2 reviews.
+
+---
+
+### ISS-057 — Create Invoice wizard: the launch record is not locked in record context
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), page sprk_createinvoicewizard live on dev from 486146eb53 (uac-r2). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1): matter form > Billing tab > + New Invoice |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3334 |
+
+**Description**: the form launch sends `entityType`/`entityId` (secure_child_ribbon.js `WIZARDS.sprk_invoice`) and `useWizardPageBootstrap` sets `lockAssociation`, but `CreateInvoiceWizard` passed the record to `InvoiceSubmissionWizard` only as `initialRecord`, so the Record step still showed (a one-item searchable list). The owner wants the record fixed in record context.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/CreateInvoiceWizard/CreateInvoiceWizard.tsx` (the `lockedRecord` prop).
+
+**Fix**: pass `lockedRecord` when `lockAssociation` (no Record step; the wizard opens on the File step). Tests updated; 9 fail without the fix.
+
+**Estimated effort**: done. **Blockers**: none. **Related**: tasks 052, 095f; DEF-071, DEF-072.
+
+---
+
+### DEF-071 — Create Invoice: no Console Get Started / Quick Start entry and no in-app launch
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3339), Console live on dev (runs 46194474779, 46198671270). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3335 |
+
+**Description**: the owner wants "Create Invoice" in the Console's Get Started / Quick Start, opened in-app (ADR-050). The card list is in SpaarkeAi `ContextPaneController.tsx` and `QuickStartModal.tsx`; `Wizard/InAppWizardHost.tsx` has no case for `sprk_createinvoicewizard` (the `sprk_createtodowizard` case is the pattern). With no record context the Record step should offer a lookup, not a first-page list. Failure without it: an invoice can be started only from a record form.
+
+**Entry-points**: `src/solutions/SpaarkeAi/src/**/ContextPaneController.tsx`, `QuickStartModal.tsx`; `src/client/shared/Spaarke.UI.Components/src/components/Wizard/InAppWizardHost.tsx`; `InvoiceSubmission/InvoiceSubmissionWizard.tsx` (record step).
+
+**Estimated effort**: 1-2 days with tests; Console redeploy. **Blockers**: none. **Related**: ISS-057, ADR-050.
+
+---
+
+### DEF-072 — Create Invoice: a record with no linked firm fails only at submit
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered: merged 2026-11-29 (PR #3348, e14c0dab84), live on dev (Console run 46207638756; `sprk_createinvoicewizard` deployed by uac-r2 2026-11-29). Close #3336 once owner checklist AC passes. |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Owner UAT on dev 2026-11-28 (relayed by ontology-r1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3336 |
+
+**Description**: with no firm linked to the record, the wizard lets the user upload and fill the details, then fails at submit with `NO_FIRM_LINKED` (`internalInvoiceSubmission.ts`). The server accepts only a firm assigned to the record (D-106). The owner wants the user able to choose a firm.
+
+**Options**: (1) show the no-firm state before the upload, with what to do, and no new write path; (2) link a firm from inside the wizard through the existing record-firm assignment path, then continue (a new write from the wizard; uac-r2 reviews the access).
+
+**Entry-points**: `internalInvoiceSubmission.ts` (`NO_FIRM_LINKED`); `InvoiceSubmissionService.SubmitAsync`.
+
+**Estimated effort**: (1) half a day; (2) 1-2 days plus review. **Blockers**: owner decision. **Related**: D-106, ISS-057.
+
+---
+
+### ISS-058 — FormModal / ConfirmModal: keyboard focus is lost to the page after a busy submit that keeps the modal open
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-28: on master (#3345, 486146eb53), live on dev (Console run 46198671270, pages from 486146eb53). Hand check: checklist AB |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | ISS-036 browser check (focused Chromium, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3343 |
+
+**Description**: `FormModal` and `ConfirmModal` disable the pressed Save / Confirm while `busy`. A real browser moves focus to `<body>` when the focused button is disabled, and nothing brought it back when the host cleared `busy` and kept the modal open (a refusal, a 503, "saved in part: repeat it"). A keyboard or screen-reader user was left outside the form. Same class as ISS-055 (#3262). Affects every consumer that keeps the modal open after a failed submit, Invoice Review's decision forms included.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/FormModal.tsx`, `ConfirmModal.tsx`, new `presets/useFocusAfterBusy.ts`; `utils/focusReturn.ts` (`scheduleFocusReturn`, reused).
+
+**Fix**: when `busy` goes from true to false and the modal is still open, focus goes back to the primary button (Cancel when the primary is disabled), only when focus was lost, through `scheduleFocusReturn`. Review round 1 (one Opus pass, no F1): the return is skipped when the document has no focus (the user moved to another frame while busy), the render-time ref write was removed, and the two tests that could not fail were replaced (a spy proves no return is scheduled for a closing form; a busy-again test proves the pending return is cancelled); each guard now has a test that fails without it. Known limit (K): focus returns to Save, not to a field the server refused. Buttons keep `disabled`, so consumers' `toBeDisabled` assertions are unchanged. Tests: `presets/__tests__/useFocusAfterBusy.test.tsx` (3 must-fire tests fail without the hook, 3 must-not-fire pass); verified in Chromium (focus back on Send after the error).
+
+**Estimated effort**: done. **Blockers**: none. **Related**: ISS-036, ISS-055, ADR-050.
+
+---
+
+### ISS-059 — SprkModal: the return to the opener on close can take focus from another frame
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-12-02: master #3530 (merge c43da8bf07; fix 1e37e456c0 + lint 3b682c6c55); #3344 closed. The real cause was `focusReturn.ts` `topPageFocus`: any focused iframe on the top page counted as free, so a framed surface took focus from a sibling frame or from a real element in an ancestor document. The suggested `!doc.hasFocus()` in SprkModal's isKept would have changed nothing in a frame (isKept is read only while the frame holds focus) and, in a top-level page, would skip the return whenever the browser window lacks focus. Opus review: no fix-now finding; K2 a cross-origin ancestor frame now ends the retries ('unreadable') where the old rule took focus (no Dataverse host is cross-origin); K1 the behind-the-dialog exemption applies only in the top document (no path found) |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-28 |
+| **Source** | Found in passing by the ISS-058 review (Opus, 2026-11-28) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3344 |
+
+**Description**: `SprkModal`'s `restoreFocusToOpener` treats `<body>` as "focus lost" without checking `doc.hasFocus()`. When a host closes the modal after an async step while the user is in another frame (the Console modal around an embedded page), the return focuses the opener in the unfocused frame and takes focus from the user. ISS-058's hook has the guard; this one does not.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx` (`restoreFocusToOpener`, `isKept`); `presets/useFocusAfterBusy.ts` (the guard).
+
+**Suggested fix**: add `!doc.hasFocus() ||` to that `isKept`; the SprkModal focus-return tests then need a focused-window mock (jsdom turns `hasFocus()` false on blur) and a must-not-fire test for an unfocused document.
+
+**Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: ISS-058, ISS-055.
+
+---
+
+### ISS-060 — Create Invoice: the project record list always fails (wrong column names), so the Record step says "Some of your records could not be loaded"
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered: master #3369 (673a698312, fix 7513b3eb46); live on dev with the 2026-11-30 page deploy. Close once owner checklist AC passes |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AB/AC (Console Quick Start → Create Invoice), 2026-11-29; cause found by running the wizard's queries on dev |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3363 |
+
+**Description**: `CORE_KINDS.project` in `internalInvoiceSubmission.ts` reads `sprk_project` with `name: 'sprk_name'` and `number: 'sprk_referencenumber'`. Neither column exists on `sprk_project` (dev: `0x80060888 Could not find a property named 'sprk_name'`); the table's columns are `sprk_projectname` and `sprk_projectnumber` (its primary name). The project query therefore fails on every load, `loadRecords` marks the list partial, and every user sees "Some of your records could not be loaded, so this list is incomplete" while no project is ever listed. Matter and work assignment queries succeed.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/CreateInvoiceWizard/internalInvoiceSubmission.ts:97-104` (`CORE_KINDS.project`), `:682-719` (`readRecords`, `loadRecords`).
+
+**Suggested fix**: `name: 'sprk_projectname'`, `number: 'sprk_projectnumber'`, plus a test that pins the three tables' column names to the schema (Entity.xml) so a wrong name fails the build. Ships with DEF-073 (the list itself goes away where the lookup exists).
+
+**Estimated effort**: 1 hour. **Blockers**: none. **Related**: DEF-071, DEF-073.
+
+---
+
+### DEF-073 — Create Invoice: use the side-pane lookup for the record and the firm, and make an added firm the Billing firm
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered: master #3369 (673a698312; 41458f55ab, 211fa94470, 841f6a64ec); live on dev (BFF 5d7286a9bb, wizard page 2026-11-30). Close once owner checklist AC passes |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner feedback on checklists AB and AC, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3364 |
+
+**Description**: Owner direction:
+1. The Record step shows both "Choose a record" (the Dataverse side-pane lookup) and a "Find a record" search with a radio list. The list does not scale (thousands of records); where the lookup is available (Console, model-driven forms) the step offers the lookup only.
+2. "Add a law firm…" opens an in-wizard search list. It must use the same side-pane lookup pattern (over law firms) where Xrm is available; the server's add route still decides (refusals unchanged).
+3. A firm added through the wizard is written to Assigned Law Firm 1 (`sprk_assignedlawfirm1`) but not to Billing firm (`sprk_billingfirm`). The owner wants it set as the Billing firm too (when the record has none).
+
+**Entry-points**: `InvoiceSubmissionWizard.tsx` (Record step ~:880-1010, `renderFirmGate`), `InvoiceSubmission/RecordFirmAddPanel.tsx`, `CreateInvoiceWizard/CreateInvoiceWizard.tsx:227` (`createInvoiceRecordLookup`), `InAppWizardHost.tsx:396`; server `Services/Finance/CoreRecordFirmAssignmentService.cs:232-233,745` (slot write), `Api/Finance/CoreRecordFirmEndpoints.cs:59`.
+
+**Suggested fix**: (1) render the list only when no `lookupRecord` is supplied; (2) a `lookupFirm` prop built on `Xrm.Utility.lookupObjects` over `account` with the same law-firm filter as `GET /api/finance/firms`, the in-panel search kept only for hosts without Xrm; (3) the add route also sets `sprk_billingfirm` in the same conditional write when it is empty (never overwrites), uac-r2 reviews (route behaviour on a core record).
+
+**Estimated effort**: 1-2 days. **Blockers**: none. **Related**: DEF-072, ISS-060, 095g.
+
+---
+
+### ISS-061 — Create Invoice from a record form shows two title bars (the platform dialog and the wizard's own)
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered: master #3369 (673a698312, fix 05ca46f71d); live on dev with the 2026-11-30 page deploy. Close once owner checklist AE (from a record form) passes |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AB, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3365 |
+
+**Description**: "+ New Invoice" on a matter's Billing tab opens `sprk_createinvoicewizard` through `Xrm.Navigation.navigateTo` (target 2, `sprk_secure_child_ribbon.js:127,232`). The platform dialog draws its white title bar ("Create Invoice", with its own ×) and the wizard inside draws a second header ("Create New Invoice", with another ×). The white platform chrome cannot be themed from a ribbon launch (`.claude/patterns/ui/record-modal-selection.md`), but the duplicate inner header and second close button are ours.
+
+**Entry-points**: `src/solutions/CreateInvoiceWizard/src/main.tsx:17` (`embedded`), the WizardShell header, `sprk_secure_child_ribbon.js:127,232`; compare the other form-launched wizards (`sprk_wizard_commands.js`).
+
+**Suggested fix**: in the dialog host, drop the wizard's own title bar and × (the platform supplies both), matching how the other form-launched wizards behave; check Create Matter first so all form launches match.
+
+**Estimated effort**: half a day. **Blockers**: none. **Related**: DEF-071, ADR-050.
+
+---
+
+### ISS-062 — Create Invoice: the user waits about 2 minutes on the result screen after Submit
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered (owner option a, close the wizard while it processes): master #3408 (65c8f8c2bd); live on dev 2026-11-30 17:17Z. Close once owner checklist AE passes |
+| **Urgency** | next-round |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner test of checklist AC, 2026-11-29 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3366 |
+
+**Description**: The submit route answers 202 quickly; the wizard then polls the submission every 2 s (`InvoiceSubmissionOutcome.tsx:46`) until a terminal state, so the user sits on the result screen while extraction (Content Understanding), UTBMS coding and rule evaluation run in `InvoiceSubmissionProcessingJobHandler`. The owner measured about 2 minutes. Not yet known: how the time splits between the queue wait, extraction, coding and evaluation.
+
+**Entry-points**: `InvoiceSubmissionOutcome.tsx:46`, `Services/Finance/InvoiceSubmissionService.cs:794,867,1539`, `Services/Jobs/Handlers/InvoiceSubmissionProcessingJobHandler.cs`.
+
+**Suggested fix**: first measure the stages on dev (App Insights per stage); then either shorten the slow stage or let the user close the wizard once the submission is Received ("Processing — you'll be notified"), with the invoice listed as Processing.
+
+**Estimated effort**: half a day to measure; fix unknown. **Blockers**: none. **Related**: 161 (pipeline timings), task 132 notifications.
+
+**Measured 2026-11-30** (App Insights `spe-insights-dev-67e2xz`, the owner's test submission 67ca0eca, INV-12345.1, 42 lines, 29 Nov 15:39Z):
+
+| Stage | Time | Note |
+|---|---|---|
+| Submit (POST, 202) | 1.7 s | 15:39:36.6 |
+| Queue wait | ~0 s | job started 15:39:38.35 |
+| Setup before extraction | ~7 s | to the first Content Understanding poll at 15:39:45 |
+| Content Understanding | ~36 s | 15:39:45 → 15:40:21; polls every 2 s until 15:39:59, then the service's `Retry-After` made the client wait ~22 s (`ContentUnderstandingClient.PollAsync` honours it, capped at 30 s) |
+| Mapping, code set, routing | ~7 s | 15:40:21 → 15:40:28 |
+| Line coding (`invoice-line-code`, gpt-4o-mini) | ~10 s | 2 chunks of up to 25 lines, run one after the other: 6.3 s + 3.4 s |
+| Evaluation and commit | < 1 s | "steps 1-5" at 15:40:38.97 |
+| After-commit steps | ~9 s | Signals, Decision Record, index enqueue, approvers, notification; terminal status written LAST (D-130 a) |
+| **Total, submit → terminal** | **~72 s** | job 69.9 s |
+
+The wizard polled every 2 s for 20 s, then at 15:40:34 and 15:40:49 (the browser throttled its timer, most likely because the page was in the background); it showed the result at 15:40:49, 1 s after completion. Other dev runs since 23 Nov: 18 s, 27 s, 37 s, 66 s (job time). The owner's "about 2 minutes" likely includes the upload before Submit.
+
+Options (owner's choice): (a) let the user close the wizard once the submission is Received ("Processing — you'll be notified"); the biggest win, independent of speed. (b) Code the chunks in parallel (~3 s here, more on long invoices). (c) Cap the service's `Retry-After` lower while polling (up to ~20 s here; risks throttling). (d) Move work out of the after-commit steps (~9 s), which conflicts with D-130 a's "terminal last" rule.
+
+**Fix, 2026-11-30 (owner chose a, "Close early + notify")**: client only. `InvoiceSubmissionWizard` takes `processingNote` and `processingCloseLabel`; while the status is not final the button reads the processing label and the outcome shows the note (`InvoiceResultCloseButton`, `InvoiceSubmissionOutcome`). The internal Create Invoice wizard passes "You can close this now… you'll get a notification in the app (the bell)…" and **Close**; the firm portal keeps its defaults. The bell is task 095b's `SubmissionOutcomeNotifier`, which already fires on every final status. Independent review (Sonnet): no fix-now finding. Known limits, accepted:
+- K1: a linked submission whose after-commit steps keep failing, or whose commit is refused to the last delivery, stays Processing with an admin-attention note and no bell (`InvoiceSubmissionProcessingJobHandler` `LeaveLinkedSubmissionAsync` and the final transient path). Before the fix the screen showed Processing forever in the same case; now the user who closed hears nothing. Rare; the admin note is the recovery path.
+- K2: no bell when `sprk_createdbyperson` is empty (the caller's sign-in maps to no single enabled Dataverse user) or the bell write fails (Warning log).
+- K3: whether the bell is visible in the Spaarke Console host is checked by the owner (checklist AE).
+- K5: the from-email submit (`SubmitInvoiceFromEmail.tsx`) renders the outcome directly and keeps the default caption; correct, just worded differently.
+
+---
+
+### DEF-074 — Invoice Review: command bar and record header like a standard record, the shared grid, one indicator column
+
+| Field | Value |
+|---|---|
+| **Status** | Delivered: master #3394 (8945615fc6) + column fix #3413 (9bf61cb93d); live on dev 2026-11-30. Close once owner checklist AD passes |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner feedback on checklist AA, 2026-11-29 (screenshots of Invoice Review and a Project form) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3367 |
+
+**Description**: Owner direction for the Invoice Review page:
+1. Invoice actions (Decide invoice…, Submit corrected invoice…, Accept all clean lines, Correct an invoice value…, Add line…) move from the footer into a command bar at the top, above a record header laid out like a standard Spaarke record (title, then key fields), using the shared UI components.
+2. The lines grid uses the shared grid component where possible, so it gets the standard functions (sort, filter).
+3. The per-cell indicator icons (low-confidence mark after each value, roster warning, AI observation) make the grid busy: one first column shows whatever indicators apply to the row.
+
+**Entry-points**: `src/solutions/InvoiceReview/src/components/InvoiceReviewPage.tsx` (header :968-1012, footer :1134-1160), `LinesGrid.tsx` (local Fluent grid :173-319; icons :114-135, :222-240), `decision/DecideInvoiceAction.tsx`, `decision/SubmitCorrectedInvoiceAction.tsx`; shared `RecordCommandBar`, `HeaderToolbar`, `RecordHeader/RecordHeaderShell.tsx`, `DataGrid` (`rowSource` page loader, `DataGrid.tsx:236-250`); `.claude/patterns/ui/record-header-composition.md`.
+
+**Suggested fix**: a design note first (which shared header and command bar; whether the shared `DataGrid` with a `rowSource` and a grid config can carry the lines with row ticks and the status/findings renderers, or what it lacks), then a task. Keep the pane, the PDF view and the count cards.
+
+**Estimated effort**: 3-5 days. **Blockers**: none. **Related**: task 195 (modal and browse), D-58 (prototype layout, superseded where the owner now differs).
+
+---
+
+### DEF-075 — Retire the legacy FinanceExtraction playbook (PB-013): dev rows and the AI content package
+
+| Field | Value |
+|---|---|
+| **Status** | Done 2026-11-30 (#3368 closed). Seed set fixed and merged (dacfce0d3b, in master via #3369 at 673a698312). ACME: playbook deleted by provisioning-r1 with the owner's OK (2026-11-29; read-back 404 for the playbook and its node). New stamps: the dev L2 (API + worker) was redeployed from d9df7b56e6 (contains 673a698312), all checks passed. Dev: owner "delete if not needed"; a reference check found nothing else using it (no analysis, binding or other 1:N row), so playbook 1e657651… was deleted 2026-11-30 01:06:33Z (HTTP 204), node bb62553e removed by cascade (read-back 404 for both), uac-r2 notified before and after. Shared actions Extract Entities and Calculate Values and skill Invoice Processing kept |
+| **Urgency** | now |
+| **Filed** | 2026-11-29 |
+| **Source** | Owner answer on checklist P, 2026-11-29 ("remove them, and make sure they do not go to other customer environments") |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3368 |
+
+**Description**: 050b removed every code reader of the legacy extraction playbook `FinanceExtraction` (PB-013, "Finance Invoice Processing"), but the playbook still exists on dev and still ships in the AI content package that provisioning seeds onto customer stamps (#3251): the playbook row, its canvas, its node, and its action and skill associations. The export allow-list still describes it as "offered in the playbook picker", so a stamp user can pick a playbook that no longer has a working pipeline behind it.
+
+**Entry-points**: `scripts/seed-data/ai-content/sprk_analysisplaybook.json:55-68`, `sprk_analysisplaybook.canvas.json:10`, `sprk_playbooknode.json:310`, `associations/sprk_analysisplaybook_action.json:10-11`, `associations/sprk_playbook_skill.json:9`, `Export-AiContent.ps1:91`; `infra/dataverse/sprk_analysistool-invoice-extractor-row.json` (the INVEXT tool, check for other users first); `scripts/seed-data/playbooks.json`; dev row `sprk_analysisplaybook` 1e657651-9308-f111-8407-7c1e520aa4df.
+
+**Suggested fix**: remove PB-013 and its node, canvas and associations from the package and the export allow-list (coordinate with provisioning-r1, owner of the package); keep shared actions and skills that other playbooks use; on dev, delete the playbook and its node after a listed confirmation (or deactivate if a delete is refused). The INVEXT tool row goes too if nothing else references it.
+
+**Estimated effort**: half a day. **Blockers**: provisioning-r1 agrees the package change. **Related**: 050b, #3251.
+
+---
+
+### DEF-076 — DataGrid: rowSource with inline column definitions (no configId)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-11-30 |
+| **Source** | DEF-074 design, section B (`notes/def074-invoice-review-layout.md`), and the DEF-074 adversarial review finding 7 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3392 |
+
+**Description**: the shared `DataGrid` cannot host a list whose rows come from a BFF read model. Even with `rowSource` it requires a `sprk_gridconfiguration` (`configId`) and loads entity metadata through `IDataverseClient`, and its columns are Dataverse logical names. It also ignores column filters with `rowSource`, has no controlled selection or decidable-row rule, no row-click or highlighted-row callback, and always draws its own header card and footer. So Invoice Review's lines grid (DEF-074) stays a local Fluent `DataGrid`: it reuses the shared `HeaderCellContent` for sort and filter but keeps its own comparators, filter predicate and selection. Failure mode: each BFF-read-model grid repeats this code and drifts from the shared grid's look.
+
+**Entry-points**: `src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx` (~:136, :240-241, :1086-1119, :1280, :1392, :1859-1863, :1971-2015, :2158-2164); `src/solutions/InvoiceReview/src/components/LinesGrid.tsx`; `src/solutions/InvoiceReview/src/services/reviewModel.ts` (`sortLines`, `applyColumnFilters`).
+
+**Suggested fix**: inline column definitions with `rowSource` and no `configId`; filters applied to `rowSource` rows; controlled selection with a decidable predicate; a row-click / highlighted-row callback; a host option to hide the header card and footer. Then move the lines grid onto it.
+
+**Estimated effort**: 2-3 days. **Blockers**: none. **Related**: DEF-074 #3367.
 
 ---

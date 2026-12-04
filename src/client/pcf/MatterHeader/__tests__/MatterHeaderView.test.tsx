@@ -86,12 +86,18 @@ jest.mock('@spaarke/ui-components/dist/components/RecordHeader', () => {
       children: React.ReactNode;
       toolbar: {
         iconSlots: Array<{ key: string; tooltip: string; onClick: () => void; badge?: number }>;
-        aiSummary?: { onFetchSummary: () => Promise<{ summary: string | null; tldr: string | null }> };
+        aiSummary?: {
+          onFetchSummary: () => Promise<{ summary: string | null; tldr: string | null; generatedAt?: string | null }>;
+        };
       };
       loading?: boolean;
     }) => {
       const [open, setOpen] = React.useState(false);
-      const [summary, setSummary] = React.useState<{ summary: string | null; tldr: string | null } | null>(null);
+      const [summary, setSummary] = React.useState<{
+        summary: string | null;
+        tldr: string | null;
+        generatedAt?: string | null;
+      } | null>(null);
 
       const handleSparkleClick = () => {
         setOpen((prev: boolean) => !prev);
@@ -136,8 +142,20 @@ jest.mock('@spaarke/ui-components/dist/components/RecordHeader', () => {
               { 'data-testid': 'stub-popover' },
               !summary
                 ? React.createElement('span', { 'data-testid': 'stub-popover-loading' }, 'Loading…')
-                : summary.summary
-                  ? React.createElement('span', { 'data-testid': 'stub-popover-summary' }, summary.summary)
+                : summary.summary || summary.tldr
+                  ? React.createElement(
+                      React.Fragment,
+                      null,
+                      summary.tldr
+                        ? React.createElement('span', { 'data-testid': 'stub-popover-tldr' }, summary.tldr)
+                        : null,
+                      summary.summary
+                        ? React.createElement('span', { 'data-testid': 'stub-popover-summary' }, summary.summary)
+                        : null,
+                      summary.generatedAt
+                        ? React.createElement('span', { 'data-testid': 'stub-popover-generated' }, summary.generatedAt)
+                        : null
+                    )
                   : React.createElement('span', { 'data-testid': 'stub-popover-empty' }, 'No summary yet')
             )
           : null,
@@ -173,6 +191,12 @@ jest.mock('@spaarke/ui-components/dist/hooks', () => ({
   useRecordFieldValues: (...args: unknown[]) => mockUseRecordFieldValues(...args),
   useRecordHeaderToolbarActions: (...args: unknown[]) => mockUseRecordHeaderToolbarActions(...args),
 }));
+
+// The parse helper is pure; run the REAL implementation (from source, so the suite needs no built dist/)
+// rather than a mock, otherwise the envelope tests below would assert the mock.
+jest.mock('@spaarke/ui-components/dist/utils/recordSummary', () =>
+  jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/recordSummary')
+);
 
 jest.mock('@spaarke/ui-components/dist/utils/xrmContext', () => ({
   __esModule: true,
@@ -332,6 +356,65 @@ describe('MatterHeaderView', () => {
     const emptyEl = await screen.findByTestId('stub-popover-empty');
     expect(emptyEl).toHaveTextContent('No summary yet');
     expect(screen.queryByTestId('stub-popover-summary')).toBeNull();
+  });
+
+  it('renders the text of a WorkProductEnvelope, not its JSON, with the generation date', async () => {
+    const generatedAt = '2026-11-30T14:05:09.123+00:00';
+    const envelopeJson = JSON.stringify({
+      schemaVersion: '1.0',
+      ledgerKey: 'b@t1',
+      bindingId: 'b',
+      ucId: 'matter-summary',
+      turn: 1,
+      disposition: 'work_product',
+      generatedAt,
+      payload: {
+        tldr: ['Trial set for March', 'Settlement stalled'],
+        summary: 'The matter is in discovery.',
+        keywords: 'discovery',
+        entities: { organizations: [], persons: [] },
+      },
+    });
+    mockUseRecordFieldValues.mockReturnValue({
+      values: { ...MATTER_RECORD, sprk_recordsummary: envelopeJson },
+      loading: false,
+      error: null,
+    });
+
+    renderView();
+    fireEvent.click(screen.getByTestId('stub-toolbar-slot-sparkle'));
+
+    const summaryEl = await screen.findByTestId('stub-popover-summary');
+    expect(summaryEl).toHaveTextContent('The matter is in discovery.');
+    expect(summaryEl.textContent).not.toContain('schemaVersion');
+    expect(screen.getByTestId('stub-popover-tldr').textContent).toBe('Trial set for March\nSettlement stalled');
+    expect(screen.getByTestId('stub-popover-generated')).toHaveTextContent(generatedAt);
+  });
+
+  it('shows malformed JSON in the column as plain text, with no date', async () => {
+    const malformed = '{"schemaVersion":"1.0","payload":{"summary":"cut off';
+    mockUseRecordFieldValues.mockReturnValue({
+      values: { ...MATTER_RECORD, sprk_recordsummary: malformed },
+      loading: false,
+      error: null,
+    });
+
+    renderView();
+    fireEvent.click(screen.getByTestId('stub-toolbar-slot-sparkle'));
+
+    expect(await screen.findByTestId('stub-popover-summary')).toHaveTextContent(malformed);
+    expect(screen.queryByTestId('stub-popover-generated')).toBeNull();
+  });
+
+  it('plain-text values show no date caption', async () => {
+    mockUseRecordFieldValues.mockReturnValue({ values: MATTER_RECORD, loading: false, error: null });
+
+    renderView();
+    fireEvent.click(screen.getByTestId('stub-toolbar-slot-sparkle'));
+
+    await screen.findByTestId('stub-popover-summary');
+    expect(screen.queryByTestId('stub-popover-generated')).toBeNull();
+    expect(screen.queryByTestId('stub-popover-tldr')).toBeNull();
   });
 
   it('renders the loading skeleton while useRecordFieldValues is loading', () => {

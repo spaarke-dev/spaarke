@@ -42,6 +42,7 @@ import {
   Toaster,
 } from "@fluentui/react-components";
 import { DataTrendingRegular } from "@fluentui/react-icons";
+import { ThemeToggle } from "@spaarke/ui-components";
 import { Report } from "powerbi-client";
 import { resolveTheme, setupThemeListener } from "./providers/ThemeProvider";
 import { ModuleGate } from "./components/ModuleGate";
@@ -86,6 +87,11 @@ const useStyles = makeStyles({
   headerTitle: {
     fontWeight: tokens.fontWeightSemibold,
     color: tokens.colorNeutralForeground1,
+  },
+  headerRight: {
+    display: "flex",
+    alignItems: "center",
+    gap: tokens.spacingHorizontalS,
   },
   main: {
     flex: 1,
@@ -280,21 +286,26 @@ const ReportingShell: React.FC = () => {
           </Text>
         </div>
 
-        {/* Privilege-gated toolbar — all role logic lives in ReportingToolbar */}
-        <ReportingToolbar
-          privilege={privilege}
-          reportMode={reportMode}
-          selectedReport={selectedReport}
-          reports={reports}
-          reportRef={reportRef}
-          tokenLoading={tokenLoading || isRefreshing}
-          onReportSelect={handleReportSelect}
-          onModeChange={setReportMode}
-          onRefresh={handleRefresh}
-          onReportDeleted={handleReportDeleted}
-          onReportCreated={handleReportCreated}
-          onSaveAsComplete={handleSaveAsComplete}
-        />
+        <div className={styles.headerRight}>
+          {/* Privilege-gated toolbar — all role logic lives in ReportingToolbar */}
+          <ReportingToolbar
+            privilege={privilege}
+            reportMode={reportMode}
+            selectedReport={selectedReport}
+            reports={reports}
+            reportRef={reportRef}
+            tokenLoading={tokenLoading || isRefreshing}
+            onReportSelect={handleReportSelect}
+            onModeChange={setReportMode}
+            onRefresh={handleRefresh}
+            onReportDeleted={handleReportDeleted}
+            onReportCreated={handleReportCreated}
+            onSaveAsComplete={handleSaveAsComplete}
+          />
+          {/* FR-19 (spaarke-mda-darkmode-theme-r3): this page runs full page only. Its two sitemap
+              entries (sprk_reporting) are the sole launch path; no navigateTo caller embeds it. */}
+          <ThemeToggle />
+        </div>
       </header>
 
       {/* ---- Main report area ---- */}

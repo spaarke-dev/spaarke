@@ -8,7 +8,9 @@
  */
 
 import { authenticatedFetch, isApiError, isAuthFailure, problemOf } from '@spaarke/auth';
+import { toUtcDateRangeBounds } from '@spaarke/ui-components/dist/components/SearchFilters/dateRangeBounds';
 import { SearchRequest, SearchResponse, SearchError } from '../types';
+import { ENTITY_TYPE_NOT_AUTHORIZABLE, UNSUPPORTED_RECORD_TYPE_MESSAGE } from './recordSearchScope';
 
 /**
  * API error response structure
@@ -43,6 +45,20 @@ export interface PreviewUrlResponse {
 }
 
 /**
+ * Whether the "associated documents only" setting means anything for a scope: it narrows a search within one
+ * record, so it applies to every scope except an all-records ('all') or document-set ('custom') search. The server
+ * refuses `scope: 'all'` together with `associatedOnly`.
+ */
+export function supportsAssociatedOnly(scope: string): boolean {
+  return scope !== 'all' && scope !== 'custom';
+}
+
+/** The effective associatedOnly of a request: the filter's value, where the scope supports it, else false. */
+export function isAssociatedOnly(request: SearchRequest): boolean {
+  return supportsAssociatedOnly(request.scope) && request.filters?.associatedOnly === true;
+}
+
+/**
  * Service for semantic search API calls.
  *
  * MIGRATION NOTE: This service now uses authenticatedFetch() from @spaarke/auth
@@ -62,6 +78,9 @@ export class SemanticSearchApiService {
 
   /**
    * v1.1.49 (Item 8 Part B) — "All Documents" client-side merge.
+   *
+   * No production caller: the control pages through `search()` alone (the union was retired from the hook,
+   * multi-container-multi-index-r1). Kept as public service API and covered by the service tests.
    *
    * Investigation (see SemanticSearchService.cs Step 4 BuildFilter + line 96
    * SearchAssociatedOnlyAsync): the BFF treats `associatedOnly` as TWO
@@ -226,8 +245,7 @@ export class SemanticSearchApiService {
     // every result is 'associated'. Otherwise the BFF returned semantic
     // (AI-Search) results. Note: `searchUnion` overrides this tagging on
     // its dedupe step (associated wins on conflict) — see above.
-    const relationshipTag: 'associated' | 'semantic' =
-      request.filters?.associatedOnly === true ? 'associated' : 'semantic';
+    const relationshipTag: 'associated' | 'semantic' = isAssociatedOnly(request) ? 'associated' : 'semantic';
 
     try {
       // Transform PCF request format to API format
@@ -429,6 +447,10 @@ export class SemanticSearchApiService {
       case 401:
         throw this.createError('Your session has expired. Please sign in again.', 'AUTH_EXPIRED', true);
       case 403:
+        // A record type search does not support is not a missing permission (#3635).
+        if (errorCode === ENTITY_TYPE_NOT_AUTHORIZABLE) {
+          throw this.createError(UNSUPPORTED_RECORD_TYPE_MESSAGE, ENTITY_TYPE_NOT_AUTHORIZABLE, false);
+        }
         throw this.createError('You do not have permission to perform this search.', 'FORBIDDEN', false);
       case 404:
         throw this.createError('Search service not found. Please contact support.', 'NOT_FOUND', false);
@@ -592,26 +614,27 @@ export class SemanticSearchApiService {
       entityType,
       entityId,
       // Pass associatedOnly to the BFF so it can branch to the Dataverse-direct path.
-      // The BFF requires scope=entity + entityType + entityId when this is true.
-      associatedOnly: request.filters?.associatedOnly ?? false,
+      // The BFF requires scope=entity + entityType + entityId when this is true, so it is only sent for a search
+      // within a record: an all-records or document-set search sends false, whatever the filter still says.
+      associatedOnly: isAssociatedOnly(request),
       ...indexField,
       filters: request.filters
         ? {
             documentTypes: request.filters.documentTypes,
             matterTypes: request.filters.matterTypes,
             fileTypes: request.filters.fileTypes,
+            // The filter's dates are the user's LOCAL days; send local midnight .. 23:59:59.999 as UTC
+            // instants (#3093 — appending `T..Z` treated them as UTC days).
             dateRange: request.filters.dateRange
-              ? {
-                  field: 'createdAt',
-                  from: request.filters.dateRange.from ? `${request.filters.dateRange.from}T00:00:00Z` : undefined,
-                  to: request.filters.dateRange.to ? `${request.filters.dateRange.to}T23:59:59Z` : undefined,
-                }
+              ? { field: 'createdAt', ...toUtcDateRangeBounds(request.filters.dateRange) }
               : undefined,
           }
         : undefined,
       options: {
         limit: request.options?.limit,
         offset: request.options?.offset,
+        // #3439: the next page of an all-records search is asked for by cursor (sent with offset 0).
+        ...(request.options?.cursor ? { cursor: request.options.cursor } : {}),
         includeHighlights: request.options?.includeHighlights,
         minScore,
         // Pass search mode (hybrid, vectorOnly, keywordOnly) to BFF

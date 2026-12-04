@@ -29,6 +29,25 @@ public sealed class NotificationService
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
+    /// <summary>
+    /// Maximum length of <c>appnotification.body</c> on Dataverse. A longer body fails the whole create with a
+    /// validation fault (seen on dev 2026-12-04: the held-email administrator alert never arrived), so the body is
+    /// shortened to fit instead.
+    /// </summary>
+    public const int MaxBodyLength = 500;
+
+    /// <summary>Returns <paramref name="body"/> unchanged when it fits, else its start plus an ellipsis, at most <see cref="MaxBodyLength"/> characters.</summary>
+    internal static string FitBody(string body)
+    {
+        if (body.Length <= MaxBodyLength)
+            return body;
+
+        var keep = MaxBodyLength - 1;
+        if (char.IsHighSurrogate(body[keep - 1]))
+            keep--; // never split a surrogate pair
+        return string.Concat(body.AsSpan(0, keep), "…");
+    }
+
     public NotificationService(
         Spaarke.Dataverse.IGenericEntityService entityService,
         ILogger<NotificationService> logger)
@@ -42,9 +61,9 @@ public sealed class NotificationService
     /// </summary>
     /// <param name="userId">Dataverse systemuserid of the target user (owner of the notification).</param>
     /// <param name="title">Notification title (required, max 256 chars).</param>
-    /// <param name="body">Notification body text (optional, max 4000 chars).</param>
+    /// <param name="body">Notification body text (optional). Dataverse allows <see cref="MaxBodyLength"/> characters; a longer body is shortened with an ellipsis and a warning is logged.</param>
     /// <param name="category">Notification category for grouping (e.g., "documents", "analysis", "email").</param>
-    /// <param name="priority">Priority level: 200000000 = Informational (default), 200000001 = Warning, 200000002 = Critical.</param>
+    /// <param name="priority">Priority option value: <see cref="AppNotificationOptions.Priority.Normal"/> (default) or <see cref="AppNotificationOptions.Priority.High"/>; any other value throws <see cref="ArgumentOutOfRangeException"/>.</param>
     /// <param name="actionUrl">Optional deep-link URL for the notification action.</param>
     /// <param name="regardingId">Optional ID of the related record.</param>
     /// <param name="aiMetadata">Optional AI-generated metadata (stored as JSON in custom field).</param>
@@ -63,7 +82,7 @@ public sealed class NotificationService
         string title,
         string? body = null,
         string? category = null,
-        int priority = 200000000, // Informational
+        int priority = AppNotificationOptions.Priority.Normal,
         string? actionUrl = null,
         Guid? regardingId = null,
         Dictionary<string, object?>? aiMetadata = null,
@@ -74,6 +93,10 @@ public sealed class NotificationService
             throw new ArgumentNullException(nameof(userId), "Target user ID is required");
         if (string.IsNullOrWhiteSpace(title))
             throw new ArgumentNullException(nameof(title), "Notification title is required");
+        if (!AppNotificationOptions.IsValidPriority(priority))
+            throw new ArgumentOutOfRangeException(
+                nameof(priority), priority,
+                $"priority {priority} is not an appnotification option (accepted: {AppNotificationOptions.Priority.Normal} Normal, {AppNotificationOptions.Priority.High} High)");
 
         _logger.LogDebug(
             "Creating appnotification for user {UserId}: {Title} (category={Category}, priority={Priority})",
@@ -90,10 +113,18 @@ public sealed class NotificationService
             // Optional body
             if (!string.IsNullOrWhiteSpace(body))
             {
-                entity["body"] = body;
+                var fitted = FitBody(body);
+                if (fitted.Length != body.Length)
+                {
+                    _logger.LogWarning(
+                        "appnotification body for user {UserId} ({Title}) was {Length} characters; shortened to the column's {Max}",
+                        userId, title, body.Length, MaxBodyLength);
+                }
+
+                entity["body"] = fitted;
             }
 
-            // Priority (option set): 200000000=Informational, 200000001=Warning, 200000002=Critical
+            // Priority (option set): 200000000=Normal, 200000001=High (AppNotificationOptions.Priority)
             entity["priority"] = new OptionSetValue(priority);
 
             // Icon type based on category for visual distinction
@@ -146,12 +177,12 @@ public sealed class NotificationService
     {
         return category.ToLowerInvariant() switch
         {
-            "documents" or "upload" => 100000001,   // Success
-            "analysis" or "ai" => 100000000,    // Info
-            "email" or "communication" => 100000004, // Mention
-            "tasks" or "assignment" => 100000003,    // Warning (attention needed)
-            "error" or "failure" => 100000002,     // Failure
-            _ => 100000000      // Info (default)
+            "documents" or "upload" => AppNotificationOptions.IconType.Success,
+            "analysis" or "ai" => AppNotificationOptions.IconType.Info,
+            "email" or "communication" => AppNotificationOptions.IconType.Mention,
+            "tasks" or "assignment" => AppNotificationOptions.IconType.Warning, // attention needed
+            "error" or "failure" => AppNotificationOptions.IconType.Failure,
+            _ => AppNotificationOptions.IconType.Info
         };
     }
 

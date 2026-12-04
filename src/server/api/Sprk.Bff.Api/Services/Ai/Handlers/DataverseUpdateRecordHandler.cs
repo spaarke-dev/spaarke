@@ -5,6 +5,8 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -213,6 +215,75 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         return ToolValidationResult.Success();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// DI-181 (#3291): the read-needing refusal <see cref="ValidateChat"/> cannot make (it does no I/O by design) — closing the
+    /// "Record the outcome" To Do of an OPEN budget inquiry — asked before the confirm dialog, as the caller, with the SAME check
+    /// <see cref="ExecuteChatAsync"/> runs (<see cref="CheckInquiryTodoCloseAsync"/>) and in the same words. Only a definite
+    /// "open inquiry" answer refuses; a read failure or an unavailable check passes, so the dialog is shown and the post-confirm
+    /// check (which fails closed) decides. Nothing is written here.
+    /// </remarks>
+    public async ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+        ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+    {
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out var recordId, out var item, out _)
+            || !IsInquiryTodoClose(tablename, item))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var meta = await _dataverse.GetAsync(
+            $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName", cancellationToken).ConfigureAwait(false);
+        if (!meta.IsSuccess || GetString(meta.Body!.Value, "EntitySetName") is not { } entitySetName)
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var check = await CheckInquiryTodoCloseAsync(tablename, recordId, item, entitySetName, cancellationToken).ConfigureAwait(false);
+        // Refuse before the dialog ONLY on the guard's definite 409 "record the outcome first"; anything else (a 503 "check
+        // unavailable", or a result of another shape) shows the dialog and leaves the decision to the post-confirm check.
+        return check.Refusal is Microsoft.AspNetCore.Http.IStatusCodeHttpResult { StatusCode: StatusCodes.Status409Conflict } refusal
+            && InquiryTodoCloseRefusal((IResult)refusal) is { Code: DecisionCommitReasons.InquiryDispositionRequired } open
+            ? ToolValidationResult.Failure(open.Message)
+            : ToolValidationResult.Success();
+    }
+
+    private static bool IsInquiryTodoClose(string tablename, JsonElement item) =>
+        string.Equals(tablename, InquiryDispositionService.TodoTable, StringComparison.OrdinalIgnoreCase)
+        && InquiryDispositionService.ClosesTodo(item);
+
+    /// <summary>The outcome of <see cref="CheckInquiryTodoCloseAsync"/>: both null when the update does not close a To Do or the
+    /// To Do's inquiry (if any) is not open.</summary>
+    private readonly record struct InquiryTodoCloseCheck(DataverseUserResponse? TodoReadFailure, IResult? Refusal);
+
+    /// <summary>
+    /// The ONE inquiry check of an update that closes a To Do (task 234; shared by the pre-confirm and post-confirm legs): reads the
+    /// To Do as the caller, then asks the browser route's own guard (<c>ChildRecordEndpoints.InquiryTodoCloseRefusalAsync</c>, the
+    /// worklist's identification). The row read failing is reported as <see cref="InquiryTodoCloseCheck.TodoReadFailure"/>; the
+    /// guard's 409 / 503 as <see cref="InquiryTodoCloseCheck.Refusal"/>.
+    /// </summary>
+    private async Task<InquiryTodoCloseCheck> CheckInquiryTodoCloseAsync(
+        string tablename, Guid recordId, JsonElement item, string entitySetName, CancellationToken cancellationToken)
+    {
+        if (!IsInquiryTodoClose(tablename, item))
+        {
+            return default;
+        }
+
+        var todoRow = await _dataverse.GetAsync(
+            $"{entitySetName}({recordId:D})?$select={SignalReadService.TodoNotesColumn},{SignalReadService.TodoMatterColumn}",
+            cancellationToken).ConfigureAwait(false);
+        if (!todoRow.IsSuccess)
+        {
+            return new InquiryTodoCloseCheck(todoRow, null);
+        }
+
+        return new InquiryTodoCloseCheck(
+            null,
+            await Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryTodoCloseRefusalAsync(
+                _dataverse, recordId, todoRow.Body, _logger, cancellationToken).ConfigureAwait(false));
+    }
+
     /// <summary>The chat tool's wording of <see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/>, before the confirm dialog
     /// (<see cref="ValidateChat"/>) and after it (<see cref="ExecuteChatAsync"/>).</summary>
     private static string FixedAfterCreateMessage(RecordOwnerResolution refusal) =>
@@ -293,6 +364,24 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 return LogOutcome(context, tablename, recordId,
                     Error(tool, $"Table '{tablename}' has no entity-set name.", ToolErrorCodes.InternalError, startedAt),
                     stopwatch);
+            }
+
+            // Ontology task 234 (#3279, D-233; #1984, D-111): an update that closes a To Do (completes or dismisses it) is checked for
+            // an open budget inquiry with the browser route's own guard (CheckInquiryTodoCloseAsync: ChildRecordEndpoints.
+            // InquiryTodoCloseRefusalAsync, the worklist's identification, as the caller). The "Record the outcome" To Do of an open
+            // inquiry closes only by recording the inquiry's disposition: refused, nothing written. A lookup fault fails closed.
+            // Asked here too, after the confirm dialog (DI-181 / #3291: ValidateChatBeforeConfirmAsync asks it BEFORE the dialog,
+            // but state can change between the dialog and this write, and a fault there falls through to the dialog).
+            var inquiryCheck = await CheckInquiryTodoCloseAsync(
+                tablename, recordId, item, entitySetName, cancellationToken).ConfigureAwait(false);
+            if (inquiryCheck.TodoReadFailure is { } todoReadFailure)
+            {
+                return LogOutcome(context, tablename, recordId, MapClientError(tool, todoReadFailure, startedAt), stopwatch);
+            }
+
+            if (inquiryCheck.Refusal is { } inquiryRefusal)
+            {
+                return LogOutcome(context, tablename, recordId, InquiryTodoCloseRefused(tool, inquiryRefusal, startedAt), stopwatch);
             }
 
             // Task 039 (FR-38): on a search-indexed table both index columns are the SERVER's (step 8 of the create writes them from
@@ -790,6 +879,31 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             "[dataverse.update_record][ADR-015] entity={Entity} recordId={RecordId} outcome={Outcome} decisionId={DecisionId} durationMs={DurationMs}",
             tablename, recordId, result.Success ? "ok" : result.ErrorCode, context.DecisionId, stopwatch.ElapsedMilliseconds);
         return result;
+    }
+
+    /// <summary>
+    /// Task 234: the browser route's inquiry refusal (<see cref="Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryTodoCloseRefusalAsync"/>)
+    /// in this tool's words — its own detail and reason code (409 <c>inquiry.disposition_required</c>, or 503
+    /// <c>child_record.inquiry_check_unavailable</c> when the check could not be made). Nothing was written either way.
+    /// </summary>
+    private ToolResult InquiryTodoCloseRefused(AnalysisTool tool, IResult refusal, DateTimeOffset startedAt)
+    {
+        var (code, message) = InquiryTodoCloseRefusal(refusal);
+        return Error(tool, message, code, startedAt);
+    }
+
+    /// <summary>The reason code and words of the guard's refusal: the same on both legs of the chat tool.</summary>
+    private static (string Code, string Message) InquiryTodoCloseRefusal(IResult refusal)
+    {
+        var problem = (refusal as Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult)?.ProblemDetails;
+        var code = problem?.Extensions.TryGetValue("reasonCode", out var c) == true && c is string reason
+            ? reason
+            : DecisionCommitReasons.InquiryDispositionRequired;
+        var detail = problem?.Detail ?? Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryDispositionRequiredDetail;
+        var message = code == DecisionCommitReasons.InquiryDispositionRequired
+            ? $"The update was NOT written: record the outcome on the inquiry first. {detail} Do NOT retry this update ({code})."
+            : $"The update was NOT written: {detail} ({code}).";
+        return (code, message);
     }
 
     private ToolResult MapClientError(AnalysisTool tool, DataverseUserResponse response, DateTimeOffset startedAt) =>

@@ -54,7 +54,7 @@ public record CircuitBreakerInfo
 /// - MicrosoftGraph: SPE operations
 /// - DocumentIntelligence: PDF/DOCX text extraction
 /// </remarks>
-public class CircuitBreakerRegistry : ICircuitBreakerRegistry
+public class CircuitBreakerRegistry : ICircuitBreakerRegistry, IDisposable
 {
     private readonly ConcurrentDictionary<string, CircuitBreakerState> _circuits = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<CircuitBreakerRegistry> _logger;
@@ -254,6 +254,18 @@ public class CircuitBreakerRegistry : ICircuitBreakerRegistry
                     serviceName);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Disposes the meter when the host stops. Until a meter is disposed, the runtime keeps it
+    /// published, and the open-count gauge's callback keeps this registry and its logger alive
+    /// with it, so each host started and stopped in one process (the test hosts) leaves another
+    /// counter and gauge behind.
+    /// </summary>
+    public void Dispose()
+    {
+        _meter.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private class CircuitBreakerState

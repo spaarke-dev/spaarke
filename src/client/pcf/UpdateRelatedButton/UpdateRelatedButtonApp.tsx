@@ -115,8 +115,8 @@ const useStyles = makeStyles({
 // 2. Here (UI footer)
 // 3. Solution.xml
 // 4. Controls/.../ControlManifest.xml (after build)
-const CONTROL_VERSION = '1.0.0';
-const BUILD_DATE = '2026-02-01';
+const CONTROL_VERSION = '1.0.2';
+const BUILD_DATE = '2026-11-30';
 
 export const UpdateRelatedButtonApp: React.FC<IUpdateRelatedButtonAppProps> = props => {
   const { buttonLabel, sourceEntityId, sourceEntityType, mappingProfileId, apiBaseUrl, onUpdateComplete } = props;

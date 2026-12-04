@@ -258,8 +258,9 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [Fact]
     public async Task PostMappingDefault_WhenTheDefaultsMergeIsRefused503_TheMappedValuesStand_AndOnlyTheDefaultIsDropped()
     {
-        // Re-check F3: the realistic failure — a non-throwing 429/503 on the mapper's relationship and entity-set reads
-        // after the defaults' own column read (step 3½). The step-3 mapped values were mapped before it and must stand.
+        // Re-check F3: the realistic failure — a non-throwing 429/503 on the mapper's entity-set read of the default's target
+        // after the defaults' own column read (step 3½; the table's relationships come from the create's memo, read at step 2).
+        // The step-3 mapped values were mapped before it and must stand.
         MatterToEventProfile();
         var defaultsRead = false;
         _user.FailOn = path =>
@@ -294,19 +295,25 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     public async Task PostMappingDefault_WhenTheMergeIsRefusedThenFaults_EachDefaultIsNamedOnce()
     {
         // Re-check K-2: the whole merge answers 503, the first default alone answers 503 (named), the second faults — each
-        // default is still named exactly once.
+        // default is still named exactly once. ISS-010 (#3184): step 3½ shares the create's metadata memo with steps 2 and 3,
+        // so the table's relationships (read successfully at step 2) are answered from it; the reads made here are the
+        // defaults' targets' entity sets, which no earlier step read. The mapper stops at the first failed read, so the whole
+        // merge makes one, and each default alone one (in column order).
         var defaultsRead = false;
         var mapperReads = 0;
+        bool IsDefaultTargetRead(string path) =>
+            path.Contains("EntitySetName", StringComparison.Ordinal)
+            && (path.Contains("'contact'", StringComparison.Ordinal) || path.Contains("'sprk_project'", StringComparison.Ordinal));
         _user.ThrowOn = path =>
         {
             if (IsDefaultsColumnRead(path, "sprk_regardingproject"))
                 defaultsRead = true;
-            if (!defaultsRead || !path.Contains("ManyToOneRelationships", StringComparison.Ordinal))
+            if (!defaultsRead || !IsDefaultTargetRead(path))
                 return null;
             mapperReads++;
             return mapperReads == 3 ? new TimeoutException("metadata read timed out at 10.0.0.9") : null;
         };
-        _user.FailOn = path => defaultsRead && mapperReads < 3 && IsMapperMetadataRead(path) ? Busy : null;
+        _user.FailOn = path => defaultsRead && mapperReads < 3 && IsDefaultTargetRead(path) ? Busy : null;
 
         var outcome = await Service().CreateAsync(
             EventUnder(OrdinaryMatter) with

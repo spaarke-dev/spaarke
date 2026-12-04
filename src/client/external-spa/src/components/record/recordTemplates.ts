@@ -6,9 +6,10 @@
  *
  * | Type             | Left (66%)                       | Right (34%)              | Toolbar                                  | Section actions                                           |
  * |------------------|----------------------------------|--------------------------|------------------------------------------|-----------------------------------------------------------|
- * | Matter, Project  | Information, Documents, Invoices | Messages, Events         | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
+ * | Matter           | Information, Documents, Invoices | Messages, Events         | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
+ * | Project (D-53)   | Information, Documents, Invoices, Contacts | Messages, Events | Refresh, Copy link               | As a Matter, plus Contacts: Invite user (Collaborate and Full Access only) |
  * | Work assignment  | Information, Documents           | Messages, Events         | Refresh, Submit invoice, Copy link       | Documents: Upload; Messages: New message; Events: Add event |
- * | Invoice          | Information, Files               | Messages                 | Refresh, Copy link                       | Messages: New message (Files is read-only)                |
+ * | Invoice          | Information, Outcome, Files      | Messages                 | Refresh, Copy link                       | Messages: New message (Files is read-only)                |
  * | Service request  | Information, Documents           | Messages                 | Refresh, Copy link, Delete request       | Documents: Upload; Messages: New message                  |
  * | Document         | Information, Preview             | —                        | Refresh, Download, Copy link             | —                                                         |
  * | Event (task 015) | Information                      | —                        | Refresh, Edit, Change status, Copy link, Delete | —                                                  |
@@ -24,6 +25,7 @@
  * Tabs are off for every type (owner 2026-11-08).
  */
 import { EMPTY_VALUE, formatDetailValue, type DetailRecord } from '../detail/RecordDetailFields';
+import { reviewDetailSecondaryLine } from './reviewDetail';
 import type { RecordTemplateConfig, RecordToolbarActionId } from './recordTemplate.types';
 
 /**
@@ -53,10 +55,11 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
       { attribute: 'statuscode', label: 'Status' },
       { attribute: 'modifiedon', label: 'Last modified', kind: 'date' },
     ],
-    left: ['information', 'documents', 'invoices'],
+    // D-53 (#3469): Contacts replaces the retired Project page's Contacts tab (contacts, the access the caller issued, Invite user).
+    left: ['information', 'documents', 'invoices', 'contacts'],
     right: ['messages', 'tasksEvents'],
     toolbar: INVOICING_ROOT_TOOLBAR,
-    sectionActions: INVOICING_ROOT_SECTION_ACTIONS,
+    sectionActions: { ...INVOICING_ROOT_SECTION_ACTIONS, contacts: ['invite'] },
   },
   sprk_matter: {
     entity: 'sprk_matter',
@@ -90,11 +93,12 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
     titleNumberAttribute: 'sprk_invoicenumber',
     nameAttribute: 'sprk_name',
     headerFacts: [
-      { attribute: 'statuscode', label: 'Status' },
+      // R4 task 020 (FR-11): the status fact's secondary line is the Review detail, only while the invoice is In Review.
+      { attribute: 'statuscode', label: 'Status', secondary: reviewDetailSecondaryLine },
       { attribute: 'sprk_totalamount', label: 'Total amount', kind: 'money' },
       { attribute: 'sprk_invoicedate', label: 'Invoice date', kind: 'date' },
     ],
-    left: ['information', 'files'],
+    left: ['information', 'outcome', 'files'],
     right: ['messages'],
     toolbar: ['refresh', 'copyLink'],
     sectionActions: { messages: ['newMessage'] },
@@ -156,6 +160,18 @@ export function recordActionIdsOf(config: RecordTemplateConfig): RecordToolbarAc
 }
 
 /**
+ * The secondary toolbar actions (task 048, FR-32): at phone width they move into the RecordCommandBar's "More actions"
+ * menu, and the rest (Refresh and the type's own primary action: Download, Submit invoice, Edit) stay inline. Wider
+ * layouts show every action inline, as before. Keyed by action id, never by entity.
+ */
+export const PHONE_OVERFLOW_ACTIONS: ReadonlySet<RecordToolbarActionId> = new Set<RecordToolbarActionId>([
+  'copyLink',
+  'changeStatus',
+  'delete',
+  'history',
+]);
+
+/**
  * The visible label and the tooltip (= accessible name) of each record action (toolbar or section header). The tooltip contains the label (WCAG 2.5.3
  * label in name). Keyed by action id, never by entity.
  */
@@ -173,6 +189,8 @@ export const RECORD_ACTION_TEXT: Readonly<Record<RecordToolbarActionId, { label:
   send: { label: 'Send', tooltip: 'Send' },
   edit: { label: 'Edit', tooltip: 'Edit event' },
   changeStatus: { label: 'Change status', tooltip: 'Change status' },
+  // R4 D-53 (#3469): the project's Contacts section header (Collaborate and Full Access callers only).
+  invite: { label: 'Invite user', tooltip: 'Invite user' },
 };
 
 /**

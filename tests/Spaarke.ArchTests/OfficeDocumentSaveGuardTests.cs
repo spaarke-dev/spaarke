@@ -22,6 +22,8 @@ namespace Spaarke.ArchTests;
 /// id, and that id is minted by the server.</item>
 /// <item><b>G6</b> every Office create carries its SPE pointer, and an attachment child carries its parent link, in the create;
 /// <c>CreateDocumentAsync</c> stages both.</item>
+/// <item><b>G7</b> (task 138 condition 1) the email re-save planner <c>EmailAttachmentAddPlanner</c> only reads; a missing
+/// attachment is created only by the finalization worker, which G1, G3 and G6 scan.</item>
 /// </list>
 /// <para><b>Why source scans.</b> Every Office test mocks <c>IDocumentDataverseService</c>, and the real create runs only
 /// against a live org, so moving the association back into the update, or upserting a given id, would pass every behaviour
@@ -502,6 +504,28 @@ public class OfficeDocumentSaveGuardTests
     /// <summary>The one file allowed to give a create its primary key (the id stamped into the bytes, FR-02).</summary>
     private const string IdSetterFile = PersistenceFile;
 
+    /// <summary>
+    /// The NDA intake harness (spaarke-intake-pipeline-r1 task 015, owner decision 2026-12-01 item 3) also gives its output
+    /// documents their ids: each is derived by the server from the run id and the output's role, so a redelivered Persist finds the
+    /// row it already created instead of creating a second one (FR-07b). Admitted only while every such id is that derivation
+    /// (<see cref="NdaHarnessIdSource"/>); an id taken from a request or a payload would fail here.
+    /// <para>Task 021c-2 (one run reviews up to three subject documents): the id is now <c>OutputDocumentIdFor(run, role, subject)</c>,
+    /// the same function the Front Door's Return release checks a document against, and that function must stay the run-and-role
+    /// derivation scoped by the subject (<see cref="NdaHarnessIdDerivation"/>). Subject 0 keeps the id it had; the unscoped
+    /// derivation is refused, because two subjects of a run would then create at the same id. The subject is the run's own counter
+    /// (<c>IntakeHarnessRequest.Subject</c>, set by the run job), never a value from a request body.</para>
+    /// <para>Maintenance: a change to how the harness derives an output id changes both constants below, keeps the controls in
+    /// <see cref="G5_Controls"/> (the derivation passes; a request-supplied id, a second source and the unscoped derivation fire),
+    /// and states the reason here.</para>
+    /// </summary>
+    private const string NdaHarnessFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
+
+    /// <summary>The one expression the NDA harness's document id may come from (task 021c-2: scoped per subject).</summary>
+    private const string NdaHarnessIdSource = "OutputDocumentIdFor(request.RunId,output.Role,request.Subject)";
+
+    /// <summary>The body of <c>OutputDocumentIdFor</c>: the run-and-role derivation, scoped by the subject (task 021c-2).</summary>
+    private const string NdaHarnessIdDerivation = "DeterministicId(runId,IntakeSubjectKeys.Scope(\"document:\"+role,subject))";
+
     /// <summary>Sites in <paramref name="source"/> that set a <c>CreateDocumentRequest</c>'s <c>Id</c>.</summary>
     internal static IReadOnlyList<int> CreateIdWrites(string source)
     {
@@ -550,9 +574,17 @@ public class OfficeDocumentSaveGuardTests
             setters.AddRange(CreateIdWrites(source).Select(line => $"{relative}:{line}"));
         }
 
-        Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)),
-            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02). Found:\n  "
-            + string.Join("\n  ", setters));
+        Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)
+                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)),
+            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02) and in "
+            + $"{NdaHarnessFile} (an id derived from the run). Found:\n  " + string.Join("\n  ", setters));
+
+        // The harness's id is the run-derived one and nothing else: one setter, and its local's only source is the derivation.
+        var nda = Code(Read(NdaHarnessFile));
+        Assert.Single(CreateIdWrites(Read(NdaHarnessFile)));
+        Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", nda);
+        Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources(Read(NdaHarnessFile)));
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations(Read(NdaHarnessFile)));
 
         var sources = PreAssignedIdSources(Read(OfficeServiceFile));
         Assert.Contains("Guid.NewGuid()", sources);
@@ -609,7 +641,47 @@ public class OfficeDocumentSaveGuardTests
             preAssignedDocumentId = Guid.NewGuid();
             if (preAssignedDocumentId == null) { }
             """));
+
+        // The NDA harness's id source (task 015, scoped per subject in task 021c-2): the derivation passes; an id from the request, a
+        // second source, or the unscoped derivation (two subjects of a run would share it) does not.
+        Assert.Equal([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = request.Content[0].DocumentId;
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
+            documentId = payload.Id;
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+            """));
+        Assert.NotEqual([NdaHarnessIdSource], NdaDocumentIdSources("""
+            var documentId = OutputDocumentIdFor(request.RunId, output.Role, body.Subject);
+            """));
+
+        // OutputDocumentIdFor's body (task 021c-2): the scoped run-and-role derivation passes; the unscoped one does not.
+        Assert.Equal([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) =>
+                DeterministicId(runId, IntakeSubjectKeys.Scope("document:" + role, subject));
+            """));
+        Assert.NotEqual([NdaHarnessIdDerivation], NdaOutputIdDerivations("""
+            internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) => DeterministicId(runId, "document:" + role);
+            """));
     }
+
+    /// <summary>Every right-hand side assigned to <c>documentId</c> in <paramref name="source"/>, whitespace removed.</summary>
+    private static List<string> NdaDocumentIdSources(string source) =>
+        Regex.Matches(Code(source), @"\bdocumentId\s*=(?![=>])\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
+            .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
+            .ToList();
+
+    /// <summary>The expression body of every <c>OutputDocumentIdFor</c> declaration in <paramref name="source"/>, whitespace removed.</summary>
+    private static List<string> NdaOutputIdDerivations(string source) =>
+        Regex.Matches(Code(source), @"\bGuid\s+OutputDocumentIdFor\s*\([^)]*\)\s*=>\s*(?<rhs>[^;]+);", RegexOptions.CultureInvariant)
+            .Select(m => Regex.Replace(m.Groups["rhs"].Value, @"\s+", string.Empty))
+            .ToList();
 
     // ── G6: the SPE pointer, and an attachment child's parent link, are in the create ───────────────────────────────
 
@@ -765,5 +837,167 @@ public class OfficeDocumentSaveGuardTests
                 return (await _serviceClient.CreateAsync(document, ct)).ToString();
             }
             """));
+    }
+
+    // ── G7: the email re-save planner writes nothing ──────────────────────────────────────────────────────────────
+
+    private const string PlannerFile = "src/server/api/Sprk.Bff.Api/Services/Office/EmailAttachmentAddPlanner.cs";
+
+    /// <summary>The planner's Dataverse fields. Every use of them must be a read call.</summary>
+    private static readonly string[] PlannerDataverseFields = ["_documents", "_entities"];
+
+    /// <summary>A member access on a Dataverse field: a call, a generic call or a method group.</summary>
+    private static readonly Regex DataverseFieldCall = new(
+        @"\b(?<field>_documents|_entities)\s*\.\s*(?<method>\w+)\s*[(<;,)]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ReadMethod = new(@"^(Get|Retrieve|List|Query|Exists)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A Dataverse field handed on: a positional or named argument, or an alias (<c>x = _documents;</c>).</summary>
+    private static readonly Regex DataverseFieldHandedOn = new(
+        @"(?:[(,:]|(?<![=!<>])=)\s*(?<field>_documents|_entities)\s*[,);]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A write verb anywhere in a member name (<c>CreateDocumentAsync</c>, <c>BulkUpdateAsync</c>,
+    /// <c>ExecuteTransactionAsync</c>), called or taken as a method group; <c>CreatedAt</c> is not a verb.</summary>
+    private static readonly Regex WriteCall = new(
+        @"\.\s*(?<method>\w*(?:Create|Update|Upsert|Delete|Associate|Disassociate|Execute)(?![a-z])\w*)\s*[(<;,)]",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex WriteShape = new(
+        @"\bUpsert\w*|\bnew\s+(?:[\w.]+\.)?(?:Create|Update)\w*Request\b|\bnew\s+(?:[\w.]+\.)?Entity\s*\(\s*""sprk_document""",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>A field typed as a Dataverse client or service that is not one of <see cref="PlannerDataverseFields"/>.</summary>
+    private static readonly Regex DataverseTypedField = new(
+        @"\bprivate\s+(?:readonly\s+)?(?<type>I?\w*(?:Dataverse|EntityService|OrganizationService|ServiceClient)\w*)\??\s+(?<field>_\w+)\s*;",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// G7 scan: a use of a Dataverse field that is not a read call; a Dataverse field handed to another method or aliased (a
+    /// helper or a local could write through it); a member whose name carries a write verb, on any receiver; an upsert, a
+    /// create or update request, or a new <c>sprk_document</c> entity; a Dataverse-typed field the scan does not know.
+    /// <c>reads</c> counts the read calls on each Dataverse field.
+    /// </summary>
+    internal static (List<string> Violations, Dictionary<string, int> Reads) PlannerWriteScan(string source, string file)
+    {
+        var code = Code(source);
+        var violations = new List<string>();
+        var reads = PlannerDataverseFields.ToDictionary(f => f, _ => 0);
+
+        foreach (Match call in DataverseFieldCall.Matches(code))
+        {
+            if (ReadMethod.IsMatch(call.Groups["method"].Value))
+                reads[call.Groups["field"].Value]++;
+            else
+                violations.Add($"{file}: {call.Groups["field"].Value}.{call.Groups["method"].Value} is not a read");
+        }
+
+        foreach (Match handed in DataverseFieldHandedOn.Matches(code))
+            violations.Add($"{file}: {handed.Groups["field"].Value} is handed on, and could be written through");
+
+        foreach (Match write in WriteCall.Matches(code))
+            violations.Add($"{file}: .{write.Groups["method"].Value} writes");
+
+        foreach (Match shape in WriteShape.Matches(code))
+            violations.Add($"{file}: '{shape.Value}' builds a write");
+
+        foreach (Match typed in DataverseTypedField.Matches(code))
+        {
+            if (!PlannerDataverseFields.Contains(typed.Groups["field"].Value))
+                violations.Add($"{file}: {typed.Groups["type"].Value} {typed.Groups["field"].Value} is a Dataverse field the scan does not know");
+        }
+
+        return (violations, reads);
+    }
+
+    /// <summary>
+    /// G7 (task 138 condition 1, agreed with spaarkeai-word-add-in-r1 2026-11-25): <c>EmailAttachmentAddPlanner</c> only
+    /// reads. It never creates, updates or upserts a <c>sprk_document</c>, directly or through a helper, so a missing
+    /// attachment is created only by <c>UploadFinalizationWorker.ProcessSingleAttachmentAsync</c>, where G1, G3 and G6 pin the
+    /// association, the owner and the parent link.
+    /// </summary>
+    /// <remarks>Maintenance: a new read on <c>_documents</c> or <c>_entities</c> passes if its name starts with Get, Retrieve,
+    /// List, Query or Exists. If the planner needs another Dataverse field, the scan fails until the field is added to
+    /// <see cref="PlannerDataverseFields"/> and <see cref="DataverseFieldCall"/>. A write belongs in the worker, not here.
+    /// Stated limits: code text only (line comments stripped); a write reached through reflection, a lambda captured
+    /// elsewhere or a type the planner constructs itself is not seen.</remarks>
+    [Fact(DisplayName = "Task 138 G7: the email re-save planner reads only; attachment children are created only by the worker")]
+    public void G7_EmailAttachmentAddPlanner_WritesNothing()
+    {
+        var (violations, reads) = PlannerWriteScan(Read(PlannerFile), PlannerFile);
+
+        Assert.True(violations.Count == 0,
+            "EmailAttachmentAddPlanner must only read (task 138 condition 1): a missing attachment is created only by "
+            + "UploadFinalizationWorker.ProcessSingleAttachmentAsync, where the association, owner and parent link are pinned. "
+            + "Move the write to the worker:\n  " + string.Join("\n  ", violations));
+        foreach (var field in PlannerDataverseFields)
+        {
+            Assert.True(reads[field] > 0,
+                $"{PlannerFile}: no read on {field} was found, so the field was renamed or removed and the scan no longer sees "
+                + "the planner's Dataverse calls. Update PlannerDataverseFields.");
+        }
+    }
+
+    [Fact(DisplayName = "Task 138 G7 control: each write shape fires, and each from its own detector")]
+    public void G7_Control_MustFire()
+    {
+        const string source = """
+            private readonly IDataverseService _writer;
+            await _documents.CreateDocumentAsync(request, ct);
+            await _entities.BulkUpdateAsync(rows, ct);
+            await DocumentWriter.SaveAsync(_documents, request);
+            await helper.RunAsync(documents: _entities);
+            var alias = _documents;
+            Func<string, Task> remove = _documents.DeleteDocumentAsync;
+            await _other.UpsertAsync(entity);
+            await _writer.ExecuteTransactionAsync(batch);
+            var create = new CreateDocumentRequest { Name = "x" };
+            var row = new Entity("sprk_document");
+            """;
+
+        var (violations, _) = PlannerWriteScan(source, "A.cs");
+
+        Assert.Equal(
+        [
+            "A.cs: _documents.CreateDocumentAsync is not a read",
+            "A.cs: _entities.BulkUpdateAsync is not a read",
+            "A.cs: _documents.DeleteDocumentAsync is not a read",
+            "A.cs: _documents is handed on, and could be written through",
+            "A.cs: _entities is handed on, and could be written through",
+            "A.cs: _documents is handed on, and could be written through",
+            "A.cs: .CreateDocumentAsync writes",
+            "A.cs: .BulkUpdateAsync writes",
+            "A.cs: .DeleteDocumentAsync writes",
+            "A.cs: .UpsertAsync writes",
+            "A.cs: .ExecuteTransactionAsync writes",
+            "A.cs: 'UpsertAsync' builds a write",
+            "A.cs: 'new CreateDocumentRequest' builds a write",
+            "A.cs: 'new Entity(\"sprk_document\"' builds a write",
+            "A.cs: IDataverseService _writer is a Dataverse field the scan does not know",
+        ], violations);
+    }
+
+    [Fact(DisplayName = "Task 138 G7 control: reads, a comment, a collection Add, a CreatedAt-style name and the constructor do not fire")]
+    public void G7_Control_MustNotFire()
+    {
+        const string source = """
+            private readonly IDocumentDataverseService _documents;
+            private readonly IGenericEntityService _entities;
+            _documents = documents ?? throw new ArgumentNullException(nameof(documents));
+            _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+            var age = time.GetUtcNow() - job.CreatedAt(ct);
+            var eml = await _documents.GetDocumentAsync(id, ct);
+            var children = await _documents.GetDocumentsByParentAsync(id, ct);
+            var row = await _entities.RetrieveAsync("sprk_document", id, columns, ct);
+            if (_documents == null) { }
+            // await _documents.CreateDocumentAsync(request, ct);   (a comment)
+            stored.Add(name);
+            var plan = new Plan(id, drive, item, name, size, missing);
+            """;
+
+        var (violations, reads) = PlannerWriteScan(source, "B.cs");
+
+        Assert.Empty(violations);
+        Assert.Equal(2, reads["_documents"]);
+        Assert.Equal(1, reads["_entities"]);
     }
 }

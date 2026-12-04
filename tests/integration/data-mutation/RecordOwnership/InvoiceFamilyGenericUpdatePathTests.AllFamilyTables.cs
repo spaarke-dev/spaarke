@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// <summary>
 /// H1 (ebilling-r1 + unified-access-control-r2 agreed 2026-11-13): the generic update paths' invoice-family guard covers every
 /// family table — the approval, the external identifier, the correction and the submission as well as the invoice and the line.
-/// On the playbook update, the output orchestrator and the field-mapping push a write of such a row is decided on its stored
+/// On the playbook update, the update handler and the field-mapping push a write of such a row is decided on its stored
 /// row overlaid with the patch (one core record), a row that does not exist is refused and never created, and a write the
 /// rule admits is written as before.
 /// </summary>
@@ -19,8 +19,12 @@ public partial class InvoiceFamilyGenericUpdatePathTests
 {
     private static readonly Guid FamilyRow = Guid.Parse("02200000-0000-4000-8000-0000000000b2");
 
+    // ISS-028 (EB-D-248): sprk_invoicecorrection is no longer here (nor in the other family-table lists of this class and of the chat update and
+    // create seams). It is a writer-only table (RecordTableRule.CreatedOnlyByItsWriter), so every generic path refuses it whole, before this
+    // guard runs; WriterOnlyTablesUpdateRefusalTests and SecureChildOwnershipAiToolTests.WriterOnlyTableUpdate pin that refusal. The guard
+    // itself still lists the table (InvoiceFamilyCoreRecordGuardTests).
     private static readonly string[] WidenedTables =
-        ["sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection", "sprk_invoicesubmission"];
+        ["sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicesubmission"];
 
     /// <summary>
     /// The app-only world of one family row filed under <see cref="Matter"/> (plus any <paramref name="extra"/> stored lookups).
@@ -42,7 +46,7 @@ public partial class InvoiceFamilyGenericUpdatePathTests
 
     /// <summary>
     /// A submission's core lookups and its <c>sprk_invoice</c> are access columns for the playbook identity on the two app-only
-    /// handlers (the playbook update and the output orchestrator), which refuse a write of them before the guard.
+    /// handlers (the playbook update and the update handler), which refuse a write of them before the guard.
     /// </summary>
     private static bool CoreLookupIsAnAccessColumnOn(GenericPath path, string table) =>
         table == "sprk_invoicesubmission" && path != GenericPath.FieldMappingPush;
@@ -89,7 +93,7 @@ public partial class InvoiceFamilyGenericUpdatePathTests
     public static TheoryData<GenericPath, string> EveryHandlerAndWidenedTable()
     {
         var data = new TheoryData<GenericPath, string>();
-        foreach (var path in new[] { GenericPath.PlaybookUpdate, GenericPath.OutputOrchestrator })
+        foreach (var path in new[] { GenericPath.PlaybookUpdate, GenericPath.UpdateHandler })
             foreach (var table in WidenedTables)
                 data.Add(path, table);
         return data;
@@ -190,7 +194,7 @@ public partial class InvoiceFamilyGenericUpdatePathTests
 
     [Theory]
     [InlineData(GenericPath.PlaybookUpdate)]
-    [InlineData(GenericPath.OutputOrchestrator)]
+    [InlineData(GenericPath.UpdateHandler)]
     [InlineData(GenericPath.FieldMappingPush)]
     public async Task AnExternalIdentifierUnderAMatter_GivenAnInvoiceOfThatMatter_IsWritten_ItsMatterStillDecides(GenericPath path)
     {

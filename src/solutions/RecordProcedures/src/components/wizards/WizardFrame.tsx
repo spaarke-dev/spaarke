@@ -11,9 +11,9 @@
  * which `WizardShell` shows in its error bar with the wizard still open; nothing is re-read because nothing changed. The lists are re-read
  * (`onChanged`) after a write succeeded, and also when a plan of two calls got only as far as its first (the record's override changed).
  *
- * While a save runs the frame blocks the header ‹ › and the close (the shared shell only disables its own footer buttons), so a result or a
- * partial-save message can never land under another row, and the user is never left unaware of a half-done switch. After a partial save the
- * wizard holds the row it was opened on, which is out of date: Finish stays off until the panel hands back the re-read row.
+ * While a save runs the shared `WizardShell` holds the header ‹ › and the close (ISS-016), so a result or a partial-save message can never land
+ * under another row, and the user is never left unaware of a half-done switch. After a partial save the wizard holds the row it was opened on,
+ * which is out of date: Finish stays off until the panel hands back the re-read row.
  *
  * Task 084c adds an optional fifth step, "New values", between "On this record" and Impact: the rule wizard asks for it (`valuesStep.active`)
  * while "Change for this record" is chosen, and the shell inserts and removes it as a dynamic step.
@@ -33,11 +33,11 @@ import { Button, MessageBar, MessageBarBody } from '@fluentui/react-components';
 import { CheckmarkCircle48Filled } from '@fluentui/react-icons';
 import { WizardShell, type IWizardShellHandle, type IWizardShellProps, type IWizardStepConfig, type IWizardSuccessConfig } from '@spaarke/ui-components';
 import type { CoreRoute, ProceduresQuery } from '../../services/recordProceduresApi';
-import { failureText, toWriteFailure, type OverridesApi, type RemovalPreview, type WriteFailure, type WriteResult } from '../../services/overridesApi';
+import { NOTE_ERROR_CODES, failureText, noteProblem, noteToSend, toWriteFailure, type OverridesApi, type RemovalPreview, type WriteFailure, type WriteResult } from '../../services/overridesApi';
 import { dryRunBody, dryRunRequestOf, requestFirmOf, type DryRunApi, type DryRunRequest, type DryRunView } from '../../services/dryRunApi';
 import { executePlan, removalOf, type Plan, type PlanRun } from './plan';
 import { asksRemovalPreview } from './impact';
-import { ConfirmStep, ImpactStep, O21_LINE, READ_ONLY_LINE, useWizardStyles, type DryRunState, type PreviewState } from './steps';
+import { ConfirmStep, ImpactStep, NOT_RECORDED_LINE, O21_LINE, READ_ONLY_LINE, useWizardStyles, type DryRunState, type PreviewState } from './steps';
 
 /**
  * Told to the panel after a write: `done` (the plan ran to its end) or `partial` (its first call was accepted and the next refused). For a
@@ -240,12 +240,18 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
     setPreviewAnswers(new Map());
   }, []);
 
+  // Task 084h-4: the optional note on the Confirm step. It is kept in a ref too, for the step closures the shell keeps calling and for `onFinish`.
+  const [note, setNote] = React.useState('');
+  const noteRef = React.useRef(note);
+  noteRef.current = note;
+  const noteProblemText = noteProblem(note);
+  const noteProblemRef = React.useRef(noteProblemText);
+  noteProblemRef.current = noteProblemText;
+
   // A partial save leaves the wizard on a row that is out of date; it is held (Finish off) until the panel hands back the re-read row.
   const [stale, setStale] = React.useState(false);
   const staleRef = React.useRef(false);
   staleRef.current = stale;
-  // True from the first call of a save to its answer: nothing may move the wizard to another row or close it meanwhile.
-  const saving = React.useRef(false);
 
   // The wizard moved to another row: forget the previous row's answers, and abandon the reads still in flight for it.
   const [seenKey, setSeenKey] = React.useState(resetKey);
@@ -257,6 +263,7 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
     abortAll(dryRunInFlight.current);
     abortAll(previewInFlight.current);
     setStale(false);
+    setNote('');
   }
 
   // ── The write ────────────────────────────────────────────────────────────
@@ -266,17 +273,16 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
     if (p.readOnly) throw new Error(READ_ONLY_LINE);
     // A plan with no call is no change: never report it as a success (084d-5b review, F1).
     if (p.plan.steps.length === 0) throw new Error(EMPTY_PLAN_LINE);
-    saving.current = true;
-    let run: PlanRun;
-    try {
-      run = await executePlan(p.api, p.core, p.recordId, p.plan);
-    } finally {
-      saving.current = false;
-    }
+    // The note the server would refuse is never sent (Confirm holds Finish off for it; this is the backstop).
+    const noteText = noteProblemRef.current;
+    if (noteText) throw new Error(noteText);
+    const run: PlanRun = await executePlan(p.api, p.core, p.recordId, p.plan, noteToSend(noteRef.current));
     if (!run.ok) {
       const failure = run.failure as WriteFailure;
       p.onRefused?.(failure);
-      const text = [failureText(failure), p.refusalHint?.(failure, run.completed > 0)].filter((x): x is string => !!x).join(' ');
+      // A refused note (400 assignment.note_too_long / note_invalid_characters) is shown as the server's title and detail, with its code named.
+      const noteCode = failure.errorCode && NOTE_ERROR_CODES.includes(failure.errorCode) ? `(${failure.errorCode})` : null;
+      const text = [failureText(failure), noteCode, p.refusalHint?.(failure, run.completed > 0), run.notRecorded ? NOT_RECORDED_LINE : null].filter((x): x is string => !!x).join(' ');
       if (run.completed > 0) {
         // The first call of the plan was accepted and the second was refused: the record's override changed, so the lists are read again,
         // and the wizard (still on the row it was opened with, whose override is now gone) waits for the re-read row.
@@ -296,6 +302,11 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
       title: p.successTitle,
       body: (
         <div data-testid="success-body">
+          {run.notRecorded && (
+            <MessageBar intent="warning" layout="multiline" data-testid="success-not-recorded">
+              <MessageBarBody>{NOT_RECORDED_LINE}</MessageBarBody>
+            </MessageBar>
+          )}
           <p>{p.successBody}</p>
           {notes.map(n => (
             <p key={n}>{n}</p>
@@ -385,16 +396,19 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
     {
       id: 'confirm',
       label: 'Confirm',
-      renderContent: () => <ConfirmStep rows={live.current.confirmRows} uncheckedClose={uncheckedCloseRef.current} />,
-      canAdvance: () => !staleRef.current && live.current.plan.steps.length > 0,
+      renderContent: () => (
+        <ConfirmStep
+          rows={live.current.confirmRows}
+          uncheckedClose={uncheckedCloseRef.current}
+          note={{ value: noteRef.current, onChange: setNote, problem: noteProblemRef.current }}
+        />
+      ),
+      canAdvance: () => !staleRef.current && live.current.plan.steps.length > 0 && noteProblemRef.current === null,
     },
   ];
 
-  // The shell disables only its own footer buttons while a save runs; the header ‹ › and × are guarded here.
-  const guardedNav = nav ? { ...nav, onBeforeNavigate: () => !saving.current } : undefined;
-  const guardedClose = React.useCallback(() => {
-    if (!saving.current) live.current.onClose();
-  }, []);
+  // The shell holds the header ‹ › and × while a save runs (ISS-016); the close always reads the latest handler.
+  const close = React.useCallback(() => live.current.onClose(), []);
 
   // Read-only: Back · Next through the two steps, and Close on the last; no Cancel, no Finish. The shell takes its steps at open and at a
   // reset, so a change of mode is a reset (its own key).
@@ -428,9 +442,9 @@ export const WizardFrame: React.FC<WizardFrameProps> = props => {
       open
       title={title}
       steps={steps}
-      nav={guardedNav}
+      nav={nav}
       resetKey={readOnly ? `${resetKey}:read-only` : resetKey}
-      onClose={guardedClose}
+      onClose={close}
       onFinish={onFinish}
       finishLabel={props.finishLabel}
       finishingLabel="Saving…"

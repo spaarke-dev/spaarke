@@ -63,6 +63,12 @@ export interface SearchOptions {
   limit: number;
   offset: number;
   includeHighlights: boolean;
+  /**
+   * Opaque cursor from a previous response's `metadata.nextCursor` (an all-records search, #3422).
+   * Sent back unchanged, with offset 0, to get the next page. Omit for the first page and for any
+   * search within a record, which pages by `offset`.
+   */
+  cursor?: string;
 }
 
 /**
@@ -159,6 +165,16 @@ export interface SearchResult {
 export interface SearchMetadata {
   searchTimeMs: number;
   query: string;
+  /**
+   * Where the next page starts for a search within a record (send as `options.offset`). Null or
+   * absent when there is nothing more to load. Always absent for an all-records search, which
+   * returns `nextCursor` instead (#3422).
+   */
+  nextOffset?: number | null;
+  /** All-records search only: send as `options.cursor` (with offset 0) for the next page. Null or absent at the end. */
+  nextCursor?: string | null;
+  /** True when the server stopped checking for readable results; the client should stop loading (#3422). */
+  stoppedEarly?: boolean;
 }
 
 /**

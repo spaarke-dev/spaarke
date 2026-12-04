@@ -25,6 +25,8 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
 
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
+
 vi.mock('../src/auth/bff-client', async () => {
   const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
   return { ...actual, bffApiCall, getExternalUserContext: () => bffApiCall('/api/v1/external/me') };
@@ -88,10 +90,13 @@ const RECORDS = {
 type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
-type ListAnswer =
-  | { value: Array<Record<string, unknown>>; canCreate?: boolean; creatableEventTypes?: unknown }
-  | { throws: ApiError }
-  | 'pending';
+type ListRows = {
+  value: Array<Record<string, unknown>>;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  creatableEventTypes?: unknown;
+};
+type ListAnswer = ListRows | { throws: ApiError } | 'pending';
 
 interface Net {
   documents: ListAnswer;
@@ -107,17 +112,17 @@ interface Net {
 
 // An events list names the types the caller may create (`creatableEventTypes`, task 014); a documents or messages list
 // ignores the member, so every answer carries it. `may` = the right AND two types; `silent` = the BFF said nothing.
-const may = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const may = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: true,
   creatableEventTypes: EVENT_TYPES,
 });
-const mayNot = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({
+const mayNot = (rows: Array<Record<string, unknown>> = []): ListRows => ({
   value: rows,
   canCreate: false,
   creatableEventTypes: EVENT_TYPES,
 });
-const silent = (rows: Array<Record<string, unknown>> = []): ListAnswer => ({ value: rows });
+const silent = (rows: Array<Record<string, unknown>> = []): ListRows => ({ value: rows });
 const fails: ListAnswer = { throws: new ApiError(500, JSON.stringify({ status: 500, title: 'broken' })) };
 
 const all = (a: ListAnswer): Pick<Net, 'documents' | 'messages' | 'events'> => ({
@@ -253,13 +258,28 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
-/** Task 009: each section's header actions, by section id (sections without one are left out). */
+/**
+ * Task 009: each section's header actions, by section id (sections without one are left out). Task 034: the Messages thread's
+ * own Refresh is a READ action offered to every caller (FR-06), not one of the record's rights-gated actions this file is about,
+ * so it is left out here, for the Messages section only (a stray `refresh` in any other section still fails);
+ * `RecordMessages.test.tsx` covers it.
+ */
 const sectionActionsOf = (dialog: HTMLElement): Record<string, string[]> =>
   Object.fromEntries(
     Array.from(dialog.querySelectorAll('[data-testid^="record-section-"]'))
-      .map(s => [(s.getAttribute('data-testid') ?? '').replace('record-section-', ''), actionIdsIn(s)] as const)
+      .map(s => {
+        const testId = s.getAttribute('data-testid') ?? '';
+        const ids = actionIdsIn(s);
+        return [
+          testId.replace('record-section-', ''),
+          testId === 'record-section-messages' ? ids.filter(id => id !== 'refresh') : ids,
+        ] as const;
+      })
       .filter(([, ids]) => ids.length > 0)
   );
 
@@ -356,6 +376,23 @@ describe.each(['matter', 'wa'] as const)('%s: the toolbar follows each list canC
       expect(noteOf(dialog, 'messages')).toBe('You can read this thread, but not post to it.');
       expect(within(dialog).queryByTestId('record-template-access')).toBeNull();
       expect(within(dialog).queryByText(/Collaborate/)).toBeNull();
+      // Task 024: the must-not-fire pair of "empty states point at the section action" - with nothing offered, no empty
+      // state names an action or points at one.
+      for (const [section, heading] of [
+        ['documents', 'No Documents'],
+        ['messages', 'No messages yet'],
+        ['tasksEvents', 'No events yet'],
+      ] as const) {
+        const region = (
+          await within(within(dialog).getByTestId(`record-section-${section}`)).findByText(heading)
+        ).closest('[role="status"]');
+        const text = region?.textContent ?? '';
+        expect({ section, empty: text.length > 0 }).toEqual({ section, empty: true });
+        expect({ section, namesAction: /\bupload\b|\babove\b|\bbelow\b|new message|add event/i.test(text) }).toEqual({
+          section,
+          namesAction: false,
+        });
+      }
     },
     SLOW
   );
@@ -512,18 +549,21 @@ describe('fail closed: no answer = not offered, nothing said', () => {
 
 describe('empty states point at the section action (task 009)', () => {
   it(
-    'a matter whose lists may create and are empty: Documents, Messages and Events each say "above", never toolbar or to-do',
+    'a matter whose lists may create and are empty: Documents, Messages and Events say "above"; none mentions toolbar or to-do',
     async () => {
       installNet('matter', { ...all(may()), me: meOf({ writeAccessPerRecord: true }) });
       const dialog = await openRecord('matter');
       await waitFor(() => expect(actionsOf(dialog)).toEqual(ALL_CREATE));
 
-      const sectionText = async (section: RecordSectionId, text: RegExp): Promise<string> =>
-        (await within(within(dialog).getByTestId(`record-section-${section}`)).findByText(text)).textContent ?? '';
+      // Task 024: each empty list is the shared EmptyState (heading + hint); its whole text is the status region's.
+      const sectionText = async (section: RecordSectionId, heading: string): Promise<string> =>
+        (await within(within(dialog).getByTestId(`record-section-${section}`)).findByText(heading)).closest(
+          '[role="status"]'
+        )?.textContent ?? '';
       const texts = {
-        documents: await sectionText('documents', /^No documents have been uploaded/),
-        messages: await sectionText('messages', /^No messages yet/),
-        tasksEvents: await sectionText('tasksEvents', /^No events have been added/),
+        documents: await sectionText('documents', 'No Documents'),
+        messages: await sectionText('messages', 'No messages yet'),
+        tasksEvents: await sectionText('tasksEvents', 'No events yet'),
       };
       for (const [section, text] of Object.entries(texts)) {
         expect({ section, says: /\babove\b/.test(text) }).toEqual({ section, says: true });
@@ -545,11 +585,17 @@ describe('project: "Your access" is the /me level; a create needs the level and 
     async () => {
       installNet('project', {
         ...all(may()),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(ALL_CREATE));
+      // D-53 (#3469): a Collaborate caller on a project is also offered Invite user (Contacts header), in page order.
+      await waitFor(() =>
+        expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage', 'addEvent'])
+      );
       expect(yourAccess(dialog)).toBe('Collaborate');
     },
     SLOW
@@ -602,11 +648,14 @@ describe('project: "Your access" is the /me level; a create needs the level and 
         documents: may(),
         messages: may(),
         events: mayNot(),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
-      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'newMessage']));
+      await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'upload', 'invite', 'newMessage']));
       // The events list has answered once its line is there (no fixed wait). The caller holds Collaborate, so the line
       // must not say "needs Collaborate access": the list's "no" is not the level's (fix round 1 B).
       await waitFor(() => expect(noteOf(dialog, 'tasksEvents')).toBe('You can view these events, but not add one.'));
@@ -633,7 +682,7 @@ describe('project: "Your access" is the /me level; a create needs the level and 
 
       await waitFor(() => expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'newMessage']));
       // Every list has answered: the documents empty state and the event row.
-      await within(dialog).findByText(/No documents have been uploaded/);
+      await within(dialog).findByText('No Documents');
       await within(dialog).findByText('Hearing');
       expect(actionsOf(dialog)).toEqual(['refresh', 'copyLink', 'newMessage']);
       for (const name of [/^upload/i, /^add to-do/i, /^add event/i, /^create event/i, /^add task/i]) {
@@ -769,10 +818,14 @@ describe('delete-own', () => {
     async () => {
       installNet('matter', {
         ...all(mayNot()),
-        events: mayNot([
-          event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-          event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        // The list's own `canDelete` (the delete route would admit the caller) is a separate answer from `canCreate`.
+        events: {
+          ...mayNot([
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: meOf({ writeAccessPerRecord: true }),
       });
       const dialog = await openRecord('matter');
@@ -782,6 +835,26 @@ describe('delete-own', () => {
       expect(within(section).getByRole('button', { name: 'Delete event My hearing' })).toBeTruthy();
       expect(within(section).queryByRole('button', { name: /^Delete event Their/ })).toBeNull();
       expect(actionsOf(dialog)).toEqual(READ_ONLY_TOOLBAR);
+    },
+    SLOW
+  );
+
+  it(
+    "must not fire: the caller's own row is offered no Delete when the list says canDelete is false or says nothing",
+    async () => {
+      for (const canDelete of [false, undefined]) {
+        const own = event(1, 'My hearing', { _sprk_createdbycontact_value: ME });
+        installNet('matter', {
+          ...all(mayNot()),
+          events: { ...mayNot([own]), ...(canDelete === undefined ? {} : { canDelete }) },
+          me: meOf({ writeAccessPerRecord: true }),
+        });
+        const dialog = await openRecord('matter');
+        const section = within(dialog).getByTestId('record-detail-events');
+        await within(section).findByText('My hearing');
+        expect(within(section).queryByRole('button', { name: /^Delete event / }), `canDelete ${canDelete}`).toBeNull();
+        cleanup();
+      }
     },
     SLOW
   );
@@ -1623,11 +1696,14 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
     async () => {
       installNet(key, {
         ...all(mayNot()),
-        events: mayNot([
-          typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
-          typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
-          typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
-        ]),
+        events: {
+          ...mayNot([
+            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
+            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
+            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
+          ]),
+          canDelete: true,
+        },
         me: me(),
       });
       const dialog = await openRecord(key);

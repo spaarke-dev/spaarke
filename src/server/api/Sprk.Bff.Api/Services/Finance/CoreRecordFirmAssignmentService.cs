@@ -218,8 +218,8 @@ internal sealed record FirmSlotPlan(FirmSlotPlanKind Kind, IReadOnlyDictionary<i
 
 /// <summary>
 /// The ONE server-side writer of a core record's assigned law firms for the firm-assign route (ebilling-r1 task 095g; uac-r2 condition 4,
-/// ADR-002). It reads app-only, decides, writes only <c>sprk_assignedlawfirm1</c> / <c>sprk_assignedlawfirm2</c> through one conditional
-/// update, then runs the Assigned-To owner (<see cref="AssignedAccessMaterializer.AfterWriteAsync"/>) inline with the caller as grantor.
+/// ADR-002). It reads app-only, decides, writes only <c>sprk_assignedlawfirm1</c> / <c>sprk_assignedlawfirm2</c> (plus, for an add onto a
+/// record whose <c>sprk_billingfirm</c> is empty, that column set to the added firm: DEF-073) through one conditional update, then runs the Assigned-To owner (<see cref="AssignedAccessMaterializer.AfterWriteAsync"/>) inline with the caller as grantor.
 /// </summary>
 /// <remarks>
 /// <para>The caller's own rights on the record (Write, plus Append for an add) and step 0 are the route filter's, asked as the caller before
@@ -231,6 +231,13 @@ public sealed class CoreRecordFirmAssignmentService
 {
     internal const string Slot1Column = "sprk_assignedlawfirm1";
     internal const string Slot2Column = "sprk_assignedlawfirm2";
+
+    /// <summary>
+    /// <c>sprk_billingfirm</c> (lookup to <c>sprk_organization</c> on matter, project and work assignment; DEF-073). An add sets it to the added
+    /// firm WHEN it is empty, in the same conditional write as the slot. A non-empty value is never overwritten, and a clear never touches it.
+    /// </summary>
+    internal const string BillingFirmColumn = "sprk_billingfirm";
+
     internal const string VersionColumn = "versionnumber";
     internal const string StateColumn = "statecode";
     internal const string OrganizationEntity = InvoiceSubmissionService.OrganizationEntity;
@@ -408,7 +415,7 @@ public sealed class CoreRecordFirmAssignmentService
         var changed = false;
         if (plan.Kind == FirmSlotPlanKind.Write)
         {
-            var write = await WriteAsync(logical, record.RecordId, current, plan, ct).ConfigureAwait(false);
+            var write = await WriteAsync(logical, record.RecordId, current, plan, add, ct).ConfigureAwait(false);
             if (write == WriteOutcome.Faulted)
             {
                 return CoreRecordFirmAssignResult.Unavailable();
@@ -445,7 +452,7 @@ public sealed class CoreRecordFirmAssignmentService
                         return RecordChanged(current);
                     }
 
-                    write = await WriteAsync(logical, record.RecordId, current, replan, ct).ConfigureAwait(false);
+                    write = await WriteAsync(logical, record.RecordId, current, replan, add, ct).ConfigureAwait(false);
                     if (write == WriteOutcome.Faulted)
                     {
                         return CoreRecordFirmAssignResult.Unavailable();
@@ -503,7 +510,7 @@ public sealed class CoreRecordFirmAssignmentService
         Entity row;
         try
         {
-            row = await _entities.RetrieveAsync(logical, recordId, [Slot1Column, Slot2Column, VersionColumn, StateColumn], ct).ConfigureAwait(false);
+            row = await _entities.RetrieveAsync(logical, recordId, [Slot1Column, Slot2Column, BillingFirmColumn, VersionColumn, StateColumn], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (RecordContainerResolver.IsRecordNotFound(ex) || ex.InnerException is { } inner && RecordContainerResolver.IsRecordNotFound(inner))
         {
@@ -530,6 +537,7 @@ public sealed class CoreRecordFirmAssignmentService
 
         var slot1 = row.GetAttributeValue<EntityReference>(Slot1Column)?.Id;
         var slot2 = row.GetAttributeValue<EntityReference>(Slot2Column)?.Id;
+        var billing = row.GetAttributeValue<EntityReference>(BillingFirmColumn)?.Id;
         var active = row.GetAttributeValue<OptionSetValue>(StateColumn)?.Value == 0;
 
         var held = new[] { slot1, slot2 }.OfType<Guid>().Where(id => id != Guid.Empty).Distinct().ToList();
@@ -552,7 +560,7 @@ public sealed class CoreRecordFirmAssignmentService
             }
         }
 
-        return (new RecordState(slot1, slot2, version, active, names), null);
+        return (new RecordState(slot1, slot2, version, active, names, billing is { } b && b != Guid.Empty ? b : null), null);
     }
 
     // ── Step 2 ──
@@ -734,15 +742,31 @@ public sealed class CoreRecordFirmAssignmentService
         Faulted,
     }
 
-    private async Task<WriteOutcome> WriteAsync(string logical, Guid recordId, RecordState current, FirmSlotPlan plan, CancellationToken ct)
+    private async Task<WriteOutcome> WriteAsync(string logical, Guid recordId, RecordState current, FirmSlotPlan plan, Guid? add, CancellationToken ct)
     {
         var fields = plan.Changes.ToDictionary(
             c => c.Key == 1 ? Slot1Column : Slot2Column,
             c => c.Value is { } firm ? (object)new EntityReference(OrganizationEntity, firm) : DBNull.Value);
+
+        // DEF-073: an add that lands in a slot also makes the firm the record's Billing firm, but only when the record has none (read at step 1,
+        // so the conditional update below also guards it: a Billing firm set meanwhile bumps the row version, and the re-plan reads it again).
+        // A non-empty Billing firm is never overwritten, and a clear (no add) never reaches this column.
+        var setsBillingFirm = add is { } added && current.BillingFirm is null && plan.Changes.Values.Contains(added);
+        if (setsBillingFirm)
+        {
+            fields[BillingFirmColumn] = new EntityReference(OrganizationEntity, add!.Value);
+        }
+
         try
         {
-            // Only the slot columns, app-only, conditional on the version read at step 1. No sprk_regardingrecordurl and no generic path.
+            // Only the slot columns (and, for an add onto a record with no Billing firm, that one column), app-only, conditional on the version
+            // read at step 1. No sprk_regardingrecordurl and no generic path.
             await _entities.UpdateIfRowVersionMatchesAsync(logical, recordId, current.Version, fields, ct).ConfigureAwait(false);
+            if (setsBillingFirm)
+            {
+                _logger.LogInformation("[FIRM-ASSIGN] {Entity} {RecordId} had no Billing firm: set to {FirmId}", logical, recordId, add);
+            }
+
             return WriteOutcome.Written;
         }
         catch (DBConcurrencyException)
@@ -844,7 +868,13 @@ public sealed class CoreRecordFirmAssignmentService
         names.TryGetValue(firm, out var n) ? n.Name : firm.ToString();
 
     /// <summary>The record as read at step 1.</summary>
-    private sealed record RecordState(Guid? Slot1, Guid? Slot2, string Version, bool Active, IReadOnlyDictionary<Guid, (string Name, bool Active)> Names)
+    private sealed record RecordState(
+        Guid? Slot1,
+        Guid? Slot2,
+        string Version,
+        bool Active,
+        IReadOnlyDictionary<Guid, (string Name, bool Active)> Names,
+        Guid? BillingFirm = null)
     {
         public Guid? SlotValue(int slot) => slot == 1 ? Slot1 : Slot2;
 

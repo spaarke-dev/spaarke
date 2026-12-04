@@ -1,7 +1,8 @@
 /**
  * R4 task 007 (FR-10), moved by task 010 — "Submit invoice" in the record template: shown on a Matter, Project or Work
- * assignment only when `/me` `firms` is a non-empty array AND the firm-records answer of at least one of those firms lists
- * the record; never on an Invoice, a Service request or a Document. A Matter and a Project show it in the Invoices
+ * assignment only when the record's own `/me` entry says `canSubmitInvoice: true` (#3576 / #3159: the BFF's answer of the
+ * submit route's own checks; the signed-in plane is not consulted), `/me` `firms` is a non-empty array AND the firm-records
+ * answer of at least one of those firms lists the record; never on an Invoice, a Service request or a Document. A Matter and a Project show it in the Invoices
  * section's header, a Work assignment (no Invoices section) in the record header. The click opens the shared submission
  * wizard in a child `SprkModal` over the record with that record fixed (`lockedRecord`); nothing navigates; Done, or any
  * other close once the server accepted the submission, re-reads the Invoices section.
@@ -52,6 +53,7 @@ vi.mock('../src/api/web-api-client', async () => {
 
 import { InvoiceSubmissionError } from '@spaarke/ui-components/components/InvoiceSubmission';
 import { ApiError } from '../src/types';
+import { activateBackend, clearActiveBackend } from '../src/auth/backend-selection';
 import { RECORD_DETAIL_ENTITIES } from '../src/components/detail/RecordDetailFields';
 import { RECORD_TEMPLATES, recordActionIdsOf } from '../src/components/record/recordTemplates';
 import { RecordTemplateModal } from '../src/components/record/RecordTemplateModal';
@@ -87,7 +89,13 @@ const OFFERING = [
 const MATTER = OFFERING[0];
 
 type FirmAnswer =
-  | { matters?: string[]; projects?: string[]; workAssignments?: string[]; partial?: boolean; truncated?: boolean }
+  | {
+      matters?: readonly string[];
+      projects?: readonly string[];
+      workAssignments?: readonly string[];
+      partial?: boolean;
+      truncated?: boolean;
+    }
   | 'fail'
   | 'pending';
 
@@ -98,12 +106,39 @@ interface Net {
   firmRecords: Record<string, FirmAnswer>;
 }
 
-const meOf = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  contactId: guid(7),
-  email: 'me@example.test',
-  projects: [],
-  ...extra,
-});
+type Kind = (typeof OFFERING)[number]['kind'];
+type SubmitFlag = boolean | null | 'absent';
+
+/** The records the default `/me` lists (with `canSubmitInvoice`): the three offering ones and the matter's browse neighbours. */
+const LISTED: ReadonlyArray<readonly [Kind, string]> = [
+  ...OFFERING.map(o => [o.kind, o.id] as const),
+  ['matter', guid(202)],
+  ['matter', guid(203)],
+];
+
+/**
+ * `/me`: by default an entry for every `LISTED` record saying `canSubmitInvoice: true` (#3576 / #3159: the BFF's answer of
+ * the submit route's ceiling and caller-and-record checks), a project in `projects`, a matter or work assignment in
+ * `records`. `flag` sets that flag on every entry (`'absent'` leaves it out).
+ */
+const meOf = (
+  extra: Record<string, unknown> = {},
+  flag: SubmitFlag = true,
+  listed: ReadonlyArray<readonly [Kind, string]> = LISTED
+): Record<string, unknown> => {
+  const flags = flag === 'absent' ? {} : { canSubmitInvoice: flag };
+  return {
+    contactId: guid(7),
+    email: 'me@example.test',
+    projects: listed
+      .filter(([kind]) => kind === 'project')
+      .map(([, id]) => ({ projectId: id, accessLevel: 'Collaborate', ...flags })),
+    records: listed
+      .filter(([kind]) => kind !== 'project')
+      .map(([kind, id]) => ({ recordType: kind, recordId: id, accessLevel: 'Collaborate', ...flags })),
+    ...extra,
+  };
+};
 
 /** A firm-records body listing `id` under `list` (and nothing under the others). */
 const listing = (list: (typeof OFFERING)[number]['list'], id: string): FirmAnswer => ({ [list]: [id] });
@@ -242,7 +277,10 @@ const actionIdsIn = (el: Element | null): string[] =>
   );
 
 /** The ids of the record header's buttons (`RecordCommandBar`), in order. */
-const toolbarOf = (dialog: HTMLElement): string[] => actionIdsIn(within(dialog).queryByTestId('record-command-bar'));
+const toolbarOf = (dialog: HTMLElement): string[] =>
+  Array.from(
+    within(dialog).queryByTestId('record-command-bar')?.querySelectorAll('[data-testid^="record-action-"]') ?? []
+  ).map(b => (b.getAttribute('data-testid') ?? '').replace('record-action-', ''));
 
 /** The ids of the Invoices section's header buttons (empty when the record shows no Invoices section). */
 const invoicesHeaderOf = (dialog: HTMLElement): string[] =>
@@ -253,7 +291,7 @@ const submitButton = (dialog: HTMLElement): HTMLElement | null =>
 
 /** The reads this opening makes have been made and answered, and the toolbar has had time to react. */
 async function settledAfterReads(expectedFirmReads: number): Promise<void> {
-  await waitFor(() => expect(firmRecordReads()).toHaveLength(expectedFirmReads), SLOW);
+  await waitFor(() => expect(firmRecordReads()).toHaveLength(expectedFirmReads), WAIT);
   await settle();
 }
 
@@ -268,7 +306,7 @@ describe('Submit invoice: offered', () => {
       install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
       const dialog = await openRecord({ entity, ids: [id] });
 
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       // Exactly one button, in exactly one place: the Invoices header (a matter, a project) or the record header (a work
       // assignment, which has no Invoices section). The config lists it once.
       expect(within(dialog).getAllByRole('button', { name: /submit invoice/i })).toHaveLength(1);
@@ -294,7 +332,7 @@ describe('Submit invoice: offered', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id.toUpperCase()] } },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -308,7 +346,7 @@ describe('Submit invoice: offered', () => {
       });
       const dialog = await openRecord();
 
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       expect([...firmRecordReads()].sort()).toEqual([FIRM_A.firmId, FIRM_B.firmId].sort());
     },
     SLOW
@@ -322,7 +360,7 @@ describe('Submit invoice: offered', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id], partial: true, truncated: true } },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -344,13 +382,95 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       // The record IS listed for a firm: only /me's answer is withheld, so nothing but the /me rule can hide it.
       install({ me, firmRecords: { [FIRM_A.firmId]: listing('matters', MATTER.id) } });
       const dialog = await openRecord();
-      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), SLOW);
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
       await settle();
 
       expect(submitButton(dialog)).toBeNull();
       expect(toolbarOf(dialog)).not.toContain('submitInvoice');
       expect(invoicesHeaderOf(dialog)).toEqual([]);
       expect(firmRecordReads()).toEqual([]);
+    },
+    SLOW
+  );
+
+  it.each(
+    OFFERING.flatMap(o =>
+      (
+        [
+          ['false (the submit route would refuse: e.g. a workforce role without SubmitInvoiceTo)', false],
+          ['null (a read the BFF could not complete)', null],
+          ['absent', 'absent'],
+        ] as const
+      ).map(([label, flag]) => ({ ...o, flagLabel: label, flag }))
+    )
+  )(
+    'must-fire (#3576): $label whose /me entry says canSubmitInvoice $flagLabel hides it even when the firm lists the record, and reads no firm records',
+    async ({ entity, id, list, flag }) => {
+      // One-variable twin of the "offered" case: only the server's flag on this record's /me entry differs.
+      install({ me: meOf({ firms: [FIRM_A] }, flag), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
+      const dialog = await openRecord({ entity, ids: [id] });
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
+      await settle();
+
+      expect(submitButton(dialog)).toBeNull();
+      expect(toolbarOf(dialog)).not.toContain('submitInvoice');
+      expect(invoicesHeaderOf(dialog)).toEqual([]);
+      expect(firmRecordReads()).toEqual([]);
+    },
+    SLOW
+  );
+
+  it(
+    "must-fire: the flag is per record: another record's canSubmitInvoice true does not offer it on this one",
+    async () => {
+      const others = LISTED.filter(([kind, id]) => !(kind === 'matter' && id === MATTER.id));
+      install({
+        me: meOf({ firms: [FIRM_A] }, true, others),
+        firmRecords: { [FIRM_A.firmId]: listing('matters', MATTER.id) },
+      });
+      const dialog = await openRecord();
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
+      await settle();
+
+      expect(submitButton(dialog)).toBeNull();
+      expect(firmRecordReads()).toEqual([]);
+    },
+    SLOW
+  );
+
+  it.each(OFFERING)(
+    'must-not-fire: $label whose /me entry carries the record id upper-case is still matched',
+    async ({ entity, kind, list }) => {
+      // The id has letters, so the upper-case entry differs from the record's lower-case id.
+      const id = 'abcdef12-3456-4789-8abc-def012345678';
+      install({
+        me: meOf({ firms: [FIRM_A] }, true, [[kind, id.toUpperCase()]]),
+        firmRecords: { [FIRM_A.firmId]: listing(list, id) },
+      });
+      const dialog = await openRecord({ entity, ids: [id] });
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
+    },
+    SLOW
+  );
+
+  it.each(OFFERING)(
+    'must-not-fire (#3159, capability restored): $label for a workforce-plane contact whose /me entry says canSubmitInvoice true',
+    async ({ entity, id, list }) => {
+      // One-variable twin of the "offered" case: only the signed-in plane differs, and it is not consulted.
+      activateBackend('workforce', {
+        customerKey: 'contoso',
+        displayName: 'Contoso',
+        bffBaseUrl: 'https://contoso-bff.test',
+        bffAppId: 'aaaaaaaa-0000-0000-0000-00000000000a',
+      });
+      try {
+        install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: listing(list, id) } });
+        const dialog = await openRecord({ entity, ids: [id] });
+        await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
+        expect(firmRecordReads()).toEqual([FIRM_A.firmId]);
+      } finally {
+        clearActiveBackend();
+      }
     },
     SLOW
   );
@@ -394,7 +514,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
         firmRecords: { [FIRM_A.firmId]: 'fail', [FIRM_B.firmId]: listing('matters', MATTER.id) },
       });
       const dialog = await openRecord();
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
     },
     SLOW
   );
@@ -437,7 +557,7 @@ describe('Submit invoice: hidden (not rendered, never disabled)', () => {
       const everywhere = { matters: [id], projects: [id], workAssignments: [id] };
       install({ me: meOf({ firms: [FIRM_A] }), firmRecords: { [FIRM_A.firmId]: everywhere } });
       const dialog = await openRecord({ entity, ids: [id] });
-      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), SLOW);
+      await waitFor(() => expect(h.getExternalUserContext).toHaveBeenCalled(), WAIT);
       await settle();
 
       expect(recordActionIdsOf(RECORD_TEMPLATES[entity])).not.toContain('submitInvoice');
@@ -501,17 +621,18 @@ interface Opened {
  * firm-records answer that lists the matter; `wizardAnswer` is what the same firm answers when the wizard asks afterwards
  * (the wizard's check reads afresh), to test a record the button offered but the wizard's check does not.
  */
-async function openWizard(opts: { wizardAnswer?: FirmAnswer } = {}): Promise<Opened> {
+async function openWizard(
+  opts: { wizardAnswer?: FirmAnswer; record?: (typeof OFFERING)[number] } = {}
+): Promise<Opened> {
+  const record = opts.record ?? MATTER;
   const net: Net = {
     me: meOf({ firms: [FIRM_A] }),
-    firmRecords: { [FIRM_A.firmId]: listing('matters', MATTER.id) },
+    firmRecords: { [FIRM_A.firmId]: listing(record.list, record.id) },
   };
   install(net);
   const onClose = vi.fn();
-  const dialog = await openRecord({ onClose });
-  await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
-  // tabster's aria-hidden pass over the record settles first (project gotcha, D-8 #2704).
-  await settle(350);
+  const dialog = await openRecord({ onClose, entity: record.entity, ids: [record.id] });
+  await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
   if (opts.wizardAnswer !== undefined) net.firmRecords[FIRM_A.firmId] = opts.wizardAnswer;
   const button = submitButton(dialog)!;
   button.focus(); // a real click focuses the button; fireEvent.click does not
@@ -522,15 +643,75 @@ async function openWizard(opts: { wizardAnswer?: FirmAnswer } = {}): Promise<Ope
 
 /** File, Next, the firm invoice number, Submit: until the wizard shows its result. */
 async function submitThroughWizard(child: HTMLElement): Promise<void> {
-  await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+  await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
   fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
   const next = await within(child).findByRole('button', { name: /^next$/i });
-  await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+  await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
   fireEvent.click(next);
   fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
   fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
   await within(child).findByText('Invoice received', undefined, { timeout: 20000 });
 }
+
+/** The submission outcome a Rejected submission reads (`FirmOutcome`, camelCase, enums as names). */
+const REJECTED_OUTCOME = {
+  kind: 'SubmissionRejected',
+  trackingNumber: 'TRK-1',
+  statusLabel: 'Rejected',
+  billedTotal: null,
+  approvedTotal: null,
+  degraded: false,
+  items: [
+    {
+      decision: 'RejectionFinding',
+      reason: null,
+      firmReasons: ['The billed rate is above the approved rate.'],
+      citations: [],
+      lineNumber: 4,
+      valuesRead: [{ name: 'Rate', value: '540' }],
+      reasonCode: 'approved_rate.above_approved',
+    },
+  ],
+};
+
+describe('Submit invoice: a Rejected result in the modal wizard (ebilling-r1 134, spa-r4 F4)', () => {
+  it(
+    'shows the same outcome report the standalone page shows, read from the submission route, not the shared placeholder',
+    async () => {
+      installWizard();
+      h.getInvoiceSubmission.mockResolvedValue({
+        submissionId: SUBMISSION_ID,
+        status: 'Rejected',
+        trackingNumber: 'TRK-1',
+        outcomeReasonCode: 'duplicate_invoice',
+      });
+      const { child } = await openWizard();
+      // The record read and firm-records route are the install's; add the submission outcome route to it.
+      const base = h.bffApiCall.getMockImplementation()!;
+      h.bffApiCall.mockImplementation(async (path: string, options?: RequestInit) =>
+        /\/ebilling\/submissions\/[^/]+\/outcome$/.test(path) ? REJECTED_OUTCOME : base(path, options)
+      );
+
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
+      fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
+      const next = await within(child).findByRole('button', { name: /^next$/i });
+      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
+      fireEvent.click(next);
+      fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
+      fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
+
+      const wrapper = await within(child).findByTestId('submission-outcome-report', undefined, { timeout: 20000 });
+      const report = await within(wrapper).findByTestId('invoice-outcome-report', undefined, WAIT);
+      expect(report.getAttribute('data-kind')).toBe('SubmissionRejected');
+      expect(within(child).getByText('The billed rate is above the approved rate.')).toBeTruthy();
+      expect(within(child).queryByTestId('invoice-report-placeholder')).toBeNull();
+      expect(
+        h.bffApiCall.mock.calls.some(call => String(call[0]).endsWith(`/ebilling/submissions/${SUBMISSION_ID}/outcome`))
+      ).toBe(true);
+    },
+    SLOW
+  );
+});
 
 describe('Submit invoice: the click opens a modal over the record', () => {
   it(
@@ -539,7 +720,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
       installWizard();
       const { dialog, child, onClose } = await openWizard();
 
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).getByText('Step 1 of 2')).toBeTruthy();
       expect(within(child).queryByText('Choose the record this invoice is for')).toBeNull();
       expect(within(child).queryByRole('radiogroup', { name: 'Records' })).toBeNull();
@@ -594,7 +775,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
       installWizard({ records: { records: [OTHER_MATTER], truncated: true } });
       const { child } = await openWizard();
 
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).queryByTestId('records-truncated')).toBeNull();
       expect(within(child).queryByTestId('locked-record-missing')).toBeNull();
       expect(h.listInvoiceCoreRecords).not.toHaveBeenCalled();
@@ -625,7 +806,7 @@ describe('Submit invoice: the click opens a modal over the record', () => {
     async () => {
       installWizard();
       const { child } = await openWizard({ wizardAnswer: { matters: [MATTER.id], truncated: true, partial: true } });
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
       expect(within(child).queryByTestId('records-truncated')).toBeNull();
     },
     SLOW
@@ -636,10 +817,135 @@ describe('Submit invoice: the click opens a modal over the record', () => {
     async () => {
       installWizard({ firms: null });
       const { child } = await openWizard();
-      await waitFor(() => expect(h.listInvoiceCoreRecords).toHaveBeenCalledTimes(1), SLOW);
+      await waitFor(() => expect(h.listInvoiceCoreRecords).toHaveBeenCalledTimes(1), WAIT);
       expect(h.listInvoiceCoreRecords).toHaveBeenCalledWith({});
       // The core list offers the matter, so the wizard goes on.
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
+    },
+    SLOW
+  );
+});
+
+describe('Submit invoice: the result screen links (ebilling-r1 iss052)', () => {
+  const INVOICE_ID = guid(901);
+
+  /** An Accepted result on this matter, naming its invoice (the server sends the id only for an invoice the caller may see). */
+  function acceptedWithLinks(over: Record<string, unknown> = {}): void {
+    installWizard();
+    h.getInvoiceSubmission.mockResolvedValue({
+      submissionId: SUBMISSION_ID,
+      status: 'Accepted',
+      trackingNumber: 'TRK-1',
+      invoiceId: INVOICE_ID.toUpperCase(),
+      coreRecord: { kind: 0, recordId: MATTER.id },
+      ...over,
+    });
+  }
+
+  /** The record reads of `entity` the network seam answered, by the id each asked for. */
+  const recordReadsOf = (entity: string): string[] =>
+    h.bffApiCall.mock.calls
+      .filter(call => String(call[0]).endsWith('/api/v1/external/api/dataverse/fetch'))
+      .map(call => JSON.parse(String((call[1] as RequestInit).body)) as { entityName: string; fetchXml: string })
+      .filter(body => body.entityName === entity)
+      .map(body => /operator="eq" value="([^"]+)"/.exec(body.fetchXml)?.[1] ?? '');
+
+  it(
+    '"Open matter" for the record the modal shows closes the dialog back to it: no second copy, the record stays open',
+    async () => {
+      acceptedWithLinks();
+      const { dialog, child, onClose } = await openWizard();
+      const before = signalOf(dialog);
+      const matterReads = recordReadsOf('sprk_matter').length;
+      await submitThroughWizard(child);
+
+      fireEvent.click(await within(child).findByRole('button', { name: 'Open matter' }, WAIT));
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
+      await settle();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      expect(recordReadsOf('sprk_matter')).toHaveLength(matterReads);
+      expect(onClose).not.toHaveBeenCalled();
+    },
+    SLOW
+  );
+
+  it(
+    '"Open invoice" closes the dialog and opens that invoice as a child record over the matter, as an Invoices row does',
+    async () => {
+      acceptedWithLinks();
+      const { dialog, child, onClose } = await openWizard();
+      const before = signalOf(dialog);
+      await submitThroughWizard(child);
+
+      fireEvent.click(await within(child).findByRole('button', { name: 'Open invoice' }, WAIT));
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), WAIT);
+      // The record dialog goes aria-hidden under the invoice a moment after it opens, so count every dialog on the page:
+      // counting only accessible ones sees 2 for that moment alone, and a slower step before this one missed it (11-29).
+      await waitFor(() => expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(2), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
+      expect(onClose).not.toHaveBeenCalled();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['a work assignment (no Invoices section: the child finds no row to refocus)', OFFERING[2], 2],
+    ['a matter', MATTER, 0],
+  ] as const)(
+    'fix round 1: on %s, closing the invoice opened by "Open invoice" puts focus back on the record\'s Submit invoice button',
+    async (_label, record, kindNumber) => {
+      acceptedWithLinks({ coreRecord: { kind: kindNumber, recordId: record.id } });
+      const { dialog, button, child } = await openWizard({ record });
+      await submitThroughWizard(child);
+
+      fireEvent.click(await within(child).findByRole('button', { name: 'Open invoice' }, WAIT));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      // The record dialog goes aria-hidden under the invoice, so count every dialog on the page.
+      const otherDialogs = (): HTMLElement[] =>
+        screen.queryAllByRole('dialog', { hidden: true }).filter(d => d !== dialog);
+      await waitFor(() => expect(otherDialogs()).toHaveLength(1), WAIT);
+      await settle();
+      const invoice = otherDialogs()[0];
+      await waitFor(() => expect(recordReadsOf('sprk_invoice')).toEqual([INVOICE_ID]), WAIT);
+      // The Submit dialog's own focus restore ran before the invoice opened: focus is not left behind the invoice.
+      expect(invoice.contains(document.activeElement)).toBe(true);
+
+      fireEvent.click(within(invoice).getAllByRole('button', { name: 'Close', hidden: true })[0]);
+      await waitFor(() => expect(otherDialogs()).toHaveLength(0), WAIT);
+      await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
+      await settle(350);
+      expect(document.activeElement).toBe(button);
+    },
+    SLOW
+  );
+
+  it(
+    'a Rejected result offers no "Open invoice"; "Open matter" is still offered',
+    async () => {
+      acceptedWithLinks({ status: 'Rejected', outcomeReasonCode: 'duplicate_invoice' });
+      const { child } = await openWizard();
+      const base = h.bffApiCall.getMockImplementation()!;
+      h.bffApiCall.mockImplementation(async (path: string, options?: RequestInit) =>
+        /\/ebilling\/submissions\/[^/]+\/outcome$/.test(path) ? REJECTED_OUTCOME : base(path, options)
+      );
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
+      fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
+      const next = await within(child).findByRole('button', { name: /^next$/i });
+      await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
+      fireEvent.click(next);
+      fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
+      fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
+
+      expect(await within(child).findByRole('button', { name: 'Open matter' }, { timeout: 20000 })).toBeTruthy();
+      expect(within(child).queryByRole('button', { name: 'Open invoice' })).toBeNull();
+      // Fix round 1: the modal says it was rejected and shows the firm no internal reason code.
+      expect(within(child).getByText('The invoice was rejected.')).toBeTruthy();
+      expect(child.textContent).not.toContain('duplicate_invoice');
+      expect(child.textContent).not.toContain('Reason:');
     },
     SLOW
   );
@@ -658,8 +964,8 @@ describe('Submit invoice: closing the modal', () => {
       expect(signalOf(dialog)).toBe(before);
       fireEvent.click(within(child).getByRole('button', { name: /^done$/i }));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
       await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
@@ -676,8 +982,8 @@ describe('Submit invoice: closing the modal', () => {
       await submitThroughWizard(child);
       fireEvent.click(within(child).getByRole('button', { name: /^close$/i }));
 
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
     },
     SLOW
   );
@@ -688,19 +994,19 @@ describe('Submit invoice: closing the modal', () => {
       installWizard();
       const { dialog, button, child } = await openWizard();
       const before = signalOf(dialog);
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
 
       fireEvent.click(within(child).getByRole('button', { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       await waitFor(() => expect(document.activeElement).toBe(button), WAIT);
 
       // Reopen: a clean wizard, and the x closes it the same way.
       button.focus();
       fireEvent.click(button);
       const again = await screen.findByRole('dialog', { name: 'Submit invoice' });
-      await waitFor(() => expect(fileInputOf(again)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(again)).not.toBeNull(), WAIT);
       fireEvent.click(within(again).getByRole('button', { name: /^close$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
 
       await settle();
       expect(signalOf(dialog)).toBe(before);
@@ -714,7 +1020,7 @@ describe('Submit invoice: closing the modal', () => {
     async () => {
       installWizard();
       const { dialog, child, onClose } = await openWizard();
-      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
 
       expect(child.contains(document.activeElement)).toBe(true);
       fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
@@ -725,7 +1031,7 @@ describe('Submit invoice: closing the modal', () => {
       expect(onClose).not.toHaveBeenCalled();
 
       fireEvent.click(within(child).getByRole('button', { name: /^cancel$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       expect(onClose).not.toHaveBeenCalled();
     },
     SLOW
@@ -733,14 +1039,14 @@ describe('Submit invoice: closing the modal', () => {
 
   /** File, Next, the firm invoice number, Submit: stops while the submit request is in flight (nothing settled yet). */
   async function startSubmit(child: HTMLElement): Promise<void> {
-    await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), SLOW);
+    await waitFor(() => expect(fileInputOf(child)).not.toBeNull(), WAIT);
     fireEvent.change(fileInputOf(child)!, { target: { files: [pdf()] } });
     const next = await within(child).findByRole('button', { name: /^next$/i });
-    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), SLOW);
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false), WAIT);
     fireEvent.click(next);
     fireEvent.change(await within(child).findByLabelText(/Firm invoice number/i), { target: { value: 'INV-9' } });
     fireEvent.click(within(child).getByRole('button', { name: /^submit invoice$/i }));
-    await waitFor(() => expect(h.submitInvoice).toHaveBeenCalledTimes(1), SLOW);
+    await waitFor(() => expect(h.submitInvoice).toHaveBeenCalledTimes(1), WAIT);
   }
 
   it(
@@ -774,7 +1080,7 @@ describe('Submit invoice: closing the modal', () => {
 
       // Once settled, the x closes it again.
       fireEvent.click(within(child).getByRole('button', { name: /^close$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
       expect(signalOf(dialog)).toBe(before);
     },
     SLOW
@@ -795,11 +1101,12 @@ describe('Submit invoice: closing the modal', () => {
       expect(screen.getByRole('dialog', { name: 'Submit invoice' })).toBeTruthy();
 
       await act(async () => accept({ submissionId: SUBMISSION_ID, trackingNumber: 'TRK-1' }));
-      await within(child).findByText('Invoice received', undefined, { timeout: 20000 });
+      // iss048: the result heading follows the polled status; the status answers Accepted within the act above.
+      await within(child).findByText('Invoice accepted', undefined, { timeout: 20000 });
       expect(signalOf(dialog)).toBe(before);
       fireEvent.click(within(child).getByRole('button', { name: /^done$/i }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), SLOW);
-      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), SLOW);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit invoice' })).toBeNull(), WAIT);
+      await waitFor(() => expect(signalOf(dialog)).toBe(before + 1), WAIT);
     },
     SLOW
   );
@@ -818,13 +1125,13 @@ describe('Submit invoice: reads', () => {
         },
       });
       const dialog = await openRecord({ ids: [MATTER.id, second] });
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       await settledAfterReads(2);
 
       // Page to the next record of the same opening: the action is offered for it from the same answers.
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
-      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), SLOW);
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), WAIT);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
       await settle();
 
       expect([...firmRecordReads()].sort()).toEqual([FIRM_A.firmId, FIRM_B.firmId].sort());
@@ -841,10 +1148,10 @@ describe('Submit invoice: reads', () => {
         firmRecords: { [FIRM_A.firmId]: { matters: [MATTER.id] } },
       });
       const dialog = await openRecord({ ids: [MATTER.id, unlisted] });
-      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), SLOW);
+      await waitFor(() => expect(submitButton(dialog)).not.toBeNull(), WAIT);
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Next record' }));
-      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), SLOW);
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Previous record' })).not.toBeNull(), WAIT);
       await within(dialog).findByTestId('record-template-columns');
       await settle();
 

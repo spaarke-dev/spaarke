@@ -195,12 +195,11 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background-color: rgba(255, 255, 255, 0.9);
+    background-color: var(--colorNeutralBackgroundAlpha2);
     z-index: 10;
 }
 
 /* Dark theme overrides */
-[data-theme='dark'] .spe-document-viewer-loading-overlay,
 [data-theme='dark'] .spe-document-viewer-toolbar,
 [data-theme='dark'] .spe-document-viewer-footer {
     background-color: var(--colorNeutralBackground1, #1f1f1f);

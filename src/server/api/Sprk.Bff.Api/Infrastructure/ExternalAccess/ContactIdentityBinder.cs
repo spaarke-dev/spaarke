@@ -856,8 +856,10 @@ public sealed class ContactIdentityBinder
         }
         else if (write.Status != StoreWriteStatus.Written)
         {
-            _logger.LogWarning("[ID-BIND] Pending-invite marker on contact {ContactId} not written ({Status}): {Error}",
-                contactId, write.Status, write.Error);
+            // #3313: the status and the Dataverse error code only; write.Error is "{status}: {body}" and the body can echo
+            // column values (NFR-04).
+            _logger.LogWarning("[ID-BIND] Pending-invite marker on contact {ContactId} not written ({Status}) {ErrorCode}",
+                contactId, write.Status, DataverseContactIdentityStore.ErrorCodeOfError(write.Error) ?? "(no error code)");
         }
 
         return new InviteMarkResult(write)
@@ -890,9 +892,11 @@ public sealed class ContactIdentityBinder
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(ex,
+                // #3313: the exception's type only, never the exception object or its text (NFR-04).
+                _logger.LogError(
                     "[ID-BIND] The invite on contact {ContactId} whose email did not send could not be read back to clear it; "
-                    + "it may still be pending. Invite the person again.", contactId);
+                    + "it may still be pending. Invite the person again. | ExceptionType {ExceptionType}",
+                    contactId, ex.GetType().Name);
                 return InviteRetractOutcome.Failed;
             }
 
@@ -1764,6 +1768,17 @@ public sealed class ContactIdentityBinder
                             continue; // the row changed under us — re-decide against fresh rows
                         }
 
+                        if (write.Status == StoreWriteStatus.Forbidden)
+                        {
+                            // A missing privilege on the contact PATCH: permanent, an operator fix, so not the retryable
+                            // bind_failed (R4 task 043, UAC review). Answered like the registration bind's Forbidden.
+                            _logger.LogError(
+                                "[ID-BIND] First-sign-in bind on contact {ContactId} refused ({DenyCode}): Dataverse refused the "
+                                + "write for a missing privilege (the BFF application user needs write on the contact). Nothing was bound.",
+                                target.ContactId, ContactBindingDecision.DenyContactCreateUnavailable);
+                            return ContactBindingResult.Denied(ContactBindingDecision.DenyContactCreateUnavailable);
+                        }
+
                         // A failed bind is NOT "resolved anyway": a contact is resolved only once its binding is
                         // written, so the next sign-in retries the bind.
                         return ContactBindingResult.Denied(ContactBindingDecision.DenyContactBindFailed);
@@ -1830,6 +1845,14 @@ public sealed class ContactIdentityBinder
                                 LogOwnerPrivilegeMissing(
                                     "First sign-in create", $"oid#{HashForLog(request.CallerOid)}", ContactBindingDecision.DenyOwnerUnconfigured);
                                 return ContactBindingResult.Denied(ContactBindingDecision.DenyOwnerUnconfigured);
+                            case StoreWriteStatus.Forbidden:
+                                // A missing privilege on the create: permanent, not the retryable create_failed (R4 task 043,
+                                // UAC review). Same code as the registration create's Forbidden.
+                                _logger.LogError(
+                                    "[ID-BIND] First-sign-in create refused ({DenyCode}): Dataverse refused the write for a "
+                                    + "missing privilege (the BFF application user needs create on contact). Nothing was created.",
+                                    ContactBindingDecision.DenyContactCreateUnavailable);
+                                return ContactBindingResult.Denied(ContactBindingDecision.DenyContactCreateUnavailable);
                             default:
                                 return ContactBindingResult.Denied(ContactBindingDecision.DenyContactCreateFailed);
                         }
@@ -2008,7 +2031,9 @@ public sealed class ContactIdentityBinder
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "[ID-BIND] The bind-intent read for contact {ContactId} threw — denied", contactId);
+            // #3313: the exception's type only, never the exception object or its text (NFR-04).
+            _logger.LogWarning("[ID-BIND] The bind-intent read for contact {ContactId} threw — denied | ExceptionType {ExceptionType}",
+                contactId, ex.GetType().Name);
             intent = BindIntentLookup.Failed(contactId);
         }
 
@@ -2404,7 +2429,7 @@ public sealed class ContactIdentityBinder
                 // Fix rounds 2 and 3: the choice option is added by the schema script. Until it is applied the platform
                 // refuses the reason value ("outside the valid range"); the registration is still refused (the deny stands)
                 // and this line is the operator's marker. Any other failure (a throttle, a 5xx, a 412) is not a schema fault,
-                // so it gets no schema hint - the error log below carries its status and text.
+                // so it gets no schema hint - the error log below carries its status and error code.
                 _logger.LogWarning(
                     "[ID-BIND] The InactiveContactEmailMatch flag on contact {ContactId} was not written ({Status}); the "
                     + "'Inactive contact email match' option may not be provisioned in this environment. Apply "
@@ -2412,10 +2437,12 @@ public sealed class ContactIdentityBinder
                     current.ContactId, write.Status);
             }
 
-            // The deny stands regardless; only the operator-visible marker is missing, and the log carries it.
+            // The deny stands regardless; only the operator-visible marker is missing, and the log carries it. #3313: the
+            // status and the Dataverse error code only, never write.Error's "{status}: {body}" text (NFR-04).
             _logger.LogError(
-                "[ID-BIND] Collision on contact {ContactId} ({Reason}) could NOT be flagged ({Status}): {Error}",
-                current.ContactId, party.Reason, write.Status, write.Error);
+                "[ID-BIND] Collision on contact {ContactId} ({Reason}) could NOT be flagged ({Status}) {ErrorCode}",
+                current.ContactId, party.Reason, write.Status,
+                DataverseContactIdentityStore.ErrorCodeOfError(write.Error) ?? "(no error code)");
             return false;
         }
 

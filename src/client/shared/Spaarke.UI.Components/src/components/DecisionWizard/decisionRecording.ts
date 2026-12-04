@@ -96,6 +96,29 @@ export function reviewKey(review: DecisionReview): string {
   return JSON.stringify(content);
 }
 
+/**
+ * What a recorded-but-left-open item says, chosen by the action that was taken (spaarke-intake-pipeline-r1 task 019, B). The default
+ * (no entry here) is the inquiry's: the status bar says "Inquiry sent, still open" and Confirm says the inquiry was sent. An action
+ * that leaves its item open for another reason has its own words: a completed triage is not an inquiry.
+ */
+const LEFT_OPEN_COPY: Readonly<Record<string, { note: string; detail: string }>> = {
+  'complete-triage': {
+    note: 'Triage completed; the item closes shortly',
+    detail: 'Triage was completed and the decision recorded. This item closes shortly.',
+  },
+};
+
+/** The left-open words of the first taken action that has its own, or null (the inquiry's words then apply). */
+export function leftOpenCopy(
+  steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined
+): { note: string; detail: string } | null {
+  for (const s of steps ?? []) {
+    const copy = s.taken ? LEFT_OPEN_COPY[s.code] : undefined;
+    if (copy) return copy;
+  }
+  return null;
+}
+
 /** Task 191 (D-223): the step status of an inquiry the person recorded without sending. */
 const NOT_SENT_BY_CHOICE = 'NotSentByChoice';
 
@@ -121,9 +144,11 @@ export function resolutionFromRecord(
   const leftOpen = !closesSignal(result, item.row.signalId);
   // Task 191 fix round 1 (F1): an inquiry recorded WITHOUT sending leaves the item open too, but no inquiry went out from it.
   const notSent = result.steps.some(s => s.status === NOT_SENT_BY_CHOICE);
+  const ownCopy = leftOpen && !notSent ? leftOpenCopy(review.actions) : null;
   return {
     leftOpen,
     ...(leftOpen && notSent ? { note: 'Decision recorded, inquiry not sent - this item is still open' } : {}),
+    ...(ownCopy ? { note: ownCopy.note } : {}),
     resolutionType: dismissed ? 'Dismissed' : 'Acted',
     recordClass: stored ?? derived,
     recordNumber: null,

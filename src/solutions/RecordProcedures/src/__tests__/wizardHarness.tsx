@@ -72,7 +72,8 @@ export async function openProcedure(id: string, title: string): Promise<HTMLElem
 
 export async function openRule(id: string, title: string): Promise<HTMLElement> {
   await ready();
-  fireEvent.click(screen.getByRole('tab', { name: /Rules in force/ }));
+  // Find, not get: after a dialog closes, Tabster gives the page back (clears its aria-hidden) on its next pass (#1906).
+  fireEvent.click(await screen.findByRole('tab', { name: /Rules in force/ }));
   fireEvent.click(screen.getByTestId(`rule-row-${id}`));
   return screen.findByRole('dialog', { name: title, hidden: true });
 }

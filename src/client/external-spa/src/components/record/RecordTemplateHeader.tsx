@@ -15,10 +15,13 @@
  */
 import * as React from 'react';
 import { makeStyles, tokens } from '@fluentui/react-components';
+import { PHONE_MEDIA } from '../phoneLayout';
 
 export interface RecordTemplateHeaderFact {
   label: string;
   value: string;
+  /** Task 020. A quieter line under the value (the invoice's Review detail). Absent or empty = none. */
+  secondary?: string;
 }
 
 export interface RecordTemplateHeaderProps {
@@ -44,6 +47,7 @@ const useStyles = makeStyles({
     paddingInline: tokens.spacingHorizontalL,
     backgroundColor: tokens.colorNeutralBackground1,
     borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    [PHONE_MEDIA]: { paddingInline: tokens.spacingHorizontalM },
   },
   name: {
     margin: 0,
@@ -65,6 +69,8 @@ const useStyles = makeStyles({
     rowGap: tokens.spacingVerticalS,
     margin: 0,
     minWidth: 0,
+    // Phone (task 048): one fact per line.
+    [PHONE_MEDIA]: { flexDirection: 'column', width: '100%' },
   },
   fact: {
     // Value over label; `column-reverse` keeps the <dt> before its <dd> for screen readers.
@@ -75,6 +81,7 @@ const useStyles = makeStyles({
     minWidth: 0,
     paddingInline: tokens.spacingHorizontalL,
     borderLeft: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    [PHONE_MEDIA]: { paddingInline: 0, borderLeft: 'none' },
   },
   factLabel: {
     margin: 0,
@@ -90,6 +97,13 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground1,
     overflowWrap: 'anywhere',
   },
+  factSecondary: {
+    display: 'block',
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+    fontWeight: tokens.fontWeightRegular,
+    color: tokens.colorNeutralForeground3,
+  },
 });
 
 export const RecordTemplateHeader: React.FC<RecordTemplateHeaderProps> = ({ name, typeLabel, facts, access }) => {
@@ -104,7 +118,14 @@ export const RecordTemplateHeader: React.FC<RecordTemplateHeaderProps> = ({ name
           {facts.map(fact => (
             <div key={fact.label} className={styles.fact}>
               <dt className={styles.factLabel}>{fact.label}</dt>
-              <dd className={styles.factValue}>{fact.value}</dd>
+              <dd className={styles.factValue}>
+                {fact.value}
+                {fact.secondary && (
+                  <span className={styles.factSecondary} data-testid="record-template-fact-secondary">
+                    {fact.secondary}
+                  </span>
+                )}
+              </dd>
             </div>
           ))}
           {access !== undefined && (

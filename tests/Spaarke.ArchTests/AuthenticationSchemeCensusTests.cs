@@ -80,6 +80,10 @@ public sealed class AuthenticationSchemeCensusTests
         // caller's active firms, Read on its core record, not hidden by the (a') predicate; every refusal the same 403).
         "GET /api/v1/external/ebilling/invoices/{invoiceId:guid}/outcome",
         "GET /api/v1/external/ebilling/submissions/{submissionId:guid}/outcome",
+        // ebilling-r1 task 135 (FR-49): the Billing Guidelines view, on the collaboration group behind CallerPrincipalAuthorizationFilter
+        // and BillingGuidelinesAuthorizationFilter (a CIAM contact with an active firm only; an optional core record the contact can
+        // read; a workforce principal is the same stable 403 before any read).
+        "GET /api/v1/external/ebilling/billing-guidelines",
         // R4 task 014b (FR-35/FR-36): the event record read and edit, and the assignable-people lists, on the collaboration
         // group behind CallerPrincipalAuthorizationFilter with workforce ceilings; every parent must be readable (uniform 404).
         "GET /api/v1/external/events/{id:guid}",
@@ -109,6 +113,9 @@ public sealed class AuthenticationSchemeCensusTests
         "GET /api/v1/external/servicerequests/{id:guid}/documents",
         "GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/content",
         "GET /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/versions",
+        // spaarke-intake-pipeline-r1 task 024 (FR-16): the requester's run status, behind CallerPrincipalAuthorizationFilter and
+        // ExternalIntakeRunStatusAuthorizationFilter (sprk_requestedby = the caller's contact, app-only); a WorkforceHome contact is a contact.
+        "GET /api/v1/external/servicerequests/{id:guid}/runs",
         "GET /api/v1/external/workassignments/{id:guid}/assignable-people",   // R4 task 014b
         "GET /api/v1/external/workassignments/{id:guid}/documents",
         "GET /api/v1/external/workassignments/{id:guid}/documents/{documentId:guid}/content",
@@ -136,6 +143,11 @@ public sealed class AuthenticationSchemeCensusTests
         "POST /api/v1/external/registration",
         "POST /api/v1/external/servicerequests",
         "POST /api/v1/external/servicerequests/{id:guid}/documents",
+        // spaarke-intake-pipeline-r1 task 021c-4: classify the caller's own upload for the subject picker, behind CallerPrincipalAuthorizationFilter,
+        // the upload route's record gate (Create: the requester) and the requester-content document gate; a WorkforceHome contact is a contact.
+        "POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification",
+        // spaarke-intake-pipeline-r1 task 021c-5: submit the caller's ticked uploads for review, behind the same filter and gates as the classify route.
+        "POST /api/v1/external/servicerequests/{id:guid}/submit",
         "POST /api/v1/external/workassignments/{id:guid}/documents",
         "POST /api/v1/external/workassignments/{id:guid}/events",   // R4 task 002 (FR-08): the project event create, on a work assignment
         "POST /api/v1/external/workassignments/{id:guid}/invoice-submissions",   // ebilling-r1 044 (see the invoice-submissions note above)

@@ -37,7 +37,7 @@ const assignTask: DecisionAction = {
     },
   ],
   effectLines: [
-    'Creates a task (an event of type Task) linked to the record, assigned to the person above, when the decision is recorded',
+    'Creates a task (an event of type Task) linked to the record, assigned to the person you choose, when the decision is recorded',
   ],
   excludes: [],
 };
@@ -130,10 +130,38 @@ describe('Assign Task: Send email notification', () => {
     );
   });
 
+  it('task 207: an assignee whose user account is Administrative-only reads as its own sentence, with no code', () => {
+    const text = describeWarning('assignee_email_not_sent_admin_account');
+    expect(text).toBe(
+      "The task was assigned, but no email was sent: the assignee's user account is set up for administration only and cannot use the app."
+    );
+    expect(text).not.toContain('assignee_email_not_sent');
+    // The generic fallback still serves a code this build does not know.
+    expect(describeWarning('assignee_email_not_sent_something_new')).toBe(
+      'The decision was recorded, but one follow-up step needs a look.'
+    );
+  });
+
   it('task 176: an inquiry email that was sent but not archived reads as a sentence, not a code', () => {
     expect(describeWarning('inquiry_email_not_archived')).toBe(
       'The inquiry email was sent, but a copy of it could not be saved to the matter.'
     );
+  });
+
+  it('DI-195: an inquiry whose replies will not be tracked reads as a sentence, not a code', () => {
+    const text = describeWarning('inquiry_replies_not_tracked');
+    expect(text).toBe(
+      'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.'
+    );
+    expect(text).not.toContain('inquiry_replies_not_tracked');
+  });
+
+  it('DI-195: an inquiry whose reply routing could not be checked reads as a sentence, not a code', () => {
+    const text = describeWarning('inquiry_reply_routing_not_checked');
+    expect(text).toBe(
+      "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand."
+    );
+    expect(text).not.toContain('inquiry_reply_routing_not_checked');
   });
 });
 

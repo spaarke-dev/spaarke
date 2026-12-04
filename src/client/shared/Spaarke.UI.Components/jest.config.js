@@ -5,7 +5,6 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.ts', '**/__tests__/**/*.test.tsx'],
   collectCoverageFrom: [
     'src/hooks/useForceSimulation.ts',
-    'src/utils/themeDetection.ts',
     'src/components/DatasetGrid/GridView.tsx',
     'src/components/SprkChat/SprkChat.tsx',
     'src/components/SprkChat/SprkChatMessage.tsx',
@@ -40,7 +39,8 @@ module.exports = {
     '^react/(.*)$': '<rootDir>/node_modules/react/$1',
     '^react-dom$': '<rootDir>/node_modules/react-dom',
     '^react-dom/(.*)$': '<rootDir>/node_modules/react-dom/$1',
-    '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components'
+    '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons'
   },
   transformIgnorePatterns: [
     'node_modules/(?!(d3-force|d3-dispatch|d3-quadtree|d3-timer|marked)/)'

@@ -256,6 +256,14 @@ jobs:
   # Api.Finance, Api.ExternalAccess). After #2689 api-seam ran ~8,750 tests
   # and hit the 40-min guard on every run; those three namespaces were ~44% of
   # its test time (local TRX).
+  # 2026-11-30 (#3255, quality alert #2060): `office-version-save` split out of
+  # `api-insights-integration`. That shard ran 34-39 min on master (runs
+  # 46428568998, 46428866675, 46458405413) and was cancelled at the guard on slower
+  # runners; its test step logs nothing while passing tests run, so it read as a
+  # stall. In master's TRX (run 46458405413) Integration.DataMutation.OfficeVersionSave
+  # was 303 tests but 4,171 of the shard's 6,645 test-seconds (63%): each test boots
+  # its own host. The Office gate splits the same namespace into its own leg.
+  # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
@@ -275,12 +283,14 @@ jobs:
         # Restore Release here ONLY after surviving suite green >= 7 days (CICD-075).
         configuration: [Debug]
         # KEEP IN SYNC with the shard list in `full-unit-tests` (the aggregator).
-        shard: [api-office, api-insights-integration, api-ai-finance-external, api-seam, rest]
+        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest]
         include:
           - shard: api-office
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
           - shard: api-insights-integration
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.'
+            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+          - shard: office-version-save
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
           - shard: api-ai-finance-external
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam
@@ -495,7 +505,7 @@ jobs:
           # this set means the matrix gained a shard this list lacks: fail, never skip it.
           expected=""
           for config in Debug; do
-            for shard in api-office api-insights-integration api-ai-finance-external api-seam rest; do
+            for shard in api-office api-insights-integration office-version-save api-ai-finance-external api-seam rest; do
               expected="$expected verdict-$config-$shard.txt"
             done
           done
@@ -631,6 +641,16 @@ jobs:
         shell: pwsh
         run: python3 scripts/quality/check-skill-length.py   # ubuntu image ships python3; no setup-python needed
 
+      # Copilot packages (Teams manifests with agentSkills/copilotAgents/agentConnectors) follow the Copilot
+      # registration rules: app id in the tenant register, no package connector to a Spaarke MCP URL, Spaarke
+      # naming, test markers under projects/. Ratcheted: scripts/quality/copilot-packages.baseline.txt.
+      # Rules: .claude/constraints/copilot-tenant.md.
+      - name: Check Copilot packages
+        id: copilotpkgs
+        continue-on-error: true
+        shell: pwsh
+        run: python3 scripts/quality/check-copilot-packages.py
+
       - name: Report result
         id: report
         if: always()
@@ -640,6 +660,8 @@ jobs:
             "result=fail (instruction paths)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } elseif ("${{ steps.skilllength.outcome }}" -eq "failure") {
             "result=fail (skill length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } elseif ("${{ steps.copilotpkgs.outcome }}" -eq "failure") {
+            "result=fail (Copilot packages)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } elseif ("${{ steps.mdcheck.outputs.skipped }}" -eq "true") {
             "result=skip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } elseif ("${{ steps.mdcheck.outcome }}" -eq "success") {

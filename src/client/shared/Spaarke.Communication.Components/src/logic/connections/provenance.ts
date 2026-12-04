@@ -7,7 +7,8 @@
  * so a reviewer can confirm/correct a filing without reading raw JSON.
  *
  * Ported verbatim from the converged prototype
- * `code-pages/CommunicationPage/src/components/provenance.ts` (W4 pivot — task 042).
+ * `code-pages/CommunicationPage/src/components/provenance.ts` (W4 pivot — task 042; that page was
+ * archived 2026-11-22 at `docs/archive/code-pages/CommunicationPage/`).
  */
 
 export interface ProvenanceContributor {
@@ -96,6 +97,12 @@ const RUNG_PHRASES: Record<string, string> = {
   SemanticMatch: 'AI found a strong content match',
   AiClassification: 'AI classified the content',
   RecordNameMatch: 'its name or number appears in the email',
+  // word-add-in-r1 task 149: every rung the engine emits has a phrase. Without one, `contributorPhrase` fell back to the raw
+  // provenance string, which for the document-association rung carries a document's file name.
+  ContactNameMatch: 'their name appears in the email',
+  DocumentAssociation: 'an attachment matches a document already filed here',
+  RecipientAlias: "the email was sent to this record's email alias",
+  Affinity: 'these participants are often filed here',
 };
 
 /**
@@ -148,6 +155,10 @@ const RUNG_REASON_SHORT: Record<string, string> = {
   SemanticMatch: 'Matched content',
   AiClassification: 'AI classified content',
   RecordNameMatch: 'Matched name or number',
+  ContactNameMatch: 'Matched contact name',
+  DocumentAssociation: 'Matched a filed document',
+  RecipientAlias: 'Matched record email alias',
+  Affinity: 'Matched past filings',
 };
 
 /** Human, one-line match reason for a candidate (e.g. "Matched reference in subject line"). */
@@ -158,9 +169,11 @@ export function candidateMatchReason(candidate: ProvenanceCandidate): string {
     const where = WHERE_LABEL[nm.where ?? ''] ?? 'the email';
     return `Matched ${kind} in ${where}`;
   }
-  // Fall back to a short rung reason for non-name-match candidates (thread/participant/AI).
-  const firstRung = candidate.contributors?.[0]?.rung;
-  if (firstRung && RUNG_REASON_SHORT[firstRung]) return RUNG_REASON_SHORT[firstRung];
+  // Fall back to a short rung reason for non-name-match candidates: the first contributor whose rung has one.
+  for (const c of candidate.contributors ?? []) {
+    const reason = RUNG_REASON_SHORT[c.rung];
+    if (reason) return reason;
+  }
   return 'No match reason recorded';
 }
 
@@ -169,16 +182,25 @@ export function candidateRecordNumber(candidate: ProvenanceCandidate): string | 
   return nameMatchOf(candidate)?.number;
 }
 
+/** Provenance prefixes whose `name="…"` token is the TARGET record's own name (RecordNameMatchRung, ContactNameMatchRung). */
+const TARGET_NAMING_PROVENANCE_PREFIXES = ['record-name-match:', 'contact-name-match:'];
+
 /**
  * Best-effort human display NAME for a candidate (owner UAT 2026-08-19, item 3). The flat
  * provenance candidate carries only `targetId` (a GUID) — the resolved record/contact name
  * lives inside a contributor's provenance string as a `name="…"` token (RecordNameMatch,
- * ContactNameMatch, …). Return the first such name so cards show "{number} : {name}" instead
+ * ContactNameMatch). Return the first such name so cards show "{number} : {name}" instead
  * of the raw GUID. Undefined when no contributor recorded a name.
+ *
+ * Only a contributor whose provenance names the TARGET record is read (word-add-in-r1 task 149, ISS-045): other rungs'
+ * `name="…"` tokens are evidence, not the target — the attachment-document rung's is the matching DOCUMENT's file name, which
+ * titled a matter's card "<file>.pdf". Without a target-naming token the card takes its GUID fallback (type + match reason).
  */
 export function candidateDisplayName(candidate: ProvenanceCandidate): string | undefined {
   for (const c of candidate.contributors ?? []) {
-    const m = /name="([^"]*)"/.exec(c.provenance ?? '');
+    const provenance = c.provenance ?? '';
+    if (!TARGET_NAMING_PROVENANCE_PREFIXES.some(prefix => provenance.startsWith(prefix))) continue;
+    const m = /name="([^"]*)"/.exec(provenance);
     if (m && m[1]) return m[1];
   }
   return undefined;
@@ -565,6 +587,9 @@ export function isConnectionConfirmed(conn: Connection, confirmedFields: Readonl
 // resolver AND the collapsible-section status dot derive connections identically.
 export const ASSOCIATION_STATUS_RESOLVED_VALUE = 100000000;
 
+/** `sprk_associationstatus` = Ambiguous (the engine refused to pick among conflicting high-confidence matches). */
+const ASSOCIATION_STATUS_AMBIGUOUS_VALUE = 100000004;
+
 /** An empty provenance doc so `deriveConnections` still has a shape to walk when every association was filed manually (no engine trail). */
 function emptyProvenanceDoc(): ProvenanceDoc {
   return {
@@ -730,6 +755,13 @@ export interface PrimaryDenorm {
   entityType?: string | null;
   /** `sprk_regardingrecordtype` FormattedValue (e.g. "Matter") — the human type label for the confirmed chip. */
   recordTypeLabel?: string | null;
+  /**
+   * `sprk_regardingrecordid` — the ADR-024 pair's record id (the row's PRIMARY regarding). When given, the primary is the
+   * filed lookup holding this record, not the first filed lookup in slot order (task 140 review: a service-request primary
+   * filed beside a matter must not show — and Confirm must not file — the matter). Optional: without it the first filed
+   * lookup stays the primary, as before.
+   */
+  recordId?: string | null;
 }
 
 export interface PrimaryReviewModel {
@@ -780,13 +812,36 @@ export function flattenPrimaryCandidates(doc: ProvenanceDoc): PrimaryCandidate[]
   return Array.from(byKey.values()).sort((a, b) => b.confidence - a.confidence);
 }
 
-/** The confirmed primary: the filed lookup (authoritative), enriched with a matching candidate's number, else the denorm fields. */
+/**
+ * A ranked candidate whose record is a FILED lookup is titled with that lookup's record name (word-add-in-r1 task 149,
+ * ISS-045): the card of an auto-filed matter shows the matter's name even when no contributor's provenance names it. The
+ * filed lookup's name is read live, so it also wins over a name recorded in the provenance (a record renamed after filing
+ * shows its current name, as the confirmed chip does). A filed name that is only the GUID fallback (a lookup read without its
+ * formatted value) never replaces a real name.
+ */
+function withFiledNames(ranked: PrimaryCandidate[], filed: FiledAssociation[]): PrimaryCandidate[] {
+  if (filed.length === 0) return ranked;
+  return ranked.map(c => {
+    const key = primaryKey(c.entity, c.targetId);
+    const f = filed.find(
+      a => !!a.recordName && !looksLikeGuid(a.recordName) && primaryKey(a.entityType, a.recordId) === key
+    );
+    return f ? { ...c, targetName: f.recordName } : c;
+  });
+}
+
+/**
+ * The confirmed primary: the filed lookup (authoritative), enriched with a matching candidate's number, else the denorm
+ * fields. The filed lookup is the one the ADR-024 pair (`denorm.recordId`) names; with no pair, the first filed lookup. A
+ * pair that names none of the filed lookups falls to the denorm fields (never another filed record).
+ */
 function resolveConfirmedPrimary(
   ranked: PrimaryCandidate[],
   filed: FiledAssociation[],
   denorm?: PrimaryDenorm
 ): PrimaryCandidate | undefined {
-  const f = filed[0];
+  const pairId = denorm?.recordId ? denorm.recordId.replace(/[{}]/g, '').toLowerCase() : '';
+  const f = pairId ? filed.find(a => a.recordId.replace(/[{}]/g, '').toLowerCase() === pairId) : filed[0];
   if (f) {
     const match = ranked.find(c => primaryKey(c.entity, c.targetId) === primaryKey(f.entityType, f.recordId));
     return {
@@ -826,11 +881,11 @@ export function derivePrimaryReview(
   denorm?: PrimaryDenorm
 ): PrimaryReviewModel {
   const doc = parseProvenance(provenanceJson) ?? emptyProvenanceDoc();
-  const ranked = flattenPrimaryCandidates(doc);
+  const filedList = filed ?? [];
+  const ranked = withFiledNames(flattenPrimaryCandidates(doc), filedList);
   // The full above-floor list feeds the "See all" modal; `candidates` is its top-3 slice.
   const allCandidates = ranked.filter(c => c.confidence >= PRIMARY_MATCH_MIN_CONFIDENCE);
   const candidates = allCandidates.slice(0, PRIMARY_CANDIDATE_SLOTS);
-  const filedList = filed ?? [];
 
   // 🟢 Confirmed — a human resolved it (status Resolved).
   if (associationStatus === ASSOCIATION_STATUS_RESOLVED_VALUE) {
@@ -838,15 +893,52 @@ export function derivePrimaryReview(
     if (primary) return { state: 'confirmed', candidates, allCandidates, primary };
   }
 
-  // 🟡 Needs confirmation — the engine auto-matched (autoFiled or a lone 100%), NOT
-  // an ambiguous conflict (2+ competing high-confidence candidates stay 🔴).
   const hasConflict = doc.candidates.some(c => c.conflict);
   const top = ranked[0];
+
+  // 🟡 Needs confirmation — a regarding is WRITTEN (a filed typed lookup, or the denorm primary) but no human confirmed it
+  // (word-add-in-r1 task 140, ISS-043): the engine filed a suggestion, or its provenance trail carries no candidates. The
+  // written record is what the row is filed under, so it is the primary — never "No confident match". Only when the status
+  // is KNOWN and is neither Resolved nor Ambiguous: a view that selects the typed lookups but not the status must not turn
+  // an Ambiguous row yellow, so an unknown status keeps the 🔴 it had. An Ambiguous conflict stays 🔴 (the reviewer still
+  // has to choose). And only for a record that can be confirmed (it has an id): a denorm-only primary keeps the 🔴 too.
+  const statusKnown = associationStatus !== null && associationStatus !== undefined;
+  const ambiguous = hasConflict || associationStatus === ASSOCIATION_STATUS_AMBIGUOUS_VALUE;
+  const unconfirmed = statusKnown && !ambiguous && associationStatus !== ASSOCIATION_STATUS_RESOLVED_VALUE;
+  const written =
+    unconfirmed && (filedList.length > 0 || !!denorm?.recordName)
+      ? resolveConfirmedPrimary(ranked, filedList, denorm)
+      : undefined;
+  const writtenReview = (primary: PrimaryCandidate): PrimaryReviewModel => {
+    // The primary is shown as the card it is confirmed from: a written record that no candidate carries (an empty trail)
+    // leads the candidate list.
+    const inList = (list: PrimaryCandidate[]): boolean =>
+      list.some(c => primaryKey(c.entity, c.targetId) === primaryKey(primary.entity, primary.targetId));
+    return {
+      state: 'needs-confirmation',
+      candidates: inList(candidates) ? candidates : [primary, ...candidates].slice(0, PRIMARY_CANDIDATE_SLOTS),
+      allCandidates: inList(allCandidates) ? allCandidates : [primary, ...allCandidates],
+      primary,
+    };
+  };
+
+  // 🟡 Needs confirmation — the engine auto-matched (autoFiled or a lone 100%), NOT
+  // an ambiguous conflict (2+ competing high-confidence candidates stay 🔴).
   const autoMatched = !hasConflict && (doc.decision.autoFiled === true || (top !== undefined && top.confidence >= 1));
   if (autoMatched && top) {
+    // Task 140 review pass 2: on an unconfirmed row the engine did NOT auto-file, a 100% candidate is only a suggestion.
+    // The WRITTEN record (pair-preferred) is what the row is filed under, so it stays the primary; Confirm on the candidate
+    // would file it beside the written one. Resolved and auto-filed rows keep the auto-matched primary.
+    const writtenWins =
+      !!written?.targetId &&
+      doc.decision.autoFiled !== true &&
+      primaryKey(written.entity, written.targetId) !== primaryKey(top.entity, top.targetId);
+    if (written && writtenWins) return writtenReview(written);
     const primary: PrimaryCandidate = { ...top, recordNumber: top.recordNumber ?? denorm?.recordNumber ?? undefined };
     return { state: 'needs-confirmation', candidates, allCandidates, primary };
   }
+
+  if (written?.targetId) return writtenReview(written);
 
   // 🔴 Requires review — the reviewer picks from candidates (or links another record).
   return { state: 'requires-review', candidates, allCandidates };

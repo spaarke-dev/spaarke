@@ -202,7 +202,7 @@ Options class: `AnalysisOptions` (`Configuration/AnalysisOptions.cs`)
 | `Analysis:ExecuteFlowName` | `analysis-execute` | string | appsettings | Execute flow deployment name |
 | `Analysis:ContinueFlowName` | `analysis-continue` | string | appsettings | Continue flow deployment name |
 | `Analysis:DefaultRagModel` | `Shared` | Shared/Dedicated | appsettings | Default RAG deployment model. `CustomerOwned` was removed (task 230b) — any other value fails at startup |
-| `Analysis:SharedIndexName` | `spaarke-knowledge-index-v2` | string | appsettings | Shared RAG index name |
+| `Analysis:SharedIndexName` | `spaarke-files-index` | string | appsettings | Shared RAG index name |
 | `Analysis:TenantFilterField` | `customerId` | string | appsettings | Tenant isolation field |
 | `Analysis:MaxKnowledgeResults` | `5` | 1-20 | appsettings | Knowledge results per query |
 | `Analysis:MinRelevanceScore` | `0.7` | 0.0-1.0 | appsettings | Min relevance threshold |
@@ -225,7 +225,7 @@ Options class: `AiSearchOptions` (`Options/AiSearchOptions.cs`)
 |---------|---------|----------|-------------|
 | `AiSearch:Endpoint` | -- | Env Var / Key Vault | AI Search endpoint |
 | `AiSearch:ApiKeySecretName` | `AzureAISearchApiKey` | appsettings | Key Vault secret name for API key |
-| `AiSearch:KnowledgeIndexName` | `spaarke-knowledge-index-v2` | appsettings | Knowledge base index |
+| `AiSearch:KnowledgeIndexName` | `spaarke-files-index` | appsettings | Knowledge base index. Its `chunkIndex` must be filterable: a re-index and a no-query document search filter on it |
 | `AiSearch:DiscoveryIndexName` | `discovery-index` | appsettings | Discovery search index |
 | `AiSearch:RagReferencesIndexName` | `spaarke-rag-references` | appsettings | RAG references index |
 | `AiSearch:SemanticConfigName` | `semantic-config` | appsettings | Semantic search config |
@@ -282,20 +282,9 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
 
-### Agent Token (`AgentToken`)
+### Retired agent settings (`AgentToken:*`)
 
-Options class: `AgentTokenOptions` (`Configuration/AgentTokenOptions.cs`)
-
-| Setting | Default | Location | Required | Description |
-|---------|---------|----------|----------|-------------|
-| `AgentToken:TenantId` | -- | Env Var | Yes | Azure AD Tenant ID |
-| `AgentToken:ClientId` | -- | Env Var | Yes | BFF API client ID |
-| `AgentToken:ClientSecret` | -- | Key Vault | Yes | BFF API client secret |
-| `AgentToken:AgentAppId` | -- | Env Var | Yes | Copilot agent app ID |
-| `AgentToken:CopilotAudience` | -- | Env Var | No | Expected token audience |
-| `AgentToken:GraphScopes` | `["https://graph.microsoft.com/.default"]` | appsettings | Yes | Graph scopes for OBO |
-| `AgentToken:DataverseEnvironmentUrl` | -- | Env Var | Yes | Dataverse URL (no trailing slash) |
-| `AgentToken:CacheTtlMinutes` | `55` | appsettings | No | Token cache TTL (1-59) |
+Nothing reads any `AgentToken:*` key. `AgentToken:CopilotAudience` was merged into the default scheme's valid audiences for the legacy M365 Copilot agent; that merge was removed on 2026-12-01 (spaarkeai-mcp-bff-api-r2, owner decision), so a token for that audience is refused even if the setting is still present. The other keys (`TenantId`, `ClientId`, `AgentAppId`, `GraphScopes`, `DataverseEnvironmentUrl`, `CacheTtlMinutes`) configured only the removed agent gateway. Remove them from App Service settings when convenient.
 
 ### LlamaParse (`LlamaParse`)
 
@@ -325,8 +314,6 @@ Options class: `LlamaParseOptions` (`Options/LlamaParseOptions.cs`)
 | `EmbeddingMigration:Enabled` | `false` (deprecated) | appsettings |
 | `ScheduledRagIndexing:Enabled` | `false` | appsettings |
 | `ScheduledRagIndexing:IntervalMinutes` | `60` | appsettings |
-| `CopilotAgent:EnableDocumentSearch` | `true` | appsettings |
-| `CopilotAgent:EnablePlaybookInvocation` | `true` | appsettings |
 | `DemoProvisioning:DefaultEnvironment` | `Dev` | appsettings |
 
 ---

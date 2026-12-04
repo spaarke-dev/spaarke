@@ -76,6 +76,8 @@ public sealed class SubscriptionReadinessOptions
         "Microsoft.EventGrid",
         "Microsoft.SignalRService",
         "Microsoft.Communication",
+        // eBilling: a prod stamp's file store deploys Microsoft.Security/defenderForStorageSettings (ebilling-file-store.bicep).
+        "Microsoft.Security",
     };
 
     /// <summary>

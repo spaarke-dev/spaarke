@@ -148,6 +148,7 @@ internal sealed partial class RecordCreationService
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
         ArgumentNullException.ThrowIfNull(request.Payload);
+
         if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
         {
             throw new ArgumentException(
@@ -217,7 +218,7 @@ internal sealed partial class RecordCreationService
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = Guid.NewGuid();
+        var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
         var writtenColumns = decision.Fields!.Keys.ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
@@ -265,7 +266,8 @@ internal sealed partial class RecordCreationService
         LogDroppedSearchIndex(table, id, decision, correlationId);
         var warnings = new List<string>();
         SecureRootInheritResult? isolatedCompletion = null;
-        var removed = await AfterCreateAsync(table, id, rule, decision, noun, correlationId, warnings, s => isolatedCompletion = s)
+        var removed = await AfterCreateAsync(table, id, rule, decision, noun, correlationId, warnings, s => isolatedCompletion = s,
+                request.OwnerConfigurationReads)
             .ConfigureAwait(false);
         if (removed is not null)
         {
@@ -381,9 +383,11 @@ internal sealed partial class RecordCreationService
 
         // Task 049c (NFR-02, option a): steps 2 and 3 read the same table metadata as the caller — step 3's merge re-reads the
         // table's relationships and the entity sets step 2 just read. Within these two steps each such read is asked once
-        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). Step 3½, step 5
-        // (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads are asked as before.
-        var mappingClient = user is null ? null : new CallerMetadataReadMemo(user);
+        // (CallerMetadataReadMemo: schema only; access answers, record reads and failures are never kept). ISS-010 (#3184):
+        // step 3½ (the table's defaults, fitted and re-mapped over the step-3 item) makes the same reads and uses the same
+        // client. Step 5 (its own memo), the pre-write rules and steps 6 to 10 keep the caller's own client, so their reads
+        // are asked as before.
+        var mappingClient = user is null ? null : CallerMetadataReadMemo.For(user, request.MetadataReads);
 
         // Task 049c (NFR-02, option b): step 3's reads for a source the caller NAMED depend on nothing steps 2 and 3 decide, so
         // they start now, beside step 2, and are taken at step 3 (MappingReadsPrefetch). Refused before step 3: cancelled and
@@ -524,12 +528,15 @@ internal sealed partial class RecordCreationService
         MappedSourceGate? mappingGate = null;
         Task<(Guid? TeamId, string? Refusal)>? secureOwnerTeamAnswer = null;
         Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamOnce(CancellationToken token) =>
-            secureOwnerTeamAnswer ??= _shares.SecureOwnerTeamAsync(token);
+            secureOwnerTeamAnswer ??= _shares.SecureOwnerTeamAsync(token, request.OwnerConfigurationReads); // ISS-010 D1: the request's R1/R2
         var copiedDefaults = new List<(string Column, string Source)>();
 
         // Task 022 fix round 3: the columns step 3 mapped, as step 3 left them. A copied default whose source is one of these
         // is a value from the mapping source, whatever step 5 later keeps of its source.
         IReadOnlySet<string> stepThreeMappedColumns = NoDefaultColumns;
+
+        // Task 064: the mapped values came from the record the caller's row is filed under (step 5 may copy an ordinary one).
+        var mappedFromFilingParent = false;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -567,6 +574,7 @@ internal sealed partial class RecordCreationService
             item = mapped.Item ?? callerItem;
             mappedValues = mapped.Values;
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -608,7 +616,7 @@ internal sealed partial class RecordCreationService
                 defaultColumns = unfilled.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 // Fix round (F4-3): only what the table can take, by field mapping's own checks; the rest dropped, named.
-                var fitting = await FittingDefaultsAsync(user, table, unfilled, defaultColumns, mappingWarnings, ct)
+                var fitting = await FittingDefaultsAsync(mappingClient!, table, unfilled, defaultColumns, mappingWarnings, ct)
                     .ConfigureAwait(false);
 
                 // Fix round (K-4): mapped over the step-3 item, so a default that does not map costs only itself — the
@@ -619,7 +627,7 @@ internal sealed partial class RecordCreationService
                     var warningsBeforeMerge = mappingWarnings.Count;
                     try
                     {
-                        withDefaults = await MapMergedAsync(user, table, item, fitting, mappingWarnings, ct, defaultColumns)
+                        withDefaults = await MapMergedAsync(mappingClient!, table, item, fitting, mappingWarnings, ct, defaultColumns)
                             .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -710,7 +718,8 @@ internal sealed partial class RecordCreationService
             // below (step 5's AppendTo on the pair, 5½, 6, 6½, 7) sees the pair exactly as it is written. Both items: step 5
             // checks the caller's own values (callerItem) as well as the merged row, and may rebuild the row from them. ───────
             var typeOnly = await CompleteTypeOnlyRegardingPairAsync(
-                table, user, callerSystemUserId!.Value, callerItem, item, mappedValues, noun, mappingWarnings, ct).ConfigureAwait(false);
+                table, user, callerSystemUserId!.Value, callerItem, item, mappedValues, noun, mappingWarnings, request.MetadataReads, ct)
+                .ConfigureAwait(false);
             if (typeOnly.Refusal is { } typeOnlyRefusal)
                 return Decision.Refuse(typeOnlyRefusal);
             callerItem = typeOnly.CallerItem!;
@@ -720,7 +729,7 @@ internal sealed partial class RecordCreationService
             // failure each value, then the row as written): every pass re-read the same table metadata. Within this step each
             // such read is asked once; access answers are never kept (CallerMetadataReadMemo). Scoped to step 5 only: the
             // other steps' reads, and the pre-write rules, keep the caller's own client.
-            var checking = new CallerMetadataReadMemo(user);
+            var checking = CallerMetadataReadMemo.For(user, request.MetadataReads);
 
             // The K-2 guard (a server-set FILING lookup) ran before step 3. Task 031 fix round 1 (F1): a route-authorised
             // lookup is asked Read as the caller here, and only its AppendTo is skipped below (appendToSkip).
@@ -744,7 +753,7 @@ internal sealed partial class RecordCreationService
             {
                 var checkedMerge = await CheckMergedPayloadAsync(
                     table, checking, callerSystemUserId!.Value, callerItem, item, mappedValues, appendToSkip, noun,
-                    mappingWarnings, ct, defaultColumns).ConfigureAwait(false);
+                    mappingWarnings, ct, defaultColumns, mappedFromFilingParent).ConfigureAwait(false);
                 if (checkedMerge.Refusal is { } mergedRefusal)
                     return Decision.Refuse(mergedRefusal);
 
@@ -753,7 +762,10 @@ internal sealed partial class RecordCreationService
                 mappedValues = checkedMerge.Values;
                 trace.Record(RecordCreationStep.CallerChecks, RecordCreationStepState.Ran,
                     "Create/Append, AppendTo on every record named, no field-secured column — on the merged payload" +
-                    (dropped == 0 ? string.Empty : $"; {dropped} mapped value(s) dropped"));
+                    (dropped == 0 ? string.Empty : $"; {dropped} mapped value(s) dropped") +
+                    (checkedMerge.CopiedWithoutCallerChecks == 0
+                        ? string.Empty
+                        : $"; {checkedMerge.CopiedWithoutCallerChecks} mapped value(s) copied without the caller's checks"));
             }
         }
 
@@ -834,7 +846,7 @@ internal sealed partial class RecordCreationService
             if (request.SecureFromCreation)
             {
                 var gate = await SecureFromCreationGateAsync(table, rule, item, user!, creatorPerson, ownerContextObjectId,
-                    requestedBy, noun, trace.CorrelationId, ct).ConfigureAwait(false);
+                    requestedBy, noun, trace.CorrelationId, ct, request.OwnerConfigurationReads).ConfigureAwait(false);
                 if (gate.Refusal is { } gateRefusal)
                     return Decision.Refuse(gateRefusal);
                 earlyStampPlan = gate.Planned;
@@ -886,7 +898,7 @@ internal sealed partial class RecordCreationService
         if (isolatedTeam is null)
         {
             var decided = await DecideOwnerAsync(
-                    table, rule, item, planned.Plan, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct)
+                    table, rule, item, planned.Plan, ownerContextObjectId, callerSystemUserId, requestedBy, noun, ct, request.OwnerConfigurationReads)
                 .ConfigureAwait(false);
             if (decided.Refusal is { } ownerRefusal)
                 return Decision.Refuse(ownerRefusal);
@@ -1376,7 +1388,7 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordOwnerResolution? Owner, RecordCreationRefusal? Refusal)> DecideOwnerAsync(
         string table, RecordTableRule rule, DataverseWriteItemMapper.MappedItem item,
         IReadOnlyDictionary<string, object>? stampPlan, Guid? callerObjectId, Guid? callerSystemUserId,
-        RecordRequester? requestedBy, string noun, CancellationToken ct)
+        RecordRequester? requestedBy, string noun, CancellationToken ct, RecordOwnerLookupCache? ownerLookups = null)
     {
         var parents = OwnedChildWrite.ParentsOf(table, item);
         if (rule.OwnershipException is { } exception && parents.Count == 0)
@@ -1401,7 +1413,8 @@ internal sealed partial class RecordCreationService
                 .Concat(RecordThreadFiling.FilingLookupsOf(threadParents))
                 .ToList();
             var resolved = await ResolveOwnerOverAsync(
-                    table, filed, pair.InvalidId, pair.IdText, pair.TypeId, callerObjectId, callerSystemUserId, requestedBy, ct)
+                    table, filed, pair.InvalidId, pair.IdText, pair.TypeId, callerObjectId, callerSystemUserId, requestedBy, ct,
+                    ownerLookups: ownerLookups)
                 .ConfigureAwait(false);
             if (resolved.Refusal is { } undetermined)
                 return (null, undetermined);
@@ -1438,7 +1451,7 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordOwnerResolution? Owner, RecordCreationRefusal? Refusal)> ResolveOwnerOverAsync(
         string table, IReadOnlyList<KeyValuePair<string, RecordOwnershipParent?>> filed, bool pairInvalidId, string? pairIdText,
         Guid? pairTypeId, Guid? callerObjectId, Guid? callerSystemUserId, RecordRequester? requestedBy, CancellationToken ct,
-        string? subjectPairId = null)
+        string? subjectPairId = null, RecordOwnerLookupCache? ownerLookups = null)
     {
         // Only where the pair files the row on its own (a project); elsewhere a malformed pair is not an owner question.
         var pairParent = pairInvalidId && SecureRootInheritance.PairNamesAParentOnItsOwn(table)
@@ -1471,6 +1484,9 @@ internal sealed partial class RecordCreationService
                 callerObjectId, callerSystemUserId) with
             {
                 RequestedBy = requestedBy,
+                // ISS-010 D1: a create of a child-records request asks over that request's configuration answers (R1, R2, R4);
+                // Repair and every other create name none (null), exactly as before.
+                LookupCache = ownerLookups,
             },
             ct).ConfigureAwait(false);
         return (owner, null);
@@ -1542,7 +1558,10 @@ internal sealed partial class RecordCreationService
     /// F1-b — why the row's mapping must not run (its filing resolves to the Secure team that does not own it yet, or its
     /// filing's owner could not be decided), or <c>null</c>.
     /// </summary>
-    private sealed record OwnerRepair(RecordCreationRefusal? Refusal, string? MappingBlocked = null);
+    /// <remarks>Task 052g: <c>MovedBusinessUnit</c> is set when the owner joined the patch and its team sits in another business
+    /// unit than the row's (design 052e §3.3.2); it is reported only after a confirmed write.</remarks>
+    private sealed record OwnerRepair(
+        RecordCreationRefusal? Refusal, string? MappingBlocked = null, RecordRepairBusinessUnitMove? MovedBusinessUnit = null);
 
     /// <summary>
     /// Step 7 for an existing row (Repair, task 016; FR-09), decided BEFORE the mapping (review F1-b). Only a
@@ -1562,10 +1581,12 @@ internal sealed partial class RecordCreationService
     /// <para><b>The mapping gate</b> (review F1-b): a FILED row's filing is resolved whatever happens to its owner. When it
     /// resolves to the Secure team (I-2) and that team does not own the row yet, or it cannot be decided, the mapping is
     /// blocked — Create never copies a secure record's data into a row that is not isolated.</para>
-    /// <para><b>Escalation (task 016 trigger 2), fail closed until the owner decides:</b> an owner in another business unit
-    /// than the row's is NOT written on a table whose rows can have children inheriting access (every ownership-parent
-    /// table) — the move would carry those children's access with it. A leaf table (no rows filed under it) is re-owned:
-    /// the move is the row's own.</para>
+    /// <para><b>Repair leaves isolated rows to the secure pass</b> (task 052g, design 052e §3.3.1): before an owner is written,
+    /// <see cref="IsolatedRowGuardAsync"/> keeps it when the answer or the row sits in the Secure Record business unit, the
+    /// answer is a restricted-content owner team, or the row is owned by the Secure Record owner team; when any of that cannot
+    /// be read, the owner is kept and the row is asked again.</para>
+    /// <para><b>Across business units</b> (task 052g, design 052e §3.3.2, FR-25 as amended): an answer in another ordinary
+    /// business unit is written like any other; the move is reported (<see cref="RecordRepairOutcome.MovedBusinessUnit"/>).</para>
     /// <para><b>FR-41 (#2483, task 042b):</b> the owner question asks over the row's lookups as it ends (<see cref="AsTheRowEnds"/>
     /// over the stamp plan made once before this step, <paramref name="stamp"/>): a missing stamp is added, and a held stamp that
     /// disagrees with its source's root is replaced (042b F1, owner decision A'); the stamp step adds the fill-only part of the
@@ -1690,34 +1711,27 @@ internal sealed partial class RecordCreationService
             return OwnerRefused(row, refusal, report, mappingBlocked);
 
         var team = decided!.OwningTeamId!.Value;
-        Guid teamUnit;
-        try
-        {
-            teamUnit = await TeamBusinessUnitAsync(team, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "[RECORD-REPAIR] the business unit of the owner team {Team} of {Table} {Id} could not be read; " +
-                                 "the owner was not changed", team, table, row.Id);
-            return OwnerRefused(row, OwnerUnavailable(noun), report, mappingBlocked);
-        }
 
-        if (rowUnit != teamUnit && RecordOwnershipResolver.IsOwnershipParent(table))
+        // Task 052g (design 052e §3.3.1, UAC-r2's shape): Repair leaves isolated rows to the secure pass. Asked here, on the one
+        // path that writes an owner, before the business-unit decision; a left or undecided row keeps its owner and its F1-b
+        // mapping block. The guard reads the answer team's business unit, which the decision below uses.
+        var guard = await IsolatedRowGuardAsync(table, row, rowUnit, decided, ct).ConfigureAwait(false);
+        if (guard.KeptBecause is { } keptBecause)
         {
-            _logger.LogWarning(
-                "[RECORD-REPAIR] ESCALATION (task 016 trigger 2): re-owning {Table} {Id} would move it from business unit {From} " +
-                "to {To} while rows filed under it inherit its access; the owner was not changed", table, row.Id, rowUnit, teamUnit);
-            report.Add(RecordRepairField.Skipped(RecordRepairPart.Owner, OwnerColumn, RecordRepairReason.OwnerMovesBusinessUnit));
+            report.Add(RecordRepairField.Skipped(RecordRepairPart.Owner, OwnerColumn, keptBecause));
             return new OwnerRepair(null, mappingBlocked);
         }
 
+        // Task 052g (design 052e §3.3.2, FR-25 as amended): an answer in another ordinary business unit is written like any other
+        // (the same patch, If-Match, eviction). The move is carried to the outcome; RepairAsync logs and reports it only once the
+        // owner write is confirmed. No family mover is called: a re-owned root's family follows through the ordinary-moves pass.
+        var moved = rowUnit is { } fromUnit && fromUnit != guard.TeamUnit
+            ? new RecordRepairBusinessUnitMove(fromUnit, guard.TeamUnit, FamilyRootOf(row, stamp.Plan))
+            : null;
+
         patch[OwnerColumn] = new EntityReference("team", team);
         report.Add(RecordRepairField.Repaired(RecordRepairPart.Owner, OwnerColumn));
-        return new OwnerRepair(null, mappingBlocked);
+        return new OwnerRepair(null, mappingBlocked, moved);
     }
 
     /// <summary>The owner is kept for <paramref name="kept"/>'s reason; the row stays in its own business unit.</summary>
@@ -1756,18 +1770,6 @@ internal sealed partial class RecordCreationService
     internal static Task<(RecordOwnershipParent? Parent, string? Undetermined)> PairParentAsync(
         IGenericEntityService entities, string table, string? idText, Guid? typeId, CancellationToken ct) =>
         SecureRootInheritance.PairParentAsync(entities, table, idText, typeId, ct);
-
-    /// <summary>
-    /// The business unit of <paramref name="owningTeam"/>, read app-only (step 7; shared with Repair, task 016).
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The team reported no business unit.</exception>
-    private async Task<Guid> TeamBusinessUnitAsync(Guid owningTeam, CancellationToken ct)
-    {
-        var team = await _entities.RetrieveAsync("team", owningTeam, ["businessunitid"], ct).ConfigureAwait(false);
-        if (team?.GetAttributeValue<EntityReference>("businessunitid") is not { } unit || unit.Id == Guid.Empty)
-            throw new InvalidOperationException($"The owner team {owningTeam:D} reported no business unit.");
-        return unit.Id;
-    }
 
     /// <summary>
     /// Step 12 (FR-38, UAC-r2 condition 4): logs <c>client_search_index_dropped</c> for each value dropped before step 5 that
@@ -1920,7 +1922,7 @@ internal sealed partial class RecordCreationService
     private async Task<TypeOnlyPairStep> CompleteTypeOnlyRegardingPairAsync(
         string table, IDataverseUserClient user, Guid callerSystemUserId, DataverseWriteItemMapper.MappedItem callerItem,
         DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, string noun,
-        List<RecordCreationWarning> warnings, CancellationToken ct)
+        List<RecordCreationWarning> warnings, CallerMetadataReadMemo.RequestScope? metadataReads, CancellationToken ct)
     {
         var pair = OwnedChildWrite.PairOf(item);
         if (!IsTypeOnlyRegardingPair(table, item) || pair.TypeId is not { } type
@@ -1966,7 +1968,7 @@ internal sealed partial class RecordCreationService
         }
 
         // One memo for both rewrites: the table's relationships and the related entity sets are read once (schema only).
-        var memo = new CallerMetadataReadMemo(user);
+        var memo = CallerMetadataReadMemo.For(user, metadataReads);
         var rewritten = await RewriteRegardingPairAsync(memo, table, item, fill, noun, ct).ConfigureAwait(false);
         if (rewritten.Refusal is not null)
             return new TypeOnlyPairStep(null, null, rewritten.Refusal);
@@ -2392,7 +2394,7 @@ internal sealed partial class RecordCreationService
     /// grants it later.</remarks>
     private async Task<RecordCreationRefusal?> AfterCreateAsync(
         string table, Guid id, RecordTableRule rule, Decision decision, string noun, string correlationId, List<string> warnings,
-        Action<SecureRootInheritResult> isolatedCompleted)
+        Action<SecureRootInheritResult> isolatedCompleted, RecordOwnerLookupCache? ownerLookups = null)
     {
         if (rule.AutonumberColumn is { } numberColumn)
             await WarnIfNumberMissingAsync(table, id, numberColumn, noun, warnings).ConfigureAwait(false);
@@ -2478,7 +2480,7 @@ internal sealed partial class RecordCreationService
         {
             await AfterCreateStepAsync("secure record's sharee mirror", table, id, async () =>
             {
-                var result = await _shares.SyncChildAsync(table, id, CancellationToken.None).ConfigureAwait(false);
+                var result = await _shares.SyncChildAsync(table, id, CancellationToken.None, ownerLookups).ConfigureAwait(false);
                 if (result.Status is SecureChildShareSyncStatus.Failed or SecureChildShareSyncStatus.Incomplete)
                 {
                     _logger.LogWarning(
@@ -2737,6 +2739,31 @@ internal sealed partial class RecordCreationService
     }
 }
 
+/// <summary>
+/// DI-183 (#3356): a record id a create may be given in advance. It exists because a caller that must name a create that faulted
+/// after Dataverse committed the row has to choose the id before the create is sent. The create (step 11) is an app-only PATCH by
+/// id, which Dataverse treats as an upsert, so an id that already names a row would overwrite that row with no caller write
+/// check and still report Created. This type makes that unrepresentable: the only way to obtain one is <see cref="Create"/>, which
+/// calls <see cref="Guid.NewGuid"/>. It is a sealed class with a private constructor (not a struct or a record) so that
+/// <c>default</c>, <c>new T()</c>, a conversion from <see cref="Guid"/> and a compiler-generated copy cannot carry an arbitrary or
+/// empty id.
+/// </summary>
+/// <remarks>
+/// It guarantees a fresh, server-generated id, NOT a single use: one instance passed to two creates in the same flow would upsert
+/// the second over the first. Callers create one per create (<c>BudgetInquiryExecutor</c> does). Pinned by
+/// <c>RecordCreationServicePipelineSeamTests.FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183</c>.
+/// </remarks>
+internal sealed class FreshRecordId
+{
+    private FreshRecordId(Guid value) => Value = value;
+
+    /// <summary>The generated id.</summary>
+    public Guid Value { get; }
+
+    /// <summary>A new, never-before-used id; the only way to make one.</summary>
+    public static FreshRecordId Create() => new(Guid.NewGuid());
+}
+
 /// <summary>What to create: the table and the payload, and the request's facts the pipeline needs.</summary>
 internal sealed record RecordCreationRequest(string Table, RecordCreationPayload Payload)
 {
@@ -2782,6 +2809,45 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
 
     /// <summary>The request's trace id (the ProblemDetails <c>correlationId</c>); a fresh one when absent.</summary>
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// ISS-010 (#3184): the HTTP request's table-metadata answers this create's caller checks share with every other create of
+    /// the same request (<see cref="CallerMetadataReadMemo.RequestScope"/>); <see langword="null"/> (every off-route caller)
+    /// keeps the per-create memo. Metadata only: never a row, a catalog row, an access answer or a failure.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: the per-create memo the three caller-check steps build
+    /// (<see cref="CallerMetadataReadMemo"/>). Extension: this only hands those same memos a shared store; the service has no
+    /// <c>HttpContext</c> of its own and runs off-request too, so the route that owns the request names the scope. Cost of doing
+    /// nothing: the decision commit's four creates read 21 distinct metadata paths 37 times (25 with the scope).</remarks>
+    public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
+
+    /// <summary>
+    /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
+    /// faults or times out after Dataverse committed it can still be named (the SDK honours a supplied primary id, as
+    /// <c>revise-budget</c>'s revision id does). <see langword="null"/> (every other caller): the service generates a fresh id,
+    /// exactly as before. Step 11 is an app-only PATCH by id, which Dataverse treats as an upsert: a supplied id that already
+    /// exists would UPDATE that row (fields, owner, stamp) with no caller write check and still report Created. The type is
+    /// therefore <see cref="FreshRecordId"/>, which can only be made fresh by <see cref="FreshRecordId.Create"/>: an existing
+    /// row's id cannot be passed here.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <c>RecordCreationService.CreateAsync</c> generates the id at
+    /// step 11 and the budget revision's executor chooses its own id before its create. Extension: this hands the service the
+    /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
+    /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
+    public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:
+    /// the Secure Record business unit and owner team and each
+    /// unit's default owner team) that this create's owner question, copy gate and share sync share with every other create of the same request;
+    /// <see langword="null"/> (every off-route caller, Repair, a job) reads them as before. Set by <c>ChildRecordEndpoints.CreateAsync</c>
+    /// only (<c>RecordOwnerLookupCache.ForRequest</c>). Configuration only: never a caller-access answer, a row or a failure.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <see cref="MetadataReads"/> (the caller's schema answers per
+    /// request) and the reconciler's per-pass <see cref="RecordOwnerLookupCache"/>. Extension: this hands the same cache type, one
+    /// per request, to the create's owner question; the service has no <c>HttpContext</c>, so the route names the scope. Cost of
+    /// doing nothing: the four-action decision commit reads 3 distinct business-unit and team rows 14 times.</remarks>
+    public RecordOwnerLookupCache? OwnerConfigurationReads { get; init; }
 
     /// <summary>
     /// Task 014: the field mapping this create asks for (step 3), or <c>null</c> for none — step 3 then does nothing and

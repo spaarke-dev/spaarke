@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { Button, FluentProvider, makeStyles, tokens, Text, webDarkTheme } from '@fluentui/react-components';
+import { FluentProvider, makeStyles, tokens, Text, webDarkTheme } from '@fluentui/react-components';
 import type { Theme } from '@fluentui/react-components';
 import { useMsal } from '@azure/msal-react';
 import { InteractionStatus } from '@azure/msal-browser';
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom';
 import {
   resolveCodePageTheme,
   setupCodePageThemeListener,
@@ -15,15 +15,17 @@ import { isDevMockEnabled } from './dev-mock';
 import { clearStoredRealm } from './auth/realm';
 import { clearInviteCode } from './auth/invite-code';
 import { clearActiveBackend } from './auth/backend-selection';
-import { accountsForActivePlane } from './auth/msal-auth';
-import { AppHeader } from './components/AppHeader';
+import { accountsForActivePlane, isWorkforceHomePlaneActive } from './auth/msal-auth';
+import { AppHeader, portalTitleFor } from './components/AppHeader';
 import { AuthGuard } from './components/AuthGuard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotificationBell } from './components/shell/NotificationBell';
+import { usePhoneTouchTargetStyles } from './components/phoneLayout';
 import { RecordOpenerProvider } from './components/detail/RecordOpener';
 import { RecordDeepLink } from './components/detail/RecordDeepLink';
+import { ProjectLinkRedirect } from './components/detail/ProjectLinkRedirect';
+import { NotFoundView } from './components/NotFoundView';
 import { WorkspaceHomePage } from './pages/WorkspaceHomePage';
-import { ProjectPage } from './pages/ProjectPage';
 import { DocumentUploadPage } from './pages/DocumentUploadPage';
 import { InvoiceSubmitPage } from './pages/InvoiceSubmitPage';
 import { INVOICE_SUBMIT_PATH } from './pages/invoiceSubmitLink';
@@ -62,22 +64,6 @@ const useStyles = makeStyles({
     justifyContent: 'flex-end',
     flexShrink: 0,
   },
-  notFound: {
-    flex: '1 1 auto',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    rowGap: tokens.spacingVerticalM,
-    padding: tokens.spacingVerticalXXL,
-    textAlign: 'center',
-  },
-  notFoundCode: {
-    fontSize: '48px',
-    lineHeight: '1',
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground2,
-  },
 });
 
 /**
@@ -96,33 +82,6 @@ function accountToPortalUser(account: ReturnType<typeof useMsal>['accounts'][0] 
 }
 
 /**
- * In-app not-found (404) view for unknown clean-URL paths. Anchored to the external-spa
- * Fluent v9 look (tokens + Text) so it renders correctly in both light and dark themes
- * (ADR-021 — no hardcoded colors). Replaces the former `Navigate to="/"` silent redirect
- * so a genuinely bad path is visible instead of masked.
- */
-const NotFoundView: React.FC = () => {
-  const styles = useStyles();
-  const navigate = useNavigate();
-  return (
-    <div className={styles.notFound}>
-      <Text as="h1" className={styles.notFoundCode}>
-        404
-      </Text>
-      <Text size={500} weight="semibold">
-        Page not found
-      </Text>
-      <Text size={300} style={{ color: tokens.colorNeutralForeground3 }}>
-        The page you&apos;re looking for doesn&apos;t exist or may have moved.
-      </Text>
-      <Button appearance="primary" onClick={() => navigate('/')}>
-        Back to my workspace
-      </Button>
-    </div>
-  );
-};
-
-/**
  * Inner shell — needs to be inside BrowserRouter to use useNavigate.
  */
 const AppShell: React.FC<{
@@ -133,8 +92,9 @@ const AppShell: React.FC<{
   onSignOut: () => void;
 }> = ({ isDark, onToggleDark, portalUser, teamsHost, onSignOut }) => {
   const styles = useStyles();
+  // At phone width every Fluent control in the app, portalled dialogs and menus included, is a 44px target (task 048).
+  usePhoneTouchTargetStyles();
   const navigate = useNavigate();
-  const location = useLocation();
   const { inProgress } = useMsal();
   // The workforce home plane holds the workspace back until the contact is registered or linked (A9, task 058); every
   // other plane is ready at once.
@@ -148,8 +108,9 @@ const AppShell: React.FC<{
         onSettingsClick={() => navigate('/settings')}
         onSignOut={onSignOut}
         teamsHost={teamsHost}
-        // The tall welcome band only reads on the workspace landing.
-        showWelcomeBand={location.pathname === '/'}
+        // Partner (CIAM) vs internal contact (workforce home plane, in a browser or Teams) — the same plane rule as
+        // me-client's fallback plane. The plane is mounted before the app renders (standalone-plane.ts / TeamsHostAdapter).
+        title={portalTitleFor(teamsHost || isWorkforceHomePlaneActive())}
         // Only for a signed-in user with no MSAL interaction running: the bell reads the BFF as soon as it mounts, which
         // must neither precede sign-in nor compete with a redirect or token renewal that is still in progress. On the
         // workforce home plane it also waits for the registration gate (an unregistered contact is refused by the BFF).
@@ -159,12 +120,14 @@ const AppShell: React.FC<{
       <main className={styles.content}>
         <AuthGuard teamsHost={teamsHost}>
           <ErrorBoundary>
-            <WorkforceHomeGate onReady={setHomeReady}>
+            {/* Sign out on the email-missing screen (R4 task 042): the browser only; Teams has no account of ours. */}
+            <WorkforceHomeGate onReady={setHomeReady} onSignOut={teamsHost ? undefined : onSignOut}>
               {/* Opens the record a `?record={type}:{id}` link names, once signed in (task 055, FR-07). */}
               <RecordDeepLink teamsHost={teamsHost} />
               <Routes>
                 <Route path="/" element={<WorkspaceHomePage teamsHost={teamsHost} onNavigate={navigate} />} />
-                <Route path="/project/:id" element={<ProjectPage />} />
+                {/* The standalone Project page is retired (D-53): an old `/project/{id}` link opens the record view on the workspace. */}
+                <Route path="/project/:id" element={<ProjectLinkRedirect />} />
                 <Route path="/upload" element={<DocumentUploadPage teamsHost={teamsHost} />} />
                 <Route path={INVOICE_SUBMIT_PATH} element={<InvoiceSubmitPage />} />
                 <Route
@@ -197,7 +160,7 @@ const AppShell: React.FC<{
  * - BrowserRouter (clean URLs) — deep links resolve via the SWA navigationFallback rewrite
  *   (staticwebapp.config.json, task 010); unknown paths render an in-app 404 view
  * - AuthGuard: redirects unauthenticated users to Entra login via MSAL
- * - Routes for WorkspaceHomePage (/), ProjectPage (/project/:id), SettingsPage (/settings)
+ * - Routes for WorkspaceHomePage (/), the /project/:id redirect to the record view (D-53), SettingsPage (/settings)
  * - ErrorBoundary wrapping all route content
  * - AppHeader with Spaarke logo, user settings link, and theme toggle
  * - DataGridExternalHostProvider ABOVE every route (unified-access-control-r2 task 157): every shared Spaarke

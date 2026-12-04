@@ -122,6 +122,11 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
     internal const string LineTaskCodeAsBilled = "sprk_taskcodeasbilled";
     internal const string LineActivityCodeAsBilled = "sprk_activitycodeasbilled";
     internal const string LineExpenseCodeAsBilled = "sprk_expensecodeasbilled";
+
+    // ISS-051: the resolved code's sprk_billingcode row (FR-04), written with the line's coding JSON by every writer of a resolved code.
+    internal const string LineTaskCode = "sprk_taskcode";
+    internal const string LineActivityCode = "sprk_activitycode";
+    internal const string LineExpenseCode = "sprk_expensecode";
     internal const string LineCodingConfidence = "sprk_codingconfidence";
     internal const string LineExtractionConfidence = "sprk_extractionconfidence";
     internal const string LineVendorOrg = "sprk_vendororg";
@@ -1839,6 +1844,15 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
                 row[LineCodingConfidence] = coding.Confidence;
             }
 
+            // ISS-051: the resolved codes' rows. A refused or missing code has no row, so its lookup stays empty (FR-22).
+            foreach (var (column, value) in CodeLookupsFor(coding))
+            {
+                if (value is not null)
+                {
+                    row[column] = value;
+                }
+            }
+
             var flagged = flaggedByFinding.Contains(index)
                 || notChecked.ContainsKey(index)
                 || coding is { RefusedCodes.Count: > 0 }
@@ -2002,6 +2016,39 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
         : coding is { Status: LineCodingStatus.NotReturned } ? LineFindingNotReturned
         : null;
 
+    /// <summary>ISS-051: the member of a line JSON code slot (<c>coding.task</c> / <c>activity</c> / <c>expense</c>) that names the code's <c>sprk_billingcode</c> row.</summary>
+    internal const string CodeIdMember = "codeId";
+
+    /// <summary>The code lookup column of a code kind (ISS-051, FR-04).</summary>
+    internal static string CodeLookupColumn(BillingCodeKind kind) => kind switch
+    {
+        BillingCodeKind.Task => LineTaskCode,
+        BillingCodeKind.Activity => LineActivityCode,
+        BillingCodeKind.Expense => LineExpenseCode,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    /// <summary>
+    /// ISS-051: the three code lookups a line's coding gives it, which agree with its coding JSON. A slot with no code (none returned, refused,
+    /// or an uncoded line: <paramref name="coding"/> null) is an empty lookup (<c>null</c> value, FR-22). A code with its row
+    /// (<see cref="LineCodeValue.CodeId"/>) is that row. A code with no recorded row (a line stored before ISS-051) is left out: the caller leaves
+    /// the column as it is (the backfill <c>scripts/ebilling/Backfill-EbillingLineCodeLookups.ps1</c> sets it), never a stale or guessed row.
+    /// </summary>
+    internal static IEnumerable<(string Column, EntityReference? Value)> CodeLookupsFor(LineCodingResult? coding)
+    {
+        foreach (var (kind, slot) in new[] { (BillingCodeKind.Task, coding?.Task), (BillingCodeKind.Activity, coding?.Activity), (BillingCodeKind.Expense, coding?.Expense) })
+        {
+            if (string.IsNullOrWhiteSpace(slot?.Code))
+            {
+                yield return (CodeLookupColumn(kind), null);
+            }
+            else if (slot.CodeId is { } id && id != Guid.Empty)
+            {
+                yield return (CodeLookupColumn(kind), new EntityReference(CodeSetResolver.CodeEntity, id));
+            }
+        }
+    }
+
     internal static Entity BuildApproval(
         SubmissionEvaluationOutcome outcome, Guid invoiceId, InvoiceCoreRecord core, IReadOnlyDictionary<string, object> resolverFields,
         RecordOwnerResolution owner)
@@ -2132,9 +2179,9 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
                 ["codeSetSource"] = coding.CodeSetSource.ToString(),
                 ["needsReview"] = coding.CodeSetNeedsReview,
                 ["confidence"] = coding.Confidence,
-                ["task"] = CodeJson(coding.Task),
-                ["activity"] = CodeJson(coding.Activity),
-                ["expense"] = CodeJson(coding.Expense),
+                ["task"] = CodeJson(coding.Task, withCodeId: true),
+                ["activity"] = CodeJson(coding.Activity, withCodeId: true),
+                ["expense"] = CodeJson(coding.Expense, withCodeId: true),
                 ["firmCodeMismatch"] = coding.HasFirmCodeMismatch,
                 ["refused"] = new JsonArray(coding.RefusedCodes.Select(r => (JsonNode)new JsonObject
                 {
@@ -2202,12 +2249,23 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
         return json;
     }
 
-    private static JsonObject CodeJson(LineCodeValue value) => new()
+    /// <summary>A code slot. <paramref name="withCodeId"/> (the line's own JSON, ISS-051) adds <see cref="CodeIdMember"/> when the code's row is known, so a
+    /// later rebuild of the line from its stored coding (the re-run after Set firm) sets the same lookup.</summary>
+    private static JsonObject CodeJson(LineCodeValue value, bool withCodeId = false)
     {
-        ["code"] = value.Code,
-        ["firmCode"] = value.FirmCode,
-        ["mismatch"] = value.Mismatch,
-    };
+        var json = new JsonObject
+        {
+            ["code"] = value.Code,
+            ["firmCode"] = value.FirmCode,
+            ["mismatch"] = value.Mismatch,
+        };
+        if (withCodeId && value.Code is not null && value.CodeId is { } codeId)
+        {
+            json[CodeIdMember] = codeId.ToString("D");
+        }
+
+        return json;
+    }
 
     /// <summary>
     /// The submission's <c>sprk_findingsjson</c> (for 130 / 133 and the resume path): every billing finding with its line, values read, rule
@@ -2363,7 +2421,7 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
     };
 
     /// <summary>
-    /// The Signal plan (notes section 5; part D): the billing findings mapped by <see cref="BillingFindingSignalMapper.MapAll(BillingEvaluationResult, BillingSignalSubjects, IReadOnlyList{FindingDecision}, SubmissionEvaluationKind?)"/>
+    /// The Signal plan (notes section 5; part D): the billing findings mapped by <see cref="BillingFindingSignalMapper.MapAll(BillingEvaluationResult, BillingSignalSubjects, IReadOnlyList{FindingDecision}, SubmissionEvaluationKind?, ILogger?)"/>
     /// with 073's decisions and the outcome kind (the deciding reason is the primary one; a held Reject group carries the Held line; under a
     /// Blocked outcome a deciding group is presented as held for review), one entry per
     /// (policy, subject): the merged, scrubbed request (headline, lane, severity, template, facts, evidence), its rendered sentence, its
@@ -2393,6 +2451,9 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
         var presentAs = outcome.HasProcedureGap && outcome.Decision is { Outcome: SubmissionOutcome.Rejected }
             ? SubmissionEvaluationKind.Blocked
             : outcome.Kind;
+        // No logger on purpose (task 130e-1 fix round 1 F2b): the plan never keeps the firm reason (C1), so a text dropped here is dropped
+        // again, and logged once with its code, by the replay that writes the Signal (BillingFirmReasonReplay). Logging it here too would
+        // log one drop twice.
         var mappings = BillingFindingSignalMapper.MapAll(evaluation, SignalSubjectsFor(outcome, invoiceId), outcome.Decision?.Findings, presentAs);
         foreach (var mapping in mappings)
         {
@@ -2422,7 +2483,7 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
             facts[name] = value?.ToString();
         }
 
-        return new JsonObject
+        var entry = new JsonObject
         {
             ["policyId"] = request.PolicyId.ToString("D"),
             ["policyCode"] = request.PolicyCode,
@@ -2452,7 +2513,19 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
             ["fingerprint"] = mapping.Fingerprint,
             ["decision"] = mapping.Decision.ToString(),
         };
+
+        // Task 130e-1 fix round 1 (O2, ontology-r1 (a)): the held group's preflight fallback is recorded, so every replay writes it as the first
+        // write did: with no firm reason. Written only when true; an entry without it (every other entry) reads as false.
+        if (mapping.HeldFallback)
+        {
+            entry[HeldFallbackMember] = true;
+        }
+
+        return entry;
     }
+
+    /// <summary>Task 130e-1 fix round 1 (O2): the <c>signalPlan[]</c> member that marks a held group's preflight fallback entry.</summary>
+    internal const string HeldFallbackMember = "heldFallback";
 
     /// <summary>
     /// One <c>findings[]</c> entry (B2a: a per-entry builder so a correction's re-evaluation can patch ONE entry of the stored copy). <paramref name="scrub"/>

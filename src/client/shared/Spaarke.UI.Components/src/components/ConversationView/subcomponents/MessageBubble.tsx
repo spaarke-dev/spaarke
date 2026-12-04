@@ -34,8 +34,11 @@
  * `CommunicationTimeline/subcomponents/MessageRow.tsx`.
  */
 import * as React from 'react';
-import { Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { Badge, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../../theme/scrollbar';
 import { sanitizeEmailHtml } from '../../../utils/sanitizeEmailHtml';
+import { adaptEmailColoursForDark } from '../../../utils/adaptEmailColoursForDark';
+import { useEmailDarkColours } from '../../../hooks/useEmailDarkColours';
 import { CheckmarkCircleRegular, ErrorCircleRegular } from '@fluentui/react-icons';
 import { ChannelBadge } from '../../CommunicationTimeline/subcomponents/ChannelBadge';
 import { PrivacyMarkers } from '../../CommunicationTimeline/subcomponents/PrivacyMarkers';
@@ -151,6 +154,7 @@ const useStyles = makeStyles({
     position: 'relative',
     contain: 'paint',
     overflowX: 'auto',
+    ...thinScrollbarStyle,
     overflowY: 'hidden',
     flexShrink: 0,
   },
@@ -211,10 +215,12 @@ export const MessageBubble: React.FC<IMessageBubbleProps> = ({
 }) => {
   const styles = useStyles();
 
+  // Dark mode only (task 014): unreadable sender colours are adapted BEFORE the sanitizer, which keeps the last word.
+  const darkColours = useEmailDarkColours();
   const sanitizedHtml = React.useMemo(() => {
     if (message.bodyFormat !== 'html' || !message.body) return '';
-    return sanitizeEmailHtml(message.body);
-  }, [message.bodyFormat, message.body]);
+    return sanitizeEmailHtml(adaptEmailColoursForDark(message.body, darkColours));
+  }, [message.bodyFormat, message.body, darkColours]);
 
   const displayName = message.senderName ?? message.sender ?? 'Unknown sender';
   const timestampLabel = formatTimestamp(message.sentOn);
@@ -234,6 +240,13 @@ export const MessageBubble: React.FC<IMessageBubbleProps> = ({
           isInternalOnly={message.isInternalOnly}
           isPrivate={message.isPrivate}
         />
+        {/* fm task 056: a private message names the record it is about. The server resolves the reference as the viewer, so
+            a null (no reference, or a record this viewer cannot read) shows nothing. */}
+        {message.privateContext && (
+          <Badge appearance="tint" color="brand" size="small" data-private-context>
+            {`About ${message.privateContext.name || 'a record'}`}
+          </Badge>
+        )}
         {!isOwn && <Text className={styles.senderLabel}>{displayName}</Text>}
         {timestampLabel && <Text className={styles.headerTimestamp}>{timestampLabel}</Text>}
         {headerAction && (

@@ -1135,3 +1135,85 @@ Rules: (1) every change to an invoice's core record after create is refused (the
 - **The Create Matter wizard (owner, 2026-11-13: "Build 045g, remove Invoice here"):** 045g's inventory found one product flow that moves an invoice: the Create Matter wizard's "Associate To: Invoice" option creates the matter, then re-files the chosen invoice onto it. Under rule (1) that step can never succeed, so 045g also removes Invoice from the wizard's Associate To options in the shared library (`CreateMatterWizard.tsx`). The other Associate To options are unchanged. The wizard's owning project and ebilling-r1 are told.
 - **An approval or correction always names its invoice (owner, 2026-11-13):** asked whether a BFF write (child-record PATCH, chat tool, playbook update, output orchestrator, field-mapping push) may clear the invoice of an approval or correction, the owner answered that an invoice may be for zero, "but not blank": an approval or correction always names its invoice. Clearing `sprk_invoice` on `sprk_invoiceapproval` or `sprk_invoicecorrection` is refused, as a line's is (rule 3). A submission's and an external identifier's invoice may still be cleared: a submission exists before its invoice, and an external identifier may be filed under its core record alone. ebilling-r1's commit undo clears a submission's invoice through its own service write, which these rules do not reach.
 - **An approval or correction is created with its invoice (owner, 2026-11-13):** the create-side twin of the ruling above. A BFF create of `sprk_invoiceapproval` or `sprk_invoicecorrection` with no `sprk_invoice` is refused. ebilling-r1 supports it; every Finance writer sets the invoice on these creates. Submission and external-identifier creates are unchanged. Task 045g, fix round 4.
+
+## 2026-11-20 — Direct messaging and private messages in a record's thread stay in this project (owner, #2922, #2923)
+
+- **Owner decision, given in this session on 2026-11-20:** "file both issues, but also we need to ensure this is not deferred to another project".
+- **The requirement.** A user can send a personal/private message to a named user, either (a) inside a communication thread associated with a record, or (b) as a standalone direct message with no record. For (b), the first message creates the pair's thread and every later message between the two users goes to it; the user sees these non-record conversations in a "Messages" view.
+- **Supersedes** the 2026-11-09 line "private messages in a record's context are deferred to `messages-enhancements-r1`". Both pieces are built here.
+- **(b) — task 055, #2922.** The server is built (054 pieces 2b and 3; #2919). The work is the client: a "New direct message" entry point choosing one internal user, a Messages view of the user's Direct threads, and a live check on dev. A Direct pair is two internal users (systemusers); external contacts are out of scope.
+- **(a) — task 056, #2923.** A new access rule: a private message in a record's thread is readable by its sender and its named recipient only. Design first, reviewed by unified-access-control-r2 before code; open questions are listed in #2923 and the 056 POML.
+
+## 2026-11-22 — Task 056a: private messages in a record's context (owner answers, in fm's session; UAC-r2 conditions C1–C6)
+
+Design: `notes/task-056-private-message-design.md`. UAC-r2 approved its access parts on C1–C6 (2026-11-22).
+
+- **Approved as recommended:**
+  - **Q0:** the message is shown in the record's conversation for its two participants. It is stored in the pair's Direct thread with a non-filing reference to the record.
+  - **Q1:** other readers of the record see nothing.
+  - **Q2.1–Q2.3:** secure and Restricted records are allowed when both participants read the record and pass the No Access check. On an effectively Restricted record, an external participant is refused.
+  - **Q4:** owner and audience as for Direct messages: the Direct team and the stamped pair.
+  - **Q5:** filing later is explicit and confirmed, with the context record suggested.
+  - **Q6:** shown in the record's conversation view (the pair only) and in the Messages view.
+- **Q2.4 (after the send), owner:** "not required if easier to remove access when access type changes or user access changes". Either behaviour is acceptable, so the easier one is chosen.
+  - The message stays readable by both participants after a later Restricted flag, No Access entry or lost Read. It has no filing parent, so nothing revokes it.
+  - The record reference is hidden from a viewer who can no longer read the record (C6).
+  - Removing access instead would need new machinery that watches record and user access changes.
+- **Q3 (recipient cannot read the record), owner:** the send is refused with "Recipient does not have required record access".
+  - The text covers every recipient-side cause: no Read, the No Access wall, and external on Restricted. It never says which cause applied.
+  - The "Send as a direct message instead" offer is optional. It is built only if it is a small addition in 056b.
+
+## 2026-11-22 — A private message always stays 1:1 and is never filed (owner, in fm's session; supersedes 056a Q5)
+
+- **Owner decision:** "let's just solve the 1:1 which is it always stays 1:1 - no filing".
+- **The rule.** A private message (a Direct message with a record reference) is never filed and never moved to another thread. Its audience is its two participants for its whole life. Its record reference stays as written at create and only decides where the two participants see it.
+- **Supersedes** 056a Q5 ("filing later is explicit and confirmed"). The clear-on-file change in the re-file core is dropped.
+- **Why.** Filing makes a message a record message, readable by everyone who reads the record, and the reference would go with it. Field security on the reference columns governs writes only, so keeping the audience to the pair is what keeps the reference private.
+- **Owner of the rule.** One refusal in the re-file core, so it holds for every writer: the filing route, the AI update tools, push, Office reconcile, thread moves and inbound association. Placement and authorship are agreed with UAC-r2 before code.
+- **A participant who wants the record's team to see something** sends an ordinary message on the record.
+- **Follow-up, not built here:** invite-only conversations, where participants may add named people who each pass the record-access check. The conversation then widens only by invitation, never by filing. Filed for `messages-enhancements-r1`.
+
+## 2026-11-26 — Owner answers on 051 scope and the 4b/4c copy rule
+
+- **051 OQ-1:** memo and analysis New stay native. Report card New goes to the existing report card wizard if a launcher fits cleanly; budget and KPI assessment New stay native until their wizards are built (separate work, owner). No placeholder page in 051.
+- **051 home grid:** report card, budget and KPI assessment are created only in their parent matter's context: the platform New is hidden on their home grid and kept on the record command bar and subgrid. The seven redirected tables get the "+New X" launcher on the home grid.
+- **051 OQ-2 / OQ-3:** unchanged (invoice-family, ontology and service-request keep native New with Assign hidden; `sprk_procedureversion` stays in the 23).
+- **051 dev import:** approved ("yes can import 051").
+- **4b/4c reconfirmed:** "the copy should happen no matter of appendto - the mapping is a data consistency rule so should happen regardless of user's permissions." The 2026-10-27 decision stands and was never implemented (the create still drops a mapped ordinary lookup that fails the caller's AppendTo or field security). New task 064 implements it inside the 2026-10-27 boundaries: a mapped FILING lookup keeps the caller's AppendTo check (refuse); BFF-owned invariant columns are never copied; a field-secured source value is never copied into a non-field-secured target; the FR-04 source Read check stays as the caller.
+
+## 2026-11-26 — Owner: budget and KPI subgrid "+ New" stays the BFF create-then-open
+
+- The owner's answer was "Yes, keep it". On a matter or report card, the budget and KPI assessment subgrid "+ New" creates the row through `POST /api/v1/child-records/{table}`, so mapping and owner stay server-side, and then opens it. This is the behaviour before 051; the earlier "subgrid native" wording was corrected. Their form New stays native, and their home-grid New stays hidden.
+- Still open, and not blocking 051:
+  - OQ-4: should the home-grid and subgrid New close further?
+  - OQ-5: keep both "Add KPI Assessment" and "New KPI Assessment" on the KPI subgrid?
+
+## 2026-11-26 — Owner: a mapped field copies whatever its field security; 051 OQ-4 and OQ-5 closed
+
+- **Field-secured sources (supersedes "never copied until a same-profile-set rule exists"):** "if two records are related and there is field mapping then the field should copy write - security does not matter." A mapped value from the caller's filing parent is copied even when its source column is field-secured. This needs a follow-up task: today `FieldSecuredSourceRule` drops these values on create and on push. The other 064 boundaries are unchanged: the filing lookup, the invariant and access-conferring columns, sources outside the filing chain, the source Read check as the caller, and the secure-source owner rule. Not built yet. The access logic changes, so it goes to UAC-r2's gate before merge.
+  - **Consequence (owner-accepted):** a copied value is readable by whoever can read the target column. If that column is not field-secured, that is anyone who can read the new record, including the BFF's app-only read paths. An admin who wants the copy kept restricted secures the target column too. This joins the existing target-side known limit.
+  - **Bounds:** a copy reads only the caller's own filing parent, never another record.
+- **Post-mapping defaults:** the owner asked what this meant, so it is not decided yet. In code, the only default is the Office add-in create's "Assigned To = the creator's own contact", used when mapping leaves it empty. It is an access-conferring column, so it keeps the caller's checks under any answer. No mapping rule on dev sets a fixed value: all 57 are Copy rules.
+- **051 OQ-4:** closed. The owner knows of no other places to close New.
+- **051 OQ-5:** "only +New is required". The KPI subgrid keeps "New KPI Assessment" (the BFF create-then-open). "Add KPI Assessment" (`sprk.matter.subgrid.kpi.AddKpiButton`) is to be removed. This is a ribbon change; the dev import needs the owner's go.
+
+## 2026-11-27 — Owner: a mapped copy from the filing parent runs whatever the caller can read; Repair copies field-secured values too (task 067)
+
+- **Repair:** "Yes also field secured values." The Repair pass copies a value from a field-secured source column of the row's filing parent, like create and push.
+- **The caller-read mask:** "a field to field copy executed regardless of the user as access to the destination record." A mapped value from the record the row is filed under is copied whatever the caller can read on that record's columns. What is needed is the caller's access to the row being created or pushed. This lifts `MappingSourceCallerMask` (#2188) for the filing parent on create and at email send, and the as-caller source read on push for rows filed under the source by a listed Filing edge. Supersedes "the value is still read as the caller" (2026-11-26).
+  - **Consequence (owner-accepted):** a user who cannot read a field-secured column on the parent can still see its value. They create or push a child the column maps into, then read the child's target column. To keep a value restricted, field-secure the target column too.
+  - **Bounds, unchanged:**
+    - only the row's own filing parent (create: the caller's filing record, table and id; push: a listed Filing edge; Repair: the row's filing parent);
+    - any other source keeps the caller mask and the field-secured drop;
+    - the FR-04 source Read probe as the caller stays: a caller who cannot read the parent record at all maps nothing;
+    - every other 064 and 065 boundary is unchanged: the filing lookup's AppendTo refusal, invariant and access-conferring columns, adapter defaults, the secure-source owner rule, and the final whole-row check.
+  - The FR-04 probe is kept by default; the owner's answer did not name it. Lifting it too is open to the owner.
+- **No live test:** "No test required just implement it." No temporary dev rule is set up for a positive copy check.
+- Access logic changes, so UAC-r2 reviews the diff before merge.
+
+## 2026-11-27 (later) — Owner: send copies the full mapped content; invoice columns copy too; "a mapping rule maps regardless of user privileges" (task 067 review)
+
+- **Email send:** "The email need to be complete with all information." Send keeps the filing-parent copy: the analysis's mapped columns fill the email's subject and body whatever the caller can read on them. Consequence (owner-accepted): the value goes to the email's recipients.
+- **Invoices:** "All information on invoice need to be written regardless of user privileges." The invoice columns that the review fix had added to the access-model list (the totals, firm hold, vendor, review detail) copy from an invoice that is the filing parent like any other business column. The access-column registry (`ParentLineage.AccessColumns`) is no longer read for the field-mapping list; the list is the closed set of identity, invitation, secure-flag and file-pointer columns.
+- **Principle stated:** "when there is a data mapping rule the data will be mapped regardless of user privileges." Applied in task 067 to the filing parent's columns on create, send, push and Repair. Whether it also covers the record-level Read on the source, the identity and access columns, and sources other than the filing parent is put to the owner separately (each widens what a caller can read without access to the source record).
+- **Scope of the principle (owner, same day):** asked about the three remaining limits, the owner kept all three. (1) "Yes keep check 1": the caller's record-level Read on the source stays required. (2) Only the row's filing parent is copied past the caller's view; other sources keep the caller's view ("Ok"). (3) The access-model columns (identity, invitation, secure flags, file pointers, an invoice's firm and firm hold, a user's contact link) keep the caller's view ("Ok"). Invoice totals and review detail copy (access-control review: the caller already reads both; the invoice is never written).

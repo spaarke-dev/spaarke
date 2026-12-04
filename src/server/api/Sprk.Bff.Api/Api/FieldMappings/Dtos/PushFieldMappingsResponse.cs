@@ -91,7 +91,17 @@ public record PushFieldMappingsResponse
     /// Task 040 (FR-23): how many of the profile's rules a push did not apply (Default, Concat, Template, or not set to
     /// Manual Refresh). Skipped and counted, never an error.
     /// </summary>
+    /// <remarks>DI-051 (#3258): a rule whose source column is field-secured (or whose security cannot be told) is not applied
+    /// either, unless the pushed rows are filed under the source by a listed Filing edge (task 065); it is counted here and the
+    /// column it would have filled is named in <see cref="Warnings"/>.</remarks>
     public int? SkippedRuleCount { get; init; }
+
+    /// <summary>
+    /// #2181: the target columns of the Copy rules this push skipped because their Sync Mode is not Manual Refresh (One-time, the
+    /// default of a new rule). Each is counted in <see cref="SkippedRuleCount"/> and named in <see cref="Warnings"/>; this is the
+    /// structured list a client renders with its own text. Empty when no such rule was skipped; a column is listed once.
+    /// </summary>
+    public string[] OneTimeRuleColumns { get; init; } = [];
 
     /// <summary>
     /// Task 040 (FR-34), preview only: the confirmed ids (<c>childIds</c>) the server did not derive as children of the source

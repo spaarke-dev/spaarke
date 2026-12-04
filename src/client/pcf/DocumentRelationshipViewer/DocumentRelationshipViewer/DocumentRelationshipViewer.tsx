@@ -18,11 +18,17 @@ import {
 } from '@fluentui/react-components';
 import { DocumentFlowchart24Regular, Filter20Regular } from '@fluentui/react-icons';
 import { IInputs } from './generated/ManifestTypes';
-import { getEffectiveDarkMode, resolveThemeWithUserPreference } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { usePcfTheme } from '@spaarke/ui-components/dist/pcf-safe';
 import { DocumentGraph } from './components/DocumentGraph';
-import { useVisualizationApi, formatVisualizationError } from './hooks/useVisualizationApi';
-import type { DocumentNode } from './types/graph';
-import { RELATIONSHIP_TYPES, type RelationshipTypeKey } from './types/api';
+import {
+  useVisualizationApi,
+  formatVisualizationError,
+  RELATIONSHIP_TYPES,
+} from '@spaarke/ui-components/dist/components/DocumentRelationshipGraph';
+import type {
+  DocumentGraphNode as DocumentNode,
+  RelationshipTypeKey,
+} from '@spaarke/ui-components/dist/components/DocumentRelationshipGraph';
 import {
   getApiBaseUrl,
   getMsalClientId,
@@ -32,7 +38,7 @@ import {
 import { initializeAuth } from './authInit';
 
 // Control version - must match ControlManifest.Input.xml
-const CONTROL_VERSION = '1.0.38';
+const CONTROL_VERSION = '1.0.41';
 
 /**
  * Props for the DocumentRelationshipViewer component
@@ -133,20 +139,6 @@ const useStyles = makeStyles({
 });
 
 /**
- * Resolve theme based on context and system preferences (ADR-021)
- */
-function resolveTheme(context?: ComponentFramework.Context<IInputs>) {
-  return resolveThemeWithUserPreference(context);
-}
-
-/**
- * Check if dark mode is enabled
- */
-function isDarkMode(context?: ComponentFramework.Context<IInputs>): boolean {
-  return getEffectiveDarkMode(context);
-}
-
-/**
  * DocumentRelationshipViewer - Interactive graph visualization of related documents.
  *
  * This control displays a force-directed graph showing document relationships
@@ -166,8 +158,8 @@ export const DocumentRelationshipViewer: React.FC<IDocumentRelationshipViewerPro
   onDocumentSelect,
 }) => {
   const styles = useStyles();
-  const theme = resolveTheme(context);
-  const darkMode = isDarkMode(context);
+  // Live theme: follows a theme change in another tab or from the ribbon without a reload (FR-16, ADR-021).
+  const { theme, isDark: darkMode } = usePcfTheme(context);
 
   // Get input parameters
   // Use context.page.entityId (the record's GUID on the form) — same pattern as SemanticSearchControl.
@@ -347,7 +339,7 @@ export const DocumentRelationshipViewer: React.FC<IDocumentRelationshipViewerPro
   const errorMessage = error ? formatVisualizationError(error) : null;
 
   return (
-    <FluentProvider theme={theme}>
+    <FluentProvider theme={theme} style={{ colorScheme: darkMode ? 'dark' : 'light' }}>
       <div className={styles.container}>
         {/* Header */}
         <div className={styles.header}>

@@ -124,3 +124,33 @@ One full pass (sonnet-tier task, no auth/security tag). No F1. The reviewer ran 
 | 6 | Unused `_options` parameter kept | K4 | Cleanup later. |
 
 FR-16's per-wizard integration test is the live check below (criterion 5, not met until the deploy).
+
+## Live check on dev (owner go 2026-11-17; waits for the `sprk_createeventwizard` deploy)
+
+Merged to master as #2875 (merge 3df5ee9e3f). Deploy asked of UAC-r2. The dev web resource was last modified 2026-11-15 09:48Z (the bundle this deploy replaces).
+
+Setup, read from dev before the deploy:
+- Active profile "Matter to Event (Attorney Matrix)" (`24dc0ed2-537b-f111-ab0e-7ced8ddc4a05`). Eight Copy rules, all lookups, same name on both sides: `sprk_assignedattorney1/2`, `sprk_assignedparalegal1/2`, `sprk_assignedlawfirm1/2`, `sprk_assignedtointernal`, `sprk_assignedtoexternal`.
+- Parent: Matter PAT-176903 "Targeted Protein Degradation Patent Issuance" (`232852f8-a263-f111-ab0c-000d3a582930`). It has attorney 1 and 2, paralegal 1, law firm 1 and assigned-to-internal set. The other three mapped columns are empty on the parent, so they stay empty on the event.
+- **Fill-only cannot be shown through this wizard.** Its only person field is Assigned To (`sprk_assignedto`), which no rule maps, so no wizard value can meet a mapped one. Fill-only stays proven by the server tests (FR-02); the live check confirms that a mapped column the user never touched is filled and that `sprk_assignedto` carries the user's pick.
+- The Assigned To bind is chosen by `findNavProp(navProps, 'contact', 'assignedto')`. The exact-match test compares the hint with `sprk_assignedto` and never matches, so the first column containing "assignedto" wins, in metadata order. Wizard events on dev so far (e.g. EVT-000025) wrote `sprk_assignedto`. The live check confirms the column again.
+
+Checks: mapped columns present at first load; `sprk_assignedto` = the picked contact and nothing else changed; owner = the Matter's owning team; `EVT-nnnnnn` autonumber; a second event with no assignee gets the server default (or stays blank, per the Event row of `RecordTableRules.cs`); dark mode.
+
+### Result: PASS, 2026-11-23 23:11–23:14Z (dev; `sprk_createeventwizard` from master 3df5ee9e3f)
+
+Run in the owner's signed-in Chrome, from the "Create Event" command on Matter PAT-176903 (`232852f8-a263-f111-ab0c-000d3a582930`). Each new row was read back with the Web API as an admin. Log: session scratchpad `live023/`.
+
+| Check | Event A "FMSWP-023 live check A" (`e6a65599-be22-42e0-9f94-a8e744dab467`) | Event B "FMSWP-023 live check B" (`4290d1ce-d191-4165-ad8a-1cf8ed848d17`) |
+|---|---|---|
+| Mapped columns at first load | **PASS**: all eight equal the matter. Six set (attorney 1/2, paralegal 1, law firm 1/2, assigned-to-internal); paralegal 2 and assigned-to-external are empty on both | **PASS**, same eight |
+| Created in one write by the BFF | **PASS**: `createdon` = `modifiedon`; created and modified by `# mi-bff-api-dev` | **PASS** |
+| User's pick kept | **PASS**: `sprk_assignedto` = Jane Doe (picked in the wizard) | n/a: no pick; `sprk_assignedto` stays blank, as the Event row's server default applies to server writers only (`RecordTableRules.cs`) |
+| Owner = the matter's owning team (FR-09) | **PASS**: Spaarke Business Unit 1, the same as the matter | **PASS** |
+| Autonumber | **PASS**: EVT-000030 | **PASS**: EVT-000031 |
+| Regarding | **PASS**: the matter, shown on the event form at first load | **PASS** |
+| Console errors | none matching event, wizard, bff or mapping | none |
+
+**Dark mode: left for the owner.** The page's `themeOption=darkmode` flag turns the form dark, but the wizard stays light. The browser holds the user's explicit Spaarke preference `spaarke-theme` = `light`, which wins by design (`themeStorage.getEffectiveDarkMode`, ADR-021). Switching it would also change the theme for another session working on the same origin, so the owner checks by setting the Spaarke theme to dark and opening the wizard.
+
+Rows left on dev for later cleanup: events `e6a65599-be22-42e0-9f94-a8e744dab467` and `4290d1ce-d191-4165-ad8a-1cf8ed848d17`.

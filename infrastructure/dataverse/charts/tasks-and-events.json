@@ -1,0 +1,20 @@
+{
+  "metadata": {
+    "purpose": "sprk_chartdefinition record for VisualHost 'TASKS & EVENTS'. Main forms reference this row by the static chartDefinitionId parameter, so it is seeded with the fixed recordId.",
+    "source": "Exported from spaarkedev1 on 2026-12-02 (customer-provisioning-orchestration-r1). Reporting lookups (sprk_reportingentity / sprk_reportingview) are omitted: VisualHost does not read them and their target rows are not provisioned.",
+    "version": "1.0"
+  },
+  "recordId": "154bd4a4-f359-f111-a825-3833c5d9bcab",
+  "record": {
+    "sprk_name": "TASKS & EVENTS",
+    "sprk_chartid": "154bd4a4-f359-f111-a825-3833c5d9bcab",
+    "sprk_contextfieldname": "sprk_regardingmatter",
+    "sprk_createwizardenabled": true,
+    "sprk_createwizardkey": "event",
+    "sprk_drillthroughtarget": "sprk_eventspage.html",
+    "sprk_entitylogicalname": "sprk_event",
+    "sprk_fetchxmlquery": "<fetch top=\"10\"><entity name=\"sprk_event\"><attribute name=\"sprk_eventid\" /><attribute name=\"sprk_eventname\" /><attribute name=\"sprk_duedate\" /><attribute name=\"sprk_finalduedate\" /><attribute name=\"sprk_description\" /><attribute name=\"sprk_assignedto\" /><attribute name=\"sprk_eventtype_ref\" /><link-entity name=\"sprk_eventtype_ref\" from=\"sprk_eventtype_refid\" to=\"sprk_eventtype_ref\" alias=\"evtype\" link-type=\"inner\"><attribute name=\"sprk_name\" /><attribute name=\"sprk_eventtypecolor\" /><filter type=\"and\"><condition attribute=\"sprk_name\" operator=\"in\"><value>Task</value><value>Deadline</value><value>Reminder</value><value>To Do</value></condition></filter></link-entity><filter type=\"and\"><condition attribute=\"statecode\" operator=\"eq\" value=\"0\" /><condition attribute=\"sprk_eventstatus\" operator=\"eq\" value=\"1\" /><condition attribute=\"sprk_duedate\" operator=\"next-x-days\" value=\"5\" /></filter><order attribute=\"sprk_duedate\" descending=\"false\" /></entity></fetch>",
+    "sprk_optionsjson": "{\"aiSummaryField\":\"sprk_tasksummary\"}",
+    "sprk_visualtype": 100000006
+  }
+}
