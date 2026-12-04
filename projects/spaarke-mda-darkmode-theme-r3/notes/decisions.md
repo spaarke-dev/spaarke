@@ -101,3 +101,24 @@ Applied as a standard every Spaarke table's command bar is checked against in ta
   - Remove: Playbook Library. Hide: Check Access, Add to Queue, Queue Item Details.
   - Not mentioned, so unchanged: Save, Delete, Refresh, Navigator, Push Updates, Access, Word Templates, Run Report, Share.
   - Ownership to settle in 043 before any change: Playbook Library, Summarize Files and Find Similar are defined in the Matter, Event and Project ribbon sources under `infrastructure/dataverse/ribbon/`; Check Access and Access belong to the access-control ribbons (uac-r2).
+
+### Review page answers (owner, 2026-12-04) {#ribbon-review-answers}
+Review page: https://claude.ai/artifact/LX9QXPcfWgj34aodbDXvSv (328 changes on 32 tables; data `notes/ribbon-review/command-bars.json`). Owner: "for the To Do icon - do use the 'Microsoft To Do Icon'" and "for other proceed as recommended". Read as: every change row on the page is approved, plus the rows the answers below add.
+
+| # | Decision | Answer |
+|---|---|---|
+| 1 | Standard on forms and subgrids too | Yes (the by-analogy rows are approved) |
+| 2 | Hide Email a Link on forms | Yes (adds a form hide on every table where it shows) |
+| 3 | Button order | New first only; no full fixed order for now |
+| 4 | Create To Do icon | **The Microsoft To Do icon** (owner-approved specific asset; overrides the recommendation to keep `sprk_ToDoCheckmark32.svg`). Task 044 adds it as an `sprk_` SVG web resource taken from Microsoft's official product icon set, unmodified, used only on the Create To Do button(s) |
+| 5 | Icons | CalendarAdd, FolderAdd, DocumentSearch, TextDescription, ArrowUpload (Fluent), as `sprk_` SVG web resources |
+| 6 | Playbook Library | Remove on Matter, Project and Event |
+| 7 | Check Access | Hide on every table |
+| 8 | Theme switch table list (040) | Only tables in a Spaarke app's navigation |
+| 9 | Rule Review on `sprk_ruleset` | Leave; report to the owning project |
+| 10 | 6 dead hides on dev | Remove in task 044 |
+| 11 | Duplicate / source-only definitions | The owning projects, via the filed issues |
+| 12 | 87 default-bar tables | Not changed; only the 32 tables on the page |
+| 13 | Hiding Show Chart, Flow, Email a Link for everyone | Confirmed |
+
+Buttons another project owns (Native-create New, Create To Do, Playbook Library and the wizard family) still change only after that project agrees on its issue (task 044 constraint).

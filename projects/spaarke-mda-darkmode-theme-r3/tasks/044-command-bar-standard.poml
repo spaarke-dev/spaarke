@@ -3,7 +3,7 @@
   <metadata>
     <title>Command-bar standard: author the owner-approved command bars per table (source only)</title>
     <phase>4 Theme switch reach</phase>
-    <gate>blocked: needs 043 and the owner's approval of the review page; needs 040 (merge script)</gate>
+    <gate>blocked: needs 040 (merge script); 043 done and the review page approved 2026-12-04</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes shared entity-ribbon content on many tables (other projects' commands live there), adds icon web resources and extends a deployment script's input with tests</rigor-reason>
@@ -23,7 +23,7 @@
   <goal>`command-bar-standard.json` and its XML implement every approved row; the 040 dry run and Pester pass with it; a fixture per change kind (hide, relabel, icon, move, group) proves the merge; rows needing another project's agreement are applied only where that project agreed in writing (issue comment).</goal>
 
   <context>
-    <background>Owner 2026-12-04 (notes/decisions.md#ribbon-route): command-bar standard from the Matter and Project list views and the Matter form; one review page for every table (task 043); the cleanup ships in the same per-table merge as the Theme switch (040/041).</background>
+    <background>Owner approved the review page on 2026-12-04 (notes/decisions.md#ribbon-review-answers): every row on the page plus the rows decisions 2, 6 and 10 add; Create To Do uses the Microsoft To Do icon (decision 4, owner-approved asset, unmodified); New first only (decision 3); the 87 default-bar tables are out (decision 12). Owner 2026-12-04 (notes/decisions.md#ribbon-route): command-bar standard from the Matter and Project list views and the Matter form; one review page for every table (task 043); the cleanup ships in the same per-table merge as the Theme switch (040/041).</background>
     <relevant-files>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json</file>
       <file role="new">infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/ (one fixture per change kind)</file>
