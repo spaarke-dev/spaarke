@@ -740,3 +740,11 @@ Not done: F1 (above). No publish-size measurement (no package or new file in the
 **Known limit (K), filed per uac-r2:** a document Restricted between submit and the harness's content read is still read for that run. Suggested follow-up: re-check readability at the content-read step.
 
 **Also:** a comment by the state serializer's relaxed encoder: re-encode with the HTML-safe encoder if the raw column is ever returned to a browser (uac-r2 suggestion).
+
+## Dev engine image redeployed (2026-12-03, owner go)
+
+- CI's `build-intake-engine-image.yml` ran on the merge commit `2e39d49cab` (green, Trivy gate passed) and pushed tags `2e39d49cab…` and `2026.12.03-34`.
+- The dev engine job now runs that image, pinned by digest `sha256:28fe8bff…4921`, set with `az containerapp job update --image` (image only; environment, scale rule and identity unchanged). The job validated the pull at update.
+- Rollback: the previous digest `sha256:125e735f…eac`.
+- No job execution has run since 2026-11-27, so nothing was in flight. The job runs only when a message arrives; no test message was sent.
+- Multi-subject runs are now possible on dev once the Front Door door is switched on (the next step, owner go).
