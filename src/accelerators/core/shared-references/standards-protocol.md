@@ -23,6 +23,10 @@ use the baseline and say so.
 
 Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`,
 adding `--profile <the attorney profile>` when the profile exists (it applies the house positions below).
+Run it with `--profile` on every path, so house positions never depend on which standard you use:
+with the baseline, parse `references/baseline-mutual.md`; with a `.docx` playbook, parse
+`references/baseline-mutual.md` too, only to read `house_positions`, `unmapped_house_positions` and
+`house_suffix`.
 
 - Exit 3 (format violation): show the listed errors, do not guess. Offer to use the baseline instead.
 - `silent_topics`: for each, apply the baseline position and mark the topic "playbook silent;
@@ -40,10 +44,12 @@ whichever standard you chose above, the baseline included, and win where they di
   position on the topic. A clause that meets the playbook (or its fallback) but not the house position
   is a deviation, not compliant or fallback. The playbook's other lines on the topic (model language,
   priority) still apply where they do not contradict it. In the review result, `basis` starts
-  `House position:` with the attorney's words.
+  `House position:` with the attorney's words. This wins over "playbook silent": on a silent topic
+  with a house position, the basis is `House position: <words> (playbook silent)`.
 - `unmapped_house_positions`: positions with no topic id. Apply each where it fits by judgment, name
   the topic you applied it to, and say "house position placed by the model" in its `basis`.
-- `house_position_warnings`: show them in one line; they never stop the review.
+- `house_position_warnings`: show them in one line; they never stop the review (an unreadable
+  profile is one of them: review without house positions and say so).
 - A house position never adds a topic: it only changes the position on a topic you already review.
 
 ## Provenance line (mandatory)

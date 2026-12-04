@@ -53,6 +53,7 @@ skills:
     references:
       - core/shared-references/guardrails.md
       - core/shared-references/playbook-format.md
+      - practices/nda/positions/baseline-mutual.md # a valid playbook for step 4's house-positions check
       - generated/topics.json
       - { from: practices/nda/onboarding.md, as: onboarding-nda.md }
     assets:

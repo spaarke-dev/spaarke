@@ -123,6 +123,11 @@ def cross_check(review, plan):
                          f"'{posture}' it gets no change; drop the edit (a comment-only entry is fine) and list it "
                          f"in open_questions, or use posture 'aggressive' if the user asked for preferred positions")
     for tid, t in by_topic.items():
+        if t.get("status") == "fallback" and str(t.get("basis") or "").lstrip().lower().startswith("house position"):
+            # A house position replaces the playbook's position, fallback included: short of it is a deviation.
+            probs.append(f"review topic {tid}: the attorney's house position applies, so the playbook's fallback "
+                         f"does not pass; rate it against the house position (status 'deviation' when the clause "
+                         f"falls short of it, 'compliant' when it meets it)")
         if t.get("action") == "edit" and tid not in planned:
             probs.append(f"review topic {tid}: action 'edit' but the plan has no edit for it")
     return probs, planned

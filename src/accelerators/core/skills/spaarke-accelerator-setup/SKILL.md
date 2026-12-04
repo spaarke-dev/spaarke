@@ -43,9 +43,8 @@ run here. Also report whether `spaarke-nda-review` is listed among the user's sk
 
 Practice-specific questions are in `references/onboarding-nda.md` (Full only). Its house-positions
 question fills the profile's `## House positions` section: one `<topic id>: <position>` line each, ids
-from `references/topics.json`. Quick writes `(none) [DEFAULT]`. Check what you wrote:
-`python scripts/playbook_parse.py <the playbook in use> --topics references/topics.json --profile <profile>`; every
-house position must appear under `house_positions` (or `unmapped_house_positions` when it fits no topic).
+from `references/topics.json`, each on ONE line (never wrapped), the id plain (no backticks or bold).
+Quick writes `(none) [DEFAULT]`. Step 4 checks them.
 
 ## 3. Playbook
 
@@ -61,7 +60,12 @@ A Word `.docx` playbook cannot be imported in this version: say so and offer (a)
 
 Fill `references/profile-template.md` and save it as `Documents/Cowork/Profile/legal-profile.md`
 in the user's OneDrive. Every value the user did not give is written with `[DEFAULT]`; every
-skipped step is `[PENDING]`. Show the file before saving. Then tell the user where it was
+skipped step is `[PENDING]`. Before showing it, write the draft to the working folder and check the
+house positions: `python scripts/playbook_parse.py references/baseline-mutual.md --topics references/topics.json --profile <draft>`
+(the baseline only gives the check a valid playbook; the user's own playbook choice is unchanged).
+Every line you mapped to a topic id must come back under `house_positions` with the same words, and
+only the lines you left without an id may come back under `unmapped_house_positions`. Anything else
+(a warning, a missing or cut-short position): fix the line and check again. Show the file before saving. Then tell the user where it was
 actually saved (path as reported by the save), because later skills read it from there.
 
 ## 5. Custom-instructions block

@@ -68,6 +68,9 @@ no change to the text. If the user might still want the preferred position, add 
 fallback topic the same way. Only with Approach = Aggressive may the plan move a fallback clause to
 the preferred position, and its comment then says it is a request, not a requirement.
 `review_visuals.py` refuses a plan that changes a fallback clause under any other approach.
+**Except a topic with a house position:** the attorney's position replaces the playbook's, fallback
+included, so a clause short of it is `deviation` (basis `House position: <their words>`), never
+`fallback`; `review_visuals.py` refuses a house-position topic rated `fallback`.
 
 Write the result to `review.json` (`references/review-result.schema.json`): one entry for **every**
 checklist topic, each with `rating` (GREEN = preferred position; YELLOW = fallback or minor

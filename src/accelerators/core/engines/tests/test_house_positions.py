@@ -4,6 +4,7 @@ The defect this guards: setup asked for "positions you always hold", the profile
 read them, so what the attorney said was silently ignored."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,10 +77,46 @@ class HousePositionsTests(unittest.TestCase):
         self.assertEqual(warnings, ["house position topic nda.no-such-topic is not in the topics catalogue"])
 
     def test_the_sections_own_explanation_lines_are_not_positions(self):
-        # must-not-fire: the template's two explanation lines stay out of every list
-        positions, unmapped, _ = self.parse(PROFILE)
-        self.assertFalse([u for u in unmapped if u.startswith(("Positions you always hold", "One per line"))])
+        # must-not-fire: the template's two '> ' note lines stay out of every list
+        positions, unmapped, warnings = self.parse(PROFILE)
+        self.assertFalse([x for x in json.dumps([positions, unmapped, warnings]).split('"')
+                          if "Positions you always hold" in x or "One per line" in x])
         self.assertEqual(len(positions), 2)
+
+    def test_the_real_template_section_yields_nothing_until_filled(self):
+        # must-not-fire on the shipped template itself, with the placeholder set to setup's Quick value
+        path = os.path.join(HERE, "..", "..", "skills", "spaarke-accelerator-setup", "references", "profile-template.md")
+        with open(path, encoding="utf-8") as f:
+            template = f.read().replace("{{house_positions}}", "(none) [DEFAULT]")
+        self.assertEqual(self.parse(template), ([], [], []))
+
+    def test_markdown_dressing_around_the_id_is_accepted(self):
+        for line in ("`nda.residuals`: never", "**nda.residuals**: never", "1. nda.residuals: never",
+                     "2) nda.residuals: never", "NDA.Residuals: never", "* nda.residuals: never"):
+            positions, unmapped, warnings = self.parse(f"## House positions\n{line}\n")
+            self.assertEqual(positions, [{"topic": "nda.residuals", "position": "never"}], line)
+            self.assertEqual((unmapped, warnings), ([], []), line)
+
+    def test_a_mistyped_prefix_is_reported_not_skipped(self):
+        positions, unmapped, warnings = self.parse("## House positions\nnad.residuals: never\ne.g: Florida law\n")
+        self.assertEqual(positions, [])
+        self.assertEqual(unmapped, ["nad.residuals: never", "e.g: Florida law"])
+        self.assertEqual(len(warnings), 2)
+
+    def test_a_sub_heading_inside_the_section_does_not_end_it(self):
+        positions, _, _ = self.parse("## House positions\n### NDA\nnda.term: 1 year.\n### Other\nnda.residuals: no\n")
+        self.assertEqual([p["topic"] for p in positions], ["nda.term", "nda.residuals"])
+
+    def test_practice_prefixes_cover_every_shipped_practice(self):
+        """PRACTICE_PREFIXES decides 'another practice' (skip) vs 'typo' (report); a new practice must be added."""
+        practices = os.path.join(HERE, "..", "..", "..", "practices")
+        found = set()
+        for name in os.listdir(practices):
+            path = os.path.join(practices, name, "topics.yaml")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    found |= set(re.findall(r"(?m)^\s*-\s+id:\s+([a-z]+)\.", f.read()))
+        self.assertEqual(found, playbook_parse.PRACTICE_PREFIXES)
 
     def test_none_and_setup_markers_mean_no_house_positions(self):
         for body in ("(none) [DEFAULT]", "(none)", "[PENDING]", ""):
@@ -143,17 +180,44 @@ class ParseWithProfileTests(unittest.TestCase):
         _, out, _ = run_main(self.pb, "--topics", self.cat, "--side", "mutual", "--profile", self.prof)
         self.assertEqual(json.loads(out)["house_suffix"], " + 1 house position (nda.term)")
 
-    def test_a_missing_profile_file_is_bad_input(self):
-        code, _, err = run_main(self.pb, "--topics", self.cat, "--profile", os.path.join(self.tmp.name, "nope.md"))
-        self.assertEqual(code, 2)
-        self.assertIn("error", err)
+    def test_a_missing_or_unreadable_profile_is_a_warning_not_a_failure(self):
+        cp1252 = os.path.join(self.tmp.name, "cp1252.md")
+        with open(cp1252, "wb") as f:
+            f.write("## House positions\nnda.term: never – ever\n".encode("cp1252") + b"\x81\x8d")
+        for prof in (os.path.join(self.tmp.name, "nope.md"), cp1252):
+            code, out, _ = run_main(self.pb, "--topics", self.cat, "--side", "mutual", "--profile", prof)
+            self.assertEqual(code, 0, prof)
+            r = json.loads(out)
+            self.assertEqual((r["house_positions"], r["house_suffix"]), ([], ""), prof)
+            self.assertEqual(len(r["house_position_warnings"]), 1, prof)
+            self.assertIn(os.path.basename(prof), r["house_position_warnings"][0])
 
     def test_a_bad_profile_never_fails_a_valid_playbook(self):
         with open(self.prof, "w", encoding="utf-8") as f:
-            f.write("## House positions\n#### weird\nnot: a topic\n")
+            f.write("## House positions\nnot: a topic\n???\n#### weird\n")
         code, out, _ = run_main(self.pb, "--topics", self.cat, "--side", "mutual", "--profile", self.prof)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out)["house_positions"], [])
+        r = json.loads(out)
+        self.assertEqual(r["house_positions"], [])
+        self.assertEqual(r["unmapped_house_positions"], ["not: a topic", "???"])
+
+
+class FallbackCrossCheckTests(unittest.TestCase):
+    """review_visuals refuses a house-position topic rated 'fallback' (the playbook's fallback no longer passes)."""
+
+    @staticmethod
+    def problems(basis):
+        import review_visuals
+        review = {"topics": [{"topic": "nda.residuals", "status": "fallback", "action": "none", "basis": basis}]}
+        return review_visuals.cross_check(review, {"edits": [], "review_basis": {"posture": "balanced"}})[0]
+
+    def test_fires_on_a_house_position_topic_rated_fallback(self):
+        probs = self.problems("House position: never accept residuals")
+        self.assertEqual(len(probs), 1)
+        self.assertIn("house position", probs[0])
+
+    def test_quiet_on_an_ordinary_fallback_topic(self):
+        self.assertEqual(self.problems("Playbook fallback: unaided memory only"), [])
 
 
 if __name__ == "__main__":

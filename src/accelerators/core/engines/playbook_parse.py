@@ -173,8 +173,14 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
 
 
 HOUSE_HEADING_RE = re.compile(r"^##\s+House positions\s*$", re.IGNORECASE)
-HOUSE_LINE_RE = re.compile(r"^(?P<id>[a-z][a-z0-9]*\.[a-z0-9][a-z0-9-]*)\s*:\s*(?P<text>\S.*)$")
+SECTION_END_RE = re.compile(r"^#{1,2}\s")  # a '###' line inside the section is a note, not the end of it
+# The id may come wrapped in Markdown emphasis or code (`nda.x`, **nda.x**) and in any case; it is normalised.
+HOUSE_LINE_RE = re.compile(r"^[`*_]*(?P<id>[A-Za-z][A-Za-z0-9]*\.[A-Za-z0-9][A-Za-z0-9-]*)[`*_]*\s*:\s*(?P<text>\S.*)$")
+LIST_MARKER_RE = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
 HOUSE_NONE = {"(none)", "none", "n/a", "-", "[pending]", "[default]"}
+# Every practice the accelerator ships (topics.yaml id prefixes). A line whose prefix is one of these but not this
+# review's belongs to another practice and is skipped quietly; any other prefix is a typo and is reported.
+PRACTICE_PREFIXES = {"nda", "lh"}
 
 
 def house_positions(profile_text, catalogue_ids):
@@ -192,11 +198,11 @@ def house_positions(profile_text, catalogue_ids):
             continue
         if not inside:
             continue
-        if line.startswith("#"):
+        if SECTION_END_RE.match(line):
             break  # the next section ends it
-        if line.startswith(">"):
-            continue  # a note (the template's explanation), never a position
-        line = re.sub(r"^[-*•]\s+", "", line).strip()
+        if line.startswith((">", "#")):
+            continue  # a note (the template's explanation) or a sub-heading, never a position
+        line = LIST_MARKER_RE.sub("", line).strip()
         line = re.sub(r"\s*\[(?:DEFAULT|PENDING)\]\s*$", "", line, flags=re.IGNORECASE).strip()  # setup's markers
         if not line or line.lower() in HOUSE_NONE:
             continue
@@ -204,9 +210,15 @@ def house_positions(profile_text, catalogue_ids):
         if not m:
             unmapped.append(line)
             continue
-        tid, text = m.group("id"), m.group("text").strip()
-        if tid.split(".", 1)[0] not in prefixes:
-            continue  # another practice's house position
+        tid, text = m.group("id").lower(), m.group("text").strip()
+        prefix = tid.split(".", 1)[0]
+        if prefix not in prefixes:
+            if prefix in PRACTICE_PREFIXES:
+                continue  # another practice's house position
+            warnings.append(f"house position {tid!r} has no known practice prefix ({', '.join(sorted(prefixes))}); "
+                            f"check the topic id")
+            unmapped.append(line)
+            continue
         if tid not in catalogue_ids:
             warnings.append(f"house position topic {tid} is not in the topics catalogue")
             unmapped.append(line)
@@ -253,10 +265,6 @@ def main(argv=None):
         with open(a.playbook, encoding="utf-8-sig") as f:
             text = f.read()
         cat = load_catalogue(a.topics)
-        profile_text = None
-        if a.profile:
-            with open(a.profile, encoding="utf-8-sig") as f:
-                profile_text = f.read()
     except (OSError, ValueError, KeyError) as ex:
         print(json.dumps({"error": str(ex)}), file=sys.stderr)
         return 2
@@ -265,8 +273,15 @@ def main(argv=None):
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
-    if profile_text is not None:
-        apply_house_positions(result, *house_positions(profile_text, cat))
+    if a.profile:
+        # Problems in the profile never fail the parse: the playbook is valid, so the review goes on without them.
+        try:
+            with open(a.profile, encoding="utf-8-sig") as f:
+                found = house_positions(f.read(), cat)
+        except (OSError, UnicodeDecodeError) as ex:
+            found = ([], [], [f"profile {a.profile} could not be read ({type(ex).__name__}: {ex}); "
+                              f"no house positions applied"])
+        apply_house_positions(result, *found)
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
