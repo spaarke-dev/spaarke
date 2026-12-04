@@ -130,7 +130,7 @@ public class EmailDocumentMappingTargetsTests
             ]));
 
         var email = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-            entities.Object, Document, [Plain, Archive, Missing], ["sprk_clientreference", "sprk_matter"], CancellationToken.None);
+            entities.Object, Document, [Plain, Archive, Missing], ["sprk_clientreference", "sprk_matter"], AllWritable, CancellationToken.None);
 
         email.Should().BeEquivalentTo([Archive, Missing]);
         var query = reads.Should().ContainSingle().Subject;
@@ -144,17 +144,17 @@ public class EmailDocumentMappingTargetsTests
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
 
         (await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-                entities.Object, Document, [Plain], ["sprk_clientreference", "sprk_parentdocument"], CancellationToken.None))
+                entities.Object, Document, [Plain], ["sprk_clientreference", "sprk_parentdocument"], AllWritable, CancellationToken.None))
             .Should().BeEmpty();
         (await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-                entities.Object, "sprk_event", [Plain], ["sprk_matter"], CancellationToken.None))
+                entities.Object, "sprk_event", [Plain], ["sprk_matter"], AllWritable, CancellationToken.None))
             .Should().BeEmpty("another table is never read (must not fire)");
     }
 
     [Fact]
     public async Task WithNoReader_EveryChildIsAnEmailDocument_FailClosed() =>
         (await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-            null, Document, [Plain, Archive], ["sprk_relatedproject"], CancellationToken.None))
+            null, Document, [Plain, Archive], ["sprk_relatedproject"], AllWritable, CancellationToken.None))
         .Should().BeEquivalentTo([Plain, Archive]);
 
     [Fact]
@@ -167,10 +167,107 @@ public class EmailDocumentMappingTargetsTests
                 q.Criteria.Conditions.Single().Values.Cast<Guid>().Select(id => new Entity(Document, id)).ToList()));
 
         var email = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-            entities.Object, Document, ids, ["sprk_matter"], CancellationToken.None);
+            entities.Object, Document, ids, ["sprk_matter"], AllWritable, CancellationToken.None);
 
         email.Should().BeEmpty();
         entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    private static Task<IReadOnlyCollection<Guid>> AllWritable(IReadOnlyList<Guid> ids, CancellationToken _) =>
+        Task.FromResult<IReadOnlyCollection<Guid>>(ids);
+
+    /// <summary>UAC-r2 condition 4: each query selects exactly the three marker columns and names at most 50 ids.</summary>
+    [Fact]
+    public async Task EachQuery_SelectsExactlyTheThreeMarkers_AndNamesAtMostFiftyIds()
+    {
+        var ids = Enumerable.Range(1, 2 * EmailDocumentMappingTargets.IdsPerQuery + 3).Select(_ => Guid.NewGuid()).ToList();
+        var reads = new List<QueryExpression>();
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => reads.Add(q))
+            .ReturnsAsync(new EntityCollection());
+
+        await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+            entities.Object, Document, ids, ["sprk_matter"], AllWritable, CancellationToken.None);
+
+        EmailDocumentMappingTargets.IdsPerQuery.Should().Be(50);
+        reads.Should().HaveCount(3);
+        foreach (var q in reads)
+        {
+            q.EntityName.Should().Be(Document);
+            q.ColumnSet.AllColumns.Should().BeFalse();
+            q.ColumnSet.Columns.Should().BeEquivalentTo(["sprk_isemailarchive", "sprk_relatedcommunication", "sprk_parentdocument"]);
+            q.Criteria.Conditions.Should().ContainSingle().Which.Values.Should().HaveCountLessThanOrEqualTo(50);
+        }
+
+        reads.SelectMany(q => q.Criteria.Conditions.Single().Values.Cast<Guid>()).Should().BeEquivalentTo(ids);
+    }
+
+    /// <summary>UAC-r2 condition 1: a child the caller may not write is never read, and counts as an email document whatever its
+    /// markers (so the answer about it never depends on them).</summary>
+    [Fact]
+    public async Task AChildTheCallerMayNotWrite_IsNeverRead_AndCountsAsAnEmailDocument()
+    {
+        var reads = new List<QueryExpression>();
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => reads.Add(q))
+            .ReturnsAsync(new EntityCollection([new Entity(Document, Plain) { ["sprk_isemailarchive"] = false }]));
+
+        var email = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+            entities.Object, Document, [Plain, Missing], ["sprk_matter"],
+            (_, _) => Task.FromResult<IReadOnlyCollection<Guid>>([Plain]), CancellationToken.None);
+
+        email.Should().BeEquivalentTo([Missing]);
+        reads.SelectMany(q => q.Criteria.Conditions.Single().Values.Cast<Guid>()).Should().BeEquivalentTo([Plain]);
+    }
+
+    /// <summary>When the caller may write none of the children, nothing is read and every child counts as an email document.</summary>
+    [Fact]
+    public async Task WhenTheCallerMayWriteNoChild_NothingIsRead()
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+
+        var email = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+            entities.Object, Document, [Plain, Archive], ["sprk_matter"],
+            (_, _) => Task.FromResult<IReadOnlyCollection<Guid>>([]), CancellationToken.None);
+
+        email.Should().BeEquivalentTo([Plain, Archive]);
+    }
+
+    /// <summary>UAC-r2 condition 5: the app-only marker read stays a refusal input of the push. Its only callers are the push
+    /// apply and the push preview; a new caller must be reviewed for access (and added here) first.</summary>
+    [Fact]
+    public void TheMarkerRead_HasOnlyThePushCallers()
+    {
+        var root = RepoRoot();
+        var src = Path.Combine(root, "src");
+        var callers = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => File.ReadAllText(f).Contains("EmailDocumentsAmongAsync(", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        callers.Should().Equal(
+            "src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs",
+            "src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingPushFamily.cs",
+            "src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/EmailDocumentMappingTargets.cs");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            var git = Path.Combine(dir, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+                return dir;
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+
+        throw new InvalidOperationException("Repository root not found above " + AppContext.BaseDirectory);
     }
 
     // ── push selection: the two link columns are never selected (DI-053 refuses them first, by the app-only predicate) ─

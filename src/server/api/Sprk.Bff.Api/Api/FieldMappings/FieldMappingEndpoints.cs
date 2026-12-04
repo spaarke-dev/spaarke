@@ -908,7 +908,10 @@ public static class FieldMappingEndpoints
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
                 writtenTargets: writtenTargets,
-                emailDocumentSkippedColumns: emailDocumentSkips);
+                emailDocumentSkippedColumns: emailDocumentSkips,
+                // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
+                writableAmong: (ids, token) => CallerWritableAmongAsync(
+                    probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token));
 
             // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
             sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
@@ -1561,7 +1564,8 @@ public static class FieldMappingEndpoints
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
         ISet<string>? writtenTargets = null,
-        ISet<string>? emailDocumentSkippedColumns = null)
+        ISet<string>? emailDocumentSkippedColumns = null,
+        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1587,7 +1591,10 @@ public static class FieldMappingEndpoints
         // written, and only when a rule targets a column refused on an email document only. A child the read does not return
         // counts as one (fail closed); a fault fails the push before anything is written.
         var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
-            appOnlyEntities, targetEntity, childRecordIds, rules.Select(r => (string?)r.TargetField), ct);
+            appOnlyEntities, targetEntity, childRecordIds, rules.Select(r => (string?)r.TargetField),
+            // Only children the caller may write (asked as the caller) are read; with no answer, none is (every child counts as one).
+            writableAmong ?? NoChildWritable,
+            ct);
 
         foreach (var childRecordId in childRecordIds)
         {
@@ -2297,6 +2304,24 @@ public static class FieldMappingEndpoints
     /// <summary>The id a log entry is found by: the request's trace id, else a fresh one.</summary>
     private static string CorrelationId() =>
         System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+
+    /// <summary>Task 080: the write filter when a caller of <see cref="ApplyMappingsToChildRecordsAsync"/> gives none: no child is
+    /// taken as writable, so no marker is read and every document child counts as an email document (fail closed).</summary>
+    private static Task<IReadOnlyCollection<Guid>> NoChildWritable(IReadOnlyList<Guid> ids, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyCollection<Guid>>([]);
+
+    /// <summary>Task 080: the children among <paramref name="ids"/> the CALLER may write, asked as the caller in one batch (the
+    /// preview's question). An answer that cannot be had reads as no Write.</summary>
+    private static async Task<IReadOnlyCollection<Guid>> CallerWritableAmongAsync(
+        CallerRecordAccessProbe probe, string? callerToken, IGenericEntityService entityService, string targetEntity,
+        IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+            return [];
+        var set = await entityService.GetEntitySetNameAsync(targetEntity, ct);
+        var rights = await probe.GetCallerRightsForRecordsAsync(callerToken, ids.Select(id => (set, id)).ToList(), ct);
+        return ids.Where((_, i) => i < rights.Count && OperationAccessPolicy.HasRequiredRights(rights[i], WriteOperation)).ToList();
+    }
 
     /// <summary>
     /// Whether a rule's target column is one a push may write at all: the table is not writer-only, the column is not set by

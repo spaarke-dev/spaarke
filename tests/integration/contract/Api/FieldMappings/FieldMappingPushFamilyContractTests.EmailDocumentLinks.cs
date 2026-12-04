@@ -31,10 +31,10 @@ public partial class FieldMappingPushFamilyContractTests
     };
 
     /// <summary>A matter → document push of the ordinary column and both link columns; ChildA is the email document.</summary>
-    private static async Task<World> DocumentFamilyAsync(string marker, object value)
+    private static async Task<World> DocumentFamilyAsync(string marker, object value, Guid[]? writable = null)
     {
         var world = await World.StartAsync(
-            writable: [ChildA, ChildB, ChildC], target: "sprk_document", targetSet: "sprk_documents",
+            writable: writable ?? [ChildA, ChildB, ChildC], target: "sprk_document", targetSet: "sprk_documents",
             rules: [.. EmailDocumentLinkTargets.Select(t => PushHost.Rule(Column, 0, t, 0)), PushHost.Rule(Column, 0, Column, 0)],
             filingColumn: "sprk_matter");
         world.Dataverse.AttributeNames.UnionWith(EmailDocumentLinkTargets);
@@ -160,6 +160,72 @@ public partial class FieldMappingPushFamilyContractTests
 
         response.IsSuccessStatusCode.Should().BeFalse(await response.Content.ReadAsStringAsync());
         world.Host.Writes.Should().BeEmpty("nothing is written when the email documents cannot be told apart");
+    }
+
+    private static IEnumerable<Guid> MarkerReadIds(World world) =>
+        world.Host.Entities.Invocations
+            .Where(i => i.Method.Name == "RetrieveMultipleAsync" && i.Arguments[0] is QueryExpression q
+                        && q.EntityName == "sprk_document" && q.ColumnSet.Columns.Contains("sprk_isemailarchive"))
+            .SelectMany(i => ((QueryExpression)i.Arguments[0]).Criteria.Conditions.Single().Values.Cast<Guid>());
+
+    /// <summary>UAC-r2 condition 1: on the apply and the preview, a child the caller may not write is never in the app-only
+    /// marker read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChildTheCallerMayNotWrite_IsNeverInTheMarkerRead(bool preview)
+    {
+        await using var world = await DocumentFamilyAsync("sprk_isemailarchive", true, writable: [ChildA, ChildC]);
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            preview,
+            childIds = new[] { ChildA, ChildB },
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var read = MarkerReadIds(world).ToList();
+        read.Should().Contain(ChildA, "the writable child is read");
+        read.Should().NotContain(ChildB, "a child the caller may not write is never read app-only");
+    }
+
+    /// <summary>UAC-r2 condition 2: neither response carries a marker value. Every id in the body is one the caller sent (the
+    /// source and the children); the communication and parent-document ids never appear, nor does an archive flag.</summary>
+    [Theory]
+    [InlineData("sprk_relatedcommunication", false)]
+    [InlineData("sprk_relatedcommunication", true)]
+    [InlineData("sprk_parentdocument", false)]
+    [InlineData("sprk_parentdocument", true)]
+    public async Task TheResponse_CarriesNoMarkerValue(string marker, bool preview)
+    {
+        var markerId = Guid.Parse(marker == "sprk_parentdocument"
+            ? "08000000-0000-4000-8000-0000000000d0"
+            : "08000000-0000-4000-8000-0000000000c0");
+        await using var world = await DocumentFamilyAsync(marker, new EntityReference(
+            marker == "sprk_parentdocument" ? "sprk_document" : "sprk_communication", markerId));
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            preview,
+            childIds = new[] { ChildA, ChildB },
+        });
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        text.Should().Contain(EmailDocumentMappingTargets.ReasonCode, "the skip is reported");
+        var ids = System.Text.RegularExpressions.Regex.Matches(
+                text, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+            .Select(m => Guid.Parse(m.Value))
+            .ToHashSet();
+        ids.Should().NotContain(markerId, "a marker value never leaves the server");
+        ids.Should().BeSubsetOf(new[] { MatterId, ChildA, ChildB }, "only ids the caller sent");
+        text.Should().NotContain("isemailarchive", "no marker column or value is reported");
     }
 
     /// <summary>Must not fire: a push onto another table never reads the document markers.</summary>

@@ -117,15 +117,25 @@ internal static class EmailDocumentMappingTargets
     /// caller's read could hide a marker): one query per <see cref="IdsPerQuery"/> ids, <c>$select</c> of the
     /// <see cref="MarkerColumns"/> only. Read only when it matters: the table is <c>sprk_document</c> and one of
     /// <paramref name="targetColumns"/> is refused on an email document only; otherwise nothing is read and no id is returned.
-    /// Fails closed: with no reader every id is an email document, and so is an id the read does not return. A fault propagates
-    /// (nothing has been written yet).
     /// </summary>
+    /// <remarks>
+    /// <para><b>Only children the caller may write.</b> <paramref name="writableAmong"/> answers, as the caller, which ids they may
+    /// write (required; asked only when the read is needed). Only those ids are read. Every other id is counted as an email
+    /// document without being read, so the answer about a row the caller cannot write never depends on its markers.</para>
+    /// <para><b>Fails closed.</b> With no reader every id is an email document, and so is an id the read does not return. A fault
+    /// propagates (nothing has been written yet).</para>
+    /// <para><b>A refusal input only.</b> The answer decides which mapping values are skipped; it is never shown as data, and
+    /// no marker value leaves this method (only the set of ids). The push apply and the push preview are its only callers
+    /// (guarded by <c>EmailDocumentMappingTargetsTests.TheMarkerRead_HasOnlyThePushCallers</c>).</para>
+    /// </remarks>
     internal static async Task<IReadOnlySet<Guid>> EmailDocumentsAmongAsync(
         IGenericEntityService? appOnly, string? table, IReadOnlyCollection<Guid> ids, IEnumerable<string?> targetColumns,
+        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>> writableAmong,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(targetColumns);
+        ArgumentNullException.ThrowIfNull(writableAmong);
         if (ids.Count == 0
             || !targetColumns.Any(c => MayBeRefused(table, c) && !Refuses(table, c, isEmailDocument: false)))
         {
@@ -136,8 +146,11 @@ internal static class EmailDocumentMappingTargets
         if (appOnly is null)
             return distinct.ToHashSet();
 
+        var writable = (await writableAmong(distinct, ct).ConfigureAwait(false) ?? [])
+            .Where(distinct.Contains)
+            .ToHashSet();
         var notEmailDocuments = new HashSet<Guid>();
-        foreach (var chunk in distinct.Chunk(IdsPerQuery))
+        foreach (var chunk in distinct.Where(writable.Contains).Chunk(IdsPerQuery))
         {
             var query = new QueryExpression(DocumentTable)
             {

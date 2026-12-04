@@ -128,7 +128,10 @@ internal static class FieldMappingPushFamily
                 // Task 080: which children are email documents, read app-only as the apply reads it (the same predicate and read).
                 var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
                     entityService, input.TargetEntity, writable.Select(c => c.Id).ToList(),
-                    planned.Select(p => (string?)p.Rule.TargetField), ct).ConfigureAwait(false);
+                    planned.Select(p => (string?)p.Rule.TargetField),
+                    // Every id here already passed the caller's own Write check (the rights above, asked as the caller).
+                    writableAmong: static (ids, _) => Task.FromResult<IReadOnlyCollection<Guid>>(ids),
+                    ct).ConfigureAwait(false);
 
                 foreach (var child in writable)
                 {
