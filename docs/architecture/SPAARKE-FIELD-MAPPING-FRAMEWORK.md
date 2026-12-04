@@ -78,7 +78,7 @@ These are the option-set integer values a maker sees as labels on the form, and 
 | `sprk_mapping_type` | `0`=Copy · `1`=Default · `2`=Concat · `3`=Template |
 | `sprk_sourcefieldtype` / `sprk_targetfieldtype` | `0`=Text · `1`=Lookup · `2`=OptionSet · `3`=Number · `4`=DateTime · `5`=Boolean · `6`=Memo |
 | `sprk_compatibilitymode` (rule table) | `0`=Strict · `1`=Resolve |
-| `sprk_syncmode` (rule table) | `0`=One-time · `1`=Manual Refresh. Read into `FieldMappingRuleEntity.SyncMode` on every rule read (an empty value reads as One-time). `/push` (task 040) applies Copy rules at Manual Refresh. Existing Copy rules are given the value of their **class** once by `scripts/Set-FieldMappingRuleSyncMode.ps1`: an Assigned-To target column and a filing target column stay 0 (One-time), plain data is 1; new rules default to 0 |
+| `sprk_syncmode` (rule table) | `0`=One-time · `1`=Manual Refresh. Read into `FieldMappingRuleEntity.SyncMode` on every rule read (an empty value reads as One-time). `/push` (task 040) applies Copy rules at Manual Refresh. A push names each plain-data Copy rule it skips for One-time (#2181): a fixed warning and the target column in `oneTimeRuleColumns`, on a preview and an apply (Assigned-To, display-copy, non-Copy and typed-writer rules are not named as One-time). Existing Copy rules are given the value of their **class** once by `scripts/Set-FieldMappingRuleSyncMode.ps1`: an Assigned-To target column and a filing target column stay 0 (One-time), plain data is 1; new rules default to 0 |
 | `sprk_capabilitymode` (profile table) | `100000000`=Strict · `100000001`=Resolve |
 | `statecode` (profile active flag) | `0`=Active · `1`=Inactive |
 
