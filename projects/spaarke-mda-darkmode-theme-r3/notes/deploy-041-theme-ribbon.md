@@ -201,3 +201,9 @@ Read-only diagnosis, ~18:50-19:10Z.
 - No `sprk_issecure` / `sprk_accesspermission` control is on this form (before or after); uac-r2's access scripts are the `assignedaccess_postsave.js` and `accessstatus_banner.js` libraries + OnLoad handlers, unchanged.
 - Browser pane (Matter record, reloaded ~19:05Z): tabs read OVERVIEW | PROJECTS | CONTACTS | EMAIL & MESSAGES | BILLING | REPORT CARD | Analyses (first reload still showed "Tab" from the client cache).
 - uac-r2 verifies after the restore (with -EnvironmentUrl): Set-AccessRibbon -Verify -SecureTransitionDeployed 3x PASS; Set-CreatePrivilegeRibbon -Verify 3x PASS; Deploy-SecureChildNewCommands -Verify 3x all checks passed. Reported to uac-r2 with the library/handler/control diff; slot released.
+
+## Regenerate ribbon metadata fixed the server side (owner ran it in Chrome ~21:25Z; the pane cannot answer its confirm())
+- Before (20:41Z, after the owner's Publish All): stored rows correct (ribbondiffs 9 switch rows + 37 hides, ribboncommands 3, ribbonrules 1, no ThemeMenu rows), but the app feed still had the pre-import Matter ribbon and entity reads were mixed.
+- After (21:43Z): app feed Matter ribbons rebuilt (versions 33928503-06): switch on Form and HomePageGrid (7 commands, 22 layout hits each), none on subgrids, no ThemeMenu. `-Verify -BeforeList` 6/6 PASS (entity + application).
+- The overall MetadataVersion did NOT move (33927594), so a browser that already cached the app's ribbon keeps the old one: the pane, reloaded, still showed no switch. Needs a browser cache clear (or a private window).
+- **Procedure change for the 106-table run: after the import, run Command Checker > Regenerate ribbon metadata (owner, in a real browser), wait for RibbonMetadataGeneration to complete (~15 min), then verify the app feed, then clear browser caches.** Scoped publish and Publish All alone do not rebuild the app feed.
