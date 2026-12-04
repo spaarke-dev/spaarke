@@ -331,3 +331,27 @@ Consolidated from the reports (each report has the detail):
 
 Watch: the unified Chat + Cowork Desktop rollout (managed devices from 2026-11-10) may shift surfaces again; re-check
 before the design is frozen.
+
+## 9. Alignment with the Spaarke AI platform model (2026-12-04)
+
+`specialist-legal-agents-r1` (via `mcp-r1`, owner-approved) asked the accelerator projects to agree three points from
+`docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` (PR #3665, open): (1) reviews run as a server-side capability
+(`spaarke_run_playbook` / `IPlaybookRunAi`) with the attorney profile resolved on the server from the signed-in user;
+(2) AI results recorded only in `sprk_playbookrun`; (3) one agent-package rule (manifests, app ids, connector auth,
+naming), identity from the signed-in user, never an `AgentId` header. The doc's §5 says a client-only skill does not
+satisfy it "unless a stated need requires an offline variant".
+
+r2's position, sent to `specialist-legal-agents-r1` on 2026-12-04 (owner to confirm the offline-variant claim):
+
+| Point | v2 connected mode | v1 "email a zip" kit |
+|---|---|---|
+| 1 Server-side review, server-resolved profile | **Agree.** The `spaarke-legal` Claude plugin's review skills become thin clients of the same tool through the Spaarke MCP connector | **Offline variant (§5 exception).** Stated need: owner direction §7, a get-started kit with no Spaarke server, tenant or identity. It reviews in Claude's sandbox with r1's deterministic engines and the user's own profile file |
+| 2 Results only in `sprk_playbookrun` | **Agree** (the server writes it) | **N/A:** v1 writes no Spaarke record. Outputs are files in the user's folder |
+| 3 One package rule, identity from the signed-in user | **Agree.** Same skill names in the Claude `plugin.json` and the M365 manifest; connector OAuth; no `AgentId` header | **Agree** for naming; v1 has no connector or app id |
+
+Consequences for v1, taken from the model's §2 (a chat orchestrator can't be trusted to apply rules):
+- v1 outputs must not claim server provenance. Label them "positions applied by Claude from your profile file, not
+  verified by Spaarke", with the standard/profile version the skill read.
+- Firm floors can't be enforced in v1; the deterministic engines are the only local check. Say so in the README.
+- v1's positions seed (§8.4) is generated from the one NDA standard (decision D2: Mutual v1.2), not a separate copy.
+- v1 is the on-ramp to v2: the same skill names switch to calling the server once the connector is installed.
