@@ -48,7 +48,7 @@ Existing skills `nda-review`, `legal-hold-review`, `accelerator-setup` and `nda-
 
 ## R4. Inventory first
 
-Before an artifact is uploaded, created or installed in a tenant, its owning project adds a row to `projects/copilot-platform-coordination/notes/tenant-inventory.md` (or sends this session the row): name, kind, owner project, purpose, status and removal plan. Removal of an artifact is also recorded there, in the "Removed" table.
+Before an artifact is uploaded, created or installed in a tenant, its owning project adds a row to `projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md` (or sends this session the row): name, kind, owner project, purpose, status and removal plan. Removal of an artifact is also recorded there, in the "Removed" table.
 
 ## R5. Throwaway artifacts get a removal date
 

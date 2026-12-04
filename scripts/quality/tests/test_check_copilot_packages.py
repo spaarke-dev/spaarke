@@ -13,7 +13,7 @@ import unittest
 import zipfile
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "check-copilot-packages.py")
-REGISTER = "projects/copilot-platform-coordination/notes/tenant-inventory.md"
+REGISTER = "projects/spaarke-ai-platform-consolidation-r1/coordination/tenant-inventory.md"
 ID_A = "11111111-2222-3333-4444-555555555555"
 ID_B = "66666666-7777-8888-9999-000000000000"
 
