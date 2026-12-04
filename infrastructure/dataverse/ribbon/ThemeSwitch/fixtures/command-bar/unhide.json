@@ -2,7 +2,7 @@
   "version": 1,
   "tables": {
     "sprk_matter": [
-      { "kind": "unhide", "bar": "HomepageGrid", "row": "fx-unhide-dead", "hideAction": "sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide", "ownedBy": "OOB hide (SpaarkeMaster)", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+      { "kind": "unhide", "bar": "HomepageGrid", "row": "fx-unhide-dead", "hideAction": "sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide", "location": "Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo", "ownedBy": "OOB hide (SpaarkeMaster)", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
     ]
   }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Command-bar standard (read by Set-ThemeSwitchRibbon.ps1)",
-  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId), set (relabel / icon / sequence of a control this table's RibbonDiff defines), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed.",
+  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId; the row names that hide's location, which -Verify must then find in the ribbon), set (relabel / icon / sequence of a control this table's RibbonDiff defines), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed. agreement is checked for URL SHAPE only (a github.com/spaarke-dev/spaarke issue-comment URL): the script does not fetch it, so it cannot know the comment exists, who wrote it or what it says; and only issue comments are accepted (not pull-request comments, reviews or discussions). Someone must read the comment before the row's agreement is entered.",
   "type": "object",
   "required": ["version", "tables"],
   "additionalProperties": false,
@@ -34,7 +34,7 @@
       "properties": {
         "row": { "type": "string", "minLength": 1, "description": "The approved review row (notes/ribbon-review) this change implements." },
         "ownedBy": { "type": "string", "minLength": 1, "description": "The other project or family that owns the control. Required where the loader says so; without a valid agreement the change is skipped and reported." },
-        "agreement": { "type": "string", "description": "Where that owner agreed: a GitHub issue-comment URL (https://github.com/spaarke-dev/spaarke/issues/<n>#issuecomment-<n>). Anything else leaves the row skipped." }
+        "agreement": { "type": "string", "description": "Where that owner agreed: a GitHub issue-comment URL (https://github.com/spaarke-dev/spaarke/issues/<n>#issuecomment-<n>). Anything else leaves the row skipped. Only the URL shape is checked (the script does not fetch the comment), and only issue comments are accepted, not pull-request comments." }
       }
     },
     "hide": {
@@ -55,7 +55,7 @@
     },
     "unhide": {
       "type": "object",
-      "required": ["kind", "bar", "row", "hideAction"],
+      "required": ["kind", "bar", "row", "hideAction", "location"],
       "additionalProperties": false,
       "properties": {
         "kind": { "const": "unhide" },
@@ -63,7 +63,8 @@
         "row": { "$ref": "#/definitions/trace/properties/row" },
         "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
         "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
-        "hideAction": { "$ref": "#/definitions/id", "description": "HideActionId of an existing HideCustomAction in this table's RibbonDiff, removed (a dead hide). Already gone is not an error." }
+        "hideAction": { "$ref": "#/definitions/id", "description": "HideActionId of an existing HideCustomAction in this table's RibbonDiff, removed (a dead hide). Already gone is not an error." },
+        "location": { "$ref": "#/definitions/id", "description": "The Location that HideCustomAction hides (the control, group or tab the unhide brings back). The merge fails if the hide in the RibbonDiff hides something else; -Verify fails unless this id is in the effective ribbon. Never derived from the HideActionId." }
       }
     },
     "set": {

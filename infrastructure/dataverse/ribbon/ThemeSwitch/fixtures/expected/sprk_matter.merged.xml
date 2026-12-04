@@ -8,7 +8,7 @@
 -->
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
-    <CustomAction Id="sprk.matter.wizard.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="30">
+    <CustomAction Id="sprk.matter.wizard.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="5">
       <CommandUIDefinition>
         <Button Id="sprk.matter.wizard.Button" Command="sprk.matter.wizard.Command" LabelText="New Matter" TemplateAlias="o1" ModernImage="Add" Sequence="5" />
       </CommandUIDefinition>
