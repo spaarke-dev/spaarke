@@ -425,6 +425,15 @@ internal sealed partial class RecordCreationService
         var protectedColumns = ProtectedFromMapping(table, rule, request.ServerSetLookupColumns);
         var moneyAttributes = attributes.Where(a => a.Value.Type == "Money").Select(a => a.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // Task 080: a rule onto a column this row refuses (EmailDocumentMappingTargets: on a document its parent-document and
+        // communication links, and on an email document every record lookup) fills nothing. Whether the row is an email document
+        // is decided from the payload being written (the caller's values and what the server added before mapping), never from the
+        // rule. A value the caller supplied is the caller's and is not touched (fill-only).
+        var isEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(target);
+        var refusedForRow = copyable.Where(r => EmailDocumentMappingTargets.Refuses(table, r.TargetField, isEmailDocument)).ToList();
+        if (refusedForRow.Count > 0)
+            copyable = copyable.Where(r => !refusedForRow.Contains(r)).ToList();
+
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
@@ -459,6 +468,22 @@ internal sealed partial class RecordCreationService
             foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
                 warnings.Add(Dropped(column, SourceColumnFieldSecured));
         }
+
+        // Task 080: each column a refused rule would still have filled (decided as above, on a copy of the row) is named once.
+        if (refusedForRow.Count > 0)
+        {
+            var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            CreateTimeFieldMapping.ApplyFillOnly(
+                refusedForRow, CopyOf(target), masked, protectedColumns, [], _logger,
+                moneyAttributes: moneyAttributes,
+                mappedColumns: wouldFill);
+            foreach (var column in wouldFill.OrderBy(c => c, StringComparer.Ordinal))
+            {
+                warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, column,
+                    EmailDocumentMappingTargets.SkipWarning(column)));
+            }
+        }
+
         if (written.Count == 0)
             return unmapped;
 

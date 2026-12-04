@@ -888,6 +888,7 @@ public static class FieldMappingEndpoints
 
             // Step 4: For each child, apply mapping rules and update
             var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
+            var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var (updatedCount, failedCount, skippedCount, errors, fieldResults) = await ApplyMappingsToChildRecordsAsync(
                 sourceGate,
                 dataverseService,
@@ -906,7 +907,11 @@ public static class FieldMappingEndpoints
                 impersonatedQuery,
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
-                writtenTargets: writtenTargets);
+                writtenTargets: writtenTargets,
+                emailDocumentSkippedColumns: emailDocumentSkips);
+
+            // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
+            sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
 
             // Task 067 (C7): one Information line per rule that wrote, into at least one child, a value of the filing parent the
             // caller's own read did not return: the rule id and the source and target column names, never the value. Only after
@@ -1555,7 +1560,8 @@ public static class FieldMappingEndpoints
         IGenericEntityService? appOnlyEntities = null,
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
-        ISet<string>? writtenTargets = null)
+        ISet<string>? writtenTargets = null,
+        ISet<string>? emailDocumentSkippedColumns = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1576,6 +1582,12 @@ public static class FieldMappingEndpoints
         // Task 022 fix round 5 (F1): decided by the one helper the preview calls too, so both ask the gate with one payload.
         if (lookupBinds is not null)
             lookupBinds = FieldMappingPushLookups.ConfineToNamedColumn(targetEntity, lookupBinds);
+
+        // Task 080: which children are email documents (EmailDocumentMappingTargets), read app-only in batches before any child is
+        // written, and only when a rule targets a column refused on an email document only. A child the read does not return
+        // counts as one (fail closed); a fault fails the push before anything is written.
+        var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+            appOnlyEntities, targetEntity, childRecordIds, rules.Select(r => (string?)r.TargetField), ct);
 
         foreach (var childRecordId in childRecordIds)
         {
@@ -1648,6 +1660,22 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
+                    // Task 080: on an email document a record lookup follows its email (one writer), so a rule onto one is skipped
+                    // for THIS child only, visibly and by its column; the same rule still writes every other child.
+                    if (EmailDocumentMappingTargets.Refuses(targetEntity, rule.TargetField, emailDocuments.Contains(childRecordId)))
+                    {
+                        recordFieldResults.Add(new FieldMappingResultDto
+                        {
+                            SourceField = rule.SourceField,
+                            TargetField = rule.TargetField,
+                            Status = FieldMappingStatus.Skipped,
+                            ErrorMessage = EmailDocumentMappingTargets.SkipWarning(rule.TargetField),
+                            RecordId = childRecordId,
+                        });
+                        emailDocumentSkippedColumns?.Add(rule.TargetField);
+                        continue;
+                    }
+
                     // Task 039 (FR-38): on a search-indexed table both index columns are the SERVER's (step 8 of the create writes
                     // them from the owning business unit), so a rule aimed at either is skipped — never written, never an error —
                     // and the dropped value is logged, ids only (the rule is applied to a scratch payload to read it).
@@ -1687,6 +1715,14 @@ public static class FieldMappingEndpoints
                 // Task 022c: the same safety net for the access columns. A bind plan can name an access column's key under a rule
                 // whose TargetField does not (an alias), so whatever sits under one is removed from the final payload, and logged.
                 DropAccessColumns(targetEntity, childRecordId, updatePayload, logger);
+
+                // Task 080: the same safety net for an email document's record lookups (a bind key read as its column).
+                foreach (var key in updatePayload.Keys
+                             .Where(k => EmailDocumentMappingTargets.Refuses(targetEntity, k, emailDocuments.Contains(childRecordId)))
+                             .ToList())
+                {
+                    updatePayload.Remove(key);
+                }
 
                 if (updatePayload.Count > 0)
                 {

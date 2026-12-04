@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.FieldMapping;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using FamilyKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.FamilyKind;
 
 namespace Sprk.Bff.Api.Api.FieldMappings;
@@ -97,6 +98,9 @@ internal static class FieldMappingPushFamily
         var notWritten = new List<PushFieldMappingsError>();
         var skippedNoWrite = 0;
 
+        // Task 080: the values the apply would skip on an email-document child (EmailDocumentMappingTargets), each with its child.
+        var emailDocumentSkips = new List<FieldMappingResultDto>();
+
         if (input.Children.Count > 0)
         {
             var childSet = await entityService.GetEntitySetNameAsync(input.TargetEntity, ct);
@@ -121,11 +125,41 @@ internal static class FieldMappingPushFamily
                     ? await ReadFlagsAsync(effectiveFlags, input.TargetEntity, writable, ct)
                     : new Dictionary<Guid, RootRecordFlags>();
 
+                // Task 080: which children are email documents, read app-only as the apply reads it (the same predicate and read).
+                var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+                    entityService, input.TargetEntity, writable.Select(c => c.Id).ToList(),
+                    planned.Select(p => (string?)p.Rule.TargetField), ct).ConfigureAwait(false);
+
                 foreach (var child in writable)
                 {
                     rows.TryGetValue(child.Id, out var row);
                     var childChanges = new List<PushPreviewChange>();
-                    foreach (var change in planned)
+                    var isEmailDocument = emailDocuments.Contains(child.Id);
+                    var childPlanned = planned
+                        .Where(p => !EmailDocumentMappingTargets.Refuses(input.TargetEntity, p.Rule.TargetField, isEmailDocument))
+                        .ToList();
+                    foreach (var refused in planned.Except(childPlanned))
+                    {
+                        emailDocumentSkips.Add(new FieldMappingResultDto
+                        {
+                            SourceField = refused.Rule.SourceField,
+                            TargetField = refused.Rule.TargetField,
+                            Status = FieldMappingStatus.Skipped,
+                            ErrorMessage = EmailDocumentMappingTargets.SkipWarning(refused.Rule.TargetField),
+                            RecordId = child.Id,
+                        });
+                    }
+
+                    // The payload the apply would send THIS child (the same rules, less the ones refused for it).
+                    var childPayload = pushPayload;
+                    if (childPlanned.Count != planned.Count)
+                    {
+                        childPayload = new Dictionary<string, object?>(StringComparer.Ordinal);
+                        foreach (var change in childPlanned)
+                            childPayload[change.Key] = change.Wire;
+                    }
+
+                    foreach (var change in childPlanned)
                     {
                         var column = change.Rule.TargetField;
                         var isLookup = attributes.TryGetValue(column, out var type) && FieldMappingPushLookups.IsLookupType(type);
@@ -149,7 +183,7 @@ internal static class FieldMappingPushFamily
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
                     // the apply would not write is not listed with values; it is returned with its code instead.
                     if (childChanges.Count > 0
-                        && await input.SourceGate.RefusalForChildAsync(input.TargetEntity, child.Id, pushPayload, ct).ConfigureAwait(false) is { } refusal)
+                        && await input.SourceGate.RefusalForChildAsync(input.TargetEntity, child.Id, childPayload, ct).ConfigureAwait(false) is { } refusal)
                     {
                         notWritten.Add(new PushFieldMappingsError
                         {
@@ -180,6 +214,14 @@ internal static class FieldMappingPushFamily
             Truncated = input.Truncated,
             SkippedRuleCount = input.SkippedRuleCount,
             RefusedChildIds = [.. input.RefusedChildIds ?? []],
+            // Task 080: each value the apply would skip on an email-document child, and each such column named once.
+            FieldResults = emailDocumentSkips.ToArray(),
+            Warnings = emailDocumentSkips
+                .Select(s => s.TargetField)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(EmailDocumentMappingTargets.SkipWarning)
+                .ToArray(),
         };
     }
 
