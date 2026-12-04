@@ -3,7 +3,7 @@
   <metadata>
     <title>ISS-045 (#3554): the review panel's Related-to card is titled with the record's name, never an attachment's file name</title>
     <phase>Phase 7: fixes before close (owner 2026-12-03)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies production .ts in a shared client package and a BFF engine record, and adds tests (root CLAUDE.md §8: code-review + adr-check). Touches the BFF hot path.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -52,4 +52,8 @@
     <criterion>Names from record-name-match and contact-name-match contributors still show as before.</criterion>
     <criterion>Negative: task 140's states and Confirm behaviour are unchanged (its suites pass unmodified); the engine's confidences, statuses and writes are unchanged; no new endpoint, DI registration or package.</criterion>
   </acceptance-criteria>
+<notes>
+    Completed 2026-12-04. Owner live check: "yes the title does now show". PR #3623 merged dbeb32b2be (client-only provenance.ts); PR #3626 merged c1dffaa1dc (CommunicationConnections 1.7.9). Live on dev: add-in (run 47231777450), Console (run 47231777434), code page sprk_communicationreconciliation, PCF CommunicationConnections 1.7.9 (read-backs match). Design B (server CandidateTrace.TargetName) dropped after the adversarial review: it would have stored unwritten candidates' names found app-only on every communication. Review fixes: filed live name wins, GUID-only filed names skipped, every rung has a reason and phrase, negative test for a different filed record. Known limits: a suggested record found only by document association shows its reason + type, not its name; package jest not in CI (#851). Pre-existing finding reported to the owner at rule level (stored association provenance is not trimmed to the reader's access); tracking is the owner's call. Owner follow-up: the record number on the card opens the record in a new tab (task 153).
+    rework: fix-round-1 task 149
+  </notes>
 </task>
