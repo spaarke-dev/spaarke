@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>P</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>154</deps>
+    <deps>154, 160</deps>
     <tags>bff-api, dataverse, testing</tags>
   </metadata>
 
@@ -44,6 +44,9 @@
     <constraint source="field-mapping-r1">Office save order: resolve C's filing first, then the container, then the owner team, then the upload. The create's field-mapping source is the record actually written, not the pick.</constraint>
     <constraint source="uac-r2 condition 4 / R9">Every child document, parent-only Office children included, gets `sprk_relatedcommunication` = C at create.</constraint>
     <constraint source="R2">Never file a document to a record the caller has no AppendTo on; when the caller cannot use C's record, the save's documents follow the existing refusal outcome (`NotPermitted`), and the response does not reveal C's filing to a caller who cannot read it.</constraint>
+    <constraint source="uac-r2 review M6">Copy the access stamps at create, not only the filing: an email document of C is created with `sprk_relatedcommunication` = C, the most restrictive of C's stored and inherited access value (`ApplyEmailCommunicationOutcome` sets it to null today), and the team owner `ResolveOwnerAsync` gives (never a user). Define the `NotPermitted` outcome in the task notes: whether anything is created, and under which record.</constraint>
+    <constraint source="uac-r2 review M5">On the Office save (caller-driven), before any slot is written, `CallerRecordAccessProbe` confirms as the user Read + AppendTo on every record the slots will name; any "no" refuses the whole save with the non-existent-target body and nothing is written. Inbound, send and linker paths run as the app and write only C's stored filing (known limit, stated in the notes).</constraint>
+    <constraint source="uac-r2 review S15">An Office save to a C filed to a secure record the caller cannot read creates nothing under that record, and `sprk_createdbyperson` is never set on a document in a record the caller cannot read.</constraint>
     <constraint source="R11">`MessageAttachmentMaterializer` (chat) is out of scope; discriminate email by `sprk_sourcetype`. Invoice submission emails (`sprk_restrictedbysubmission`) are excluded.</constraint>
     <constraint source="ADR-002">No plugins; copy in the BFF create write.</constraint>
     <constraint source="§10 BFF hygiene">No new package or endpoint; publish-size delta measured.</constraint>
@@ -52,6 +55,7 @@
 
   <knowledge>
     <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
       <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
       <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
       <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
@@ -93,6 +97,8 @@
     <criterion testable="true">Office save, C filed to X, user picks Y: C is not moved; the new .eml and children are filed to X; their SPE container and owner team are X's; the create's field-mapping source is X, not Y; the response's filing outcome names X.</criterion>
     <criterion testable="true">Office save of a new capture with pick Y: the documents, container and owner are Y's (behaviour unchanged), and the mapping source is Y.</criterion>
     <criterion testable="true">Negative: a caller who cannot read C's record gets the existing refusal outcome, and the response does not name C's record.</criterion>
+    <criterion testable="true">Access stamps (M6): a document created as an email document of a hand-Restricted C carries the Restricted value, sprk_relatedcommunication = C and a team owner, and a contact of the record cannot see it before any reconciler pass.</criterion>
+    <criterion testable="true">Negative (M5, S15): an Office save whose slots would name a record the caller lacks Read or AppendTo on is refused with the non-existent-target body and writes nothing; nothing is created under a secure record the caller cannot read, and sprk_createdbyperson is never set there.</criterion>
     <criterion testable="true">CrossPathLink and the sweep job write C's filing when they link an archive to a Resolved C.</criterion>
     <criterion testable="true">Negative: chat/ACS and invoice-submission documents are unchanged.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>

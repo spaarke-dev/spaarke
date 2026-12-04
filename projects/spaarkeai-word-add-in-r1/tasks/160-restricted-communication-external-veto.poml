@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="160" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 prerequisite: a Restricted communication hides its documents from a record's external contacts (ExternalDocumentNarrowing leg)</title>
+    <phase>Phase 7: email filing alignment (task 144, uac-r2 review 2026-12-04)</phase>
+    <gate>startable after uac-r2 is told (ExternalAccess is parallel-safe false)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies the external access narrowing (security); tags bff-api, auth.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security: external visibility of documents; must not widen or narrow anything beyond the new leg.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches Infrastructure/ExternalAccess/**, which uac-r2 marks parallel-safe false; tell uac-r2 before editing.</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, auth, testing</tags>
+  </metadata>
+
+  <prompt>Add the missing leg to `ExternalDocumentNarrowing`: the first communication on a document's chain whose own access value is Restricted, or unreadable, hides the document from external contacts and external-flagged system users. It must be on master no later than task 154, which first gives email documents a record lookup.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the external access plane (`ExternalMultiRootRule`, `ExternalDocumentNarrowing`, `CommunicationOpenThreadGate`).</role>
+  <goal>The new leg in `ExternalDocumentNarrowing`, reading the communications' access values in the existing batched read (no per-row reads); must-fire and must-not-fire tests through the real rule and narrowing.</goal>
+
+  <context>
+    <background>uac-r2 review 2026-12-04, P-C / M4 (`notes/144-uac-r2-review-2026-12-04.md`). Today the narrowing hides a document for its own Restricted value, an internal-only communication or non-Open thread, a Restricted ancestor document, or an unknowable chain; it never reads the communication's own access value. Email documents carry no record lookup today, so a record's contacts never reach them; task 154 changes that.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs</file>
+      <file role="canonical-reference">the existing communication leg in the same file (internal-only / Open thread, batched over distinct communications)</file>
+      <file role="canonical-reference">InheritedAccessPermission.MostRestrictive and Column</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="review M4">The leg applies to contacts and to external-flagged system users; "unreadable" (the value cannot be read) hides, failing closed.</constraint>
+    <constraint source="existing narrowing">Same walk and batching as the communication leg: the first communication on the chain decides this leg; reads are batched over distinct communications, never one per row; app-only reader as today.</constraint>
+    <constraint source="scope">No other leg changes; internal users are unaffected.</constraint>
+    <constraint source="coordination">Tell uac-r2 before the first edit; uac-r2 gates the merge.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+    </files>
+    <patterns>
+      <pattern name="Unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange/act/assert</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Tell uac-r2 the edit is starting.</step>
+    <step order="2">Must-fail-before tests through the real ExternalMultiRootRule + ExternalDocumentNarrowing (not mocked): record Standard, C set Restricted, C not internal-only, thread Open, contact granted the record, document filed to the record and linked to C → hidden. Must-not-fire: same with C Standard → visible. Unreadable access value → hidden. External-flagged system user: same outcomes.</step>
+    <step order="3">Implement the leg in the existing batched communication read.</step>
+    <step order="4">Gates: BFF build; ExternalAccess and Documents suites; ArchTests; code-review + adr-check; two adversarial reviews (security).</step>
+    <step order="5">uac-r2 gate; update TASK-INDEX row 160 to `✅ [done]` when merged.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the batched read cannot carry the access value without a per-row read, STOP and take it to uac-r2.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs</output>
+    <output type="test">ExternalAccess narrowing tests (new cases)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A document linked to a Restricted communication is hidden from a contact granted the document's record, with the communication not internal-only and its thread Open.</criterion>
+    <criterion testable="true">Negative: the same setup with the communication Standard leaves the document visible.</criterion>
+    <criterion testable="true">An unreadable communication access value hides the document.</criterion>
+    <criterion testable="true">External-flagged system users get the same outcomes as contacts; internal users are unaffected.</criterion>
+    <criterion testable="true">No extra per-row read (test or code review asserts the batched read).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Seeding proof once for the must-fire case.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -3,7 +3,7 @@
   <metadata>
     <title>Task 144 part 3: re-filing an email document re-files its Communication (every BFF document write path), with a guard</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
-    <gate>after 154</gate>
+    <gate>after 154 and 159; done only with field-mapping-r1 task 080 merged</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF endpoints and AI write nodes on an authorization path; adds an ArchTest guard; tags bff-api, auth.</rigor-reason>
@@ -12,7 +12,7 @@
     <effort>high</effort>
     <parallel-group>P</parallel-group>
     <parallel-safe>true</parallel-safe>
-    <deps>154</deps>
+    <deps>154, 159</deps>
     <tags>bff-api, auth, dataverse, testing</tags>
   </metadata>
 
@@ -27,6 +27,7 @@
       <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs (in the guard's scanned set; FieldMappingPushFamily too)</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs (the C re-file entry point the delegation calls)</file>
       <file role="new">tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs</file>
       <file role="canonical-reference">tests/Spaarke.ArchTests/OwnedChildWriteCallerWriteAuthorizationNameGuardTests.cs</file>
@@ -41,6 +42,10 @@
     <constraint source="owner Q4">Delegate, do not refuse: the email document's re-file becomes C's re-file with the same target.</constraint>
     <constraint source="uac-r2 corrections">The delegated re-file needs Write on C, AppendTo on the target and F3 to leave a secure record. A caller who reached the document but cannot write C gets the route's own refusal, which must not reveal C's filing (no record name, id or type in the body).</constraint>
     <constraint source="R5">Discriminate an email document by `sprk_isemailarchive`, `sprk_relatedcommunication`, or a `sprk_parentdocument` whose root is an email archive (task 154's definition). A write that does not touch record lookups (name, description) is unchanged. Writes that set or clear `sprk_relatedcommunication` / `sprk_parentdocument` on any document through the generic paths are refused (they would change what is an email document).</constraint>
+    <constraint source="uac-r2 review M7">The field-mapping push (`FieldMappingEndpoints`, `FieldMappingPushFamily`) is in the guard's scanned set. State the inverse mapping in the task notes (which C regarding column a document's `sprk_related*` set or clear becomes). Reuse `InheritedAccessPermission.DocumentLinkColumns` and `RefuseAppOnlyWrite`. Every refusal on these paths is byte-identical to not-found.</constraint>
+    <constraint source="uac-r2 review M5">Before the delegated C re-file writes anything, `CallerRecordAccessProbe` confirms as the user Read + AppendTo on every record the mirrored slots will name; any "no" refuses with the not-found body.</constraint>
+    <constraint source="uac-r2 review M3">A delegated re-file that the mirror cannot finish returns 409 reasonCode=refile_unfinished (no record names) on the document PUT and child-records PATCH; the AI update tool/node returns a failed result.</constraint>
+    <constraint source="uac-r2 review N3 / M2">The guard's allow-list names task 159's core (which the mirror uses) and task 155's create paths only.</constraint>
     <constraint source="owner Q9">"File to record" on an attachment saved earlier with no email and no record (task 143) is not an email document unless linked to a C; it keeps its own document re-file.</constraint>
     <constraint source="ADR-008">Authorization stays at the endpoint (filter or the route's own check); no global middleware.</constraint>
     <constraint source="enforcement ladder">The guard is a source-scan ArchTest with must-fire and must-not-fire controls; a ratchet baseline if existing violations are found.</constraint>
@@ -49,6 +54,7 @@
 
   <knowledge>
     <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
       <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
       <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
       <file>.claude/constraints/api.md</file>
@@ -95,6 +101,9 @@
     <criterion testable="true">Negative: a caller without Write on C, without AppendTo on the target, or leaving a secure record without F3 is refused, and the refusal body contains no record name, id or type of C's filing.</criterion>
     <criterion testable="true">Negative: setting or clearing sprk_relatedcommunication / sprk_parentdocument through the generic paths is refused.</criterion>
     <criterion testable="true">A non-lookup edit of an email document, and any edit of a non-email document, behave as before.</criterion>
+    <criterion testable="true">Negative (M5, M7): a caller lacking Read or AppendTo on any record the mirrored slots would name gets a body byte-identical to not-found, and nothing is written.</criterion>
+    <criterion testable="true">A mirror that cannot finish makes the document PUT and child-records PATCH return 409 refile_unfinished with no record names, and the AI tool a failed result.</criterion>
+    <criterion testable="true">With field-mapping-r1's task 080 merged, a matter→document push onto an email document is refused (this task is not done until that test passes).</criterion>
     <criterion testable="true">The guard fails on a seeded direct write of an email-document lookup and passes on master's code after this task.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>

@@ -42,7 +42,9 @@
   <constraints>
     <constraint source="owner 2026-12-04">The re-file happens inside Outlook in a dialog over the Outlook window; never a navigation to the model-driven app or Email Reconciliation.</constraint>
     <constraint source="server rules">The dialog calls the existing Communication re-file; it never writes a document. The server decides access (Write on C, AppendTo on the target, F3); the dialog shows the server's refusal text and offers no client-side bypass. A Clear confirms first ("Remove this email and its saved files from {record}?").</constraint>
-    <constraint source="R11">The C-only identity answer Read-checks C and its record for the caller; a caller who cannot read the record gets "filed to a record you cannot open", no name.</constraint>
+    <constraint source="R11 / uac-r2 review S16">The C-only identity answer Read-checks C and its record for the caller. An unreadable C or record, a guest, or an external-flagged caller on a Restricted C gets the byte-identical "not in Spaarke" answer: nothing that reveals a filing exists.</constraint>
+    <constraint source="uac-r2 review M3">On 409 reasonCode=refile_unfinished the dialog says "The move did not finish; try again" and the pane does not show the new filing.</constraint>
+    <constraint source="uac-r2 review S17">The attachment skip considers only documents the caller can Read.</constraint>
     <constraint source="owner Q3">A save never moves C; the pane only tells the user and offers Change.</constraint>
     <constraint source="ADR-012 project decision 2026-10-05">Reuse shared components by exact-path alias where possible; the add-in may not import the ui-components barrel.</constraint>
     <constraint source="ADR-021">Fluent v9 semantic tokens only; light and dark themes.</constraint>
@@ -51,6 +53,7 @@
 
   <knowledge>
     <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
       <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
       <file>projects/spaarkeai-word-add-in-r1/tasks/148-quick-save-dialog-compact-and-themed.poml</file>
       <file>.claude/constraints/pcf.md</file>
@@ -115,7 +118,10 @@
     <criterion testable="true">From a saved email's view, Change opens a dialog over the Outlook window; picking a record re-files the email (C and its documents) and the pane shows the new filing.</criterion>
     <criterion testable="true">Clear, after confirmation, unfiles the email and its documents; the pane shows it as saved and not filed.</criterion>
     <criterion testable="true">Negative: a refused re-file shows the server's message and changes nothing; cancelling the dialog changes nothing.</criterion>
-    <criterion testable="true">An email whose Communication exists without an .eml shows "This email is in Spaarke, filed to {record}"; negative: a caller who cannot read the record sees no record name.</criterion>
+    <criterion testable="true">An email whose Communication exists without an .eml shows "This email is in Spaarke, filed to {record}".</criterion>
+    <criterion testable="true">Negative (S16): an unreadable C or record, a guest, and an external-flagged caller on a Restricted C each get a response byte-identical to "not in Spaarke".</criterion>
+    <criterion testable="true">Negative (M3): a 409 refile_unfinished shows "The move did not finish; try again" and the pane keeps the old filing.</criterion>
+    <criterion testable="true">Negative (S17): an attachment saved as a document the caller cannot Read is not used to skip the save.</criterion>
     <criterion testable="true">A save whose response names a filed record other than the pick shows where it is filed, with Change.</criterion>
     <criterion testable="true">An attachment already saved as an email document of C (same name and size) is not saved again by the email save; a different file with the same name is.</criterion>
     <criterion testable="true">A standalone saved attachment with no record offers File to record.</criterion>

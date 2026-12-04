@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="159" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Task 144 prerequisite: extract the document re-file sequence from PUT /api/v1/documents/{id} into one shared core, with a guard</title>
+    <phase>Phase 7: email filing alignment (task 144, uac-r2 review 2026-12-04)</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Refactors a BFF write path with authorization steps; tags bff-api, auth; adds an ArchTest.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Behaviour-preserving extraction of an authorization-bearing sequence that 154 and 156 will both call.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>Q</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, auth, dataverse, refactoring, testing</tags>
+  </metadata>
+
+  <prompt>Extract the document re-file sequence that `PUT /api/v1/documents/{id}` runs today into one method, make the route call it with no behaviour change, and add an ArchTest so no other code re-parents a `sprk_document` outside it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF document write path and ownership resolution.</role>
+  <goal>One document re-file core (AppendTo check as the caller, isolation read, `ReparentAsync` with `SecureExitCaller`, `CoreAncestorRestamper.AfterWriteAsync`, `SecureChildReconciler.AfterRefileAsync`) used by the PUT route; the route's responses unchanged; an ArchTest that fails on any other `ReparentAsync` call for `sprk_document`.</goal>
+
+  <context>
+    <background>uac-r2 review 2026-12-04, item P-B / M2 (`notes/144-uac-r2-review-2026-12-04.md`): the sequence lives inline in `DataverseDocumentsEndpoints` (~:198-269 on master); the 144 mirror (154) and the delegated document re-file (156) must reuse it rather than call `ReparentAsync` alone.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentRefileCore.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/DocumentReparentSingleCoreGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/OwnedChildWriteCallerWriteAuthorizationNameGuardTests.cs (source-scan guard shape)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="review M2">The core runs the five steps in today's order with today's arguments; the PUT route's status codes, bodies and side effects are unchanged (existing route tests stay green unmodified).</constraint>
+    <constraint source="review N3">The guard's allow-list names only the core. Other `ReparentAsync` callers for non-document tables are not affected.</constraint>
+    <constraint source="ADR-008">Authorization stays at the endpoint seam the route uses today; the core receives the caller context, it does not invent one.</constraint>
+    <constraint source="ADR-010">Concrete class; register only if the route's DI shape needs it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+    </files>
+    <patterns>
+      <pattern name="Endpoint filters" location=".claude/patterns/api/endpoint-filters.md">Authorization at the endpoint</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the existing PUT route tests as the baseline.</step>
+    <step order="2">Extract the core; the route calls it.</step>
+    <step order="3">ArchTest with must-fire (a seeded direct ReparentAsync on sprk_document) and must-not-fire (master after this task) controls; ratchet baseline if existing callers are found, reported to uac-r2.</step>
+    <step order="4">Gates: BFF build; Documents and Dataverse suites; ArchTests; publish-size delta; code-review + adr-check; one adversarial review.</step>
+    <step order="5">Send the diff to uac-r2. Update TASK-INDEX row 159 to `✅ [done]` when merged.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any existing test of the PUT route has to change to pass, STOP: the extraction changed behaviour.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The sequence exists only inline in `DataverseDocumentsEndpoints` PUT; no service owns it.</existing>
+    <extension>The route's code is moved, not copied; a second inline copy in the mirror would be a second re-file path (review P-B).</extension>
+    <cost-of-doing-nothing>Task 154's mirror would re-file documents without the AppendTo check, the ancestor restamp and the after-refile reconcile, leaving wrong owners, sharees or stamps on moved documents.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentRefileCore.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/DocumentReparentSingleCoreGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The PUT route's existing tests pass unchanged.</criterion>
+    <criterion testable="true">The core runs AppendTo, isolation read, ReparentAsync with SecureExitCaller, the ancestor restamp and the after-refile reconcile, in that order (unit test over the core).</criterion>
+    <criterion testable="true">The guard fails on a seeded ReparentAsync call for sprk_document outside the core and passes on the code after this task.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,68 +1,70 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="154" project="spaarkeai-word-add-in-r1">
   <metadata>
-    <title>Task 144 part 1: an email Communication's re-file or unfile moves its email documents in the same write (mirror inside ReparentAsync)</title>
+    <title>Task 144 part 1: an email Communication's re-file or unfile moves its email documents (mirror after ReparentAsync, through the shared document re-file core)</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
-    <gate>startable</gate>
+    <gate>after 159; 160 on master no later than this task</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
-    <rigor-reason>Modifies BFF .cs on the record ownership write path (access, owner, container); tags bff-api, dataverse.</rigor-reason>
+    <rigor-reason>Modifies BFF .cs on the record ownership write path (access, owner, container); tags bff-api, dataverse, auth.</rigor-reason>
     <model-tier>opus</model-tier>
-    <model-tier-reason>Security-relevant ownership write path with lock ordering, concurrency and all-or-nothing rules; every BFF re-parent caller is affected.</model-tier-reason>
+    <model-tier-reason>Security-relevant ownership write path: version-conditioned concurrency, rollback consistency, write-time caller checks; every BFF re-parent of a communication is affected.</model-tier-reason>
     <effort>xhigh</effort>
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
-    <parallel-reason>Foundation for 155-158: they call the mapping function and the mirror this task adds.</parallel-reason>
-    <deps>143</deps>
-    <tags>bff-api, dataverse, testing</tags>
+    <parallel-reason>Foundation for 155-158; depends on 159's extracted core.</parallel-reason>
+    <deps>159, 160</deps>
+    <tags>bff-api, dataverse, auth, testing</tags>
   </metadata>
 
-  <prompt>Implement invariant E-1 for every BFF re-parent of an email Communication: when C's regarding is written (re-file or unfile), C's email documents get exactly C's filing in the same locked, all-or-nothing operation, inside `RecordOwnershipResolver.ReparentAsync` and before `AfterRefileAsync`.</prompt>
-  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF Dataverse write path, `RecordOwnershipResolver`, `SecureChildReconciler` and the record-access evaluator.</role>
-  <goal>A new `EmailDocumentFilingMirror` (BFF, `Services/Communication`) whose `AlignAsync` is called from `ReparentAsync`'s write closure under its lock when the re-parented row is an email Communication; one shared mapping function from C's filing to document lookups, also used by `StageArchiveRecordLink`; tests proving each acceptance criterion; the identity route Read-checks a mirrored slot.</goal>
+  <prompt>Implement invariant E-1 for every BFF re-parent of an email Communication: after C's regarding is written (re-file or unfile), each email document of C is re-filed to C's filing through task 159's shared document re-file core, ordered by version-conditioned writes, with failures visible and retried, and with the caller checked as the user before anything is written.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF Dataverse write path, `RecordOwnershipResolver` (#2143 version-conditioned owner writes), `SecureChildReconciler` and `CallerRecordAccessProbe`.</role>
+  <goal>A new `EmailDocumentFilingMirror` (BFF, `Services/Communication`) invoked after `ReparentAsync` settles C; one shared mapping from C's filing to document lookups, also used by `StageArchiveRecordLink`; the 409 `refile_unfinished` outcome and a durable retry marker on C; the identity route Read-checks a mirrored slot; tests for every criterion below.</goal>
 
   <context>
-    <background>Owner rule 2026-11-27: "The Communication&lt;&gt;Document&lt;&gt;Record should always follow each other." Owner 2026-12-04 chose option A (copy) with uac-r2's five conditions and field-mapping-r1's. Full design and findings: `projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md` §1, §3.1-§3.3, §3.6, §5a (R1, R3, R4, R5, R6, R7, R10, R11), §5b (uac-r2 follow-up conditions 1, 2, 4, 5), §7 (owner answers). Read §5b and §7 first; §3 is superseded where §5a/§5b/§7 conflict.</background>
+    <background>Owner rule 2026-11-27 and decisions 2026-12-04: `notes/144-email-filing-alignment-design.md` §5b, §7. uac-r2's access review of this task (2026-12-04) found the earlier plan's lock and "re-file core" premises false on master and set must-fix items: `notes/144-uac-r2-review-2026-12-04.md` (P-A, P-B, P-C, M1, M3, M5, S10-S13, N1, N2). Read that note first; it supersedes the design note where they differ.</background>
     <relevant-files>
-      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs (call site after C settles; compensation path)</file>
       <file role="new">src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs</file>
-      <file role="modify">src/server/shared/Spaarke.Dataverse/Models.cs (DocumentAssociationMap, DocumentLinkFields.All)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Models.cs (shared mapping next to DocumentAssociationMap)</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (StageArchiveRecordLink uses the shared mapping)</file>
-      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentUrlIdentityResolution.cs (R1: Read-check a mirrored slot)</file>
-      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciler.cs (how C's documents are listed and re-owned today)</file>
-      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs (RefileAsync / AfterRefileAsync)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Documents/DocumentUrlIdentityResolution.cs (R1)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/CommunicationEndpoints.cs (409 refile_unfinished on the filing PATCH)</file>
+      <file role="canonical-reference">task 159's shared document re-file core (extracted from DataverseDocumentsEndpoints PUT)</file>
+      <file role="canonical-reference">CallerRecordAccessProbe (grep) — check as the user, write as the app</file>
       <file role="canonical-reference">tests/unit/domain/Dataverse/RecordOwnershipResolverDirectUnfileTests.cs</file>
-      <file role="canonical-reference">tests/unit/domain/Access/SecureChildReconcilerDirectUnfileCascadeTests.cs</file>
     </relevant-files>
     <dependencies>
-      <dependency task="143" status="complete">attachment documents linked to C through sprk_relatedcommunication</dependency>
+      <dependency task="159" status="pending">one document re-file core</dependency>
+      <dependency task="160" status="pending">Restricted-communication veto in the external narrowing (must ship with or before this task)</dependency>
     </dependencies>
   </context>
 
   <constraints>
-    <constraint source="owner 2026-12-04 Q0">Option A: copy, with the mirror inside `ReparentAsync` under its lock, after the write and before `AfterRefileAsync`. Never a second writer outside `ReparentAsync` in this task.</constraint>
-    <constraint source="uac-r2 condition 1">All or nothing: a failed document write leaves C's re-parent unfinished and retryable (same failure shape as a failed share sync today). Never report C moved while a document stays behind unrecorded.</constraint>
-    <constraint source="uac-r2 condition 2 / R7">Each document write goes through the document re-file core (re-stamps children, re-derives owner, refreshes inherited Access Permission). Lock order is always C, then its documents, never the reverse.</constraint>
-    <constraint source="R10">The mirror re-reads C after the document writes; if C's filing changed meanwhile, it re-aligns to the latest filing (a stale mirror never lands last).</constraint>
-    <constraint source="owner Q1">A Suggested (unconfirmed) filing writes no document lookups. Documents follow only Resolved / confirmed filings.</constraint>
-    <constraint source="owner Q2 / R3">Primary regarding to the document's direct lookup of that type when it has one (matter, project, invoice, work assignment), else the matching `sprk_related*`; other regardings to `sprk_related*`. The mirror owns only columns the shared mapping can derive; it never touches `sprk_relatedcommunication`, `sprk_parentdocument`, `sprk_email`, or a column it cannot derive. One mapping function, shared with `StageArchiveRecordLink`; D-218 is superseded by name in the design note.</constraint>
-    <constraint source="R6">E-1 mirrors C's OWN regarding columns, not the thread's effective filing.</constraint>
-    <constraint source="owner Q5 / R11">Email documents are only: archives (`sprk_isemailarchive = true`, `sprk_relatedcommunication = C`), and attachments of C (`sprk_relatedcommunication = C`, or `sprk_parentdocument` = an archive of C). Hand-linked documents do not follow. Scope by communication type (email only, discriminate with `sprk_sourcetype`); chat/ACS messages are out of scope. Invoice submission emails (`sprk_restrictedbysubmission`) are excluded until ebilling confirms.</constraint>
-    <constraint source="uac-r2 condition 5 / R1">Every reader that treats a document's own record slot as readable Read-checks a mirrored slot as derived. In this task: `DocumentUrlIdentityResolution`; list any other such reader found (grep) in the task notes for 156 or a follow-up.</constraint>
-    <constraint source="uac-r2 condition 4">The contact-plane veto: an email document under M with a Restricted / No Access / secure-suppressed C stays hidden from M's contacts. Add the must-fire test; stamping `sprk_relatedcommunication` on every child at create is task 155.</constraint>
-    <constraint source="design §3.6">Each changed document gets a search-index parent-field refresh through the indexing pipeline's existing `ReplaceParentEntity` (documentId on every call). File moves between containers stay with `DocumentContainerRelocator` (unchanged).</constraint>
-    <constraint source="ADR-002">No plugins; the invariant has one server-side owner (this mirror).</constraint>
-    <constraint source="ADR-010 / §10 BFF hygiene">Register the mirror as a concrete class unless a test seam is needed; measure the publish-size delta against a fresh master build; no new package.</constraint>
-    <constraint source="deploy">Before this reaches dev: the external-access owner's OK (R8: record-lookup lists in the external portal start showing inbound mail), uac-r2's gate, and field-mapping-r1 task 080 (email-document lookups refused as mapping targets) on master; until 080 lands, a push rule onto an email document's sprk_matter can move it away from C (a gap that exists today; it does not block the merge). Dev BFF deploy only through uac-r2 on the owner's exact-SHA go.</constraint>
+    <constraint source="review M1 / P-A">No new lock. Order: C settles at its version (#2143), then each document re-files at its own version through the core, then C is re-read; if C's filing changed, the documents are re-aligned to the latest. Extending the scheduled-job lease contract needs uac-r2 sign-off first.</constraint>
+    <constraint source="review M2 / P-B">Every document move goes through task 159's core (AppendTo, isolation read, ReparentAsync with SecureExitCaller, CoreAncestorRestamper.AfterWriteAsync, SecureChildReconciler.AfterRefileAsync). Never ReparentAsync alone on a document.</constraint>
+    <constraint source="review M3">If a document move fails, or C's owner write is compensated after documents moved (CompensateAsync / RecordOwnerUnsettledException), re-align the documents to C's re-read filing. If that fails too: the filing PATCH, document PUT and child-records PATCH return 409 reasonCode=refile_unfinished with no record names; AI tools return a failed result; inbound/thread callers log CRITICAL; a durable marker on C makes 158's pass retry it regardless of recency. No route returns 2xx while a document of C differs from C.</constraint>
+    <constraint source="review M5">On caller-driven paths (the C re-file routes), before any slot is written, CallerRecordAccessProbe confirms as the user Read + AppendTo on every record the mirrored slots will name (primary and secondaries). Any "no" refuses the whole operation with the same body as a non-existent target; nothing is written. App-context paths write only C's stored filing (known limit, stated in the task notes).</constraint>
+    <constraint source="owner Q1">A Suggested (unconfirmed) filing writes no document lookups.</constraint>
+    <constraint source="owner Q2 / R3 / review S13">All of C's records are mirrored, limited to columns the shared mapping can derive; `sprk_relatedcommunication`, `sprk_parentdocument`, `sprk_email` and non-derivable columns are never touched. Whether the PRIMARY goes to the direct lookup or `sprk_related{type}` is OPEN (review note, open question): do not write lookups until it is settled.</constraint>
+    <constraint source="R6">Mirror C's OWN regarding columns, not the thread's effective filing.</constraint>
+    <constraint source="owner Q5 / R11">Email documents only: archives of C and attachments of C (design §1). Hand-linked documents, chat/ACS messages and invoice-submission emails (`sprk_restrictedbysubmission`) are out of scope.</constraint>
+    <constraint source="review S10, S12">Floor: after the mirror, no document's stored access value or isolation is lower than before when it held its own narrowing, and never lower than C's. An internal user with a No Access entry on C cannot read its documents after the mirror.</constraint>
+    <constraint source="R1">`DocumentUrlIdentityResolution` Read-checks a mirrored slot as derived; list any other reader that trusts a document's own slot in the task notes for follow-up.</constraint>
+    <constraint source="review N1, N2">The mirror runs only for `sprk_communication`, so the inner document re-file never re-enters it (no DI cycle; assert it). The CoreAncestorRestamper "logged, repaired by job" failure is a declared known limit.</constraint>
+    <constraint source="design §3.6">Each changed document gets one search-index parent-field refresh (`ReplaceParentEntity`, documentId on every call). File moves stay with `DocumentContainerRelocator`.</constraint>
+    <constraint source="ADR-002 / §10 BFF hygiene">No plugins; one server owner of E-1. Concrete DI registration; publish-size delta against fresh master; no new package.</constraint>
+    <constraint source="deploy">Before dev: 160 on master; the external-access owner's OK (R8); field-mapping-r1 task 080 on master; uac-r2's gate. Dev BFF deploys only through uac-r2 on the owner's exact-SHA go.</constraint>
   </constraints>
 
   <knowledge>
     <files>
+      <file>projects/spaarkeai-word-add-in-r1/notes/144-uac-r2-review-2026-12-04.md</file>
       <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md</file>
-      <file>projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-inventory.md</file>
       <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
       <file>.claude/constraints/bff-extensions.md</file>
       <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
       <file>.claude/constraints/plugins.md</file>
       <file>.claude/constraints/testing.md</file>
       <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
@@ -78,49 +80,49 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Confirm on current master that every BFF writer of C's regarding goes through `ReparentAsync`'s closure (design §5b grep list: OwnedChildWrite, DataverseDocumentsEndpoints, FieldMappingEndpoints, UpdateRecordActionCore, IncomingAssociationResolver, ThreadResolver, DataverseUpdateHandler) and that unfile (`PATCH /api/communications/{id}/filing` with nulls) does too. Record the list in `notes/154-mirror-notes.md`.</step>
-    <step order="2">Must-fail-before tests (domain test folder): re-file C X→Y moves archive + attachment documents; unfile clears them; Suggested writes nothing; several regardings map per Q2; a non-derivable column and the three link columns are untouched; a failed document write leaves the re-parent unfinished; concurrent X→Y / X→Z ends aligned to C's final filing; a concurrent document re-file does not deadlock; a hand-linked document and a chat message are untouched; contact-plane must-fire (Restricted C under M, contact granted M, document hidden).</step>
-    <step order="3">Shared mapping function in `Spaarke.Dataverse` (next to `DocumentAssociationMap`), used by the mirror and `StageArchiveRecordLink`.</step>
-    <step order="4">`EmailDocumentFilingMirror.AlignAsync` and its call inside `ReparentAsync` (lock, order, version re-read, index refresh).</step>
-    <step order="5">R1: `DocumentUrlIdentityResolution` Read-checks a mirrored slot; test that a caller who cannot read the record sees no record name.</step>
-    <step order="6">Gates: BFF build, the domain + unit suites for Dataverse, Access, Communication, Office, Documents; ArchTests; publish-size delta; code-review + adr-check; one adversarial review (opus) plus a second pass (security path).</step>
-    <step order="7">Send the diff to uac-r2 for its gate. Update the design note (D-218 superseded by name) and TASK-INDEX row 154 to `✅ [done]` when merged and verified.</step>
+    <step order="1">Confirm on current master every BFF writer of C's regarding (design §5b list, including FieldMappingEndpoints / FieldMappingPushFamily) and the unfile path; record in `notes/154-mirror-notes.md`. Confirm the open lookup question (review note) is settled.</step>
+    <step order="2">Must-fail-before tests for each criterion below.</step>
+    <step order="3">Shared mapping in Spaarke.Dataverse; StageArchiveRecordLink uses it (D-218 superseded by name in the design note).</step>
+    <step order="4">The mirror: caller check (M5), document moves through 159's core, C re-read, re-align, rollback handling, durable marker, 409 refile_unfinished, index refresh.</step>
+    <step order="5">R1 in DocumentUrlIdentityResolution.</step>
+    <step order="6">Gates: BFF build; Dataverse, Access, Communication, Office, Documents, ExternalAccess suites single-process (never --no-build); ArchTests; publish-size delta; code-review + adr-check; two adversarial reviews (auth).</step>
+    <step order="7">Send the diff to uac-r2 for its gate. Update TASK-INDEX row 154 to `✅ [done]` when merged and verified.</step>
   </steps>
 
   <escalation>
-    <trigger>If any BFF writer of C's regarding does NOT go through `ReparentAsync`, or unfile takes another path, STOP and report before adding a second call site.</trigger>
-    <trigger>If the document re-file core cannot run inside the C lock without lock inversion or a deadlock risk, STOP and escalate to the owner and uac-r2 rather than relaxing the order.</trigger>
+    <trigger>If any BFF writer of C's regarding does not go through ReparentAsync, or unfile takes another path, STOP and report before adding a second call site.</trigger>
+    <trigger>If the direct-vs-related lookup question is not settled when step 3 starts, STOP and ask.</trigger>
+    <trigger>If version-conditioned ordering cannot give the concurrency criterion without a lock, STOP and take it to uac-r2 (lease contract change needs its sign-off).</trigger>
     <trigger>If the publish-size delta is ≥ 5 MB, STOP (root CLAUDE.md §10).</trigger>
   </escalation>
 
   <justification>
     <existing>`SecureChildReconciler` re-owns and re-shares C's documents but writes no record lookup; `CoreAncestorResolver.StampSourceColumns` says a document carries none; `StageArchiveRecordLink` maps C's record onto the outbound archive only (D-218).</existing>
-    <extension>The mapping extends `DocumentAssociationMap` and is shared with `StageArchiveRecordLink`. The mirror cannot live in `SecureChildReconciler`, which runs after the write (`AfterRefileAsync`) and outside the lock, which R4 forbids.</extension>
+    <extension>The mapping extends `DocumentAssociationMap` and is shared with `StageArchiveRecordLink`; document moves reuse 159's core. The mirror cannot live in `SecureChildReconciler`, which only re-owns and must not become a second re-file path.</extension>
     <cost-of-doing-nothing>Re-filing or clearing an email in Reconciliation moves the Communication only; its .eml and attachments stay on the old record (owner check 2026-12-02: the pane still said "Filed to" after the filing was cleared).</cost-of-doing-nothing>
   </justification>
 
   <outputs>
-    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs</output>
-    <output type="code">src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs</output>
-    <output type="code">src/server/shared/Spaarke.Dataverse/Models.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs and the files under relevant-files marked modify</output>
     <output type="test">tests/unit/domain/Communication/ (new mirror tests)</output>
     <output type="docs">projects/spaarkeai-word-add-in-r1/notes/154-mirror-notes.md</output>
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Re-filing a Resolved email C from X to Y (any BFF route) leaves every email document of C with Y in the mapped lookup and X cleared, in the same operation. Tested routes include the Communication filing PATCH and the field-mapping push re-file of C (`FieldMappingEndpoints` ~:1858-1904, which calls ReparentAsync).</criterion>
+    <criterion testable="true">Re-filing a Resolved email C from X to Y leaves every email document of C filed to Y and not X. Tested routes include the Communication filing PATCH and the field-mapping push re-file of C (FieldMappingEndpoints ~:1858-1904).</criterion>
     <criterion testable="true">Unfiling C clears the mirrored lookups on every email document of C.</criterion>
-    <criterion testable="true">C filed to several records: primary to the direct lookup (or the matching related lookup), others to related lookups; columns the mapping cannot derive, and sprk_relatedcommunication / sprk_parentdocument / sprk_email, are unchanged.</criterion>
-    <criterion testable="true">Negative: a Suggested C writes no document lookups; a hand-linked document, a chat/ACS message's documents and an invoice-submission email's documents are untouched.</criterion>
-    <criterion testable="true">Negative: a failed document write leaves C's re-parent reported unfinished and retryable; no partial success is reported.</criterion>
-    <criterion testable="true">Concurrent re-files of C end with its documents matching C's final filing; a concurrent document re-file does not deadlock.</criterion>
-    <criterion testable="true">Contact plane: a document under M whose C is Restricted stays hidden from a contact granted M.</criterion>
+    <criterion testable="true">C filed to several records: every record is mirrored per the settled lookup rule; non-derivable columns and the three link columns are unchanged; a contact of only a secondary record sees the document per the narrowing; a secure secondary's container outcome is asserted (two secure answers hold the file).</criterion>
+    <criterion testable="true">Negative: a Suggested C writes nothing; hand-linked, chat/ACS and invoice-submission documents are untouched.</criterion>
+    <criterion testable="true">Negative (M5): a caller lacking Read or AppendTo on any record the slots would name is refused with the non-existent-target body, and nothing is written (C included).</criterion>
+    <criterion testable="true">Concurrency (M1): a document re-file and a C re-file run concurrently; both end with the documents equal to C's final filing.</criterion>
+    <criterion testable="true">Rollback (M3): a failed document move, or a compensated C owner write after documents moved, re-aligns the documents to C's re-read filing; if that fails, the route returns 409 refile_unfinished with no record names and C carries the retry marker; no 2xx while a document differs from C.</criterion>
+    <criterion testable="true">Floor and No Access (S10, S12): no document's access value or isolation drops below its prior own narrowing or below C's; a No Access entry on C keeps its documents unreadable for that user.</criterion>
     <criterion testable="true">Negative (R1): the identity route shows no record name from a mirrored slot to a caller who cannot read that record.</criterion>
-    <criterion testable="true">An already aligned document is not written (idempotent); each changed document gets one index parent-field refresh.</criterion>
-    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. Seeding proofs for the all-or-nothing guard and the contact-plane veto only.</criterion>
+    <criterion testable="true">Idempotent: an aligned document is not written; each changed document gets one index refresh; the mirror never re-enters for a document.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. Seeding proofs for the caller check and the rollback guard only.</criterion>
   </acceptance-criteria>
 
-  <notes>Owner answers and peer conditions: design §5b and §7. Every BFF re-parent caller is affected, so run the full Dataverse/Access/Communication/Office/Documents suites single-process (never --no-build; IDENTITY_ENDPOINT/IDENTITY_HEADER set).</notes>
+  <notes>Owner answers: design §7. uac-r2 review: notes/144-uac-r2-review-2026-12-04.md. Run suites single-process with IDENTITY_ENDPOINT/IDENTITY_HEADER set.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

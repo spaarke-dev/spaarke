@@ -7,7 +7,7 @@
 
 ## Project Status
 
-- **Phase**: Phase 7 — email filing alignment (task 144, split into 154–158 on 2026-12-04). **147 of 158 tasks ✅** (per `tasks/TASK-INDEX.md`); open: 144 + 154–158, 125, 126, 128, 135, 090 (wrap-up with `/test-diet`). Next: task 154.
+- **Phase**: Phase 7 — email filing alignment (task 144, split into 154–160 on 2026-12-04). **147 of 160 tasks ✅** (per `tasks/TASK-INDEX.md`); open: 144 + 154–160, 125, 126, 128, 135, 090 (wrap-up with `/test-diet`). Next: tasks 159 and 160, after uac-r2 re-reviews.
 - **Last Updated**: 2026-12-04
 - **Live state**: [`current-task.md`](current-task.md) — the authoritative current state; this block is a summary only
 
