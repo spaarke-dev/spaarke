@@ -21,7 +21,7 @@
   <goal>The inbound archive and attachment builders, send-time attachments, Office save children and standalone attachments linked to an existing C, `CrossPathLink` and `EmailArchiveCommunicationLinkSweepJob` all write C's mapped filing and `sprk_relatedcommunication` at create/link; the Office save resolves C's filing before the container and owner; the save response says where the email is filed when it differs from the pick.</goal>
 
   <context>
-    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §3.5, §5a R2/R9/R11, §5b field-mapping-r1 (Office save ordering, mapping source = record actually written) and uac-r2 conditions 3 and 4, §7 (owner Q1, Q3). field-mapping-r1 offered to take the field-mapping parts; the refusal of email-document lookups as mapping targets (create, push, Repair) is THEIR change, coordinated, not done here.</background>
+    <background>Design `notes/144-email-filing-alignment-design.md` §3.4, §3.5, §5a R2/R9/R11, §5b field-mapping-r1 (Office save ordering, mapping source = record actually written) and uac-r2 conditions 3 and 4, §7 (owner Q1, Q3). field-mapping-r1 offered to take the field-mapping parts; the refusal of email-document lookups as mapping targets (create, push, Repair) is THEIR change (field-mapping-r1 task 080, pending the owner's go in their session), coordinated, not done here; it should be on master before 155 goes to dev.</background>
     <relevant-files>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingCommunicationProcessor.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (send-time attachments)</file>
@@ -90,7 +90,7 @@
     <criterion testable="true">Inbound: the archive and attachment documents of a Resolved C are created with C's mapped filing and sprk_relatedcommunication.</criterion>
     <criterion testable="true">Negative: inbound documents of a Suggested C are created with no record lookup.</criterion>
     <criterion testable="true">Send: every send-time attachment document carries C's filing, as the outbound archive does.</criterion>
-    <criterion testable="true">Office save, C filed to X, user picks Y: C is not moved; the new .eml and children are filed to X; the response's filing outcome names X.</criterion>
+    <criterion testable="true">Office save, C filed to X, user picks Y: C is not moved; the new .eml and children are filed to X; their SPE container and owner team are X's; the create's field-mapping source is X, not Y; the response's filing outcome names X.</criterion>
     <criterion testable="true">Office save of a new capture with pick Y: the documents, container and owner are Y's (behaviour unchanged), and the mapping source is Y.</criterion>
     <criterion testable="true">Negative: a caller who cannot read C's record gets the existing refusal outcome, and the response does not name C's record.</criterion>
     <criterion testable="true">CrossPathLink and the sweep job write C's filing when they link an archive to a Resolved C.</criterion>

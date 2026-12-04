@@ -53,7 +53,7 @@
     <constraint source="design §3.6">Each changed document gets a search-index parent-field refresh through the indexing pipeline's existing `ReplaceParentEntity` (documentId on every call). File moves between containers stay with `DocumentContainerRelocator` (unchanged).</constraint>
     <constraint source="ADR-002">No plugins; the invariant has one server-side owner (this mirror).</constraint>
     <constraint source="ADR-010 / §10 BFF hygiene">Register the mirror as a concrete class unless a test seam is needed; measure the publish-size delta against a fresh master build; no new package.</constraint>
-    <constraint source="deploy">Before this reaches dev: the external-access owner's OK (R8: record-lookup lists in the external portal start showing inbound mail), and uac-r2's gate. Dev BFF deploy only through uac-r2 on the owner's exact-SHA go.</constraint>
+    <constraint source="deploy">Before this reaches dev: the external-access owner's OK (R8: record-lookup lists in the external portal start showing inbound mail), uac-r2's gate, and field-mapping-r1 task 080 (email-document lookups refused as mapping targets) on master; until 080 lands, a push rule onto an email document's sprk_matter can move it away from C (a gap that exists today; it does not block the merge). Dev BFF deploy only through uac-r2 on the owner's exact-SHA go.</constraint>
   </constraints>
 
   <knowledge>
@@ -108,7 +108,7 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Re-filing a Resolved email C from X to Y (any BFF route) leaves every email document of C with Y in the mapped lookup and X cleared, in the same operation.</criterion>
+    <criterion testable="true">Re-filing a Resolved email C from X to Y (any BFF route) leaves every email document of C with Y in the mapped lookup and X cleared, in the same operation. Tested routes include the Communication filing PATCH and the field-mapping push re-file of C (`FieldMappingEndpoints` ~:1858-1904, which calls ReparentAsync).</criterion>
     <criterion testable="true">Unfiling C clears the mirrored lookups on every email document of C.</criterion>
     <criterion testable="true">C filed to several records: primary to the direct lookup (or the matching related lookup), others to related lookups; columns the mapping cannot derive, and sprk_relatedcommunication / sprk_parentdocument / sprk_email, are unchanged.</criterion>
     <criterion testable="true">Negative: a Suggested C writes no document lookups; a hand-linked document, a chat/ACS message's documents and an invoice-submission email's documents are untouched.</criterion>
