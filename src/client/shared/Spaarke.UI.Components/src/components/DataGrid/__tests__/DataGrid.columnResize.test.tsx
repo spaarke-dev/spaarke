@@ -307,13 +307,13 @@ describe.each<Variant>(['config-only', 'host seams'])('DataGrid column sizing (%
   // #3008 follow-up: the label-derived minimum is for the container fit only; it must not stop a user narrowing a column.
   it('(g) a column with a long header label can still be dragged narrower than its fit minimum', async () => {
     const original = METADATA.attributes.sprk_type.displayName;
-    METADATA.attributes.sprk_type.displayName = 'Document Type'; // 13 characters + 56 = 160 > the configured 150
+    METADATA.attributes.sprk_type.displayName = 'Document Type'; // 13 characters + 56 = 160, past the configured 150
     try {
       containerWidth = 1000;
       await renderLoaded(variant);
-      expect(widthOf('Document Type')).toBe(150); // the fit minimum equals the configured width
+      expect(widthOf('Document Type')).toBe(160); // the fit minimum fits the 13-character label, past the configured 150
       await dragColumnEdge('Document Type', -60);
-      expect(widthOf('Document Type')).toBe(90);
+      expect(widthOf('Document Type')).toBe(100);
     } finally {
       METADATA.attributes.sprk_type.displayName = original;
     }
@@ -331,14 +331,39 @@ describe.each<Variant>(['config-only', 'host seams'])('DataGrid column sizing (%
     expect(widthOf('Summary')).toBe(126);
   });
 
-  it('(f) a header label longer than the configured width is not forced past that width', async () => {
+  it('(f) a header label longer than the short-heading allowance is not forced past the configured width', async () => {
     const longLabel = 'Date the document was first added to the record';
     const original = METADATA.attributes.sprk_added.displayName;
     METADATA.attributes.sprk_added.displayName = longLabel;
     try {
       containerWidth = 300;
       await renderLoaded(variant);
-      expect(widthOf(longLabel)).toBe(140); // the configured width: the label would need more, the column never exceeds it
+      // The label would need about 440px and truncates however wide the column is, so it claims no extra width: it
+      // stays at the configured 140 (claiming 160 would only push the grid toward scrolling sideways).
+      expect(widthOf(longLabel)).toBe(140);
+    } finally {
+      METADATA.attributes.sprk_added.displayName = original;
+    }
+  });
+
+  // #3008 DEV finding (2026-12-03): the external Documents grid configures "Created" at 100px or less. Capping the label
+  // minimum at the configured width left it 100px wide, which showed "Creat..." at a 1000px window.
+  it('(h) a short header label shows in full even when the column is configured narrower than the label', async () => {
+    const narrowAdded = LAYOUT.replace(
+      "<cell name='sprk_added' width='140'/>",
+      "<cell name='sprk_added' width='100'/>"
+    );
+    expect(narrowAdded).not.toBe(LAYOUT);
+    const config: DataGridConfiguration = {
+      ...CONFIG,
+      source: { type: 'inline', fetchXml: FETCH, layoutXml: narrowAdded },
+    };
+    const original = METADATA.attributes.sprk_added.displayName;
+    METADATA.attributes.sprk_added.displayName = 'Created';
+    try {
+      containerWidth = 300;
+      await renderLoaded(variant, config);
+      expect(widthOf('Created')).toBe(112); // 7 characters x 8 + 56, above the configured 100
     } finally {
       METADATA.attributes.sprk_added.displayName = original;
     }
