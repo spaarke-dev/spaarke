@@ -280,6 +280,11 @@ public sealed class Issue3154_LinkedTermModuleDataRouteTests : IClassFixture<Ext
     }
 
     // ── GET /record: the matters module ──────────────────────────────────────────────────────────────────────────────
+    // The route's answer for the same caller. It does NOT pin the record handler's wiring: every module /record serves by
+    // id is a root table (project, matter, work assignment) or reads no linked root (grid configuration, service requests),
+    // so the group filter's per-table binding (WorkforceRoleCeilingGate.BindLinkedContactTermPerTableAsync) already drops a
+    // linked-only matter whose table the role cannot Read, and the handler's own binding adds nothing a request can observe.
+    // The fetch must-fire above is the case that fails when a handler passes the captured principal.
 
     [Theory]
     [InlineData("linked-only, role lacks Read on sprk_matter", true, true, HttpStatusCode.Forbidden)] // must fire
