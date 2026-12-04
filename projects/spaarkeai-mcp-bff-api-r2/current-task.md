@@ -1,7 +1,8 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-03 ~20:45Z
-> **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: run C done and tabulated; description fix D1 on its own branch.
+> **Last Updated**: 2026-12-04 (checkpoint at 85% context)
+> **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: run C tabulated; D1 (#3616) and footer (#3595) live on dev 8bd9d9aa4f, footer check PASS; waiting on the owner's routing re-run. **Side work:** search open buttons PR #3636 merged; waiting for uac-r2 candidate 60 to go live, then test in Copilot.
+> **Exact next action:** when uac-r2 says candidate 60 is LIVE: in Copilot Chat (browser pane, owner's account) ask "Search Spaarke for Brightwater", click "Open in browser" and "Open in Word" on a .docx hit, record the result in notes/deploy-dev-049.md (or a new note), and ask the owner to run the routing re-run. Then remove C:\wtso and C:\wtrd1 with Remove-WorktreeSafe.ps1. specialist-legal-agents-r1 alignment is recorded as D-SLA-1 in notes/decisions.md.
 
 ## Quick Recovery
 | Field | Value |
