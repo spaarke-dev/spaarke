@@ -22,7 +22,7 @@ Also touched, outside the hot-path surfaces: `src/client/shared/Spaarke.UI.Compo
 
 - **Engine (your question).** Recommend **(b), intake's stage runner, generalised**, with one refinement: its durable step list becomes the coded workflow's own shape. Spaarke then has one multi-step model ("a playbook is a coded workflow whose steps are Actions") that runs either in request (chat, briefing) or durably (intake, specialist agents' automated door, scheduled work). It is the only runtime that already survives restarts, claims runs across instances and waits for an engine job or an approval. The node engine meets one of the seven needs in §5.1, and extending it would keep the data-declared control flow you rejected. Two corrections to the review: profile on upload no longer uses the node engine by default, and email analysis has no live caller (§4).
 - **Order.** User-visible defects first (#3650, #3651, #3655, #3658, #3615, #3662), then the two ratchets, the run record, D6, the convergence pairs, and the engine last, after your decision (§6).
-- **Second role** (§10): cross-project AI coordination. The fold-in of copilot-platform-coordination was approved in the specialist session and relayed here. The registers move into `coordination/` in one PR that also re-points the R4 package guard. Then this session tells the six AI sessions.
+- **Second role** (§10): cross-project AI coordination. You confirmed the fold-in of copilot-platform-coordination here on 2026-12-04. The registers move into `coordination/` in one PR that also re-points the R4 package guard. Then this session tells the six AI sessions.
 - **Decisions needed** (§12): the engine; confirming the fold-in here; #3654; approval of PR #3665.
 
 ## 1. Why this project
@@ -257,7 +257,7 @@ Only new surface is listed. Fixes inside existing members need none.
 
 ## 10. Second role: cross-project AI coordination
 
-> **Decision (relayed).** The owner approved folding copilot-platform-coordination into this project ("Yes, fold it in") in the specialist-legal-agents-r1 session on 2026-12-04. The fold covers the tenant inventory, the registration rules R1–R8, the R4 rows that must exist before any upload, and the coordination map. This session received it as a peer message. It takes the role up once the owner confirms here **and** the handover note `projects/copilot-platform-coordination/notes/handover-2026-12-04.md` has merged. The recommendation below (capability map only) is superseded. The options analysis is kept for the record.
+> **Decision (relayed).** The owner approved folding copilot-platform-coordination into this project ("Yes, fold it in") in the specialist-legal-agents-r1 session on 2026-12-04. The fold covers the tenant inventory, the registration rules R1–R8, the R4 rows that must exist before any upload, and the coordination map. The owner **confirmed it in this session the same day**. The role starts once the handover note `projects/copilot-platform-coordination/notes/handover-2026-12-04.md` has merged and the move PR (§10.2) has merged. The recommendation below (capability map only) is superseded. The options analysis is kept for the record.
 
 ### 10.1 What this project takes on
 
@@ -336,7 +336,7 @@ Until then, R4 rows keep going to the copilot-platform-coordination session.
 ## 12. Decisions for the owner
 
 1. **The engine** (§5): approve the recommendation, or pick (a) or (c).
-2. **Coordination** (§10): confirm here the fold-in you approved in the specialist session. Separately: go for the move PR (§10.2, it changes a guard and a constraint), and whether the register-only standing OK carries over.
+2. **Coordination** (§10): the fold-in is confirmed (2026-12-04). Still open: your go for the move PR (§10.2, it changes a guard and a constraint), and whether the register-only standing OK carries over.
 3. **#3654**: honour `AutoEnqueueAi` and `AutoIndexToRag`, or delete them and their deployment settings. Recommendation: delete, unless a customer stamp sets them to false today.
 4. **PR #3665**: approve, so PR #3213 can be rebased and merged with it.
 

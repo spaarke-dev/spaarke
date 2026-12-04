@@ -11,7 +11,7 @@
 | **Active work** | `design.md` written, waiting for owner review |
 | **Next action** | Owner reviews `design.md` and decides the engine question (§5) and the decisions in §11. Then `/design-to-spec` |
 | **Blocked on** | Owner review. PR #3213 merges only with PR #3665, after the owner approves #3665 |
-| **Coordination role** | Owner approval relayed by specialist-legal-agents-r1 (2026-12-04, "Yes, fold it in"). Waiting for: the owner's confirmation here; the handover note from the copilot-platform-coordination session (`local_e3d83035-5033-4900-8d6f-f01158111e5c`), `projects/copilot-platform-coordination/notes/handover-2026-12-04.md`, and its PR; then the owner's go for the move PR (design §10.2). Only after it merges: tell mcp-r2, intake-pipeline-r1, acclerator-r1, specialist-legal-agents-r1, uac-r2 and provisioning-r1 |
+| **Coordination role** | Owner confirmed the fold-in in this session (2026-12-04, "Yes, confirmed"; first given in specialist-legal-agents-r1 as "Yes, fold it in"). Waiting for: the handover note from the copilot-platform-coordination session (`local_e3d83035-5033-4900-8d6f-f01158111e5c`), `projects/copilot-platform-coordination/notes/handover-2026-12-04.md`, and its PR; then the owner's go for the move PR (design §10.2). Only after it merges: tell mcp-r2, intake-pipeline-r1, acclerator-r1, specialist-legal-agents-r1, uac-r2 and provisioning-r1 |
 
 ## Done so far
 
