@@ -114,6 +114,7 @@
 | 069 | [Report regarding pairs that name a deleted record (report-only job; #3396)](069-dangling-regarding-pair-report-job.poml) | #3396 (owner 2026-11-30) | opus / high | FULL | W6 | UAC-r2 access review before merge | ✅ |
 | 077 | [External event create writes the ADR-024 regarding fields (#2686)](077-external-event-create-writes-resolver-fields.poml) | #2686 (owner 2026-12-03, from spa-r4) | opus / high | FULL | W6 | UAC-r2 access review before merge | ✅ |
 | 078 | [External to-do and event creates refuse on a failed root-name read (#1409)](078-external-create-root-name-read-fails-loud.poml) | #1409 (owner 2026-12-03) | sonnet / high | FULL | W6 | 077; UAC-r2 access review before merge | ✅ |
+| 079 | [Push names the Copy rules it skips for Sync Mode One-time; admin guide sets Sync Mode (#2181)](079-push-names-one-time-copy-rules.poml) | #2181 (owner 2026-12-04, "Preview + guide") | sonnet / high | FULL | W6 | 040 | 🔄 |
 
 ## Phase 7 — W7 Record family service and Family tool (spec amendment 2026-10-27; design.md §12)
 
