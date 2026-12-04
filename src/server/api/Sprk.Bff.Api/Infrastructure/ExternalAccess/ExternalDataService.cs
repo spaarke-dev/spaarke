@@ -4118,9 +4118,10 @@ public class ExternalDataService
     /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Absent and unreadable are different
     /// answers (#1409): a 404 (the root is gone — it passed the route's access check moments before, so the create's own
     /// root bind fails if it was deleted in between) and a 200 whose name is missing or not a string give an empty name
-    /// and the create goes on; a read that FAILED (non-success status, transport error, token failure) proves nothing, so
-    /// the create is refused with a 503 rather than written with an empty name. A cancelled request still surfaces
-    /// <see cref="OperationCanceledException"/>.
+    /// and the create goes on; a read that FAILED (a non-success status other than 404, a transport error or timeout, an
+    /// unreadable body) proves nothing, so the create is refused with a 503 rather than written with an empty name. A
+    /// cancelled request still surfaces <see cref="OperationCanceledException"/>. Both creates fetch their token before
+    /// this read, so a token failure there is not this refusal.
     /// </summary>
     /// <param name="refusal">Names the row being created in the 503 (<see cref="TodoRootRefusal"/> /
     /// <see cref="EventRootRefusal"/>), so an event refusal never says a to-do failed.</param>
@@ -4138,9 +4139,9 @@ public class ExternalDataService
         catch (DataverseUnavailableException ex)
         {
             _logger.LogError(
-                "[EXT-DATA] The root '{Entity}' could not be read ({ExceptionType}); the create is refused with "
-                + "{RefusalCode} rather than written with an empty regarding name.",
-                binding.EntityLogicalName, ex.GetType().Name, refusal.Code);
+                "[EXT-DATA] The root '{Entity}' {RootId} could not be read ({ExceptionType}: {Reason}); the create is "
+                + "refused with {RefusalCode} rather than written with an empty regarding name.",
+                binding.EntityLogicalName, rootId, ex.GetType().Name, ex.Message, refusal.Code);
             throw new SdapProblemException(
                 refusal.Code,
                 $"The {refusal.Noun} could not be created",

@@ -1251,7 +1251,9 @@ public sealed class ExternalTodoScopeTests : IClassFixture<ExternalTodoScopeTest
             ? await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/todos", ValidCreate())
             : await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/events", new { sprk_name = "Kickoff" });
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, await response.Content.ReadAsStringAsync());
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+        body.Should().Contain("sdap.access.deny.insufficient_rights", "the denied caller's refusal is the one it always got");
         dataverse.Requests.Should().BeEmpty("the root's name is read only for a caller the route has already admitted");
         _fixture.Data.CreateCallCount.Should().Be(0);
         _fixture.Data.CreateEventCallCount.Should().Be(0);
