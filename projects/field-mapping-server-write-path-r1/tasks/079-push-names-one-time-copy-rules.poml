@@ -3,7 +3,7 @@
   <metadata>
     <title>Push names the Copy rules it skips for Sync Mode One-time; admin guide sets Sync Mode (#2181)</title>
     <phase>Follow-up (owner choice 2026-12-04: "Preview + guide")</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF C# (tags bff-api) and the shared UI library (.ts/.tsx); changes the push response contract additively.</rigor-reason>
     <model-tier>sonnet</model-tier>

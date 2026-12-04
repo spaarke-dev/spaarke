@@ -58,5 +58,5 @@ Known limits:
 
 ## PR
 
-- #3648 (task/fm-079: b1c4d8fe19, 01a254e72a, 7e5ed289ef), opened 2026-12-04. Not merged.
+- #3648 (task/fm-079: b1c4d8fe19, 01a254e72a, 7e5ed289ef), MERGED 2026-12-04 as 24dfe2cb9b (owner "Merge when green"; CI 49 passed, 5 skipped, 0 failing). #2181 closed by the merge.
 - Deploy needs the owner's go: the BFF goes through the UAC-r2 gate, and the panel bundles (`sprk_recordfamily`, the Console).

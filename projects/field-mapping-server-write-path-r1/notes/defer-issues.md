@@ -32,7 +32,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | F2: a real path in every newly provisioned environment once 040 lands |
 | **Owner task** | **040**: the seeder sets `sprk_syncmode` = Manual Refresh on seeded Copy rules; the deployment guide runs `Set-FieldMappingRuleSyncMode.ps1` after an upgrade |
 | **Failure** | Seeded Copy rules have an empty mode (One-time), so `/push`'s Manual Refresh selection ignores them until the script is run. On dev, 20 of 25 rules are empty |
-| **Residual (2026-12-04)** | A rule created by hand in the native form defaults to One-time, and the push skipped it with only a count. **Task 079, PR #3648**: the push names each such plain-data rule (warning + `oneTimeRuleColumns`), the Family preview lists them, and the admin guide gets Step 2a. Closes #2181 on merge. |
+| **Residual (2026-12-04)** | A rule created by hand in the native form defaults to One-time, and the push skipped it with only a count. **Task 079, PR #3648**: the push names each such plain-data rule (warning + `oneTimeRuleColumns`), the Family preview lists them, and the admin guide gets Step 2a. Merged 2026-12-04 as 24dfe2cb9b; #2181 CLOSED. Not deployed yet. |
 
 ## DI-004 — Mapping reads the source app-only; field-secured source columns are copied
 
