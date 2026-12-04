@@ -434,13 +434,13 @@ Contract: `git show origin/work/unified-access-control-r2:projects/unified-acces
 
 | # | Task | Rigor | Tier/Effort | Deps | Wave | Note |
 |---|---|---|---|---|---|---|
-| 🔲 [open] 105 | [v4 UAT rounds with the owner on dev](105-v4-uat-rounds.poml) | STANDARD | sonnet/medium | 055, 064, 102 | — | Main session. Owner decision 1 (2026-10-05): v4 is the baseline, refined in UAT |
+| ✅ [done] 105 | [v4 UAT rounds with the owner on dev](105-v4-uat-rounds.poml) | STANDARD | sonnet/medium | 055, 064, 102 | — | Main session. Owner decision 1 (2026-10-05): v4 is the baseline, refined in UAT. **Done** 2026-12-04: owner declared UAT complete (round 5 items 1-7 PASS; `notes/uat-v4-log.md`) |
 
 ### Phase 9 — Wrap-up
 
 | # | Task | Rigor | Tier/Effort | Deps | Wave | Note |
 |---|---|---|---|---|---|---|
-| 🔲 [open] 090 | [Project wrap-up](090-project-wrap-up.poml) | STANDARD | sonnet/medium | all | — | `/test-diet` is a **binding gate** (CLAUDE.md §7) |
+| ✅ [done] 090 | [Project wrap-up](090-project-wrap-up.poml) | STANDARD | sonnet/medium | all | — | `/test-diet` is a **binding gate** (CLAUDE.md §7). **Done** 2026-12-04: `notes/test-diet-report.md`, `notes/success-criteria-verification.md` (criterion 5 not met, DI-198 #3672), `notes/lessons-learned.md` |
 
 ---
 

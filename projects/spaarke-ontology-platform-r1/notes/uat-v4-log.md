@@ -218,4 +218,4 @@ This round carries the six owner-decided fixes of 2026-12-02 and task 160's open
 
 ## Owner completion statement
 
-(not yet given)
+**2026-12-04 (~16:45Z), the owner in chat: "Yes, start 090"**, in answer to "Is UAT complete, so I can start wrap-up task 090?". UAT v4 is complete. Round 5 closed with items 1-7 PASS on dev; item 8 (a threaded reply sent as the user) has no UI surface and stays with #3542; follow-up DI-197 [#3639](https://github.com/spaarke-dev/spaarke/issues/3639). R23 (three dismissals) was never walked in UAT; task 090 proves success criterion 4 directly on dev.
