@@ -6,30 +6,30 @@ rework: none task 044
 
 ## What was built
 
-- `infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json`: 32 tables, 363 entries (338 hide, 21 set, 3 remove, 1 group). Task 040's script and schema are unchanged.
-- Five new Fluent icon SVGs (Fluent System Icons 20 Regular, MIT, path data from `@fluentui/react-icons` 2.0.323) in `src/client/assets/icons/`: `sprk_CalendarAdd.svg`, `sprk_FolderAdd.svg`, `sprk_DocumentSearch.svg`, `sprk_TextDescription.svg`, `sprk_ArrowUpload.svg`. Format as the ribbon-edit skill asks: `viewBox="0 0 20 20"`, `fill="currentColor"`, no width or height. Reused, not copied: `sprk_/icons/cmd/add.svg` (the Add icon for the New buttons) and `sprk_/icons/apps/microsoft-to-do.svg` (decision 4).
+- `infrastructure/dataverse/ribbon/ThemeSwitch/command-bar-standard.json`: 32 tables, 377 entries (338 hide, 21 set, 14 move, 3 remove, 1 group). The 14 move rows came with the follow-up below (new `move` kind in task 040's script and schema).
+- Five new Fluent icon SVGs (Fluent System Icons 20 Regular, MIT, path data from `@fluentui/react-icons` 2.0.323) first in `src/client/assets/icons/` (`sprk_CalendarAdd.svg`, ...); **moved by the follow-up below to `SpaarkeMaster/WebResources/sprk_/icons/cmd/<kebab-name>.svg`** (ADR-025). Format as the ribbon-edit skill asks: `viewBox="0 0 20 20"`, `fill="currentColor"`, no width or height. Reused, not copied: `sprk_/icons/cmd/add.svg` (the Add icon for the New buttons) and `sprk_/icons/apps/microsoft-to-do.svg` (decision 4).
 - `theme-switch.tables.json` gains `sprk_kpiassessment` and `sprk_memo` (see "Escalations").
-- Fixtures `fixtures/command-bar/relabel.json`, `icon.json`, `move.json`, `empty.json`; 13 new tests in `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1`; README section.
+- Fixtures `fixtures/command-bar/relabel.json`, `icon.json`, `move.json` (a Sequence change inside one group, through `set`), `empty.json`, and later `move-kind.json` (the `move` kind); 13 new tests in `tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1`; README section.
 
 ## Result of the dry run
 
-`pwsh infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` exits 0: `338 change(s) to apply, 25 skipped`.
+`pwsh infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` exits 0: `338 change(s) to apply, 25 skipped` (after the follow-up: `338 change(s) to apply, 39 skipped`, the 14 move rows added below, each held for the same owner as its New button's relabel+icon row).
 
 | Owner | Rows held (no `agreement` yet) |
 |---|---|
-| field-mapping-server-write-path-r1 (#3643): native-create New buttons | 10 |
-| wizard ribbon family (#3642): New buttons, Matter icons, Playbook Library removes | 12 |
+| field-mapping-server-write-path-r1 (#3643): native-create New buttons | 10 (+10 move = 20) |
+| wizard ribbon family (#3642): New buttons, Matter icons, Playbook Library removes | 12 (+3 move = 15) |
 | wizard family + smart-todo (#3642, #3641): the Matter Create menu | 1 |
 | smart-todo (#3641): Create To Do icon | 1 |
-| Document grid New button (#3644) | 1 |
+| Document grid New button (#3644) | 1 (+1 move = 2) |
 | Platform hides, applied now | 338 |
 
 An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/RibbonDiff.xml` (all 25 held rows treated as agreed) succeeds on 32 of 32 tables, every row lands, and a repeat pass is stable. The test `merges into every table's checked-in RibbonDiff` does this on every run.
 
 ## Escalations (not done; the owner or the main session decides)
 
-1. **Decision 10, the six "dead hide" unhides, are NOT authored; task 043's "dead" classification looks wrong for most of them.** The review checked the effective ribbon after the hides, so each target is "absent" only because the hide works. Evidence from `ribbon-review/command-bars.json` (found by the adversarial review of this commit; the Charts count was re-checked): `Mscrm.HomepageGrid.sprk_analysis.Charts` is in the feed of 31 other list bars and absent only here; `ImportDataFromCSV` on `sprk_billingevent` is in 30 of 32 list feeds and absent here; both `MBPF.ConvertTo` targets are the "Process" button, which sits on the **Form** bar of 30 tables and is absent only on `sprk_matter` and `sprk_organization` (the review filed it under HomepageGrid by id prefix); `ExportToExcel.MenuSection.Hide` is redundant, since the parent `sprk.Mscrm.SubGrid.sprk_analysis.ExportToExcel.Hide` already hides it; `CustomizePreviewPane` is in no app feed with or without the hide. Removing the four live hides would reveal a button, including Show Chart on the sprk_analysis list, which contradicts the owner's hide standard. Task 040's `-Verify` also demands the unhide location exist in the effective ribbon (so a truly dead hide cannot pass), and the loader demands `ownedBy` and an agreement comment for an unhide. The six: `sprk.Mscrm.HomepageGrid.sprk_analysis.Charts.Hide`, `sprk.Mscrm.SubGrid.sprk_analysis.ExportToExcel.MenuSection.Hide`, `sprk.Mscrm.HomepageGrid.sprk_billingevent.ImportDataFromCSV.Hide`, `sprk.Mscrm.HomepageGrid.sprk_matter.CustomizePreviewPane.Hide`, `sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide`, `sprk.Mscrm.HomepageGrid.sprk_organization.MBPF.ConvertTo.Hide`. Need: the owner decides each (show the control, or leave it hidden and correct `ribbon-review.md` lines about these six); removing a truly redundant hide needs a new kind in 040's script.
-2. **The "move" part of the 14 `relabel+icon+move` rows is not expressible.** `set` cannot change `Location` (the schema refuses it; test `a move across groups cannot be written`). New sits in the MainTab Actions group at Sequence 1 on every table except the Matter grid (Management group, Sequence 5, already first). Moving it to the first group needs a `Location` change, and on the Matter form Upload Documents sits at Sequence 0. Those rows carry the relabel and the icon only. Need: a `move` kind or a `Location` attribute in task 040's script and schema, then a follow-up row.
+1. **RESOLVED (owner, 2026-12-04: "Keep them"; `decisions.md#dead-hides`; `ribbon-review.md` corrected in the follow-up below): Decision 10, the six "dead hide" unhides, are NOT authored; task 043's "dead" classification was wrong for most of them.** The review checked the effective ribbon after the hides, so each target is "absent" only because the hide works. Evidence from `ribbon-review/command-bars.json` (found by the adversarial review of this commit; the Charts count was re-checked): `Mscrm.HomepageGrid.sprk_analysis.Charts` is in the feed of 31 other list bars and absent only here; `ImportDataFromCSV` on `sprk_billingevent` is in 30 of 32 list feeds and absent here; both `MBPF.ConvertTo` targets are the "Process" button, which sits on the **Form** bar of 30 tables and is absent only on `sprk_matter` and `sprk_organization` (the review filed it under HomepageGrid by id prefix); `ExportToExcel.MenuSection.Hide` is redundant, since the parent `sprk.Mscrm.SubGrid.sprk_analysis.ExportToExcel.Hide` already hides it; `CustomizePreviewPane` is in no app feed with or without the hide. Removing the four live hides would reveal a button, including Show Chart on the sprk_analysis list, which contradicts the owner's hide standard. Task 040's `-Verify` also demands the unhide location exist in the effective ribbon (so a truly dead hide cannot pass), and the loader demands `ownedBy` and an agreement comment for an unhide. The six: `sprk.Mscrm.HomepageGrid.sprk_analysis.Charts.Hide`, `sprk.Mscrm.SubGrid.sprk_analysis.ExportToExcel.MenuSection.Hide`, `sprk.Mscrm.HomepageGrid.sprk_billingevent.ImportDataFromCSV.Hide`, `sprk.Mscrm.HomepageGrid.sprk_matter.CustomizePreviewPane.Hide`, `sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide`, `sprk.Mscrm.HomepageGrid.sprk_organization.MBPF.ConvertTo.Hide`. Need: the owner decides each (show the control, or leave it hidden and correct `ribbon-review.md` lines about these six); removing a truly redundant hide needs a new kind in 040's script.
+2. **RESOLVED by the follow-up below (`move` kind, 14 move rows): the "move" part of the 14 `relabel+icon+move` rows was not expressible.** `set` cannot change `Location` (the schema refuses it; test `a move across groups cannot be written`). New sits in the MainTab Actions group at Sequence 1 on every table except the Matter grid (Management group, Sequence 5, already first). Moving it to the first group needs a `Location` change, and on the Matter form Upload Documents sits at Sequence 0. Those rows carry the relabel and the icon only. Need: a `move` kind or a `Location` attribute in task 040's script and schema, then a follow-up row.
 3. **Tables added to `theme-switch.tables.json`: `sprk_kpiassessment`, `sprk_memo`.** The loader refuses a standard that names a table outside the list, and both tables carry approved review rows and appear in a Spaarke app. They now also get the Theme switch. Undo: remove them from the list and from the standard together.
 
 ## Known limits and follow-ups for task 041 and the owners
@@ -38,9 +38,9 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 - **The Create menu names two owners (#3642, #3641) but the schema takes one `agreement` URL**, so one comment applies the row. Enter it only when both owners have agreed in it.
 - **Playbook Library's owner in the review data is "AI platform"**; the standard uses the wizard family (#3642), as `ribbon-review.md` does. The #3642 agreement should include the playbook owner.
 - **The Event and Project Playbook Library removes (decision 6) are no-ops against the live ribbon:** both buttons exist only in source (`EventRibbons/customizations.xml`, `ProjectRibbons/customizations.xml`), not in SpaarkeMaster. The real removal is deleting those source definitions under #3642. The row stays so the intent is recorded.
-- **No guard checks that an icon web resource exists in the environment**, and the five new icons have no deploy path yet (not in `scripts/Deploy-RibbonIcons.ps1`; the test accepts a file under `src/client/assets/icons/` as the source). Make "icons uploaded" a 041 precondition before any held icon row is agreed.
+- **No guard checks that an icon web resource exists in the environment.** The five new icons are now SpaarkeMaster web resources (`.data.xml` plus a solution component entry), so they reach the environment when SpaarkeMaster is imported or deployed, not through `scripts/Deploy-RibbonIcons.ps1`. Make "icons present on the environment" a 041 precondition before any held icon row is agreed.
 - **The New buttons use the `$webresource:` Add icon** (decision 5: reuse an existing + web resource) rather than the built-in `ModernImage="Add"` the Create menu uses. Same glyph, a second mechanism and one web-resource dependency; `"ModernImage": "Add"` would drop the dependency if the owner prefers.
-- **When an agreement is entered, a New-button row applies relabel and icon without the move.** The gap is recorded here and in the README only; put the missing move in the text the owners agree to.
+- **A New button has two rows (relabel+icon, and move), each with its own `agreement`.** Put the move in the text the owners agree to, and enter the comment URL on both rows; entering it on only one applies only that part.
 - `sprk_kpiassessment` and `sprk_memo` now get the Theme switch although the list's basis is navigation tables (decision 8); owner to confirm.
 
 ## Judgement calls (change if the owner disagrees)
@@ -50,17 +50,65 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 - Email a Link (decision 2) is hidden on forms only, where the form's current bar shows it. Flow on forms is not hidden: no review row or decision approves it.
 - The Create To Do icon is applied on the Matter form only (the only place the Create To Do button exists).
 - Icon source folder is `src/client/assets/icons/` (where `sprk_OpenInDesktopIcon.svg` and the other `sprk_` icons live), not the `src/client/webresources/icons/` the POML names (`src/client/webresources/` has only `js/` and `ribbon/`, no icons folder).
-- **ADR-025 tension (icon naming).** ADR-025 describes command icons as `sprk_/icons/cmd/<name>.svg` in the SpaarkeMaster solution, managed through the `spaarke-icons` manifest. The repo also has a flat precedent for ribbon icons: `src/client/assets/icons/sprk_<Name>.svg`, deployed by `scripts/Deploy-RibbonIcons.ps1` and referenced as `$webresource:sprk_<Name>.svg` (the Document ribbon icons, the smart-todo checkmarks). The owner asked only for `sprk_` SVG web resources, so the five follow the flat precedent (Path C-compatible: either location holds the same SVG). Task 041 or the owner picks the deploy path: add them to `Deploy-RibbonIcons.ps1`, or move them under `SpaarkeMaster/WebResources/sprk_/icons/cmd/` with a `.data.xml` and a Solution.xml root component, and then change the five names in the standard. No ADR amendment is proposed.
-- The five new icons must exist as `sprk_` web resources in the unmanaged solution before task 041 imports a row that names them, or the buttons show no icon. They are held rows (owner agreement pending), so nothing imports them yet.
+- **ADR-025 tension (icon naming): RESOLVED by the follow-up below (the five icons now follow ADR-025). The original text:**  ADR-025 describes command icons as `sprk_/icons/cmd/<name>.svg` in the SpaarkeMaster solution, managed through the `spaarke-icons` manifest. The repo also has a flat precedent for ribbon icons: `src/client/assets/icons/sprk_<Name>.svg`, deployed by `scripts/Deploy-RibbonIcons.ps1` and referenced as `$webresource:sprk_<Name>.svg` (the Document ribbon icons, the smart-todo checkmarks). The owner asked only for `sprk_` SVG web resources, so the five follow the flat precedent (Path C-compatible: either location holds the same SVG). Task 041 or the owner picks the deploy path: add them to `Deploy-RibbonIcons.ps1`, or move them under `SpaarkeMaster/WebResources/sprk_/icons/cmd/` with a `.data.xml` and a Solution.xml root component, and then change the five names in the standard. No ADR amendment is proposed.
+- The five new icons must exist as web resources on the environment before task 041 imports a row that names them, or the buttons show no icon. They are held rows (owner agreement pending), so nothing imports them yet.
 - Order note (K class): the second merge pass re-orders the theme CustomAction relative to appended hides, so idempotence is the node set after pass 1 equals after pass 3, and pass 2 equals pass 3 byte for byte. Not a defect (the order has no meaning to Dataverse).
 
 ## Tests
 
-- 13 new tests; the full file is 200 tests, all pass under Pester 5.7.1.
+- 13 new tests; the full file was 200 tests at task 044 and is 228 after the follow-up, all pass under Pester 5.7.1.
 - Before the standard was authored (empty `command-bar-standard.json`), 7 of the new tests fail (counts, traceability, decisions 2/6/7, Create menu, ownership counts, dry run, icon sources); the 4 relabel/icon/move fixture tests exercise the unchanged script and pass either way, as they should.
 - Two existing helpers had to change because the real standard is no longer empty: `Get-ChildProcessResult` now passes `-StandardPath fixtures/command-bar/empty.json` whenever a test swaps in a fixture `-TablesPath` (the loader refuses a standard that names a table outside the list), and the `-Apply` tests' `$script:NoStandard` loads that empty fixture instead of the real file (its name always meant "no standard").
 - ADR-038: the real-source merge test reads 32 checked-in RibbonDiffs, which is a cost on every run (about 3 s). Justification: it is the only check that the authored rows are mergeable into the real sources, which no fixture can show; it is offline and deterministic.
 
+## Follow-up: `move` kind, icons per ADR-025, ribbon-review correction
+
+Nothing was written to Dataverse or Azure (no `-Apply`, no live `-Verify`, no network call).
+
+### The `move` kind (task 040's script and schema)
+
+`{kind: "move", bar, row, control, location, sequence, ownedBy, agreement}`: changes a top-level CustomAction's `Location` to another group's `Controls._children` on the SAME bar, and its `Sequence` (also set on a named control, as `set` does). Guards (all before any change; tests in `command-bar move ...`): `control` must be defined in the table's RibbonDiff (a Button or FlyoutAnchor that is the top-level control of its CustomAction, or the CustomAction id); a control nested in another flyout or menu is refused; the CustomAction must already be on the row's bar (a CustomAction already at the destination is the change's own earlier output, so a second run is a no-op); the destination must end `.Controls._children`, be on the row's bar and start `Mscrm.<bar>.<table>.` (the loader refuses another bar, another table or a location inside another menu); `ownedBy` rules as `set`. `-Verify` (positive): the control is in the effective ribbon, its nearest `Controls` ancestor is the destination group's, its own Sequence (when it has one) is the row's, and it sits in Sequence order among that group's controls (a sibling with a higher Sequence must follow it, one with a lower must precede it). `-Verify` finds the control by its id, so the row names the Button, not the CustomAction.
+
+### Where New goes, per table (14 move rows; rows stay held for their owners)
+
+Evidence: the checked-in `SpaarkeMaster/Entities/*/RibbonDiff.xml` and the feed order in `ribbon-review/command-bars.json`. Today every one of these New buttons is a CustomAction in the `MainTab.Actions` group at Sequence 1. On every list bar the group order is `MainTab.Management` first, and Management holds the platform New (`NewRecordForBPFEntity`, Sequence 10), Edit (20) and the rest; on every form bar the order is `MainTab.Save` first (Save at 10; the next control is at 15 or more: Document's Check-in at 15, `SaveAsComplete` at 20 elsewhere, `NewRecordForBPFEntity` at 45), then `MainTab.ModernClient`, then `MainTab.Actions`. Precedents in this repo: the Matter list New already sits in `MainTab.Management` at Sequence 5 (`SpaarkeMaster/Entities/sprk_Matter/RibbonDiff.xml`), and the Document form Check-in/Check-out/Discard sit in `MainTab.Save` at 15 to 17 (`MainTab.Save.Controls._children`). So: list view, Management group, Sequence 5 (before the platform New at 10); form, Save group, Sequence 11 (right after Save at 10, before the next control at 15 or more). The Matter list New is not moved (already first; the review row has no `move`), which is why there are 14 rows, not 15. On the Matter form, Upload Documents at Sequence 0 sits in the Actions group, so it no longer competes with New.
+
+| Table | Bar | New control | From | To (group `.Controls._children`, Sequence) |
+|---|---|---|---|---|
+| sprk_communication | HomepageGrid | `sprk.NativeCreate.sprk_communication.Grid.New` | Actions, 1 | `Mscrm.HomepageGrid.sprk_communication.MainTab.Management`, 5 |
+| sprk_communication | Form | `sprk.NativeCreate.sprk_communication.Form.New` | Actions, 1 | `Mscrm.Form.sprk_communication.MainTab.Save`, 11 |
+| sprk_document | HomepageGrid | `sprk.Document.NewUpload.Grid.Button` | Actions, 1 | `Mscrm.HomepageGrid.sprk_document.MainTab.Management`, 5 |
+| sprk_document | Form | `sprk.NativeCreate.sprk_document.Form.New` | Actions, 1 | `Mscrm.Form.sprk_document.MainTab.Save`, 11 (before Check-in at 15) |
+| sprk_event | HomepageGrid | `sprk.Event.NewWizard.Grid.Button` | Actions, 1 | `Mscrm.HomepageGrid.sprk_event.MainTab.Management`, 5 |
+| sprk_event | Form | `sprk.NativeCreate.sprk_event.Form.New` | Actions, 1 | `Mscrm.Form.sprk_event.MainTab.Save`, 11 |
+| sprk_matter | Form | `sprk.NativeCreate.sprk_matter.Form.New` | Actions, 1 | `Mscrm.Form.sprk_matter.MainTab.Save`, 11 |
+| sprk_project | HomepageGrid | `sprk.Project.NewWizard.Grid.Button` | Actions, 1 | `Mscrm.HomepageGrid.sprk_project.MainTab.Management`, 5 |
+| sprk_project | Form | `sprk.NativeCreate.sprk_project.Form.New` | Actions, 1 | `Mscrm.Form.sprk_project.MainTab.Save`, 11 |
+| sprk_reportcard | Form | `sprk.NativeCreate.sprk_reportcard.Form.New` | Actions, 1 | `Mscrm.Form.sprk_reportcard.MainTab.Save`, 11 |
+| sprk_todo | HomepageGrid | `sprk.NativeCreate.sprk_todo.Grid.New` | Actions, 1 | `Mscrm.HomepageGrid.sprk_todo.MainTab.Management`, 5 |
+| sprk_todo | Form | `sprk.NativeCreate.sprk_todo.Form.New` | Actions, 1 | `Mscrm.Form.sprk_todo.MainTab.Save`, 11 |
+| sprk_workassignment | HomepageGrid | `sprk.WorkAssignment.NewWizard.Grid.Button` | Actions, 1 | `Mscrm.HomepageGrid.sprk_workassignment.MainTab.Management`, 5 |
+| sprk_workassignment | Form | `sprk.NativeCreate.sprk_workassignment.Form.New` | Actions, 1 | `Mscrm.Form.sprk_workassignment.MainTab.Save`, 11 |
+
+Owners and holds: unchanged from the New buttons' relabel+icon rows (#3643 for the ten native-create ones, #3642 for the three wizard ones, #3644 for the Document grid). Every move row has `ownedBy` and no `agreement`, so the dry run lists it as SKIPPED. An offline merge of all 377 entries into the 32 checked-in RibbonDiffs (every held row treated as agreed) lands every move at the listed Location and Sequence.
+
+### Icons placed per ADR-025
+
+`git mv` of the five SVGs to `src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/icons/cmd/`: `calendar-add.svg`, `folder-add.svg`, `document-search.svg`, `text-description.svg`, `arrow-upload.svg`. Each has a `<name>.svg.data.xml` beside it in the exact shape of `add.svg.data.xml` (BOM, CRLF, new WebResourceId GUID, `FileName` `/WebResources/sprk_iconscmd<name>svg<GUID>`) and a `<RootComponent type="61" schemaName="sprk_/icons/cmd/<name>.svg" behavior="0" />` in `Other/Solution.xml` (add.svg is registered nowhere else: not in `Other/Customizations.xml`). References changed to `$webresource:sprk_/icons/cmd/<name>.svg` in `command-bar-standard.json`, `fixtures/command-bar/icon.json` and the tests. The SVGs follow the ribbon-edit skill (`viewBox="0 0 20 20"`, `fill="currentColor"` on the svg, no width or height, no hard-coded colours); a test asserts it and the data.xml shape, GUID uniqueness and the solution entry.
+
+Observations, not changed (outside the brief):
+
+- **`add.svg` does not follow the skill's rule**: `<svg width="20" height="20" ... fill="none">` with the colour on the path. The ribbon-edit skill says width/height make a ribbon icon not show. Every New row uses `add.svg`, as do other cmd icons (all 40 other `cmd/*.svg` have width and height; only the five new ones follow the skill). If the New buttons show no icon after 041, this is the first thing to check; the fix would be a new add icon without width/height (or editing add.svg, which other buttons use). Not verified live.
+- `cmd/document-viewer.svg` is the same Fluent glyph as the new `document-search.svg` (`DocumentSearch20Regular`). Kept as the brief says; one of them could go.
+- The `spaarke-icons` manifest (ADR-025, `icon-manifest.json`) is in another repository, so the five icons are not registered there from this change.
+
+### `ribbon-review.md` corrected
+
+The six hides of decision 10 were called "dead"; they are not (task 044 escalation 1, owner 2026-12-04: keep all six). Corrected: finding 7, the sentence under section 4, the six element rows in 5.2 (target and verdict cells, now `keep`), a note at the end of section 5, the `sprk_analysis` sentence in finding 5, and owner question 10.
+
+### Not verified live
+
+That the effective ribbon puts a moved Button directly in the destination group's `Controls` element and keeps its `Sequence` (what `-Verify`'s move check reads). If it wraps differently, the first `-Verify` names the control and the parent it found. Task 041's first run should confirm on one table, the Document form (it already has controls in the Save group).
 ## Mapping: review code to entry to state
 
 `<table> #n` is the entry's position in that table's array in `command-bar-standard.json`. Rows marked `d2`, `d4`, `d6` come from owner decisions 2, 4 and 6. 510 review rows (328 top level, 182 children hidden with their parent) plus 35 decision rows (32 `d2`, 1 `d4`, 2 `d6`) and 4 repeats inside the Create menu group row.
@@ -256,8 +304,8 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_communication/SubGrid/Mscrm.SubGrid.sprk_communication.ChangeLayout.LeftRight` | sprk_communication #9 hide Mscrm.SubGrid.sprk_communication.Charts (child, hidden with its parent) | applied now |
 | `sprk_communication/SubGrid/Mscrm.SubGrid.sprk_communication.Flows.RefreshCommandBar` | sprk_communication #10 hide Mscrm.SubGrid.sprk_communication.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_communication/Form/Mscrm.Form.sprk_communication.SendSelected` | sprk_communication #11 hide Mscrm.Form.sprk_communication.SendSelected | applied now |
-| `sprk_communication/HomepageGrid/sprk.NativeCreate.sprk_communication.Grid.New` | sprk_communication #12 set sprk.NativeCreate.sprk_communication.Grid.New | skipped, awaiting #3643 |
-| `sprk_communication/Form/sprk.NativeCreate.sprk_communication.Form.New` | sprk_communication #13 set sprk.NativeCreate.sprk_communication.Form.New | skipped, awaiting #3643 |
+| `sprk_communication/HomepageGrid/sprk.NativeCreate.sprk_communication.Grid.New` | sprk_communication #12 set sprk.NativeCreate.sprk_communication.Grid.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_communication/Form/sprk.NativeCreate.sprk_communication.Form.New` | sprk_communication #13 set sprk.NativeCreate.sprk_communication.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Charts` | sprk_decisionrecord #1 hide Mscrm.HomepageGrid.sprk_decisionrecord.Charts | applied now |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Send` | sprk_decisionrecord #2 hide Mscrm.HomepageGrid.sprk_decisionrecord.Send | applied now |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Send.Selected` | sprk_decisionrecord #2 hide Mscrm.HomepageGrid.sprk_decisionrecord.Send (child, hidden with its parent) | applied now |
@@ -292,8 +340,8 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_document/SubGrid/Mscrm.SubGrid.sprk_document.ChangeLayout.LeftRight` | sprk_document #9 hide Mscrm.SubGrid.sprk_document.Charts (child, hidden with its parent) | applied now |
 | `sprk_document/SubGrid/Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar` | sprk_document #10 hide Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_document/Form/Mscrm.Form.sprk_document.SendSelected` | sprk_document #11 hide Mscrm.Form.sprk_document.SendSelected | applied now |
-| `sprk_document/HomepageGrid/sprk.Document.NewUpload.Grid.Button` | sprk_document #12 set sprk.Document.NewUpload.Grid.Button | skipped, awaiting #3644 |
-| `sprk_document/Form/sprk.NativeCreate.sprk_document.Form.New` | sprk_document #13 set sprk.NativeCreate.sprk_document.Form.New | skipped, awaiting #3643 |
+| `sprk_document/HomepageGrid/sprk.Document.NewUpload.Grid.Button` | sprk_document #12 set sprk.Document.NewUpload.Grid.Button + move (see the follow-up) | skipped, awaiting #3644 |
+| `sprk_document/Form/sprk.NativeCreate.sprk_document.Form.New` | sprk_document #13 set sprk.NativeCreate.sprk_document.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Charts` | sprk_event #1 hide Mscrm.HomepageGrid.sprk_event.Charts | applied now |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Send` | sprk_event #2 hide Mscrm.HomepageGrid.sprk_event.Send | applied now |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Send.Selected` | sprk_event #2 hide Mscrm.HomepageGrid.sprk_event.Send (child, hidden with its parent) | applied now |
@@ -311,8 +359,8 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_event/SubGrid/Mscrm.SubGrid.sprk_event.ChangeLayout.LeftRight` | sprk_event #9 hide Mscrm.SubGrid.sprk_event.Charts (child, hidden with its parent) | applied now |
 | `sprk_event/SubGrid/Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar` | sprk_event #10 hide Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_event/Form/Mscrm.Form.sprk_event.SendSelected` | sprk_event #11 hide Mscrm.Form.sprk_event.SendSelected | applied now |
-| `sprk_event/HomepageGrid/sprk.Event.NewWizard.Grid.Button` | sprk_event #12 set sprk.Event.NewWizard.Grid.Button | skipped, awaiting #3642 |
-| `sprk_event/Form/sprk.NativeCreate.sprk_event.Form.New` | sprk_event #13 set sprk.NativeCreate.sprk_event.Form.New | skipped, awaiting #3643 |
+| `sprk_event/HomepageGrid/sprk.Event.NewWizard.Grid.Button` | sprk_event #12 set sprk.Event.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_event/Form/sprk.NativeCreate.sprk_event.Form.New` | sprk_event #13 set sprk.NativeCreate.sprk_event.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button` | sprk_event #14 remove sprk.Wizard.Event.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Charts` | sprk_eventtodo #1 hide Mscrm.HomepageGrid.sprk_eventtodo.Charts | applied now |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Send` | sprk_eventtodo #2 hide Mscrm.HomepageGrid.sprk_eventtodo.Send | applied now |
@@ -450,7 +498,7 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_matter/SubGrid/Mscrm.SubGrid.sprk_matter.ChangeLayout.LeftRight` | sprk_matter #9 hide Mscrm.SubGrid.sprk_matter.Charts (child, hidden with its parent) | applied now |
 | `d2:sprk_matter/Form/Mscrm.Form.sprk_matter.SendSelected` | sprk_matter #10 hide Mscrm.Form.sprk_matter.SendSelected | applied now |
 | `sprk_matter/HomepageGrid/sprk.Matter.NewWizard.Grid.Button` | sprk_matter #11 set sprk.Matter.NewWizard.Grid.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.NativeCreate.sprk_matter.Form.New` | sprk_matter #12 set sprk.NativeCreate.sprk_matter.Form.New | skipped, awaiting #3643 |
+| `sprk_matter/Form/sprk.NativeCreate.sprk_matter.Form.New` | sprk_matter #12 set sprk.NativeCreate.sprk_matter.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
@@ -506,8 +554,8 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_project/SubGrid/Mscrm.SubGrid.sprk_project.ChangeLayout.LeftRight` | sprk_project #9 hide Mscrm.SubGrid.sprk_project.Charts (child, hidden with its parent) | applied now |
 | `sprk_project/SubGrid/Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar` | sprk_project #10 hide Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_project/Form/Mscrm.Form.sprk_project.SendSelected` | sprk_project #11 hide Mscrm.Form.sprk_project.SendSelected | applied now |
-| `sprk_project/HomepageGrid/sprk.Project.NewWizard.Grid.Button` | sprk_project #12 set sprk.Project.NewWizard.Grid.Button | skipped, awaiting #3642 |
-| `sprk_project/Form/sprk.NativeCreate.sprk_project.Form.New` | sprk_project #13 set sprk.NativeCreate.sprk_project.Form.New | skipped, awaiting #3643 |
+| `sprk_project/HomepageGrid/sprk.Project.NewWizard.Grid.Button` | sprk_project #12 set sprk.Project.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_project/Form/sprk.NativeCreate.sprk_project.Form.New` | sprk_project #13 set sprk.NativeCreate.sprk_project.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `d6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button` | sprk_project #14 remove sprk.Wizard.Project.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Charts` | sprk_registrationrequest #1 hide Mscrm.HomepageGrid.sprk_registrationrequest.Charts | applied now |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Send` | sprk_registrationrequest #2 hide Mscrm.HomepageGrid.sprk_registrationrequest.Send | applied now |
@@ -543,7 +591,7 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_reportcard/SubGrid/Mscrm.SubGrid.sprk_reportcard.ChangeLayout.LeftRight` | sprk_reportcard #9 hide Mscrm.SubGrid.sprk_reportcard.Charts (child, hidden with its parent) | applied now |
 | `sprk_reportcard/SubGrid/Mscrm.SubGrid.sprk_reportcard.Flows.RefreshCommandBar` | sprk_reportcard #10 hide Mscrm.SubGrid.sprk_reportcard.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_reportcard/Form/Mscrm.Form.sprk_reportcard.SendSelected` | sprk_reportcard #11 hide Mscrm.Form.sprk_reportcard.SendSelected | applied now |
-| `sprk_reportcard/Form/sprk.NativeCreate.sprk_reportcard.Form.New` | sprk_reportcard #12 set sprk.NativeCreate.sprk_reportcard.Form.New | skipped, awaiting #3643 |
+| `sprk_reportcard/Form/sprk.NativeCreate.sprk_reportcard.Form.New` | sprk_reportcard #12 set sprk.NativeCreate.sprk_reportcard.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Charts` | sprk_servicerequest #1 hide Mscrm.HomepageGrid.sprk_servicerequest.Charts | applied now |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Send` | sprk_servicerequest #2 hide Mscrm.HomepageGrid.sprk_servicerequest.Send | applied now |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Send.Selected` | sprk_servicerequest #2 hide Mscrm.HomepageGrid.sprk_servicerequest.Send (child, hidden with its parent) | applied now |
@@ -595,8 +643,8 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_todo/SubGrid/Mscrm.SubGrid.sprk_todo.ChangeLayout.LeftRight` | sprk_todo #9 hide Mscrm.SubGrid.sprk_todo.Charts (child, hidden with its parent) | applied now |
 | `sprk_todo/SubGrid/Mscrm.SubGrid.sprk_todo.Flows.RefreshCommandBar` | sprk_todo #10 hide Mscrm.SubGrid.sprk_todo.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_todo/Form/Mscrm.Form.sprk_todo.SendSelected` | sprk_todo #11 hide Mscrm.Form.sprk_todo.SendSelected | applied now |
-| `sprk_todo/HomepageGrid/sprk.NativeCreate.sprk_todo.Grid.New` | sprk_todo #12 set sprk.NativeCreate.sprk_todo.Grid.New | skipped, awaiting #3643 |
-| `sprk_todo/Form/sprk.NativeCreate.sprk_todo.Form.New` | sprk_todo #13 set sprk.NativeCreate.sprk_todo.Form.New | skipped, awaiting #3643 |
+| `sprk_todo/HomepageGrid/sprk.NativeCreate.sprk_todo.Grid.New` | sprk_todo #12 set sprk.NativeCreate.sprk_todo.Grid.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_todo/Form/sprk.NativeCreate.sprk_todo.Form.New` | sprk_todo #13 set sprk.NativeCreate.sprk_todo.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Charts` | sprk_workassignment #1 hide Mscrm.HomepageGrid.sprk_workassignment.Charts | applied now |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Send` | sprk_workassignment #2 hide Mscrm.HomepageGrid.sprk_workassignment.Send | applied now |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Send.Selected` | sprk_workassignment #2 hide Mscrm.HomepageGrid.sprk_workassignment.Send (child, hidden with its parent) | applied now |
@@ -614,5 +662,5 @@ An offline merge of every entry into the checked-in `SpaarkeMaster/Entities/*/Ri
 | `sprk_workassignment/SubGrid/Mscrm.SubGrid.sprk_workassignment.ChangeLayout.LeftRight` | sprk_workassignment #9 hide Mscrm.SubGrid.sprk_workassignment.Charts (child, hidden with its parent) | applied now |
 | `sprk_workassignment/SubGrid/Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar` | sprk_workassignment #10 hide Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_workassignment/Form/Mscrm.Form.sprk_workassignment.SendSelected` | sprk_workassignment #11 hide Mscrm.Form.sprk_workassignment.SendSelected | applied now |
-| `sprk_workassignment/HomepageGrid/sprk.WorkAssignment.NewWizard.Grid.Button` | sprk_workassignment #12 set sprk.WorkAssignment.NewWizard.Grid.Button | skipped, awaiting #3642 |
-| `sprk_workassignment/Form/sprk.NativeCreate.sprk_workassignment.Form.New` | sprk_workassignment #13 set sprk.NativeCreate.sprk_workassignment.Form.New | skipped, awaiting #3643 |
+| `sprk_workassignment/HomepageGrid/sprk.WorkAssignment.NewWizard.Grid.Button` | sprk_workassignment #12 set sprk.WorkAssignment.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_workassignment/Form/sprk.NativeCreate.sprk_workassignment.Form.New` | sprk_workassignment #13 set sprk.NativeCreate.sprk_workassignment.Form.New + move (see the follow-up) | skipped, awaiting #3643 |

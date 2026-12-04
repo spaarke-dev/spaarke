@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Command-bar standard (read by Set-ThemeSwitchRibbon.ps1)",
-  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId; the row names that hide's location, which -Verify must then find in the ribbon), set (relabel / icon / sequence of a control this table's RibbonDiff defines), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed. agreement is checked for URL SHAPE only (a github.com/spaarke-dev/spaarke issue-comment URL): the script does not fetch it, so it cannot know the comment exists, who wrote it or what it says; and only issue comments are accepted (not pull-request comments, reviews or discussions). Someone must read the comment before the row's agreement is entered.",
+  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId; the row names that hide's location, which -Verify must then find in the ribbon), set (relabel / icon / sequence of a control this table's RibbonDiff defines), move (change a top-level CustomAction's Location to another group's Controls._children on the same bar, and its Sequence), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / move / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed. agreement is checked for URL SHAPE only (a github.com/spaarke-dev/spaarke issue-comment URL): the script does not fetch it, so it cannot know the comment exists, who wrote it or what it says; and only issue comments are accepted (not pull-request comments, reviews or discussions). Someone must read the comment before the row's agreement is entered.",
   "type": "object",
   "required": ["version", "tables"],
   "additionalProperties": false,
@@ -18,6 +18,7 @@
             { "$ref": "#/definitions/hide" },
             { "$ref": "#/definitions/unhide" },
             { "$ref": "#/definitions/set" },
+            { "$ref": "#/definitions/move" },
             { "$ref": "#/definitions/group" },
             { "$ref": "#/definitions/remove" }
           ]
@@ -93,6 +94,21 @@
             "Sequence": { "type": "string", "pattern": "^[0-9]+$" }
           }
         }
+      }
+    },
+    "move": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "control", "location", "sequence"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "move" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "control": { "$ref": "#/definitions/id", "description": "Id of the Button or FlyoutAnchor that is the top-level control of a CustomAction in this table's exported RibbonDiff (or of that CustomAction). -Verify finds the control by this id, so name the control. A control nested in another flyout or menu is refused: the flyout's CustomAction would have to move with it." },
+        "location": { "type": "string", "pattern": "^Mscrm\\.(HomepageGrid|Form|SubGrid)\\.[A-Za-z][A-Za-z0-9_.]*\\.Controls\\._children$", "description": "The destination: a group's Controls._children on the SAME bar as the row's bar and on this table, e.g. Mscrm.Form.sprk_matter.MainTab.Save.Controls._children. The loader refuses another bar or table; -Verify fails unless the control's parent in the effective ribbon is that group's Controls element." },
+        "sequence": { "type": "string", "pattern": "^[0-9]+$", "description": "The new Sequence, set on the CustomAction and on the control. -Verify fails unless the control sits among the group's controls in Sequence order." }
       }
     },
     "group": {

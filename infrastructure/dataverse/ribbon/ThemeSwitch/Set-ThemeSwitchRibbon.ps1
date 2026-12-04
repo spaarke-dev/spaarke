@@ -10,7 +10,7 @@
 
       theme-switch.template.xml      the one definition ({table} placeholder)
       theme-switch.tables.json       the tables that get it (adding a table is one line)
-      command-bar-standard.json      per-table command-bar changes (hide / unhide / set / group / remove), merged in the SAME pass so
+      command-bar-standard.json      per-table command-bar changes (hide / unhide / set / move / group / remove), merged in the SAME pass so
                                      each table is imported once (content: task 044; schema: command-bar-standard.schema.json)
 
       DRY RUN (default; writes nothing, exit 0 = pass): validates the template, the table list and the command-bar standard
@@ -141,6 +141,7 @@ function Get-ChangeTargets($Change) {
         'set' { return @($Change.control) }
         'remove' { return @($Change.customAction) }
         'group' { return @($Change.members) }
+        'move' { return @($Change.control) }
         default { return @() }
     }
 }
@@ -158,6 +159,17 @@ function Assert-CommandBarRow($Change, [string] $Table = '') {
     }
     if ($Change.kind -eq 'hide' -and (Test-OwnId $Change.location)) { throw "${where}: a Theme switch control (sprk.ThemeSwitch.*) is never hidden." }
     if ($Change.kind -eq 'group' -and (Test-OwnId $Change.menu.id)) { throw "${where}: the menu id must not start with sprk.ThemeSwitch.; that namespace is the switch's." }
+    if ($Change.kind -eq 'move') {
+        # The destination must be a group's Controls._children on the SAME bar (and, when the table is known, the same table): a move
+        # never leaves its bar, and never lands inside another menu or a Theme switch node.
+        $destination = [string] $Change.location
+        if (-not $destination) { throw "${where}: a move row must name the location (the destination group's Controls._children)." }
+        if (-not $destination.EndsWith('.Controls._children', [StringComparison]::Ordinal)) { throw "${where}: the destination '$destination' is not a group's Controls._children location." }
+        $destinationBar = Get-LocationBar $destination
+        if ($destinationBar -cne [string] $Change.bar) { throw "${where}: the destination '$destination' is on the $destinationBar bar but the row's bar is $($Change.bar); a move never leaves its bar." }
+        if ($Table -and -not $destination.StartsWith("Mscrm.$($Change.bar).$Table.", [StringComparison]::Ordinal)) { throw "${where}: the destination '$destination' is not on this table's $($Change.bar) bar (expected it to start Mscrm.$($Change.bar).$Table.)." }
+        if ("$($Change.sequence)" -cnotmatch '^[0-9]+$') { throw "${where}: a move row must carry a numeric sequence." }
+    }
     $targets = @(Get-ChangeTargets $Change)
     $needsOwner = if ($Change.kind -eq 'hide') { "$($Change.location)".StartsWith('sprk.', [StringComparison]::Ordinal) }
     else { @($targets | Where-Object { -not (Test-OwnId $_) }).Count -gt 0 }
@@ -416,10 +428,37 @@ function Invoke-GroupChange([System.Xml.XmlElement] $Root, [System.Xml.XmlElemen
     return $touched.ToArray()
 }
 
+# move: a top-level CustomAction (named by its own id, or by the id of the top-level Button / FlyoutAnchor in it) goes to another
+# group's Controls._children on the SAME bar, at a new Sequence. Both the CustomAction and (when named through it) its control carry
+# the Sequence, as `set` does. Guards, all before any change: the control must be defined in this RibbonDiff; a control nested in a
+# flyout or menu would drag the flyout's CustomAction with it, so it is refused; the CustomAction must now be on the row's bar (a
+# CustomAction already at the destination is this change's own earlier output, so a second run passes and changes nothing).
+function Invoke-MoveChange([System.Xml.XmlElement] $Actions, $Change) {
+    $row = "command-bar change '$($Change.row)'"
+    $control = $Actions.SelectSingleNode(".//*[@Id='$($Change.control)']")
+    if (-not $control) { throw "${row}: control '$($Change.control)' is not defined in this table's RibbonDiff, so it cannot be moved." }
+    $owner = $control
+    while ($owner.ParentNode -and -not [object]::ReferenceEquals($owner.ParentNode, $Actions)) { $owner = $owner.ParentNode }
+    if ($owner.LocalName -ne 'CustomAction') { throw "${row}: '$($Change.control)' is not inside a CustomAction of this table's RibbonDiff, so it cannot be moved." }
+    $named = -not [object]::ReferenceEquals($control, $owner)
+    if ($named -and -not (Test-TopLevelControl ([System.Xml.XmlElement] $control) ([System.Xml.XmlElement] $owner))) {
+        throw "${row}: '$($Change.control)' is nested inside another flyout or menu of CustomAction $($owner.GetAttribute('Id')), not a top-level control of its own CustomAction, so it cannot be moved on its own."
+    }
+    $destination = [string] $Change.location
+    $current = $owner.GetAttribute('Location')
+    if ($current -cne $destination -and (Get-LocationBar $current) -cne [string] $Change.bar) {
+        throw "${row}: CustomAction $($owner.GetAttribute('Id')) is at '$current' ($(Get-LocationBar $current) bar), not on the row's $($Change.bar) bar, so it cannot be moved to '$destination'."
+    }
+    $owner.SetAttribute('Location', $destination)
+    $owner.SetAttribute('Sequence', [string] $Change.sequence)
+    if ($named) { $control.SetAttribute('Sequence', [string] $Change.sequence) }
+    return @($owner.GetAttribute('Id'))
+}
+
 # One command-bar change. Returns the ids it deliberately touched (removed, replaced or modified): a merge never loses an id
-# outside that list.
-function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change) {
-    Assert-CommandBarRow $Change
+# outside that list. $Table (optional) lets a row's destination be checked against the table it is merged into.
+function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change, [string] $Table = '') {
+    Assert-CommandBarRow $Change $Table
     $actions = Get-RibbonSection $Root 'CustomActions' $script:SectionOrder
     $touched = New-Object System.Collections.Generic.List[string]
     switch ($Change.kind) {
@@ -462,6 +501,7 @@ function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change) {
             }
         }
         'group' { foreach ($id in @(Invoke-GroupChange $Root $actions $Change)) { $touched.Add($id) } }
+        'move' { foreach ($id in @(Invoke-MoveChange $actions $Change)) { $touched.Add($id) } }
         default { throw "command-bar change '$($Change.row)': kind '$($Change.kind)' is not supported by this script." }
     }
     return $touched.ToArray()
@@ -498,7 +538,7 @@ function Merge-TableRibbonDiff([xml] $Doc, [string] $Table, [string] $TemplatePa
         }
     }
     $touched = New-Object System.Collections.Generic.List[string]
-    foreach ($change in $Changes) { foreach ($id in @(Invoke-CommandBarChange $root $change)) { $touched.Add($id) } }
+    foreach ($change in $Changes) { foreach ($id in @(Invoke-CommandBarChange $root $change $Table)) { $touched.Add($id) } }
 
     $afterCommands = Get-CommandIds $root
     $lost = @($beforeCommands | Where-Object { -not (Test-ThemeId $_) -and $afterCommands -notcontains $_ })
@@ -678,6 +718,29 @@ function Test-StandardChange([System.Xml.XmlNode] $Ribbon, $Change) {
                 foreach ($copy in @($Ribbon.SelectNodes("//*[@Id='$member']"))) {
                     if (-not $copy.SelectSingleNode("ancestor::*[@Id='$($Change.menu.id)']")) { return "command-bar standard ($($Change.row)): $member is inside the menu $($Change.menu.id) but also still outside it" }
                 }
+            }
+        }
+        'move' {
+            # Positive: the control is in the destination group (the Controls element the row's location names) and its place among that
+            # group's controls follows the Sequences. The effective ribbon holds the control (Button / FlyoutAnchor), not its CustomAction,
+            # so the row names the control id.
+            $control = $Ribbon.SelectSingleNode("//*[@Id='$($Change.control)']")
+            if (-not $control) { return "command-bar standard ($($Change.row)): control $($Change.control) is not on the $($Change.bar) bar (a move row is checked by the id of the Button or FlyoutAnchor, which is what the effective ribbon holds)" }
+            $expectedGroup = ([string] $Change.location) -replace '\._children$', ''
+            $controls = $control.ParentNode
+            while ($controls -is [System.Xml.XmlElement] -and $controls.LocalName -ne 'Controls') { $controls = $controls.ParentNode }
+            $actualGroup = if ($controls -is [System.Xml.XmlElement]) { $controls.GetAttribute('Id') } else { '(none)' }
+            if ($actualGroup -cne $expectedGroup) { return "command-bar standard ($($Change.row)): $($Change.control) is in '$actualGroup', expected '$expectedGroup'" }
+            $own = $control.GetAttribute('Sequence')
+            if ($own -and $own -cne [string] $Change.sequence) { return "command-bar standard ($($Change.row)): $($Change.control) Sequence is '$own', expected '$($Change.sequence)'" }
+            $wanted = [int] $Change.sequence
+            $passed = $false
+            foreach ($sibling in @($controls.ChildNodes | Where-Object { $_ -is [System.Xml.XmlElement] })) {
+                if ([object]::ReferenceEquals($sibling, $control) -or ($sibling.SelectSingleNode(".//*[@Id='$($Change.control)']"))) { $passed = $true; continue }
+                $s = $sibling.GetAttribute('Sequence')
+                if ($s -notmatch '^[0-9]+$') { continue }
+                if (-not $passed -and [int] $s -gt $wanted) { return "command-bar standard ($($Change.row)): in '$actualGroup', $($Change.control) (Sequence $wanted) comes after $($sibling.GetAttribute('Id')) (Sequence $s)" }
+                if ($passed -and [int] $s -lt $wanted) { return "command-bar standard ($($Change.row)): in '$actualGroup', $($Change.control) (Sequence $wanted) comes before $($sibling.GetAttribute('Id')) (Sequence $s)" }
             }
         }
         'unhide' {

@@ -757,7 +757,7 @@ Describe 'command-bar relabel, icon and move (task 044 fixtures: the shapes the 
         $was['ModernImage'] | Should -Be 'CommandBarNewIcon'
         $r = Merge-Fixture 'icon'
         $event = Get-Attrs $r.Doc 'sprk.Wizard.Matter.CreateEvent.Button'
-        foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $event[$name] | Should -Be '$webresource:sprk_CalendarAdd.svg' }
+        foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $event[$name] | Should -Be '$webresource:sprk_/icons/cmd/calendar-add.svg' }
         $new = Get-Attrs $r.Doc 'sprk.Matter.NewWizard.Grid.Button'
         foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $new[$name] | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
         foreach ($name in 'Command', 'LabelText', 'Sequence', 'TemplateAlias') { $new[$name] | Should -Be $was[$name] }
@@ -786,6 +786,166 @@ Describe 'command-bar relabel, icon and move (task 044 fixtures: the shapes the 
     }
 }
 
+Describe 'command-bar move (a CustomAction changes group on the SAME bar and gets a new Sequence; task 044 follow-up)' {
+    BeforeAll {
+        $script:CbDir = Join-Path $script:Fx 'command-bar'
+        $script:CbExport = Join-Path $script:CbDir 'ribbondiff-matter-form.xml'
+        $script:SaveGroup = 'Mscrm.Form.sprk_matter.MainTab.Save.Controls._children'
+        $script:ManagementGroup = 'Mscrm.HomepageGrid.sprk_matter.MainTab.Management.Controls._children'
+        $script:ActionsGroup = 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'
+        $script:MoveAgreement = 'https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1'
+        function New-MoveRow([string] $Control, [string] $Bar, [string] $Location, [string] $Sequence = '11', [switch] $NoOwner) {
+            $row = [ordered] @{ kind = 'move'; bar = $Bar; row = 'fx-move'; control = $Control; location = $Location; sequence = $Sequence }
+            if (-not $NoOwner) { $row.ownedBy = 'x'; $row.agreement = $script:MoveAgreement }
+            [pscustomobject] $row
+        }
+        # Every owned node except the named ones is byte-identical to the export.
+        function Assert-OnlyChanged([xml] $After, [string[]] $Except) {
+            $before = Get-OwnedNodes (Read-Doc $script:CbExport)
+            $now = Get-OwnedNodes $After
+            @($now.Keys | Sort-Object) | Should -Be @($before.Keys | Sort-Object)
+            foreach ($id in $before.Keys) { if ($Except -notcontains $id) { $now[$id] | Should -BeExactly $before[$id] -Because "$id must be unchanged" } }
+        }
+        # A ribbon fragment holding one group with the given controls (what -Verify reads).
+        function New-GroupRibbon([string] $GroupId, [string] $ControlsXml) { [xml] "<R><Group Id=`"$GroupId`"><Controls Id=`"$GroupId.Controls`">$ControlsXml</Controls></Group></R>" }
+    }
+
+    It 'must fire: the CustomAction of the named Button goes to the destination group at the new Sequence, the Button carries the Sequence too, the id is reported as touched, and nothing else changes' {
+        $doc = Read-Doc $script:CbExport
+        $wasButton = @{}; foreach ($a in $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.Button"]').Attributes) { $wasButton[$a.Name] = $a.Value }
+        $touched = Invoke-CommandBarChange $doc.DocumentElement (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup) 'sprk_matter'
+        $touched | Should -Be @('sprk.Wizard.Matter.FindSimilar.CustomAction')
+        $action = $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]')
+        $action.GetAttribute('Location') | Should -Be $script:SaveGroup
+        $action.GetAttribute('Sequence') | Should -Be '11'
+        $button = $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.Button"]')
+        $button.GetAttribute('Sequence') | Should -Be '11'
+        foreach ($name in $wasButton.Keys) { $button.GetAttribute($name) | Should -Be $wasButton[$name] -Because "$name is not part of the move" }
+        Assert-OnlyChanged $doc -Except @('sprk.Wizard.Matter.FindSimilar.CustomAction')
+    }
+
+    It 'must fire: the same move named by the CustomAction id moves it and leaves the Button''s own Sequence alone' {
+        $doc = Read-Doc $script:CbExport
+        [void] (Invoke-CommandBarChange $doc.DocumentElement (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.CustomAction' 'Form' $script:SaveGroup) 'sprk_matter')
+        $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Location') | Should -Be $script:SaveGroup
+        $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.Button"]').HasAttribute('Sequence') | Should -BeFalse
+    }
+
+    It 'must fire on both bars through the loader and the merge: a list view button goes to the Management group, a form button to the Save group, and a second pass changes nothing' {
+        $standard = Read-CommandBarStandard (Join-Path $script:CbDir 'move-kind.json') (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter')
+        $changes = (Get-CommandBarChanges $standard 'sprk_matter').Apply
+        $changes | Should -HaveCount 2
+        $doc = Read-Doc $script:CbExport
+        $result = Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes
+        $result.Touched | Should -Contain 'sprk.Matter.NewWizard.Grid.CustomAction'
+        $result.Touched | Should -Contain 'sprk.Wizard.Matter.FindSimilar.CustomAction'
+        $doc.SelectSingleNode('//*[@Id="sprk.Matter.NewWizard.Grid.CustomAction"]').GetAttribute('Location') | Should -Be $script:ManagementGroup
+        $doc.SelectSingleNode('//*[@Id="sprk.Matter.NewWizard.Grid.CustomAction"]').GetAttribute('Sequence') | Should -Be '3'
+        $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Location') | Should -Be $script:SaveGroup
+        Assert-OnlyChanged $doc -Except @('sprk.Matter.NewWizard.Grid.CustomAction', 'sprk.Wizard.Matter.FindSimilar.CustomAction')
+        $once = $doc.OuterXml
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes)
+        $doc.OuterXml | Should -BeExactly $once
+    }
+
+    It 'must not fire against a legitimate reorder: the destination may be the control''s own group (new Sequence only)' {
+        $doc = Read-Doc $script:CbExport
+        [void] (Invoke-CommandBarChange $doc.DocumentElement (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:ActionsGroup '49') 'sprk_matter')
+        $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Location') | Should -Be $script:ActionsGroup
+        $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.FindSimilar.CustomAction"]').GetAttribute('Sequence') | Should -Be '49'
+    }
+
+    It 'refuses and changes nothing: <Name>' -ForEach @(
+        @{ Name = 'a destination on the other bar'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'Form'; Location = 'Mscrm.HomepageGrid.sprk_matter.MainTab.Management.Controls._children'; Seq = '11'; Expect = '*never leaves its bar*' }
+        @{ Name = 'a destination inside another menu'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'Form'; Location = 'sprk.CommandBar.sprk_matter.Form.Create.Controls._children'; Seq = '11'; Expect = '*never leaves its bar*' }
+        @{ Name = 'a destination on another table'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_project.MainTab.Save.Controls._children'; Seq = '11'; Expect = "*not on this table's Form bar*" }
+        @{ Name = 'a destination that is a group, not its Controls._children'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_matter.MainTab.Save'; Seq = '11'; Expect = "*not a group's Controls._children*" }
+        @{ Name = 'a form button on a row that says list view (the control is on the wrong bar)'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'HomepageGrid'; Location = 'Mscrm.HomepageGrid.sprk_matter.MainTab.Management.Controls._children'; Seq = '5'; Expect = "*not on the row's HomepageGrid bar*" }
+        @{ Name = 'a list view button on a row that says form (the control is on the wrong bar)'; Control = 'sprk.Matter.NewWizard.Grid.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_matter.MainTab.Save.Controls._children'; Seq = '11'; Expect = "*not on the row's Form bar*" }
+        @{ Name = 'a control nested in a flyout (its CustomAction would take the flyout along)'; Control = 'sprk.Wizard.Matter.PlaybookLibrary.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_matter.MainTab.Save.Controls._children'; Seq = '11'; Expect = '*nested inside another flyout or menu*' }
+        @{ Name = 'a control the RibbonDiff does not define'; Control = 'sprk.No.Such.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_matter.MainTab.Save.Controls._children'; Seq = '11'; Expect = "*not defined in this table's RibbonDiff*" }
+        @{ Name = 'a sequence that is not a number'; Control = 'sprk.Wizard.Matter.FindSimilar.Button'; Bar = 'Form'; Location = 'Mscrm.Form.sprk_matter.MainTab.Save.Controls._children'; Seq = 'first'; Expect = '*numeric sequence*' }
+    ) {
+        $doc = Read-Doc $script:CbExport
+        $before = Save-ToText $doc
+        { Invoke-CommandBarChange $doc.DocumentElement (New-MoveRow $Control $Bar $Location $Seq) 'sprk_matter' } | Should -Throw $Expect
+        (Save-ToText $doc) | Should -BeExactly $before
+    }
+
+    It 'refuses a row that names no owner, naming ownedBy (a move touches another project''s control)' {
+        { Assert-CommandBarRow (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup -NoOwner) 'sprk_matter' } | Should -Throw '*ownedBy*'
+        { Assert-CommandBarRow (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup) 'sprk_matter' } | Should -Not -Throw
+    }
+
+    It 'the schema refuses a move row with no sequence, a non-numeric one, and a location that is not a bar''s Controls._children' -ForEach @(
+        @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","ownedBy":"x"}' }
+        @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","sequence":"first","ownedBy":"x"}' }
+        @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save","sequence":"11","ownedBy":"x"}' }
+        @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"sprk.Menu.Controls._children","sequence":"11","ownedBy":"x"}' }
+        @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","sequence":"11","ownedBy":"x","attributes":{"Location":"y"}}' }
+    ) {
+        $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+        Set-Content -LiteralPath $path -Value "{`"version`":1,`"tables`":{`"sprk_matter`":[$Row]}}"
+        { Read-CommandBarStandard $path (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter') } | Should -Throw '*does not match*'
+    }
+
+    It 'a move row waits for its agreement like any row on another project''s control, and the dry run says so' {
+        $waiting = Get-CommandBarChanges ([pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @(New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup) } } ) 'sprk_matter'
+        $waiting.Apply | Should -HaveCount 1
+        $row = New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup; $row.PSObject.Properties.Remove('agreement')
+        $waiting = Get-CommandBarChanges ([pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @($row) } }) 'sprk_matter'
+        $waiting.Apply | Should -HaveCount 0
+        $waiting.Waiting | Should -HaveCount 1
+        $path = Join-Path $TestDrive 'move-waiting.json'
+        Set-Content -LiteralPath $path -Value '{"version":1,"tables":{"sprk_matter":[{"kind":"move","bar":"Form","row":"fx-move-waiting","control":"sprk.Wizard.Matter.FindSimilar.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","sequence":"11","ownedBy":"wizard ribbon family"}]}}'
+        $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', $path)
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match "SKIPPED sprk_matter: fx-move-waiting touches wizard ribbon family's control; no recorded agreement"
+        $r.Output | Should -Match '0 change\(s\) to apply, 1 skipped'
+    }
+
+    Context '-Verify checks the control''s parent group and its order, positively' {
+        BeforeAll {
+            $script:Row = New-MoveRow 'sprk.Matter.NewWizard.Grid.Button' 'HomepageGrid' $script:ManagementGroup '3'
+            $script:Group = 'Mscrm.HomepageGrid.sprk_matter.MainTab.Management'
+            function Test-Move([xml] $Ribbon) { Test-StandardChange $Ribbon $script:Row }
+        }
+
+        It 'passes: the control is in the destination Controls, in Sequence order' {
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="a" Sequence="1" /><Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" /><Button Id="b" Sequence="20" /><Button Id="c" />') | Should -BeNullOrEmpty
+        }
+
+        It 'passes a control that carries no Sequence of its own, so long as its place agrees with the siblings'' Sequences' {
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="a" Sequence="1" /><Button Id="sprk.Matter.NewWizard.Grid.Button" /><Button Id="b" Sequence="20" />') | Should -BeNullOrEmpty
+        }
+
+        It 'fails: the control is missing' {
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="a" Sequence="1" />') | Should -BeLike '*sprk.Matter.NewWizard.Grid.Button is not on the HomepageGrid bar*'
+        }
+
+        It 'fails: the control is in another group' {
+            Test-Move (New-GroupRibbon 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions' '<Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" />') | Should -BeLike "*in 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls', expected 'Mscrm.HomepageGrid.sprk_matter.MainTab.Management.Controls'*"
+        }
+
+        It 'fails: the control comes after a sibling with a higher Sequence, and before one with a lower' {
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="b" Sequence="20" /><Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" />') | Should -BeLike '*comes after b (Sequence 20)*'
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" /><Button Id="a" Sequence="1" />') | Should -BeLike '*comes before a (Sequence 1)*'
+        }
+
+        It 'fails: the control''s own Sequence is not the row''s' {
+            Test-Move (New-GroupRibbon $script:Group '<Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="9" />') | Should -BeLike "*Sequence is '9', expected '3'*"
+        }
+
+        It 'is part of -Verify of a table: a table whose control sits in the destination group passes, one whose control is still in Actions fails naming it' {
+            $group = "<Group Id=`"$script:Group`"><Controls Id=`"$script:Group.Controls`"><Button Id=`"sprk.Matter.NewWizard.Grid.Button`" Sequence=`"3`" /></Controls></Group>"
+            (Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraGridGroupsXml $group) -Changes @($script:Row)).Count | Should -Be 0
+            $failures = Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraGridXml '<Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" />') -Changes @($script:Row)
+            @($failures) | Should -HaveCount 1
+            $failures[0] | Should -BeLike "*sprk.Matter.NewWizard.Grid.Button is in 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls'*"
+        }
+    }
+}
+
 Describe 'the checked-in command-bar standard (task 044: the owner-approved review page, source only)' {
     BeforeAll {
         $script:Schema = Join-Path $script:Dir 'command-bar-standard.schema.json'
@@ -805,10 +965,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         function Get-NodeSet([xml] $Doc) { @($Doc.SelectNodes('//*[@Id or @HideActionId]') | ForEach-Object { $_.OuterXml } | Sort-Object) -join "`n" }
     }
 
-    It 'covers the 32 customized tables, and its entries are hide (applied now) plus set, group and remove (waiting for their owner)' {
+    It 'covers the 32 customized tables, and its entries are hide (applied now) plus set, move, group and remove (waiting for their owner)' {
         @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
-        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,remove=3,set=21'
-        foreach ($e in $script:Entries) { $e.Entry.kind -in 'hide', 'set', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,move=14,remove=3,set=21'
+        foreach ($e in $script:Entries) { $e.Entry.kind -in 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
     }
 
     It 'every approved review row maps to an entry, and every entry traces to a review row or a numbered owner decision' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'projects' 'spaarke-mda-darkmode-theme-r3' 'notes' 'ribbon-review' 'command-bars.json'))) {
@@ -827,8 +987,8 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         $plain = @($rows | Where-Object { $_ -notmatch '^d\d+:' })
         @($plain | Where-Object { -not $expected.Contains($_) }) | Should -HaveCount 0 -Because 'an entry with no review row behind it'
         @($expected | Where-Object { $plain -notcontains $_ }) | Should -HaveCount 0 -Because 'a review row with no entry'
-        # the group row repeats its members' codes (they also have their own icon rows), so uniqueness is checked over the other kinds
-        $single = @($script:Entries | Where-Object { $_.Entry.kind -ne 'group' } | ForEach-Object { $_.Entry.row -split ' \+ ' } | Where-Object { $_ -notmatch '^d\d+:' })
+        # the group row repeats its members' codes (they also have their own icon rows) and a move row repeats its set row's code (the review row is relabel + icon + move), so uniqueness is checked over the other kinds
+        $single = @($script:Entries | Where-Object { $_.Entry.kind -notin 'group', 'move' } | ForEach-Object { $_.Entry.row -split ' \+ ' } | Where-Object { $_ -notmatch '^d\d+:' })
         ($single | Sort-Object -Unique).Count | Should -Be $single.Count -Because 'a review row is mapped once'
         # the decision-numbered rows: d2 one per table form (Email a Link), d4 one (Create To Do icon), d6 two (Project and Event Playbook Library)
         @($decision | Where-Object { $_ -like 'd2:*' }) | Should -HaveCount 32
@@ -851,10 +1011,15 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
                     $entry.control | Should -Be $id -Because $first
                     $review.changes | Should -Contain ($(if ($entry.attributes.PSObject.Properties.Name -contains 'LabelText') { 'relabel' } else { 'icon' })) -Because $first
                     if ($entry.attributes.PSObject.Properties.Name -contains 'LabelText') { $entry.attributes.LabelText | Should -Be $review.newLabel -Because $first }
-                    elseif ($review.newIcon) { $entry.attributes.ModernImage | Should -Be "`$webresource:sprk_$($review.newIcon).svg" -Because $first }
+                    elseif ($review.newIcon) { $entry.attributes.ModernImage | Should -Be "`$webresource:sprk_/icons/cmd/$((($review.newIcon -creplace '(?<!^)([A-Z])', '-$1')).ToLowerInvariant()).svg" -Because $first }
                 }
                 'remove' { $entry.control | Should -Be $id -Because $first; $review.change | Should -Be 'remove' -Because $first }
                 'group' { foreach ($m in $entry.members) { $byCode["$($e.Table)/$($entry.bar)/$m"].changes | Should -Contain 'group' -Because $m } }
+                'move' {
+                    $entry.control | Should -Be $id -Because $first
+                    $review.changes | Should -Contain 'move' -Because $first
+                    @($script:Entries | Where-Object { $_.Entry.kind -eq 'set' -and $_.Entry.row -eq $entry.row -and $_.Entry.control -eq $entry.control -and $_.Entry.ownedBy -eq $entry.ownedBy }) | Should -HaveCount 1 -Because "${first}: the move row sits beside its relabel+icon row, same owner"
+                }
             }
         }
     }
@@ -893,10 +1058,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
         @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
         $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
-        $owned | Should -HaveCount 25
+        $owned | Should -HaveCount 39
         @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
         $owners = $owned | Group-Object { if ($_.ownedBy -like '*#3643*') { '#3643' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
-        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=12,#3642+#3641=1,#3643=10,#3644=1'
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=15,#3642+#3641=1,#3643=20,#3644=2'
         # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
         @($owned | Where-Object { $_.kind -eq 'group' -and $_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*' }) | Should -HaveCount 1
     }
@@ -953,6 +1118,11 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
                             }
                         }
                         'remove' { if ($doc.SelectSingleNode("//*[@Id='$($row.customAction)' or @Id='$($row.control)']")) { $failures.Add("$table : $($row.control) is still present after remove") } }
+                        'move' {
+                            $ca = $doc.SelectSingleNode("//*[local-name()='CustomAction'][.//*[@Id='$($row.control)']]")
+                            if (-not $ca -or $ca.GetAttribute('Location') -ne $row.location -or $ca.GetAttribute('Sequence') -ne $row.sequence) { $failures.Add("$table : $($row.control) is not at $($row.location) / $($row.sequence)") }
+                            if ($doc.SelectSingleNode("//*[@Id='$($row.control)']").GetAttribute('Sequence') -ne $row.sequence) { $failures.Add("$table : the control $($row.control) does not carry Sequence $($row.sequence)") }
+                        }
                         'group' {
                             $menu = $doc.SelectSingleNode("//*[@Id='$($row.menu.id)']")
                             if (-not $menu) { $failures.Add("$table : Create menu missing") } else { foreach ($m in $row.members) { $loc = $doc.SelectSingleNode("//*[local-name()='CustomAction'][.//*[@Id='$m']]"); if (-not $loc -or $loc.GetAttribute('Location') -ne "$($row.menu.id).Controls._children") { $failures.Add("$table : $m is not placed in the Create menu") } } }
@@ -971,25 +1141,48 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         $failures | Should -HaveCount 0 -Because ($failures -join '; ')
     }
 
-    It 'every web resource a row names has a source file, and the five new Fluent icons are well-formed (viewBox, currentColor, no fixed size)' {
-        $names = @($script:Entries | Where-Object { $_.Entry.kind -eq 'set' } | ForEach-Object { $_.Entry.attributes.PSObject.Properties.Value } | Where-Object { $_ -like '$webresource:*' } | ForEach-Object { $_.Substring('$webresource:'.Length) } | Sort-Object -Unique)
+    It 'every web resource a row names has a source file under the SpaarkeMaster WebResources (ADR-025: sprk_/icons/cmd/<name>.svg with a .data.xml beside it)' {
+        $names = @($script:Entries | Where-Object { $_.Entry.kind -in 'set', 'group' } | ForEach-Object { @($_.Entry.attributes.PSObject.Properties.Value) + @($_.Entry.menu.icon) } | Where-Object { $_ -like '$webresource:*' } | ForEach-Object { $_.Substring('$webresource:'.Length) } | Sort-Object -Unique)
         $names.Count | Should -BeGreaterThan 6
         $webResources = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'WebResources'
-        $assets = Join-Path $script:RepoRoot 'src' 'client' 'assets' 'icons'
         foreach ($n in $names) {
-            ((Test-Path (Join-Path $webResources $n)) -or (Test-Path (Join-Path $assets $n))) | Should -BeTrue -Because "$n has no source file"
+            $n | Should -Match '^sprk_/icons/(cmd|apps)/[a-z0-9-]+\.svg$' -Because 'the flat sprk_<Name>.svg precedent is not used for these rows (ADR-025)'
+            (Test-Path (Join-Path $webResources $n)) | Should -BeTrue -Because "$n has no source file"
+            (Test-Path (Join-Path $webResources "$n.data.xml")) | Should -BeTrue -Because "$n has no .data.xml"
         }
-        foreach ($icon in 'ArrowUpload', 'CalendarAdd', 'DocumentSearch', 'FolderAdd', 'TextDescription') {
-            $svg = Join-Path $assets "sprk_$icon.svg"
-            $text = Get-Content -Raw -LiteralPath $svg
-            { [xml] $text } | Should -Not -Throw
-            $doc = [xml] $text
+    }
+
+    It 'the five new command icons follow ADR-025 and the ribbon-icon rules: cmd/<kebab>.svg + .data.xml in the shape of add.svg, a solution component entry, viewBox 0 0 20 20, currentColor, no width or height, and no flat copy left behind' {
+        $webResources = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'WebResources'
+        $cmd = Join-Path $webResources 'sprk_' 'icons' 'cmd'
+        $solution = Get-Content -Raw -LiteralPath (Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Other' 'Solution.xml')
+        $referenced = @($script:Entries | Where-Object { $_.Entry.kind -eq 'set' } | ForEach-Object { $_.Entry.attributes.PSObject.Properties.Value } | Where-Object { $_ -like '$webresource:*' })
+        $ids = @{}
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $webResources 'sprk_') -Recurse -Filter '*.data.xml') { $ids[(([xml] (Get-Content -Raw -LiteralPath $f.FullName)).WebResource.WebResourceId).Trim('{', '}').ToLowerInvariant()] += 1 }
+        $template = [xml] (Get-Content -Raw -LiteralPath (Join-Path $cmd 'add.svg.data.xml'))
+        $icons = [ordered] @{ ArrowUpload = 'arrow-upload'; CalendarAdd = 'calendar-add'; DocumentSearch = 'document-search'; FolderAdd = 'folder-add'; TextDescription = 'text-description' }
+        foreach ($old in $icons.Keys) {
+            $kebab = $icons[$old]
+            $name = "sprk_/icons/cmd/$kebab.svg"
+            $referenced | Should -Contain "`$webresource:$name"
+            (Test-Path (Join-Path $script:RepoRoot 'src' 'client' 'assets' 'icons' "sprk_$old.svg")) | Should -BeFalse -Because 'moved, not copied'
+            $doc = [xml] (Get-Content -Raw -LiteralPath (Join-Path $cmd "$kebab.svg"))
             $doc.svg.viewBox | Should -Be '0 0 20 20'
             $doc.svg.fill | Should -Be 'currentColor'
             $doc.svg.width | Should -BeNullOrEmpty
             $doc.svg.height | Should -BeNullOrEmpty
             @($doc.svg.path).Count | Should -BeGreaterThan 0
-            $names | Should -Contain "sprk_$icon.svg"
+            $data = [xml] (Get-Content -Raw -LiteralPath (Join-Path $cmd "$kebab.svg.data.xml"))
+            $data.WebResource.Name | Should -Be $name
+            $data.WebResource.WebResourceType | Should -Be '11'
+            $data.WebResource.DisplayName | Should -Not -BeNullOrEmpty
+            $data.WebResource.Description | Should -BeLike "Fluent UI icon: ${old}20Regular - *"
+            foreach ($field in 'IntroducedVersion', 'IsEnabledForMobileClient', 'IsAvailableForMobileOffline', 'IsCustomizable', 'CanBeDeleted', 'IsHidden') { $data.WebResource.$field | Should -Be $template.WebResource.$field -Because "$field as add.svg" }
+            $guid = $data.WebResource.WebResourceId.Trim('{', '}')
+            $ids[$guid.ToLowerInvariant()] | Should -Be 1 -Because "$name's WebResourceId is unique"
+            $guid | Should -Not -Be $template.WebResource.WebResourceId.Trim('{', '}')
+            $data.WebResource.FileName | Should -Be "/WebResources/sprk_iconscmd${kebab}svg$($guid.ToUpperInvariant())"
+            $solution | Should -Match ([regex]::Escape("<RootComponent type=`"61`" schemaName=`"$name`" behavior=`"0`" />"))
         }
     }
 }
