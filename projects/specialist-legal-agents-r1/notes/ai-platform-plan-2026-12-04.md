@@ -12,7 +12,7 @@
 | **spaarke-intake-pipeline-r1** (intake-r1) | 31 done, 2 in progress, 11 open | Phase 1. NDA harness merged; **Front Door door switched on on dev 2026-12-04 15:46Z**. Task 022 (Console submit) is stopped on an ADR-034 question. Copilot door (FR-21) is Phase 2, not started | 022 escalation (copy a chat upload into SPE?); dev e2e steps; approval policies |
 | **spaarke-legal-ai-accelerator-r1** | no task index (lane-driven) | Draft PR #2528 unmerged. Cowork skills v0.2 renamed (#3592). Word probe WP-7 waiting on owner runs; Word edition decided (full review). Skills call no Spaarke service | WP-7 runs; app-id scheme; turning off old-name skills in Cowork |
 | **specialist-legal-agents-r1** | Phase 0, 20 tasks | G1 decided (c), pilot stopped. G3 done. 023, 024, 025, 030, 031, 090 left | ND scoring, nda-04 term (both moot unless G1 resumes) |
-| *spaarke-legal-ai-accelerator-claude-r2* | — | Design notes only (2026-11-07/09); not started | Whether it continues |
+| *spaarke-legal-ai-accelerator-claude-r2* | — | Design notes only (2026-11-07/09); not started | Decided 2026-12-04: stays a separate project (D7 standalone edition) |
 
 ## 2. Role of each project under the platform model
 
@@ -58,5 +58,5 @@ The consolidation project, user-visible fixes first and nothing switched off bef
 
 1. **Start a consolidation project** rather than spreading Wave B across five projects. The defects cross mcp, intake, profiling and search code, and none of the current projects owns that layer. The alternative the owner raised is to fold the node-engine work into specialist-legal-agents-r1; that turns a product project into a platform one and delays Phase 1.
 2. **Name the Copilot-surface owner after mcp-r2's 090** (an r3, or the consolidation project).
-3. **Decide accelerator-claude-r2:** park or fold into accelerator-r1.
+3. **accelerator-claude-r2:** decided 2026-12-04, it stays a separate project (owner "Keep it separate"), inside the D7 standalone edition.
 4. **Archive mcp-r1's session** (its issues are closed) and decide whether its spike branch is deleted.
