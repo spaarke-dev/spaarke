@@ -180,3 +180,9 @@ Note: during the SpaarkeMaster unpack pac printed "Could not find a part of the 
 ## Step 6: -Verify -BeforeList, three reads
 Run 1 PASSED; run 2 FAILED (old `sprk.ThemeMenu.Matter.*` commands still present and the new switch commands missing their rule/function — one server still serving cached commands); run 3 PASSED. This is the known per-server ribbon command cache lag (commands/rules cached for hours); not re-imported.
 Browser check: the in-app browser needs a sign-in; asked the owner to look.
+
+## uac-r2 check after the pilot (read-only, at uac-r2's request)
+- `Set-AccessRibbon.ps1 -Verify -SecureTransitionDeployed` x3: PASS (Access group on project, matter, work assignment). Without the flag it fails only on "Make Secure is present" (it is deployed).
+- `Set-CreatePrivilegeRibbon.ps1 -Verify` x2: PASS; sprk_matter 7 create commands ruled.
+- `Deploy-SecureChildNewCommands.ps1 -Verify` x2: "All checks passed".
+Standing for the full run (uac-r2): slot first; per-table before/after command and control diff (built into the script); then those three -Verify x3 and report to uac-r2; stop on any loss, never re-apply uac-r2's scripts.
