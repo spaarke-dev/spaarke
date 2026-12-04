@@ -151,13 +151,13 @@ public sealed class ExternalMeRecordLevelsContractTests : IClassFixture<External
 
         var (_, root) = await GetMeAsync();
 
-        // r4 #3576: beside type, id and level an entry may carry only the three optional action flags (each omitted when unknown).
+        // r4 #3576: beside type, id and level an entry may carry only the four optional action flags (each omitted when unknown).
         foreach (var entry in root.GetProperty("records").EnumerateArray())
             entry.EnumerateObject().Select(p => p.Name).Except(ActionFlagNames)
                 .Should().BeEquivalentTo("recordType", "recordId", "accessLevel");
     }
 
-    private static readonly string[] ActionFlagNames = { "canInvite", "canListIssuedGrants", "canSubmitInvoice" };
+    private static readonly string[] ActionFlagNames = { "canInvite", "canListIssuedGrants", "canRevokeIssuedGrants", "canSubmitInvoice" };
 
     // ── r4 #3576 / #3159: the per-record action flags ────────────────────────────────────────────────────────────────
 
@@ -187,6 +187,7 @@ public sealed class ExternalMeRecordLevelsContractTests : IClassFixture<External
         {
             entry.GetProperty("canInvite").ValueKind.Should().Be(JsonValueKind.False);
             entry.GetProperty("canListIssuedGrants").ValueKind.Should().Be(JsonValueKind.False);
+            entry.GetProperty("canRevokeIssuedGrants").ValueKind.Should().Be(JsonValueKind.False);
             entry.TryGetProperty("canSubmitInvoice", out _).Should().BeFalse();
         }
     }

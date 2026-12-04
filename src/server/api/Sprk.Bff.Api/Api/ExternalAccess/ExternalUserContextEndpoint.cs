@@ -124,14 +124,17 @@ public static class ExternalUserContextEndpoint
     /// costs nothing extra (<c>Firms = []</c>: internal users submit through the internal route). A fault in
     /// the membership or name read leaves <c>null</c> — an additive field never fails /me, and "unknown" is not "no firm".</para>
     /// <para><b>The action flags</b> (spaarke-SPA-external-access-platform-r4, #3576 / #3159). Each <c>projects</c> and <c>records</c> entry
-    /// also carries <c>canInvite</c>, <c>canListIssuedGrants</c> and (eBilling on) <c>canSubmitInvoice</c>: whether the route behind the
-    /// SPA's action would admit the caller on that record, decided by THE route's own decision — the Workforce-role ceiling the route
-    /// declares (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>, asked first, as the group's ceiling filter runs first), then
-    /// <see cref="ContactGrantorAuthorizationFilter.DecideGrantorAsync"/> or
+    /// also carries <c>canInvite</c>, <c>canListIssuedGrants</c>, <c>canRevokeIssuedGrants</c> and (eBilling on) <c>canSubmitInvoice</c>:
+    /// whether the route(s) behind the SPA's action would admit the caller on that record, decided by THE routes' own decisions — the
+    /// Workforce-role ceiling each route declares (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>, asked first, as the group's ceiling
+    /// filter runs first), then <see cref="ContactGrantorAuthorizationFilter.DecideGrantorAsync"/> or
     /// <see cref="ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync"/>. The flags authorize nothing; the routes re-check.
     /// Reads, at most once per request: the caller contact's memberships (shared by the firm list and the grant decision), the caller's
-    /// firms (shared by the firm list and the submit decision), and one ceiling answer per requirement set. A systemuser and a CIAM
-    /// partner make no role read. A read that faults leaves the flags it decides <c>null</c> (omitted); a membership fault omits
+    /// firms (shared by the firm list and the submit decision), and the Workforce role (one read for the whole request, shared by every
+    /// ceiling; <see cref="OneRoleReadPerRequest"/>). A systemuser and a CIAM partner make no role read. An unavailable role — including
+    /// one whose read failed, which the checker reports as unavailable rather than throwing — makes every ceiling-held flag
+    /// <see langword="false"/>, as the routes answer it 403. A read that faults (a membership or firm read, or an unexpected exception
+    /// from the privilege checker, e.g. a DI fault) leaves the flags it decides <c>null</c> (omitted); a membership fault omits
     /// <c>canInvite</c> and <c>canSubmitInvoice</c> on every entry. Nothing here fails /me.</para>
     /// </remarks>
     public static async Task<IResult> HandleAsync(
@@ -183,8 +186,14 @@ public static class ExternalUserContextEndpoint
         var projects = new List<ProjectAccessEntry>(response.Projects.Count);
         foreach (var project in response.Projects)
         {
-            var (canInvite, canList, canSubmit) = await ActionFlagsAsync(reads, ExternalGrantRootType.Project, project.ProjectId, ebillingOn);
-            projects.Add(project with { CanInvite = canInvite, CanListIssuedGrants = canList, CanSubmitInvoice = canSubmit });
+            var flags = await ActionFlagsAsync(reads, ExternalGrantRootType.Project, project.ProjectId, ebillingOn);
+            projects.Add(project with
+            {
+                CanInvite = flags.CanInvite,
+                CanListIssuedGrants = flags.CanListIssuedGrants,
+                CanSubmitInvoice = flags.CanSubmitInvoice,
+                CanRevokeIssuedGrants = flags.CanRevokeIssuedGrants,
+            });
         }
 
         var records = new List<RecordAccessEntry>(response.Records?.Count ?? 0);
@@ -196,8 +205,14 @@ public static class ExternalUserContextEndpoint
                 continue;
             }
 
-            var (canInvite, canList, canSubmit) = await ActionFlagsAsync(reads, rootType, record.RecordId, ebillingOn);
-            records.Add(record with { CanInvite = canInvite, CanListIssuedGrants = canList, CanSubmitInvoice = canSubmit });
+            var flags = await ActionFlagsAsync(reads, rootType, record.RecordId, ebillingOn);
+            records.Add(record with
+            {
+                CanInvite = flags.CanInvite,
+                CanListIssuedGrants = flags.CanListIssuedGrants,
+                CanSubmitInvoice = flags.CanSubmitInvoice,
+                CanRevokeIssuedGrants = flags.CanRevokeIssuedGrants,
+            });
         }
 
         // UAC review rule 3: a membership read that faulted makes the invite AND the submit unknown, on every entry (omitted, never false).
@@ -218,11 +233,15 @@ public static class ExternalUserContextEndpoint
         });
     }
 
+    /// <summary>The four action flags of one readable record (see <see cref="ActionFlagsAsync"/>).</summary>
+    private readonly record struct ActionFlags(
+        bool? CanInvite, bool? CanListIssuedGrants, bool? CanRevokeIssuedGrants, bool? CanSubmitInvoice);
+
     /// <summary>
-    /// The three action flags of one readable record, each the route's own answer: the ceiling the route declares, then the route's
+    /// The action flags of one readable record, each the route's own answer: the ceiling the route declares, then the route's
     /// filter decision. <see langword="true"/> only when both admit; <see langword="null"/> when a read either needs faulted.
     /// </summary>
-    private static async Task<(bool? CanInvite, bool? CanListIssuedGrants, bool? CanSubmitInvoice)> ActionFlagsAsync(
+    private static async Task<ActionFlags> ActionFlagsAsync(
         CallerActionReads reads, ExternalGrantRootType rootType, Guid recordId, bool ebillingOn)
     {
         var caller = reads.Caller;
@@ -236,26 +255,34 @@ public static class ExternalUserContextEndpoint
         var canInvite = await reads.CeilingAdmitsAsync($"grant:{wire}", WorkforceRoleCeilingGate.GrantAsContact(wire));
         if (canInvite is true)
         {
-            canInvite = GrantorFlag(caller, await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
+            canInvite = GrantorFlag(await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
                 caller, root, requireOrganization: true, reads.MembershipsAsync, ct));
         }
 
         // GET /contact-grants: RequireWorkforceCeiling(ListIssuedGrants), then the grantor filter without an organization.
+        // POST /contact-grants/revoke (the list's per-row Revoke): RequireWorkforceCeiling(RevokeIssuedGrant), then
+        // EvaluateRevokerAsync, whose checks after reading the row (one the caller issued, on THIS record) are the same principal
+        // kind and granting level on the row's record as the list's — so the record part is the list decision, asked once.
         var canList = await reads.CeilingAdmitsAsync("list", WorkforceRoleCeilingGate.ListIssuedGrants);
-        if (canList is true)
+        var canRevoke = await reads.CeilingAdmitsAsync("revoke", WorkforceRoleCeilingGate.RevokeIssuedGrant);
+        if (canList is true || canRevoke is true)
         {
-            canList = GrantorFlag(caller, await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
+            var listed = GrantorFlag(await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
                 caller, root, requireOrganization: false, reads.MembershipsAsync, ct));
+            canList = canList is true ? listed : canList;
+            canRevoke = canRevoke is true ? listed : canRevoke;
         }
 
-        // POST /{core}/{id}/invoice-submissions (eBilling only): RequireWorkforceCeiling(SubmitInvoiceTo{core}), then the submit filter's
-        // caller-and-record decision on the shared firm read.
+        // The submission FLOW (eBilling only): GET /invoice-submissions/firm-records (RequireWorkforceCeiling(ListInvoiceFirmRecords);
+        // every SPA submit path reads it first), POST /{core}/{id}/invoice-submissions (SubmitInvoiceTo{core}) and the status view the
+        // wizard shows after it, GET /invoice-submissions/{id} (ReadInvoiceSubmissionsWithInvoice) — all three ceilings — then the submit
+        // filter's caller-and-record decision on the shared firm read.
         bool? canSubmit = null;
         if (ebillingOn)
         {
             var core = new Sprk.Bff.Api.Services.Finance.Submission.InvoiceCoreRecord(InvoiceKindOf(rootType), recordId);
             canSubmit = await reads.CeilingAdmitsAsync(
-                $"submit:{core.EntityLogicalName}", WorkforceRoleCeilingGate.SubmitInvoiceTo(core.EntityLogicalName));
+                $"submit:{core.EntityLogicalName}", SubmitFlowCeiling(core.EntityLogicalName));
             if (canSubmit is true)
             {
                 var (outcome, _) = await ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync(caller, core, reads.FirmsAsync, ct);
@@ -268,18 +295,27 @@ public static class ExternalUserContextEndpoint
             }
         }
 
-        return (canInvite, canList, canSubmit);
+        return new ActionFlags(canInvite, canList, canRevoke, canSubmit);
     }
 
     /// <summary>
-    /// A grantor decision as a flag: allowed is <see langword="true"/>; a membership read that could not be completed, or a contact the
-    /// principal could not read (not a systemuser), is unknown; every other refusal is <see langword="false"/>.
+    /// The ceiling of the whole submission flow the SPA runs for one core table: the firm-records read, the submit, and the status read
+    /// after it (see <see cref="ActionFlagsAsync"/>). One set, so the gate asks once and every requirement must hold.
     /// </summary>
-    private static bool? GrantorFlag(CallerPrincipal caller, ContactGrantorDecision decision) => decision.Outcome switch
+    private static IReadOnlyList<WorkforceCeilingRequirement> SubmitFlowCeiling(string coreTable) =>
+        WorkforceRoleCeilingGate.ListInvoiceFirmRecords
+            .Concat(WorkforceRoleCeilingGate.SubmitInvoiceTo(coreTable))
+            .Concat(WorkforceRoleCeilingGate.ReadInvoiceSubmissionsWithInvoice)
+            .ToArray();
+
+    /// <summary>
+    /// A grantor decision as a flag: allowed is <see langword="true"/>; a membership read that could not be completed is unknown; every
+    /// other refusal (the principal kind included: the helper decides it) is <see langword="false"/>.
+    /// </summary>
+    private static bool? GrantorFlag(ContactGrantorDecision decision) => decision.Outcome switch
     {
         ContactGrantorOutcome.Allowed => true,
         ContactGrantorOutcome.MembershipUnreadable => null,
-        ContactGrantorOutcome.UseManageAccess when caller.SystemUserId is null && caller.ContactUnreadable => null,
         _ => false,
     };
 
@@ -354,9 +390,12 @@ public static class ExternalUserContextEndpoint
         }
 
         /// <summary>
-        /// Whether the route's ceiling would admit the caller (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>, whose role read is
-        /// tenant-cached and is not made for a systemuser or a CIAM partner), asked at most once per <paramref name="key"/>. A fault is
-        /// <see langword="null"/>; a <see langword="null"/> requirement set (an unparseable record type) is the gate's empty set, refused.
+        /// Whether the route's ceiling would admit the caller (<see cref="WorkforceRoleCeilingGate.AdmitsAsync"/>; no role read for a
+        /// systemuser or a CIAM partner, and ONE for the whole request otherwise — <see cref="OneRoleReadPerRequest"/>), asked at most once
+        /// per <paramref name="key"/>. An unavailable role (also one whose read failed: the checker answers
+        /// <c>Unavailable("read_failed")</c>, it does not throw) is <see langword="false"/>, the route's 403; only an exception — the
+        /// checker could not be resolved, or threw — is <see langword="null"/>. A <see langword="null"/> requirement set (an unparseable
+        /// record type) is the gate's empty set, refused.
         /// </summary>
         public async Task<bool?> CeilingAdmitsAsync(string key, IReadOnlyList<WorkforceCeilingRequirement>? required)
         {
@@ -368,8 +407,8 @@ public static class ExternalUserContextEndpoint
             bool? answer;
             try
             {
-                _privileges ??= httpContext.RequestServices
-                    .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>();
+                _privileges ??= new OneRoleReadPerRequest(httpContext.RequestServices
+                    .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker>());
                 answer = await WorkforceRoleCeilingGate.AdmitsAsync(
                     caller, _privileges, required ?? Array.Empty<WorkforceCeilingRequirement>(), ct);
             }
@@ -383,5 +422,32 @@ public static class ExternalUserContextEndpoint
             _ceilings[key] = answer;
             return answer;
         }
+    }
+
+    /// <summary>
+    /// The request's privilege checker, keeping the FIRST Workforce-role read (its task, faulted or not) for every later ceiling question
+    /// of the same /me, so a workforce contact costs one role read however many requirement sets the flags ask. Everything else is passed
+    /// through. Private to this request: nothing is registered or shared.
+    /// </summary>
+    private sealed class OneRoleReadPerRequest(Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker inner)
+        : Sprk.Bff.Api.Services.Dataverse.Privileges.IDataversePrivilegeChecker
+    {
+        private Task<Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling>? _ceiling;
+
+        public Task<Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling> GetWorkforceRoleCeilingAsync(CancellationToken ct) =>
+            _ceiling ??= ReadCeilingAsync(ct);
+
+        // Awaited inside an async method, so a checker that throws synchronously is kept as a faulted task too (still one read).
+        private async Task<Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling> ReadCeilingAsync(CancellationToken ct) =>
+            await inner.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false);
+
+        public Task<bool> HasReadPrivilegeAsync(Guid userOid, string entityLogicalName, CancellationToken ct) =>
+            inner.HasReadPrivilegeAsync(userOid, entityLogicalName, ct);
+
+        public Task<IReadOnlySet<string>> GetReadableEntitiesAsync(Guid userOid, CancellationToken ct) =>
+            inner.GetReadableEntitiesAsync(userOid, ct);
+
+        public Task<bool> TeamHasReadPrivilegeAsync(Guid teamId, string entityLogicalName, bool fresh, CancellationToken ct) =>
+            inner.TeamHasReadPrivilegeAsync(teamId, entityLogicalName, fresh, ct);
     }
 }

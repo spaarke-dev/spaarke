@@ -65,6 +65,7 @@ public record ExternalFirmEntry(Guid FirmId, string Name);
 /// <param name="CanInvite">See <see cref="RecordAccessEntry.CanInvite"/>.</param>
 /// <param name="CanListIssuedGrants">See <see cref="RecordAccessEntry.CanListIssuedGrants"/>.</param>
 /// <param name="CanSubmitInvoice">See <see cref="RecordAccessEntry.CanSubmitInvoice"/>.</param>
+/// <param name="CanRevokeIssuedGrants">See <see cref="RecordAccessEntry.CanRevokeIssuedGrants"/>.</param>
 public record ProjectAccessEntry(
     Guid ProjectId,
     string AccessLevel,
@@ -73,7 +74,9 @@ public record ProjectAccessEntry(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? CanListIssuedGrants = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? CanSubmitInvoice = null);
+    bool? CanSubmitInvoice = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanRevokeIssuedGrants = null);
 
 /// <summary>
 /// One matter or work-assignment access entry in the external user context response (task 008).
@@ -85,7 +88,12 @@ public record ProjectAccessEntry(
 /// <c>ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync</c>) behind the same Workforce-role ceiling
 /// (<c>WorkforceRoleCeilingGate.AdmitsAsync</c>). <b>They authorize nothing</b>: they decide only what the client OFFERS, and every route
 /// still enforces its own checks on every call. <see langword="null"/> — OMITTED from the JSON — when a read the decision needs faulted
-/// (the caller's organization memberships or firms, or the ceiling); a reader treats an absent flag exactly as <see langword="false"/>.</para>
+/// (the caller's organization memberships or firms), or the privilege checker threw (an unexpected fault, e.g. it could not be resolved);
+/// a reader treats an absent flag exactly as <see langword="false"/>.</para>
+/// <para><b>The Workforce role</b> (a workforce contact only; a CIAM partner and a systemuser are not held to it). A role that is
+/// unavailable — missing, ambiguous, OR one whose read failed: the checker answers that as unavailable (<c>read_failed</c>) rather than
+/// throwing, and <c>AdmitsAsync</c> cannot tell the cases apart — makes every flag the ceiling holds <see langword="false"/>, never
+/// omitted. The route answers 403 in the same case.</para>
 /// </remarks>
 /// <param name="RecordType">The wire root token: <c>"matter"</c> or <c>"workassignment"</c> (the tokens the grant routes accept).</param>
 /// <param name="RecordId">The Dataverse record id.</param>
@@ -100,10 +108,19 @@ public record ProjectAccessEntry(
 /// Authorizes nothing; the route re-checks.
 /// </param>
 /// <param name="CanSubmitInvoice">
-/// eBilling only (omitted when it is off). The caller-and-record part of <c>POST /{core}/{id}/invoice-submissions</c> would pass: not a
-/// systemuser, Read and Create on the record, at least one firm, and — a workforce contact — its role holds the route's ceiling. The
-/// firm the request names and that firm's link to the record are decided per request (the SPA's firm-records read). Authorizes
-/// nothing; the route re-checks.
+/// eBilling only (omitted when it is off). The SPA's submission FLOW for this record would pass its caller-and-record checks. The
+/// route ceilings it covers (a workforce contact only), all of which the role must hold: <c>GET /invoice-submissions/firm-records</c>
+/// (<c>ListInvoiceFirmRecords</c>, read first on every SPA submit path), <c>POST /{core}/{id}/invoice-submissions</c>
+/// (<c>SubmitInvoiceTo(core table)</c>) and the status view after it, <c>GET /invoice-submissions/{id}</c>
+/// (<c>ReadInvoiceSubmissionsWithInvoice</c>). Then the submit filter's caller-and-record decision: not a systemuser, Read and Create
+/// on the record, at least one firm. The firm the request names and that firm's link to the record are decided per request (the SPA's
+/// firm-records read). Authorizes nothing; the routes re-check.
+/// </param>
+/// <param name="CanRevokeIssuedGrants">
+/// <c>POST /contact-grants/revoke</c> for a grant row the caller issued on this record would pass its checks: the route's ceiling
+/// (<c>RevokeIssuedGrant</c>, Write on the grant row; a workforce contact only) and the record part of the revoker filter, which is the
+/// <paramref name="CanListIssuedGrants"/> decision (a contact principal with Collaborate or Full Access on the record). Whether a given
+/// row exists and is the caller's is decided per request. Authorizes nothing; the route re-checks.
 /// </param>
 public record RecordAccessEntry(
     string RecordType,
@@ -114,4 +131,6 @@ public record RecordAccessEntry(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? CanListIssuedGrants = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? CanSubmitInvoice = null);
+    bool? CanSubmitInvoice = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? CanRevokeIssuedGrants = null);

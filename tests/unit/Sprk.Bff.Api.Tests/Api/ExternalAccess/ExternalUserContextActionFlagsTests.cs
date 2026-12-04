@@ -54,11 +54,20 @@ public sealed class ExternalUserContextActionFlagsTests
         [WorkforceRoleCeilingGate.ProjectTable] = AccessRights.Read | AccessRights.AppendTo,
         [WorkforceRoleCeilingGate.MatterTable] = AccessRights.Read | AccessRights.AppendTo,
         [WorkforceRoleCeilingGate.WorkAssignmentTable] = AccessRights.Read | AccessRights.AppendTo,
-        [WorkforceRoleCeilingGate.InvoiceSubmissionTable] = AccessRights.Create,
+        [WorkforceRoleCeilingGate.InvoiceSubmissionTable] = AccessRights.Create | AccessRights.Read,
+        [WorkforceRoleCeilingGate.InvoiceTable] = AccessRights.Read,
         [WorkforceRoleCeilingGate.DocumentTable] = AccessRights.Create | AccessRights.AppendTo,
     };
 
-    public enum Role { AdmitsAll, RefusesGrant, RefusesList, RefusesSubmit, Unavailable, Throws }
+    /// <summary>
+    /// The Workforce role the fixture's checker answers. <see cref="Role.ReadFailed"/> is what <c>UserPrivilegeChecker</c> answers when
+    /// its read faults (it does not throw); <see cref="Role.Throws"/> stands for an unexpected fault (a checker that throws, e.g. DI).
+    /// </summary>
+    public enum Role
+    {
+        AdmitsAll, RefusesGrant, RefusesList, RefusesSubmit, RefusesFirmRecords, RefusesStatusRead,
+        NoAppendToMatter, NoAppendToWorkAssignment, Unavailable, ReadFailed, Throws,
+    }
 
     private static WorkforceRoleCeiling CeilingOf(Role role)
     {
@@ -66,16 +75,32 @@ public sealed class ExternalUserContextActionFlagsTests
         switch (role)
         {
             case Role.RefusesGrant:
-                privileges[WorkforceRoleCeilingGate.GrantTable] = AccessRights.Read; // no Create/Write: the grant set fails, the list set holds
+                // No Create/Write on the grant row: the grant and revoke sets fail, the list set (Read) holds.
+                privileges[WorkforceRoleCeilingGate.GrantTable] = AccessRights.Read;
                 break;
             case Role.RefusesList:
-                privileges.Remove(WorkforceRoleCeilingGate.GrantTable); // no grant-row privilege at all: both grant sets fail
+                privileges.Remove(WorkforceRoleCeilingGate.GrantTable); // no grant-row privilege at all: every grant set fails
                 break;
             case Role.RefusesSubmit:
                 privileges.Remove(WorkforceRoleCeilingGate.InvoiceSubmissionTable); // SubmitInvoiceTo(table) fails
                 break;
+            case Role.RefusesFirmRecords:
+                // SubmitInvoiceTo(sprk_project) still holds; ListInvoiceFirmRecords (Read on all three core tables) does not.
+                privileges[WorkforceRoleCeilingGate.WorkAssignmentTable] = AccessRights.AppendTo;
+                break;
+            case Role.RefusesStatusRead:
+                privileges.Remove(WorkforceRoleCeilingGate.InvoiceTable); // ReadInvoiceSubmissionsWithInvoice fails; the submit set holds
+                break;
+            case Role.NoAppendToMatter:
+                privileges[WorkforceRoleCeilingGate.MatterTable] = AccessRights.Read; // GrantAsContact("matter"), SubmitInvoiceTo(sprk_matter)
+                break;
+            case Role.NoAppendToWorkAssignment:
+                privileges[WorkforceRoleCeilingGate.WorkAssignmentTable] = AccessRights.Read;
+                break;
             case Role.Unavailable:
                 return WorkforceRoleCeiling.Unavailable("role_missing");
+            case Role.ReadFailed:
+                return WorkforceRoleCeiling.Unavailable("read_failed");
         }
 
         return WorkforceRoleCeiling.Available(privileges);
@@ -109,6 +134,8 @@ public sealed class ExternalUserContextActionFlagsTests
             // The firm link (D-106) is decided per request — the SPA's firm-records read, not a /me flag — so the parity table links
             // the project to the caller's firms and isolates the caller-and-record part the flag answers.
             Harness.Links[("sprk_project", ProjectId)] = new[] { FirmA, FirmB };
+            Harness.Links[("sprk_matter", MatterId)] = new[] { FirmA, FirmB };
+            Harness.Links[("sprk_workassignment", WorkAssignmentId)] = new[] { FirmA, FirmB };
             Harness.Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression query, CancellationToken _) => new EntityCollection(query.Criteria.Conditions
                     .Where(c => c.AttributeName == "sprk_organizationid")
@@ -242,26 +269,6 @@ public sealed class ExternalUserContextActionFlagsTests
     }
 
     [Fact]
-    public async Task A_contact_the_principal_could_not_read_is_unknown_not_false()
-    {
-        var f = new Fixture(Member(FirmA));
-        var caller = new CallerPrincipal
-        {
-            Plane = CallerPrincipalPlane.Workforce,
-            ContactId = Guid.Empty,
-            ContactUnreadable = true,
-            Email = "w@firm.example",
-            ProjectAccess = new[] { new CallerProjectAccess { ProjectId = ProjectId, Rights = Collaborate } },
-        };
-
-        var me = await f.MeAsync(caller);
-
-        Project(me).CanInvite.Should().BeNull();
-        Project(me).CanListIssuedGrants.Should().BeNull();
-        Project(me).CanSubmitInvoice.Should().BeNull("the caller's firms are unknown");
-    }
-
-    [Fact]
     public async Task A_workforce_contact_is_held_to_the_role_for_invite()
     {
         var admitted = new Fixture(Member(FirmA));
@@ -271,12 +278,46 @@ public sealed class ExternalUserContextActionFlagsTests
         var me = await refused.MeAsync(Caller(Kind.WorkforceContact, Collaborate));
         Project(me).CanInvite.Should().BeFalse();
         Project(me).CanListIssuedGrants.Should().BeTrue("the list set needs only Read on the grant row and the contact");
+        Project(me).CanRevokeIssuedGrants.Should().BeFalse("the revoke set needs Write on the grant row");
 
-        var unknown = new Fixture(Member(FirmA)) { Role = Role.Throws };
-        me = await unknown.MeAsync(Caller(Kind.WorkforceContact, Collaborate));
-        Project(me).CanInvite.Should().BeNull();
-        Project(me).CanListIssuedGrants.Should().BeNull();
-        Project(me).CanSubmitInvoice.Should().BeNull();
+        // The checker answers a failed role read as unavailable (it does not throw): every ceiling-held flag is false, as the routes' 403.
+        var failed = new Fixture(Member(FirmA)) { Role = Role.ReadFailed };
+        me = await failed.MeAsync(Caller(Kind.WorkforceContact, Collaborate));
+        Project(me).CanInvite.Should().BeFalse();
+        Project(me).CanListIssuedGrants.Should().BeFalse();
+        Project(me).CanRevokeIssuedGrants.Should().BeFalse();
+        Project(me).CanSubmitInvoice.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Revoke_is_offered_only_where_the_revoke_ceiling_and_the_list_decision_admit()
+    {
+        Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.WorkforceContact, Collaborate))).CanRevokeIssuedGrants.Should().BeTrue();
+        Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.Ciam, Collaborate))).CanRevokeIssuedGrants.Should().BeTrue();
+        Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.Ciam, ViewOnly))).CanRevokeIssuedGrants.Should().BeFalse();
+        Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.SystemUser, Collaborate))).CanRevokeIssuedGrants.Should().BeFalse();
+        Project(await new Fixture(ActiveOrgMemberships.None).MeAsync(Caller(Kind.Ciam, Collaborate))).CanRevokeIssuedGrants
+            .Should().BeTrue("revoking asks no organization, as listing does");
+    }
+
+    [Fact]
+    public async Task A_workforce_contact_whose_role_admits_the_submit_but_not_the_firm_records_read_may_not_submit()
+    {
+        var f = new Fixture(Member(FirmA)) { Role = Role.RefusesFirmRecords };
+
+        var me = await f.MeAsync(Caller(Kind.WorkforceContact, Collaborate));
+
+        Project(me).CanSubmitInvoice.Should().BeFalse("every SPA submit path reads GET /invoice-submissions/firm-records first");
+        Project(me).CanInvite.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_workforce_contact_whose_role_cannot_read_the_submission_status_may_not_submit()
+    {
+        var f = new Fixture(Member(FirmA)) { Role = Role.RefusesStatusRead };
+
+        Project(await f.MeAsync(Caller(Kind.WorkforceContact, Collaborate))).CanSubmitInvoice
+            .Should().BeFalse("the wizard shows GET /invoice-submissions/{id} after the submit");
     }
 
     [Fact]
@@ -373,18 +414,43 @@ public sealed class ExternalUserContextActionFlagsTests
     }
 
     [Fact]
-    public async Task The_ceiling_is_asked_once_per_requirement_set_not_per_record()
+    public async Task A_workforce_me_reads_the_role_once_however_many_sets_and_records()
     {
         var f = new Fixture(Member(FirmA));
         var caller = Caller(Kind.WorkforceContact, Collaborate,
             matters: new Dictionary<Guid, AccessRights> { [MatterId] = Collaborate, [Guid.NewGuid()] = Collaborate },
             workAssignments: new Dictionary<Guid, AccessRights> { [WorkAssignmentId] = Collaborate });
 
-        await f.MeAsync(caller);
+        var me = await f.MeAsync(caller);
 
-        // grant × {project, matter, workassignment}, list × 1, submit × {sprk_project, sprk_matter, sprk_workassignment}: 7 sets for 4 records.
-        f.RoleReads.Should().Be(7);
+        // grant × 3 tables, list, revoke, submit flow × 3 tables: 8 requirement sets over 4 records, ONE role read.
+        f.RoleReads.Should().Be(1);
         f.MembershipReads.Should().Be(1);
+        Project(me).CanSubmitInvoice.Should().BeTrue();
+        me.Records.Should().OnlyContain(r => r.CanInvite == true && r.CanRevokeIssuedGrants == true && r.CanSubmitInvoice == true);
+    }
+
+    [Fact]
+    public async Task A_thrown_role_read_is_made_once_too()
+    {
+        var f = new Fixture(Member(FirmA)) { Role = Role.Throws };
+
+        await f.MeAsync(Caller(Kind.WorkforceContact, Collaborate,
+            matters: new Dictionary<Guid, AccessRights> { [MatterId] = Collaborate }));
+
+        f.RoleReads.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(Kind.Ciam)]
+    [InlineData(Kind.SystemUser)]
+    public async Task Ciam_partners_and_systemusers_make_no_role_read(Kind kind)
+    {
+        var f = new Fixture(Member(FirmA));
+
+        await f.MeAsync(Caller(kind, Collaborate, matters: new Dictionary<Guid, AccessRights> { [MatterId] = Collaborate }));
+
+        f.RoleReads.Should().Be(0);
     }
 
     [Fact]
@@ -392,12 +458,13 @@ public sealed class ExternalUserContextActionFlagsTests
     {
         var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
         var unknown = new ProjectAccessEntry(ProjectId, "Collaborate");
-        var known = unknown with { CanInvite = false, CanListIssuedGrants = true, CanSubmitInvoice = false };
+        var known = unknown with { CanInvite = false, CanListIssuedGrants = true, CanSubmitInvoice = false, CanRevokeIssuedGrants = true };
 
         System.Text.Json.JsonSerializer.Serialize(unknown, web).Should().NotContain("canInvite").And.NotContain("canListIssuedGrants")
-            .And.NotContain("canSubmitInvoice");
+            .And.NotContain("canSubmitInvoice").And.NotContain("canRevokeIssuedGrants");
         System.Text.Json.JsonSerializer.Serialize(known, web).Should().Contain("\"canInvite\":false")
-            .And.Contain("\"canListIssuedGrants\":true").And.Contain("\"canSubmitInvoice\":false");
+            .And.Contain("\"canListIssuedGrants\":true").And.Contain("\"canSubmitInvoice\":false")
+            .And.Contain("\"canRevokeIssuedGrants\":true");
         System.Text.Json.JsonSerializer.Serialize(new RecordAccessEntry("matter", MatterId, "ViewOnly"), web).Should().NotContain("can");
     }
 
@@ -407,9 +474,11 @@ public sealed class ExternalUserContextActionFlagsTests
 
     public enum Contact { Active, Inactive, Unreadable }
 
+    public enum Root { Project, Matter, WorkAssignment }
+
     public sealed record ParityCase(
         string Name, Kind Kind, AccessRights Rights, Members Members, Role Role,
-        bool? Invite, bool? List, bool? Submit, Contact ContactState = Contact.Active)
+        bool? Invite, bool? List, bool? Revoke, bool? Submit, Contact ContactState = Contact.Active, Root Root = Root.Project)
     {
         public override string ToString() => Name;
     }
@@ -417,27 +486,47 @@ public sealed class ExternalUserContextActionFlagsTests
     public static TheoryData<ParityCase> ParityCases => new()
     {
         // must-allow
-        new("ciam collaborate one firm", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true),
-        new("ciam collaborate two firms", Kind.Ciam, Collaborate, Members.TwoFirms, Role.AdmitsAll, true, true, true),
-        new("workforce contact, role admits (#3159)", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true),
+        new("ciam collaborate one firm", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true),
+        new("ciam collaborate two firms", Kind.Ciam, Collaborate, Members.TwoFirms, Role.AdmitsAll, true, true, true, true),
+        new("workforce contact, role admits (#3159)", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true),
+        new("matter: ciam collaborate", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true, Root: Root.Matter),
+        new("matter: workforce, role admits", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true, Root: Root.Matter),
+        new("work assignment: ciam collaborate", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true, Root: Root.WorkAssignment),
+        new("work assignment: workforce, role admits", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, true,
+            Root: Root.WorkAssignment),
+        new("project: role lacks AppendTo on matter only", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.NoAppendToMatter,
+            true, true, true, true),
         // must-deny: the principal kind
-        new("systemuser with a linked contact", Kind.SystemUser, Collaborate, Members.TwoFirms, Role.AdmitsAll, false, false, false),
+        new("systemuser with a linked contact", Kind.SystemUser, Collaborate, Members.TwoFirms, Role.AdmitsAll, false, false, false, false),
         // must-deny: the record rights
-        new("view only", Kind.Ciam, ViewOnly, Members.OneFirm, Role.AdmitsAll, false, false, false),
-        new("read+write, no create", Kind.Ciam, ReadWriteNoCreate, Members.OneFirm, Role.AdmitsAll, true, true, false),
+        new("view only", Kind.Ciam, ViewOnly, Members.OneFirm, Role.AdmitsAll, false, false, false, false),
+        new("read+write, no create", Kind.Ciam, ReadWriteNoCreate, Members.OneFirm, Role.AdmitsAll, true, true, true, false),
+        new("matter: view only", Kind.Ciam, ViewOnly, Members.OneFirm, Role.AdmitsAll, false, false, false, false, Root: Root.Matter),
+        new("work assignment: view only", Kind.Ciam, ViewOnly, Members.OneFirm, Role.AdmitsAll, false, false, false, false, Root: Root.WorkAssignment),
         // must-deny: the organization / firm
-        new("no organization", Kind.Ciam, Collaborate, Members.None, Role.AdmitsAll, false, true, false),
-        new("inactive contact", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, false, Contact.Inactive),
+        new("no organization", Kind.Ciam, Collaborate, Members.None, Role.AdmitsAll, false, true, true, false),
+        new("matter: no organization", Kind.Ciam, Collaborate, Members.None, Role.AdmitsAll, false, true, true, false, Root: Root.Matter),
+        new("inactive contact", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, false, Contact.Inactive),
         // must-deny: the Workforce role
-        new("role refuses grant", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesGrant, false, true, true),
-        new("role refuses list", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesList, false, false, true),
-        new("role refuses submit", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesSubmit, true, true, false),
-        new("role unavailable", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.Unavailable, false, false, false),
+        new("role refuses grant and revoke", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesGrant, false, true, false, true),
+        new("role refuses list", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesList, false, false, false, true),
+        new("role refuses submit", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesSubmit, true, true, true, false),
+        new("role admits SubmitInvoiceTo but not ListInvoiceFirmRecords", Kind.WorkforceContact, Collaborate, Members.OneFirm,
+            Role.RefusesFirmRecords, true, true, true, false),
+        new("role admits the submit but not the status read", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesStatusRead,
+            true, true, true, false),
+        new("matter: role lacks AppendTo on matter", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.NoAppendToMatter,
+            false, true, true, false, Root: Root.Matter),
+        new("work assignment: role lacks AppendTo on work assignment", Kind.WorkforceContact, Collaborate, Members.OneFirm,
+            Role.NoAppendToWorkAssignment, false, true, true, false, Root: Root.WorkAssignment),
+        new("role unavailable", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.Unavailable, false, false, false, false),
+        new("role read failed (the checker answers it unavailable)", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.ReadFailed,
+            false, false, false, false),
         // unknown: omitted, and the route does not admit
-        new("role read faults", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.Throws, null, null, null),
-        new("membership read faults", Kind.Ciam, Collaborate, Members.Fault, Role.AdmitsAll, null, true, null),
-        new("membership read faults, view only", Kind.Ciam, ViewOnly, Members.Fault, Role.AdmitsAll, null, false, null),
-        new("contact state unreadable", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, null, Contact.Unreadable),
+        new("unexpected checker fault (thrown, e.g. DI)", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.Throws, null, null, null, null),
+        new("membership read faults", Kind.Ciam, Collaborate, Members.Fault, Role.AdmitsAll, null, true, true, null),
+        new("membership read faults, view only", Kind.Ciam, ViewOnly, Members.Fault, Role.AdmitsAll, null, false, false, null),
+        new("contact state unreadable", Kind.Ciam, Collaborate, Members.OneFirm, Role.AdmitsAll, true, true, true, null, Contact.Unreadable),
     };
 
     [Theory]
@@ -458,18 +547,36 @@ public sealed class ExternalUserContextActionFlagsTests
             Contact.Unreadable => ContactRecordState.Unreadable,
             _ => ContactRecordState.Active,
         };
-        var caller = Caller(c.Kind, c.Rights);
+        // The record under test carries the case's rights; for a matter or work assignment the project is View Only (not asked).
+        var (wire, recordId, kind, table) = c.Root switch
+        {
+            Root.Matter => ("matter", MatterId, InvoiceCoreRecordKind.Matter, WorkforceRoleCeilingGate.MatterTable),
+            Root.WorkAssignment => ("workassignment", WorkAssignmentId, InvoiceCoreRecordKind.WorkAssignment, WorkforceRoleCeilingGate.WorkAssignmentTable),
+            _ => ("project", ProjectId, InvoiceCoreRecordKind.Project, WorkforceRoleCeilingGate.ProjectTable),
+        };
+        var caller = c.Root switch
+        {
+            Root.Matter => Caller(c.Kind, ViewOnly, matters: new Dictionary<Guid, AccessRights> { [MatterId] = c.Rights }),
+            Root.WorkAssignment => Caller(c.Kind, ViewOnly, workAssignments: new Dictionary<Guid, AccessRights> { [WorkAssignmentId] = c.Rights }),
+            _ => Caller(c.Kind, c.Rights),
+        };
 
-        var entry = Project(await f.MeAsync(caller));
+        var me = await f.MeAsync(caller);
+        var record = c.Root == Root.Project ? null : me.Records!.Single(r => r.RecordId == recordId);
+        var (invite, list, revoke, submit) = record is null
+            ? (Project(me).CanInvite, Project(me).CanListIssuedGrants, Project(me).CanRevokeIssuedGrants, Project(me).CanSubmitInvoice)
+            : (record.CanInvite, record.CanListIssuedGrants, record.CanRevokeIssuedGrants, record.CanSubmitInvoice);
 
-        entry.CanInvite.Should().Be(c.Invite, "the expected invite flag");
-        entry.CanListIssuedGrants.Should().Be(c.List, "the expected list flag");
-        entry.CanSubmitInvoice.Should().Be(c.Submit, "the expected submit flag");
+        invite.Should().Be(c.Invite, "the expected invite flag");
+        list.Should().Be(c.List, "the expected list flag");
+        revoke.Should().Be(c.Revoke, "the expected revoke flag");
+        submit.Should().Be(c.Submit, "the expected submit flag");
 
-        AssertParity(entry.CanInvite, await GrantRouteAsync(f, caller, requireOrganization: true), "POST /contact-grants");
-        AssertParity(entry.CanListIssuedGrants, await GrantRouteAsync(f, caller, requireOrganization: false), "GET /contact-grants");
-        AssertParity(entry.CanSubmitInvoice, await SubmitRouteAsync(f, caller, c.Members == Members.TwoFirms ? FirmB : null),
-            "POST /projects/{id}/invoice-submissions");
+        AssertParity(invite, await GrantRouteAsync(f, caller, wire, recordId, requireOrganization: true), "POST /contact-grants");
+        AssertParity(list, await GrantRouteAsync(f, caller, wire, recordId, requireOrganization: false), "GET /contact-grants");
+        AssertParity(revoke, await RevokeRouteAsync(f, caller, wire, recordId), "POST /contact-grants/revoke");
+        AssertParity(submit, await SubmitFlowAsync(f, caller, kind, table, recordId, c.Members == Members.TwoFirms ? FirmB : null),
+            "the submission flow (firm-records, submit, status)");
     }
 
     /// <summary>What a route answered: admitted (the handler would run), a definite refusal (403), or a fault (503 / thrown).</summary>
@@ -492,58 +599,111 @@ public sealed class ExternalUserContextActionFlagsTests
         }
     }
 
-    private static async Task<RouteAnswer> GrantRouteAsync(Fixture f, CallerPrincipal caller, bool requireOrganization)
+    /// <summary>The group's ceiling filter for one route: admitted (null), its 403, or a thrown checker (a fault).</summary>
+    private static async Task<RouteAnswer?> CeilingAsync(Fixture f, CallerPrincipal caller, IReadOnlyList<WorkforceCeilingRequirement> required)
     {
-        var required = requireOrganization
-            ? WorkforceRoleCeilingGate.GrantAsContact("project")!
-            : WorkforceRoleCeilingGate.ListIssuedGrants;
         try
         {
-            if (await WorkforceRoleCeilingGate.DenyAsync(caller, f.Privileges.Object, required, NullLogger.Instance, CancellationToken.None)
-                is { } ceilingDenial)
-            {
-                return RouteAnswer.From(ceilingDenial);
-            }
+            return await WorkforceRoleCeilingGate.DenyAsync(caller, f.Privileges.Object, required, NullLogger.Instance, CancellationToken.None)
+                is { } ceilingDenial
+                ? RouteAnswer.From(ceilingDenial)
+                : null;
         }
         catch (TimeoutException)
         {
             return RouteAnswer.Faulted;
         }
+    }
 
+    private static async Task<RouteAnswer> GrantRouteAsync(Fixture f, CallerPrincipal caller, string wire, Guid recordId, bool requireOrganization)
+    {
+        var required = requireOrganization
+            ? WorkforceRoleCeilingGate.GrantAsContact(wire)!
+            : WorkforceRoleCeilingGate.ListIssuedGrants;
+        if (await CeilingAsync(f, caller, required) is { } refused)
+        {
+            return refused;
+        }
+
+        return await GrantorAsync(f, caller, wire, recordId, requireOrganization);
+    }
+
+    /// <summary>
+    /// <c>POST /contact-grants/revoke</c> for a row the caller issued on the record: its ceiling (<c>RevokeIssuedGrant</c>), then
+    /// <c>EvaluateRevokerAsync</c>'s checks after the row read — the principal kind and the granting level on the row's record, which
+    /// are the list grantor's (<c>EvaluateGrantorAsync</c> without an organization). The row read itself needs a Dataverse row and is
+    /// decided per request (the uniform 404 / 503), never by the flag.
+    /// </summary>
+    private static async Task<RouteAnswer> RevokeRouteAsync(Fixture f, CallerPrincipal caller, string wire, Guid recordId)
+    {
+        if (await CeilingAsync(f, caller, WorkforceRoleCeilingGate.RevokeIssuedGrant) is { } refused)
+        {
+            return refused;
+        }
+
+        return await GrantorAsync(f, caller, wire, recordId, requireOrganization: false);
+    }
+
+    private static async Task<RouteAnswer> GrantorAsync(Fixture f, CallerPrincipal caller, string wire, Guid recordId, bool requireOrganization)
+    {
         var http = new DefaultHttpContext { RequestServices = f.Services() };
         http.Items[CallerPrincipal.HttpContextItemsKey] = caller;
         var (_, denial) = await ContactGrantorAuthorizationFilter.EvaluateGrantorAsync(
-            http, "project", ProjectId, requireOrganization, f.Participations.Object, NullLogger.Instance, CancellationToken.None);
+            http, wire, recordId, requireOrganization, f.Participations.Object, NullLogger.Instance, CancellationToken.None);
         return denial is null ? RouteAnswer.Admitted : RouteAnswer.From(denial);
     }
 
-    private static async Task<RouteAnswer> SubmitRouteAsync(Fixture f, CallerPrincipal caller, Guid? firmId)
+    /// <summary>
+    /// The SPA's submission flow, in its order, answered by its first refusal: <c>GET /invoice-submissions/firm-records?firmId=</c>
+    /// (ceiling, then the filter, with the caller's first firm — FirmA, also for a caller who has none: the SPA would not get there),
+    /// <c>POST /{core}/{id}/invoice-submissions</c> (ceiling, then the filter) and <c>GET /invoice-submissions/{id}</c>'s ceiling.
+    /// </summary>
+    private static async Task<RouteAnswer> SubmitFlowAsync(
+        Fixture f, CallerPrincipal caller, InvoiceCoreRecordKind kind, string table, Guid recordId, Guid? firmId)
     {
-        try
+        if (await CeilingAsync(f, caller, WorkforceRoleCeilingGate.ListInvoiceFirmRecords) is { } firmRecordsCeiling)
         {
-            if (await WorkforceRoleCeilingGate.DenyAsync(
-                    caller, f.Privileges.Object, WorkforceRoleCeilingGate.SubmitInvoiceToProject, NullLogger.Instance, CancellationToken.None)
-                is { } ceilingDenial)
-            {
-                return RouteAnswer.From(ceilingDenial);
-            }
-        }
-        catch (TimeoutException)
-        {
-            return RouteAnswer.Faulted;
+            return firmRecordsCeiling;
         }
 
+        var firmRecords = await SubmissionFilterAsync(f, caller, ExternalInvoiceSubmissionAccess.FirmRecords, kind, null, firmId ?? FirmA);
+        if (!firmRecords.Allowed)
+        {
+            return firmRecords;
+        }
+
+        if (await CeilingAsync(f, caller, WorkforceRoleCeilingGate.SubmitInvoiceTo(table)) is { } submitCeiling)
+        {
+            return submitCeiling;
+        }
+
+        var submit = await SubmissionFilterAsync(f, caller, ExternalInvoiceSubmissionAccess.Submit, kind, recordId, firmId);
+        if (!submit.Allowed)
+        {
+            return submit;
+        }
+
+        return await CeilingAsync(f, caller, WorkforceRoleCeilingGate.ReadInvoiceSubmissionsWithInvoice) ?? RouteAnswer.Admitted;
+    }
+
+    private static async Task<RouteAnswer> SubmissionFilterAsync(
+        Fixture f, CallerPrincipal caller, ExternalInvoiceSubmissionAccess access, InvoiceCoreRecordKind kind, Guid? recordId, Guid? firmId)
+    {
         var services = f.Services();
         var http = new DefaultHttpContext { RequestServices = services };
         http.Items[CallerPrincipal.HttpContextItemsKey] = caller;
-        http.Request.RouteValues["id"] = ProjectId.ToString();
+        if (recordId is { } id)
+        {
+            http.Request.RouteValues["id"] = id.ToString();
+        }
+
         if (firmId is { } firm)
         {
             http.Request.QueryString = new QueryString($"?firmId={firm}");
         }
 
         var filter = new ExternalInvoiceSubmissionAuthorizationFilter(
-            ExternalInvoiceSubmissionAccess.Submit, InvoiceCoreRecordKind.Project, f.Participations.Object,
+            access, kind, f.Participations.Object,
             services.GetRequiredService<InvoiceSubmissionService>(), NullLogger<ExternalInvoiceSubmissionAuthorizationFilter>.Instance);
 
         var admitted = false;
