@@ -70,8 +70,21 @@ describe('fetchEnginePreSelection', () => {
     const result = await fetchEnginePreSelection('<abc@contoso.com>');
 
     expect(result).not.toBeNull();
-    // The picker shows the resolved NAME (not the GUID) — folded into the shared model's targetName.
+    // The picker shows the resolved NAME (not the GUID) — the server's reader-trimmed names map, applied as the shared
+    // model's display values.
     expect(result!.predicted.name).toBe('Smith v Jones');
+  });
+
+  it('must fire: a name= token in the provenance never becomes the name (only the names map does)', async () => {
+    const withToken = matterSuggestion();
+    withToken.suggestions.candidates[0]!.contributors[0]!.provenance =
+      'record-name-match:sprk_matter:where=subject:matched=name:name="Token Name":number="TOK-1":reason="x"';
+    mockGet.mockResolvedValueOnce(withToken);
+
+    const result = await fetchEnginePreSelection('<abc@contoso.com>');
+
+    expect(result!.predicted.name).toBe('11111111-1111-1111-1111-111111111111');
+    expect(JSON.stringify(result)).not.toMatch(/Token Name|TOK-1/);
   });
 
   it('falls back to the id for the name when the server resolved none (matches the code page)', async () => {
@@ -92,8 +105,10 @@ describe('fetchEnginePreSelection', () => {
     expect(result!.predicted.entityType).toBe('Matter');
     expect(result!.predicted.logicalName).toBe('sprk_matter');
     expect(result!.predicted.id).toBe('11111111-1111-1111-1111-111111111111');
-    // Record number (from the RecordNameMatch contributor) surfaces as displayInfo.
-    expect(result!.predicted.displayInfo).toBe('REAL-2026-123');
+    // Provenance tokens are not a source of display values: the contributor's number= token never surfaces; the
+    // display info is the match reason.
+    expect(result!.predicted.displayInfo).toBe('Matched reference in subject line');
+    expect(JSON.stringify(result)).not.toContain('REAL-2026-123');
     // Endpoint is the by-message-id/{id}/suggestions route with the id URL-encoded.
     expect(mockGet).toHaveBeenCalledWith(expect.stringContaining('/api/office/communications/by-message-id/'));
     expect(mockGet).toHaveBeenCalledWith(expect.stringContaining('/suggestions'));

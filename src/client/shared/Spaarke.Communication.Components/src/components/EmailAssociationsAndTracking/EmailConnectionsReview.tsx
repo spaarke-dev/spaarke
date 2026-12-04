@@ -27,6 +27,11 @@
  * path; the connection model is the shared `derivePrimaryReview` (no client-side
  * recompute of engine decisions; ADR-045). Fluent v9 tokens only (ADR-021,
  * dark-mode correct). No `as React.ComponentType` cast (NFR-05).
+ *
+ * DISPLAY VALUES: candidate names are resolved through the reader's own access;
+ * provenance tokens are not a source of display values. The candidates' names and
+ * numbers are read through `writeContext.webApi` (`useCandidateDisplayValues`); a
+ * candidate the reader cannot read shows its record type only.
  */
 import * as React from 'react';
 import { MessageBar, MessageBarBody, MessageBarActions, Button, mergeClasses } from '@fluentui/react-components';
@@ -34,6 +39,8 @@ import { Search20Regular, DocumentAdd20Regular, ArrowUndo16Regular } from '@flue
 import { getXrmForPicker, SprkModal, cleanGuid, RowActionMenu } from '@spaarke/ui-components';
 import {
   derivePrimaryReview,
+  applyCandidateDisplayValues,
+  looksLikeGuid,
   applyRegardingSelection,
   advanceAssociationStatus,
   clearPrimaryRegarding,
@@ -42,7 +49,8 @@ import {
 import type { EmailConnectionsReviewProps } from './EmailAssociationsAndTracking.types';
 import { useConnectionsReviewStyles } from './EmailConnectionsReview.styles';
 import { DEFAULT_LINK_CATALOG } from './EmailConnectionsReview.helpers';
-import { CandidateCard, BlankCard } from './EmailConnectionsReviewRows';
+import { CandidateCard, BlankCard, candidateDisplay } from './EmailConnectionsReviewRows';
+import { useCandidateDisplayValues } from './useCandidateDisplayValues';
 
 const candidateKey = (c: Pick<PrimaryCandidate, 'entity' | 'targetId'>): string =>
   `${c.entity}:${cleanGuid(c.targetId)}`;
@@ -88,7 +96,7 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   }, [communicationId]);
 
   // SAME data path as the engine (no client recompute; ADR-045).
-  const model = React.useMemo(
+  const baseModel = React.useMemo(
     () =>
       derivePrimaryReview(associationProvenanceJson, associationStatus, filedAssociations, {
         recordName: regardingRecordName,
@@ -106,6 +114,16 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
       regardingRecordId,
     ]
   );
+  // Display values through the reader's own access: every candidate the panel can show (and the primary).
+  const displayTargets = React.useMemo(
+    () =>
+      [...baseModel.allCandidates, ...(baseModel.primary ? [baseModel.primary] : [])]
+        .filter(c => c.access !== undefined && !!c.entity && !!c.targetId)
+        .map(c => ({ entity: c.entity, id: c.targetId })),
+    [baseModel]
+  );
+  const displayValues = useCandidateDisplayValues(writeContext.webApi, displayTargets);
+  const model = React.useMemo(() => applyCandidateDisplayValues(baseModel, displayValues), [baseModel, displayValues]);
 
   const catalog = linkAnotherCatalog ?? DEFAULT_LINK_CATALOG;
   // The record-type picker's items, one per catalog entry; the item key is the entity logical name (C-9: rendered by
@@ -147,12 +165,13 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   // "Link another record" tile (owner UAT 2026-07-31).
   const isConfirmed = model.state === 'confirmed';
   // Reconcile-variant "Filed to …" banner label — the confirmed primary's name
-  // (with its record number when known).
-  const filedLabel = model.primary
-    ? model.primary.recordNumber
-      ? `${model.primary.targetName} (${model.primary.recordNumber})`
-      : model.primary.targetName
-    : '';
+  // (with its record number when known); the type alone when the name is withheld or only an id.
+  const primaryDisplay = model.primary ? candidateDisplay(model.primary) : undefined;
+  const filedName =
+    model.primary && primaryDisplay && !primaryDisplay.withheld && !looksLikeGuid(model.primary.targetName)
+      ? model.primary.targetName
+      : (primaryDisplay?.typeLabel ?? '');
+  const filedLabel = primaryDisplay?.displayNumber ? `${filedName} (${primaryDisplay.displayNumber})` : filedName;
 
   const confirmCandidate = React.useCallback(
     async (c: PrimaryCandidate): Promise<void> => {
