@@ -25,6 +25,17 @@
 
 **Local branches left:** `fix/accelerator-library-review-engine`, `fix/accelerator-nda-fallback-rule` (both merged via #3263/#3536; safe to delete).
 
+## D7 — sanctioned standalone edition (owner 2026-12-04, given in specialist-legal-agents-r1; supersedes the thin-client proposal)
+Source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1 (PR #3665, still OPEN, branch `docs/ai-platform-model`). The accelerator keeps reviewing inside the skill; no Spaarke server. It may own orchestration, storage and packaging; it must single-source with the connected edition:
+1. **Standard (Mutual v1.2):** byte-identical today, but the BFF embeds its own COPY (`Services/Ai/PublicContracts/Standards/spaarke-nda-mutual-v1.2.md`, guarded by a KEEP-path contract test; csproj line ~272). §5.1 says "one file both build from" → confirm copy+test is acceptable or make the csproj embed the `src/accelerators` file. Not started.
+2. **Engines:** `src/accelerators` is the source; intake's engine job builds from it. In place.
+3. **Positions schema:** profile file (`core/skills/spaarke-accelerator-setup/references/profile-template.md`) must use the server positions' schema and topic ids (import path). **Needs a task.**
+4. **Review rules:** skill review instructions and the server Action `agreement-edit-plan` (`AgreementEditPlanAssembler.cs`) from one source, or a drift check. **Needs a task.**
+5. **Package rules:** in place since #3592.
+- **Output label (new requirement):** outputs say positions are "applied by the assistant from your profile file, not verified by Spaarke" and that firm floors are not enforced. **Needs a task** (summary page 1, dashboard, chat).
+- Optional connected mode (call the server when the connector is present) may follow later.
+- **Open:** §5.1 describes one user with a zip; our four-tier package also has team tiers (shared and IT-deployed agents). Ask the owner whether the team tiers fall under D7 too.
+
 ## Open owner questions
 1. WP-7 runs (above).
 2. Word edition DECIDED 2026-11-30, full Word review (`notes/word-edition-design.md` §4). Next after WP-7: WP-8, WP-9, WP-10, AD-1 (each needs a coordination row before upload), then build `nda-review-word`. Still open: the app-id scheme (§6/§7.3), needed before AD-1; does the admin center accept skills that ship Python on a fresh id.
