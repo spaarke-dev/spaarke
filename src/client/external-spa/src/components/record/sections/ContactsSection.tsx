@@ -3,9 +3,9 @@
  *
  * `ContactsOrganizations` (the project's contacts and organisations, read-only) for every caller who may open the record.
  * `IssuedGrantsList` (the access the CALLER granted on this project, with Revoke) only when THIS project's `/me` entry says
- * `canListIssuedGrants: true` with a Collaborate or Full Access level (`inviteLevelOf`; owner C4; #3576: the BFF's answer of
- * the list route's own decision). While `/me` is unknown or failed, when the flag is `false` or absent, and for a project `/me`
- * has no level for, the grants are not read at all (fail closed, hide don't disable). Each row's Revoke is shown only when the
+ * `canListIssuedGrants: true` (`inviteLevelOf`; owner C4; #3576: the BFF's answer of the list route's own decision; the
+ * display level is not a second rule, uac-r2 review of #3630). While `/me` is unknown or failed, and when the flag is `false`
+ * or absent, the grants are not read at all (fail closed, hide don't disable). Each row's Revoke is shown only when the
  * entry also says `canRevokeIssuedGrants: true` (`mayRevokeIssuedGrants`: the revoke route's own ceiling, Write on the grant
  * row, and record decision), so a caller who may list but not revoke sees the list without Revoke. The intro line follows the "Invite user"
  * rule (`inviteActionLevelOf`, `canInvite`).

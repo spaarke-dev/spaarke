@@ -2,12 +2,12 @@
  * InviteUserAction - "Invite user" in a project record's Contacts section header (R4 D-53, #3469: the retired Project
  * page's Contacts tab was the only place in the SPA that could give a colleague access).
  *
- * OFFERED (hide, don't disable; fail closed) only when THIS project's `/me` entry says `canInvite: true` and names a
- * Collaborate or Full Access level (`inviteActionLevelOf`, recordAccess.ts; owner C4; #3576). The BFF computes the flag with the
- * grant route's own decision (its Workforce-role ceiling, a contact principal, the level, an active organization), so what is
- * offered is what the route admits, on either plane. `false`, unknown (`/me` not read, failed, or the flag absent) and a
- * project `/me` has no level for offer nothing. The Contacts section shows the caller's issued grants on the list route's
- * own flag (`canListIssuedGrants`).
+ * OFFERED (hide, don't disable; fail closed) only when THIS project's `/me` entry says `canInvite: true`
+ * (`inviteActionLevelOf`, recordAccess.ts; owner C4; #3576). The BFF computes the flag with the grant route's own decision (its
+ * Workforce-role ceiling, a contact principal, the level, an active organization), so what is offered is what the route admits,
+ * on either plane; the `/me` display level only sets the dialog's ceiling (uac-r2 review of #3630). `false` and unknown (`/me`
+ * not read, failed, or the flag absent) offer nothing. The Contacts section shows the caller's issued grants on the list
+ * route's own flag (`canListIssuedGrants`).
  * The server re-checks the caller's effective level on every grant (ADR-028 A1); this only decides what is shown.
  *
  * THE DIALOG. `InviteUserDialog`, a `SprkModal` child of the record (Cancel on the left; Esc and the backdrop close neither the

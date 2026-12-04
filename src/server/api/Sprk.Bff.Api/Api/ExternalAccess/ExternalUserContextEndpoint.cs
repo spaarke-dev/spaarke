@@ -260,17 +260,21 @@ public static class ExternalUserContextEndpoint
         }
 
         // GET /contact-grants: RequireWorkforceCeiling(ListIssuedGrants), then the grantor filter without an organization.
-        // POST /contact-grants/revoke (the list's per-row Revoke): RequireWorkforceCeiling(RevokeIssuedGrant), then
-        // EvaluateRevokerAsync, whose checks after reading the row (one the caller issued, on THIS record) are the same principal
-        // kind and granting level on the row's record as the list's — so the record part is the list decision, asked once.
         var canList = await reads.CeilingAdmitsAsync("list", WorkforceRoleCeilingGate.ListIssuedGrants);
-        var canRevoke = await reads.CeilingAdmitsAsync("revoke", WorkforceRoleCeilingGate.RevokeIssuedGrant);
-        if (canList is true || canRevoke is true)
+        if (canList is true)
         {
-            var listed = GrantorFlag(await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
+            canList = GrantorFlag(await ContactGrantorAuthorizationFilter.DecideGrantorAsync(
                 caller, root, requireOrganization: false, reads.MembershipsAsync, ct));
-            canList = canList is true ? listed : canList;
-            canRevoke = canRevoke is true ? listed : canRevoke;
+        }
+
+        // POST /contact-grants/revoke (the list's per-row Revoke): RequireWorkforceCeiling(RevokeIssuedGrant), then
+        // EvaluateRevokerAsync, whose record decision after its row read (a row the caller issued, on THIS record) is
+        // DecideRevokerOnRecord — the same function, called here with this record.
+        var canRevoke = await reads.CeilingAdmitsAsync("revoke", WorkforceRoleCeilingGate.RevokeIssuedGrant);
+        if (canRevoke is true)
+        {
+            canRevoke = ContactGrantorAuthorizationFilter.DecideRevokerOnRecord(caller, rootType, recordId).Outcome
+                        == ContactGrantorOutcome.Allowed;
         }
 
         // The submission FLOW (eBilling only): GET /invoice-submissions/firm-records (RequireWorkforceCeiling(ListInvoiceFirmRecords);
@@ -373,10 +377,19 @@ public static class ExternalUserContextEndpoint
             {
                 return await ReadMembershipsOnceAsync(token);
             }
-            catch (Exception) when (!token.IsCancellationRequested)
+            catch (Exception ex) when (!token.IsCancellationRequested)
             {
+                // The route logs this fault (ContactGrantorAuthorizationFilter.ReadMembershipsAsync); /me logs it too, by type and code
+                // only — no contact id, message or body (#3313 hygiene). HandleAsync adds the flags-omitted line (MembershipsFaulted).
+                if (!_membershipReadFailed)
+                {
+                    logger.LogError(
+                        "[EXT-ME] The caller's organization memberships could not be read: {ExceptionType}, {ErrorCode}. TraceId={TraceId}",
+                        ex.GetType().Name, ContactGrantorAuthorizationFilter.MembershipUnreadableReasonCode, httpContext.TraceIdentifier);
+                }
+
                 _membershipReadFailed = true;
-                return ActiveOrgMemberships.Failed; // logged once by HandleAsync (MembershipsFaulted)
+                return ActiveOrgMemberships.Failed;
             }
         }
 

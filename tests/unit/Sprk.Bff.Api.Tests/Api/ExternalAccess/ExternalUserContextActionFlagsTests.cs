@@ -4,10 +4,12 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.Cache;
@@ -163,12 +165,13 @@ public sealed class ExternalUserContextActionFlagsTests
             return services.BuildServiceProvider();
         }
 
-        public async Task<ExternalUserContextResponse> MeAsync(CallerPrincipal caller)
+        public async Task<ExternalUserContextResponse> MeAsync(CallerPrincipal caller, ILogger<Program>? logger = null)
         {
             Harness.Options.Enabled = Enabled;
             var http = new DefaultHttpContext { RequestServices = Services() };
             http.Items[CallerPrincipal.HttpContextItemsKey] = caller;
-            var result = await ExternalUserContextEndpoint.HandleAsync(http, NullLogger<Program>.Instance, Harness.Monitor, CancellationToken.None);
+            var result = await ExternalUserContextEndpoint.HandleAsync(
+                http, logger ?? NullLogger<Program>.Instance, Harness.Monitor, CancellationToken.None);
             return result.Should().BeOfType<Ok<ExternalUserContextResponse>>().Subject.Value!;
         }
 
@@ -259,6 +262,44 @@ public sealed class ExternalUserContextActionFlagsTests
         me.Firms.Should().BeNull();
     }
 
+    /// <summary>Captures each log line's level and rendered text (uac-r2 review: a thrown membership read is logged, without names).</summary>
+    private sealed class CapturingLogger : ILogger<Program>
+    {
+        public readonly List<(LogLevel Level, string Text, Exception? Exception)> Lines = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Lines.Add((logLevel, formatter(state, exception), exception));
+    }
+
+    [Fact]
+    public async Task A_thrown_membership_read_is_logged_once_by_type_and_code_without_the_contact_or_message()
+    {
+        // Must-fire: the fault is logged as an error, with its type and the membership error code, once for the request.
+        var logger = new CapturingLogger();
+        await new Fixture(new TimeoutException("contact ann@firm.example throttled")).MeAsync(Caller(Kind.Ciam, Collaborate), logger);
+
+        var errors = logger.Lines.Where(l => l.Level == LogLevel.Error).ToList();
+        errors.Should().ContainSingle();
+        errors[0].Text.Should().Contain(nameof(TimeoutException)).And.Contain(ContactGrantorAuthorizationFilter.MembershipUnreadableReasonCode);
+        // No names or bodies (#3313): not the contact id, not the exception's message, no exception object attached.
+        errors[0].Text.Should().NotContain(ContactId.ToString()).And.NotContain("ann@firm.example");
+        errors[0].Exception.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_readable_membership_logs_no_membership_error()
+    {
+        // Must-not-fire: an answered membership read logs nothing at error level.
+        var logger = new CapturingLogger();
+        await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.Ciam, Collaborate), logger);
+
+        logger.Lines.Should().NotContain(l => l.Level >= LogLevel.Warning);
+    }
+
     [Fact]
     public async Task A_reported_membership_fault_omits_invite_and_submit_on_every_entry()
     {
@@ -311,7 +352,7 @@ public sealed class ExternalUserContextActionFlagsTests
     }
 
     [Fact]
-    public async Task Revoke_is_offered_only_where_the_revoke_ceiling_and_the_list_decision_admit()
+    public async Task Revoke_is_offered_only_where_the_revoke_ceiling_and_the_revoke_decision_admit()
     {
         Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.WorkforceContact, Collaborate))).CanRevokeIssuedGrants.Should().BeTrue();
         Project(await new Fixture(Member(FirmA)).MeAsync(Caller(Kind.Ciam, Collaborate))).CanRevokeIssuedGrants.Should().BeTrue();
@@ -650,10 +691,9 @@ public sealed class ExternalUserContextActionFlagsTests
     }
 
     /// <summary>
-    /// <c>POST /contact-grants/revoke</c> for a row the caller issued on the record: its ceiling (<c>RevokeIssuedGrant</c>), then
-    /// <c>EvaluateRevokerAsync</c>'s checks after the row read — the principal kind and the granting level on the row's record, which
-    /// are the list grantor's (<c>EvaluateGrantorAsync</c> without an organization). The row read itself needs a Dataverse row and is
-    /// decided per request (the uniform 404 / 503), never by the flag.
+    /// <c>POST /contact-grants/revoke</c> for a row the caller issued on the record: its ceiling (<c>RevokeIssuedGrant</c>), then the
+    /// route's own <c>EvaluateRevokerAsync</c> over a stubbed row read that returns that row (uac-r2 review: the parity must run the
+    /// revoke route's decision, not the list's). An absent or foreign row is the route's per-request 404, never a flag question.
     /// </summary>
     private static async Task<RouteAnswer> RevokeRouteAsync(Fixture f, CallerPrincipal caller, string wire, Guid recordId)
     {
@@ -662,7 +702,29 @@ public sealed class ExternalUserContextActionFlagsTests
             return refused;
         }
 
-        return await GrantorAsync(f, caller, wire, recordId, requireOrganization: false);
+        var accessRecordId = Guid.NewGuid();
+        var row = new ExternalGrantRow
+        {
+            Id = accessRecordId,
+            ContactId = Guid.NewGuid(), // the grantee: a colleague of the caller
+            OrganizationId = null,
+            ProjectId = wire == "project" ? recordId : null,
+            MatterId = wire == "matter" ? recordId : null,
+            WorkAssignmentId = wire == "workassignment" ? recordId : null,
+            GrantedByContactId = caller.ContactId, // issued by the caller
+        };
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://dv.example" })
+            .Build();
+        var dataverse = new Mock<DataverseWebApiClient>(config, NullLogger<DataverseWebApiClient>.Instance, Mock.Of<TokenCredential>(), null!);
+        dataverse.Setup(d => d.RetrieveAsync<ExternalGrantRow>(It.IsAny<string>(), accessRecordId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+
+        var http = new DefaultHttpContext { RequestServices = f.Services() };
+        http.Items[CallerPrincipal.HttpContextItemsKey] = caller;
+        var (_, _, denial) = await ContactGrantorAuthorizationFilter.EvaluateRevokerAsync(
+            http, accessRecordId, dataverse.Object, NullLogger.Instance, CancellationToken.None);
+        return denial is null ? RouteAnswer.Admitted : RouteAnswer.From(denial);
     }
 
     private static async Task<RouteAnswer> GrantorAsync(Fixture f, CallerPrincipal caller, string wire, Guid recordId, bool requireOrganization)

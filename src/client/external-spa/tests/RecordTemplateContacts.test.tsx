@@ -420,16 +420,17 @@ describe('Contacts section: who may invite (owner C4)', () => {
     );
 
     it(
-      'must-not-fire (the level guard): an entry that says canInvite true at View Only gets no Invite user',
+      'must-fire (no second rule, uac-r2 review of #3630): an entry that says canInvite and canListIssuedGrants true at a View Only display level offers Invite user and reads the grants',
       async () => {
+        // The display level counts Create; the route's grant ceiling needs only Read and Write. The flags are the route's answer,
+        // so the display level must not hide what they allow.
         activateBackend('ciam', BACKEND);
         install(meOf('ViewOnly', {}, { canInvite: true, canListIssuedGrants: true }));
         const dialog = await openRecord();
         await settledAfterReads();
 
-        expect(inviteButton(dialog)).toBeNull();
-        expect(within(dialog).queryByText(CONTACTS_INVITE_INTRO)).toBeNull();
-        expect(h.listContactGrants).not.toHaveBeenCalled();
+        expect(inviteButton(dialog)).not.toBeNull();
+        await waitFor(() => expect(h.listContactGrants).toHaveBeenCalled());
       },
       SLOW
     );
@@ -560,9 +561,27 @@ describe('Contacts section: who may invite (owner C4)', () => {
     expect(inviteLevelOf('projects', PROJECT, null)).toBeUndefined();
     expect(inviteLevelOf('matters', PROJECT, ctx('FullAccess'))).toBeUndefined();
     expect(inviteLevelOf(undefined, PROJECT, ctx('FullAccess'))).toBeUndefined();
-    // A flag on a level the client cannot read is still no (the dialog needs the level as its ceiling).
+    // uac-r2 review of #3630: the FLAG alone decides. Must-fire: a true flag on a level the client cannot read, or on a
+    // display level of View Only (it counts Create; the route's grant ceiling needs only Read and Write), still offers
+    // Invite and the list, with Collaborate as the dialog's ceiling (a true flag means the route grants Collaborate or higher).
     expect(
       inviteActionLevelOf('projects', PROJECT, meOf('Superuser', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    expect(
+      inviteLevelOf('projects', PROJECT, meOf('ViewOnly', {}, { canListIssuedGrants: true }) as never)
+    ).toBe(AccessLevel.Collaborate);
+    // Must-not-fire: a Full Access caller keeps Full Access as the ceiling; a false flag on Full Access hides both.
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: true }) as never)
+    ).toBe(AccessLevel.FullAccess);
+    expect(
+      inviteActionLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canInvite: false }) as never)
+    ).toBeUndefined();
+    expect(
+      inviteLevelOf('projects', PROJECT, meOf('FullAccess', {}, { canListIssuedGrants: false }) as never)
     ).toBeUndefined();
     // A workforce systemuser is refused by the BFF's flags (the grantor filter's use_manage_access); a contact with a per-record
     // level the BFF flags is offered it. The client reads the flag, not systemUserId.

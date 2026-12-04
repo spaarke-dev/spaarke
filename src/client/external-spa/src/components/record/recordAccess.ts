@@ -291,9 +291,11 @@ export function recordAccessFactsOf(
  * `false`, and a workforce contact whose role holds them gets `true`, with no plane guess here. `false`, `null` and absent
  * (unknown, or a BFF that predates the flag) all hide it, silently.
  *
- * The level is returned as well (the dialog's ceiling), so it must also be a recognised Collaborate or Full Access for THIS
- * project (`recordLevelOf`; nothing by guess). Only a project (`root` `projects`) qualifies for now: `/me` flags matters
- * and work assignments too, but the Contacts section is the project's. A display rule only: the server re-checks every call.
+ * The FLAG alone decides whether it is shown (uac-r2 review of #3630): the `/me` display level is not consulted for that,
+ * because it counts Create while the route's grant ceiling (`GrantCeilingFor`) needs only Read and Write, so a second rule
+ * here could hide what the route admits. The returned level is only the invite dialog's ceiling (`inviteCeilingOf`). Only a
+ * project (`root` `projects`) qualifies for now: `/me` flags matters and work assignments too, but the Contacts section is
+ * the project's. A display rule only: the server re-checks every call.
  */
 export function inviteLevelOf(
   root: string | undefined,
@@ -302,8 +304,22 @@ export function inviteLevelOf(
 ): AccessLevel | undefined {
   if (root !== 'projects') return undefined;
   if (meEntryOf(root, recordId, callerContext)?.canListIssuedGrants !== true) return undefined;
+  return inviteCeilingOf(root, recordId, callerContext);
+}
+
+/**
+ * The highest level the invite dialog offers once the flag said yes: the caller's `/me` level when it is Collaborate or
+ * Full Access, else Collaborate. A `true` grant flag means the route's `GrantingLevel` is Collaborate or higher (it refuses
+ * View Only), so Collaborate is always grantable then; a level the client cannot read never hides the action. The server
+ * still checks every grant against the caller's own level.
+ */
+function inviteCeilingOf(
+  root: string,
+  recordId: string,
+  callerContext: ExternalUserContextResponse | null
+): AccessLevel {
   const level = recordLevelOf(root, recordId, callerContext);
-  return level !== undefined && canInvite(level) ? level : undefined;
+  return level !== undefined && canInvite(level) ? level : AccessLevel.Collaborate;
 }
 
 /**
@@ -320,8 +336,7 @@ export function inviteActionLevelOf(
 ): AccessLevel | undefined {
   if (root !== 'projects') return undefined;
   if (meEntryOf(root, recordId, callerContext)?.canInvite !== true) return undefined;
-  const level = recordLevelOf(root, recordId, callerContext);
-  return level !== undefined && canInvite(level) ? level : undefined;
+  return inviteCeilingOf(root, recordId, callerContext);
 }
 
 /**

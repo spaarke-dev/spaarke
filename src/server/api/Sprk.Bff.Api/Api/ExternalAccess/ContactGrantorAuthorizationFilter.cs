@@ -356,16 +356,44 @@ internal sealed class ContactGrantorAuthorizationFilter : IEndpointFilter
                 "Nothing was changed; ask the record's team."));
         }
 
-        var rights = principal.RightsOn(key.RootType, key.RootId);
-        if (GrantingLevel(rights) is not { } level)
+        var decision = DecideRevokerOnRecord(principal, key.RootType, key.RootId);
+        switch (decision.Outcome)
         {
-            logger.LogWarning(
-                "[CONTACT-GRANT] DENIED revoke: contact {ContactId} issued {AccessRecordId} but now holds {Rights} on " +
-                "{RootType} {RootId}.", principal.ContactId, accessRecordId, rights, key.RootType, key.RootId);
-            return (null, null, LevelInsufficientDenial(httpContext));
-        }
+            case ContactGrantorOutcome.Allowed when decision.Level is { } level:
+                return (new ContactGrantor(principal, key.RootType, key.RootId, decision.Rights, level, Array.Empty<Guid>()), row, null);
 
-        return (new ContactGrantor(principal, key.RootType, key.RootId, rights, level, Array.Empty<Guid>()), row, null);
+            case ContactGrantorOutcome.UseManageAccess:
+                // Unreachable here (the principal kind was checked before the row read, so a systemuser gets its 403, not the
+                // 404); mapped for completeness so the shared decision has one meaning everywhere.
+                return (null, null, UseManageAccessDenial(httpContext, logger, principal));
+
+            default:
+                // LevelInsufficient (and, fail closed, any outcome this switch does not name).
+                logger.LogWarning(
+                    "[CONTACT-GRANT] DENIED revoke: contact {ContactId} issued {AccessRecordId} but now holds {Rights} on " +
+                    "{RootType} {RootId}.", principal.ContactId, accessRecordId, decision.Rights, key.RootType, key.RootId);
+                return (null, null, LevelInsufficientDenial(httpContext));
+        }
+    }
+
+    /// <summary>
+    /// The ONE definition of the revoke decision on a record, once the row is known to be the caller's own
+    /// (spaarke-SPA-external-access-platform-r4, #3576, uac-r2 review): <see cref="EvaluateRevokerAsync"/> calls it with the row's
+    /// record after its row read, and <c>GET /api/v1/external/me</c> calls it for each readable record to answer
+    /// <c>canRevokeIssuedGrants</c> (whether Revoke may be offered on rows the caller issued there). The checks, in the route's order:
+    /// a CONTACT principal (else <see cref="ContactGrantorOutcome.UseManageAccess"/>); Collaborate or Full Access on the record — the
+    /// post-veto rights <see cref="CallerPrincipal.RightsOn"/> answers (else <see cref="ContactGrantorOutcome.LevelInsufficient"/>).
+    /// A change to the revoke rule goes HERE, so /me and the route cannot drift.
+    /// </summary>
+    internal static ContactGrantorDecision DecideRevokerOnRecord(CallerPrincipal principal, ExternalGrantRootType rootType, Guid rootId)
+    {
+        if (!principal.IsContactPrincipal)
+            return new ContactGrantorDecision(ContactGrantorOutcome.UseManageAccess, AccessRights.None, null, Array.Empty<Guid>());
+
+        var rights = principal.RightsOn(rootType, rootId);
+        return GrantingLevel(rights) is { } level
+            ? new ContactGrantorDecision(ContactGrantorOutcome.Allowed, rights, level, Array.Empty<Guid>())
+            : new ContactGrantorDecision(ContactGrantorOutcome.LevelInsufficient, rights, null, Array.Empty<Guid>());
     }
 
     /// <summary>

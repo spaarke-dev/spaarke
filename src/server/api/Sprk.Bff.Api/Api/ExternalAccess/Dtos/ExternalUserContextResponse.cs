@@ -84,7 +84,7 @@ public record ProjectAccessEntry(
 /// <remarks>
 /// <para><b>The action flags</b> (spaarke-SPA-external-access-platform-r4, #3576 / #3159; additive, the fields above are unchanged). Each
 /// says whether the route behind one SPA action would admit THIS caller on THIS record, computed by the same decision the route's own
-/// filters run (<c>ContactGrantorAuthorizationFilter.DecideGrantorAsync</c>,
+/// filters run (<c>ContactGrantorAuthorizationFilter.DecideGrantorAsync</c>, <c>ContactGrantorAuthorizationFilter.DecideRevokerOnRecord</c>,
 /// <c>ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync</c>) behind the same Workforce-role ceiling
 /// (<c>WorkforceRoleCeilingGate.AdmitsAsync</c>). <b>They authorize nothing</b>: they decide only what the client OFFERS, and every route
 /// still enforces its own checks on every call. <see langword="null"/> — OMITTED from the JSON — when a read the decision needs faulted
@@ -93,7 +93,9 @@ public record ProjectAccessEntry(
 /// <para><b>The Workforce role</b> (a workforce contact only; a CIAM partner and a systemuser are not held to it). A role that is
 /// unavailable — missing, ambiguous, OR one whose read failed: the checker answers that as unavailable (<c>read_failed</c>) rather than
 /// throwing, and <c>AdmitsAsync</c> cannot tell the cases apart — makes every flag the ceiling holds <see langword="false"/>, never
-/// omitted. The route answers 403 in the same case.</para>
+/// omitted. The route answers 403 in the same case. <b>So a failed role read is <see langword="false"/>, not omitted</b>: an accepted
+/// deviation from "omit on a read fault" (uac-r2 review of #3630, condition 4), because <c>AdmitsAsync</c> keeps its signature. The
+/// SPA shows the same thing either way (the action is hidden, and the route would answer 403).</para>
 /// </remarks>
 /// <param name="RecordType">The wire root token: <c>"matter"</c> or <c>"workassignment"</c> (the tokens the grant routes accept).</param>
 /// <param name="RecordId">The Dataverse record id.</param>
@@ -118,8 +120,9 @@ public record ProjectAccessEntry(
 /// </param>
 /// <param name="CanRevokeIssuedGrants">
 /// <c>POST /contact-grants/revoke</c> for a grant row the caller issued on this record would pass its checks: the route's ceiling
-/// (<c>RevokeIssuedGrant</c>, Write on the grant row; a workforce contact only) and the record part of the revoker filter, which is the
-/// <paramref name="CanListIssuedGrants"/> decision (a contact principal with Collaborate or Full Access on the record). Whether a given
+/// (<c>RevokeIssuedGrant</c>, Write on the grant row; a workforce contact only) and the record part of the revoker filter,
+/// <c>ContactGrantorAuthorizationFilter.DecideRevokerOnRecord</c> — the same function the route calls after its row read (a contact
+/// principal with Collaborate or Full Access on the record). Whether a given
 /// row exists and is the caller's is decided per request. Authorizes nothing; the route re-checks.
 /// </param>
 public record RecordAccessEntry(
