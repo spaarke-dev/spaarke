@@ -202,16 +202,12 @@ public static class ExternalModuleDataEndpoints
         var principal = GetCallerPrincipal(httpContext);
         if (principal is null) return MissingContextResult();
 
-        if (await WorkforceCeilingDeniedAsync(request?.EntityName, principal, registry, privileges, logger, ct)
-                .ConfigureAwait(false) is { } ceilingDenied)
-        {
-            return ceilingDenied;
-        }
-
-        return await ExecuteScopedFetchCoreAsync(
-            request, principal, registry, entityExtractor, fetchService.ExecuteAsync, dataService.GetNonSecureRootsAsync,
-            dataService.NarrowDocumentsAsync, logger, ct, dataService.GetLiveParentRootsAsync, hideInvoices,
-            dataService.ReadModuleDocumentAncestorLinksAsync).ConfigureAwait(false);
+        return await WithWorkforceCeilingAsync(
+            request?.EntityName, principal, registry, privileges, logger, ct,
+            bound => ExecuteScopedFetchCoreAsync(
+                request, bound, registry, entityExtractor, fetchService.ExecuteAsync, dataService.GetNonSecureRootsAsync,
+                dataService.NarrowDocumentsAsync, logger, ct, dataService.GetLiveParentRootsAsync, hideInvoices,
+                dataService.ReadModuleDocumentAncestorLinksAsync)).ConfigureAwait(false);
     }
 
     /// <summary>What a row with no ancestors decides on (F3b).</summary>
@@ -239,20 +235,35 @@ public static class ExternalModuleDataEndpoints
     /// (<see cref="ExternalModuleDescriptor.RecordEntity"/>) in the Workforce role. Decided before the pipeline reads
     /// anything; the Tier-2 scope still applies after it (both must pass). An entity with no module is not checked here:
     /// the pipeline refuses it before any read.
+    /// <para>#3154 part 5a: a licensed user's A9-linked WorkforceHome contact term is bound to the SAME requirement before the
+    /// pipeline reads anything (<see cref="WorkforceRoleCeilingGate.PrincipalForRouteAsync"/>), as that contact signing in itself
+    /// is refused by it. The route filter binds that term per ROOT table only, so without this a matter held only through the
+    /// linked contact would still return its document or invoice rows where the role reads <c>sprk_matter</c> but not the
+    /// module's table. Unmet, every linked-only right goes (Read included); the user's own rights are untouched. A caller
+    /// without a linked term (a plain systemuser, a contact, a partner) is handed to <paramref name="pipeline"/> unchanged.</para>
     /// </summary>
-    private static Task<IResult?> WorkforceCeilingDeniedAsync(
+    /// <param name="pipeline">The module pipeline, run on the principal it may decide on.</param>
+    internal static async Task<IResult> WithWorkforceCeilingAsync(
         string? entityLogicalName,
         CallerPrincipal principal,
         ExternalModuleRegistry registry,
         IDataversePrivilegeChecker privileges,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<CallerPrincipal, Task<IResult>> pipeline)
     {
+        ArgumentNullException.ThrowIfNull(pipeline);
+
         var module = string.IsNullOrWhiteSpace(entityLogicalName) ? null : registry.FindByEntity(entityLogicalName);
-        return module is not null
-            ? WorkforceRoleCeilingGate.DenyAsync(
-                principal, privileges, WorkforceRoleCeilingGate.ReadModuleRecords(module.RecordEntity), logger, ct)
-            : Task.FromResult<IResult?>(null);
+        if (module is null)
+            return await pipeline(principal).ConfigureAwait(false);
+
+        var required = WorkforceRoleCeilingGate.ReadModuleRecords(module.RecordEntity);
+        if (await WorkforceRoleCeilingGate.DenyAsync(principal, privileges, required, logger, ct).ConfigureAwait(false) is { } denied)
+            return denied;
+
+        var bound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(principal, privileges, required, ct).ConfigureAwait(false);
+        return await pipeline(bound).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -725,14 +736,10 @@ public static class ExternalModuleDataEndpoints
         var principal = GetCallerPrincipal(httpContext);
         if (principal is null) return MissingContextResult();
 
-        if (await WorkforceCeilingDeniedAsync(entityLogicalName, principal, registry, privileges, logger, ct)
-                .ConfigureAwait(false) is { } ceilingDenied)
-        {
-            return ceilingDenied;
-        }
-
-        return await GetScopedRecordCoreAsync(
-            entityLogicalName, id, select, principal, registry, recordService.GetRecordAsync, logger, ct, hideInvoices)
+        return await WithWorkforceCeilingAsync(
+            entityLogicalName, principal, registry, privileges, logger, ct,
+            bound => GetScopedRecordCoreAsync(
+                entityLogicalName, id, select, bound, registry, recordService.GetRecordAsync, logger, ct, hideInvoices))
             .ConfigureAwait(false);
     }
 

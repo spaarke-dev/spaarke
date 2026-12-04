@@ -151,7 +151,8 @@ public static class ExternalNotificationFeedEndpoints
         var now = (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         return await GetFeedCoreAsync(
             principal, MembershipEndpoints.ExtractTenantId(httpContext.User), registry, dataService, threadReadService,
-            cache, now, logger, ct, table => WorkforceRoleCeilingGate.CanRead(ceiling, table), hideInvoices, ebilling).ConfigureAwait(false);
+            cache, now, logger, ct, table => WorkforceRoleCeilingGate.CanRead(ceiling, table), hideInvoices, ebilling, privileges)
+            .ConfigureAwait(false);
     }
 
     private static Task<IResult> MarkSeenAsync(
@@ -255,6 +256,12 @@ public static class ExternalNotificationFeedEndpoints
     /// is not read — grants on its records are dropped, its records are not asked for messages, a refused
     /// <c>sprk_servicerequest</c> is not queried, and a refused <c>sprk_communication</c> skips the message read. Null
     /// (every caller the ceiling does not apply to) reads every table.</para>
+    /// <para>#3154 part 5a: <paramref name="canReadTable"/> never applies to a systemuser, so the rights a licensed user holds
+    /// ONLY through its A9-linked WorkforceHome contact's grants are bound per section instead, as that contact's own feed is:
+    /// the records whose messages are read come from the principal bound to <see cref="WorkforceRoleCeilingGate.ReadMessagesOn"/>
+    /// of their table (<paramref name="privileges"/>, <see cref="WorkforceRoleCeilingGate.PrincipalForRouteAsync"/>), so a
+    /// linked-only record drops out where the role cannot Read its table or <c>sprk_communication</c>. No checker given binds
+    /// all of it away (fail closed). A caller without a linked term is unchanged and no role is read for it.</para>
     /// </summary>
     internal static async Task<IResult> GetFeedCoreAsync(
         CallerPrincipal principal,
@@ -268,9 +275,16 @@ public static class ExternalNotificationFeedEndpoints
         CancellationToken ct,
         Func<string, bool>? canReadTable = null,
         ExternalInvoiceHiding? hideInvoices = null,
-        EbillingFeedSource? ebilling = null)
+        EbillingFeedSource? ebilling = null,
+        IDataversePrivilegeChecker? privileges = null)
     {
         canReadTable ??= static _ => true;
+
+        // #3154 part 5a: the principal a section decides on — the linked term bound to that section's read set.
+        async Task<CallerPrincipal> BoundTo(IReadOnlyList<WorkforceCeilingRequirement> required) =>
+            !principal.HoldsLinkedContactTerm ? principal
+            : privileges is null ? principal.WithoutLinkedContactOnlyRights()
+            : await WorkforceRoleCeilingGate.PrincipalForRouteAsync(principal, privileges, required, ct).ConfigureAwait(false);
 
         if (RefuseWhenContactUnreadable(principal, logger, "Feed") is { } refused)
         {
@@ -307,14 +321,18 @@ public static class ExternalNotificationFeedEndpoints
                     ExternalNotificationDto.KindGrant, g.GrantId, EntityFor(g.RootType), g.RootId, g.EventOn, null)));
             }
 
-            // (b) The accessible records whose messages the feed reports.
+            // (b) The accessible records whose messages the feed reports. #3154 part 5a: each root table's ids from the principal
+            //     bound to that table's message read set (the linked term only; everyone else is unchanged).
             var records = new List<(string EntityType, Guid RecordId)>();
             if (canReadTable("sprk_project"))
-                records.AddRange(principal.GetAccessibleProjectIds().Select(id => ("sprk_project", id)));
+                records.AddRange((await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_project")).ConfigureAwait(false))
+                    .GetAccessibleProjectIds().Select(id => ("sprk_project", id)));
             if (canReadTable("sprk_matter"))
-                records.AddRange(principal.GetAccessibleMatterIds().Select(id => ("sprk_matter", id)));
+                records.AddRange((await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_matter")).ConfigureAwait(false))
+                    .GetAccessibleMatterIds().Select(id => ("sprk_matter", id)));
             if (canReadTable("sprk_workassignment"))
-                records.AddRange(principal.GetAccessibleWorkAssignmentIds().Select(id => ("sprk_workassignment", id)));
+                records.AddRange((await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_workassignment")).ConfigureAwait(false))
+                    .GetAccessibleWorkAssignmentIds().Select(id => ("sprk_workassignment", id)));
 
             var serviceRequestNames = new Dictionary<Guid, string?>();
             var serviceRequests = canReadTable(ServiceRequestEntity) ? registry.FindByEntity(ServiceRequestEntity) : null;

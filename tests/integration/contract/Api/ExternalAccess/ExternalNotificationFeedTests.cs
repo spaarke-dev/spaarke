@@ -179,6 +179,99 @@ public class ExternalNotificationFeedTests
         _queries.Should().BeEmpty("no message is read without Read on sprk_communication");
     }
 
+    // ── #3154 part 5a: the linked WorkforceHome contact's term is bound per section, as that contact's own feed is ─────────
+    // The ceiling predicate never applies to a systemuser (CeilingForAsync is null), so a licensed user whose Read on a matter
+    // comes ONLY from its A9-linked contact's grants is bound to the messages section's read set (ReadMessagesOn) instead.
+
+    private static CallerPrincipal LinkedSystemUser(Guid matter, bool linkedOnly) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Guid.NewGuid(),
+        SystemUserId = Guid.NewGuid(),
+        Email = "pat.lawyer@customer.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = AccessRights.Read },
+        LinkedContactOnlyRights = linkedOnly
+            ? new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(ExternalGrantRootType.Matter, matter)] = AccessRights.Read }
+            : new Dictionary<(ExternalGrantRootType, Guid), AccessRights>(),
+    };
+
+    /// <summary>The feed as the route handler builds it for a systemuser: no table predicate (CanRead of a null ceiling), the role
+    /// read through <paramref name="ceiling"/>.</summary>
+    private Task<IResult> FeedForSystemUser(CallerPrincipal caller, WorkforceRoleCeiling ceiling, EbillingFeedSource? billing = null)
+    {
+        _identity.Setup(r => r.IsExternalAsync(caller.SystemUserId!.Value, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        return ExternalNotificationFeedEndpoints.GetFeedCoreAsync(
+            caller, Tenant, ProductionRegistry(), _data, ReadService(), _cache, Now, NullLogger.Instance, CancellationToken.None,
+            table => WorkforceRoleCeilingGate.CanRead(null, table), _invoiceHiding.Seam, billing,
+            new Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble { Ceiling = ceiling });
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")] // must fire: the contact's own feed reads no message at all
+    [InlineData("sprk_matter")]        // must fire: the contact's own feed skips the matter's records
+    public async Task LinkedTerm_MessagesOnALinkedOnlyMatter_AreNotReported_WhenTheRoleLacksTheMessageReadSet(string missingTable)
+    {
+        var matter = Guid.NewGuid();
+        Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true), EveryRoutePrivilegeWithout(missingTable, AccessRights.Read)));
+
+        feed.Value.Should().BeEmpty("a record read only through the linked contact drops out where that contact's feed skips it");
+        (_queries.Count == 0 || !_queries.Single()!.Contains(matter.ToString())).Should().BeTrue(
+            "the linked-only matter is not asked for messages");
+    }
+
+    [Fact]
+    public async Task LinkedTerm_MessagesOnALinkedOnlyMatter_AreReported_WhenTheRoleHoldsTheMessageReadSet()
+    {
+        // Must not fire: the role lets the linked contact read the matter's messages.
+        var matter = Guid.NewGuid();
+        var row = Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true),
+            WorkforceRoleCeiling.Available(Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite)));
+
+        feed.Value.Select(i => i.Id).Should().Equal(IdOf(row));
+    }
+
+    [Fact]
+    public async Task TheUsersOwnMatter_MessagesAreReported_EvenWhenTheRoleLacksCommunicationRead()
+    {
+        // Control: the user's own rights are never ceiling-bound.
+        var matter = Guid.NewGuid();
+        var row = Message("sprk_regardingmatter", matter, Now.AddHours(-1));
+        _data.Name(matter, "Acme v. Widget");
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: false), EveryRoutePrivilegeWithout("sprk_communication", AccessRights.Read)));
+
+        feed.Value.Select(i => i.Id).Should().Equal(IdOf(row));
+    }
+
+    [Fact]
+    public async Task LinkedTerm_TheEbillingSection_NeverReadsForASystemUser_WhateverTheRole()
+    {
+        // #3154 part 5a: no binding is needed here. Every holder of a linked term is a systemuser, and the eBilling source answers a
+        // systemuser nothing before it reads (EbillingFeedSource.ReadAsync: "a workforce systemuser reads an outcome through the
+        // internal review"). Pinned so a change to that rule surfaces here.
+        var matter = Guid.NewGuid();
+        var invoice = Guid.NewGuid();
+        _data.Name(invoice, "INV-2026-001");
+        var reads = new List<int>();
+
+        var feed = Body(await FeedForSystemUser(
+            LinkedSystemUser(matter, linkedOnly: true), EveryRoutePrivilegeWithout("sprk_invoice", AccessRights.Read),
+            BillingSource(invoice, Now.AddHours(-3), reads)));
+
+        feed.Value.Should().BeEmpty();
+        reads.Should().BeEmpty("the source reads nothing for a systemuser");
+    }
+
     // ── eBilling items (ebilling-r1 task 132, FR-39, EB-D-258): the existing "message" item shape, no new kind ──
 
     private static EbillingFeedSource BillingSource(Guid invoice, DateTimeOffset at, List<int>? reads = null) => new(

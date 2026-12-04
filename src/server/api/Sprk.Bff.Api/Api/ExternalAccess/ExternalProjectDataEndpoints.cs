@@ -3440,11 +3440,23 @@ public static class ExternalProjectDataEndpoints
         var ceiling = await WorkforceRoleCeilingGate.CeilingForAsync(callerContext, privileges, ct);
         if (ceiling is { IsAvailable: false })
             return EventUnavailable();
-        foreach (var (kind, _) in roots)
+        foreach (var (kind, rootId) in roots)
         {
             if (!await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, ReadEventsCeiling(kind), ct))
             {
                 logger.LogInformation("[EXT-EVENT] Event {Id} withheld: the workforce role does not read its {ParentKind}", id, kind);
+                return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+            }
+
+            // #3154 part 5a: AdmitsAsync always admits a systemuser, and the route binds the linked WorkforceHome contact's term to
+            // Event Read only. A parent read ONLY through that contact's grants stays readable only where the role lets that
+            // contact read the parent's events list (ReadEventsCeiling), as the contact signing in itself gets the 404 above.
+            var bound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, ReadEventsCeiling(kind), ct);
+            if (!RightsForRoot(bound, kind, rootId).HasFlag(Spaarke.Dataverse.AccessRights.Read))
+            {
+                logger.LogInformation(
+                    "[EXT-EVENT] Event {Id} withheld: its {ParentKind} is read only through the linked contact, whose role does not read it",
+                    id, kind);
                 return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
             }
         }

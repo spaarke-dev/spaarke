@@ -221,6 +221,41 @@ public sealed class Issue3154_LinkedTermAffordanceTests : IClassFixture<External
         (await Json(get)).GetProperty("canDelete").GetBoolean().Should().Be(expected, "the single GET: " + because);
     }
 
+    // ── part 5a: the single event GET — each parent under its events list's ceiling, the linked term bound to it ────────
+    // The route binds the linked term to Event Read only, and the per-parent ReadEventsCeiling check always admits a systemuser.
+    // A matter read ONLY through the linked contact is therefore readable here only where the role lets that contact read the
+    // matter's events list; otherwise the GET is the same uniform 404 the contact gets (and an unknown id gets).
+
+    [Theory]
+    [InlineData("linked-only, role reads sprk_event but not sprk_matter", true, true, HttpStatusCode.NotFound)] // must fire
+    [InlineData("linked-only, role holds the events list's ceiling", true, false, HttpStatusCode.OK)]           // must not
+    [InlineData("the user's own, role lacks Read on sprk_matter", false, true, HttpStatusCode.OK)]              // must not
+    public async Task GetEvent_AParentReadOnlyThroughTheLinkedTerm_FollowsTheEventsListCeiling(
+        string because, bool linkedOnly, bool roleLacksMatterRead, HttpStatusCode expected)
+    {
+        _fixture.Principal = LinkedUser(linkedOnly);
+        if (roleLacksMatterRead)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.MatterTable, AccessRights.Read);
+        OpenEventOnTheMatter();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+        using var unknown = await client.GetAsync($"/api/v1/external/events/{Guid.Parse("a3154500-0000-4000-8000-0000000e0099")}");
+
+        get.StatusCode.Should().Be(expected, because + ": " + await get.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.NotFound)
+        {
+            unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await ReasonCode(get)).Should().Be(
+                await ReasonCode(unknown), "a denied id and an unknown id get the same answer")
+                .And.Be(Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordUnavailableReasonCode);
+        }
+        else
+        {
+            (await Json(get)).GetProperty("sprk_eventid").GetString().Should().Be(Event.ToString());
+        }
+    }
+
     // ── part 4: assignable-people — the create right and the edit right, each on its own route's binding ───────────────
     // The route admits a caller who may create an event on the record (CreateEventCeiling + Create) OR edit one there
     // (UpdateEvent + Write). Its own ceiling (Matter Read + Contact Read) is met in every case, so the linked term reaches the
