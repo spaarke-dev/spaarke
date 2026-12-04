@@ -894,9 +894,10 @@ public sealed class SemanticSearchService : ISemanticSearchService
             {
                 enriched.Add(result with
                 {
+                    // CreatedBy / ModifiedBy: the detail read does not fill them, so they stay empty (GitHub #3677).
                     CreatedBy = doc.CreatedBy,
-                    // FR-BFF-01: ModifiedAt / ModifiedBy from the Dataverse system fields (`modifiedon`, `modifiedby`).
-                    // Dataverse is authoritative; the earlier AI-Search-sourced ModifiedAt is overwritten here.
+                    // FR-BFF-01: ModifiedAt from the Dataverse system field `modifiedon`. Dataverse is authoritative; the
+                    // earlier AI-Search-sourced ModifiedAt is overwritten here.
                     ModifiedAt = doc.ModifiedOn,
                     ModifiedBy = doc.ModifiedBy,
                     // FileSize from sprk_filesize — enables the Documents PCF email wizard's 25 MB attachment-cap warning.

@@ -573,7 +573,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // statecode filter, so an inactive document reads the same as through GetDocumentAsync.
         var query = new QueryExpression("sprk_document")
         {
-            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person.
+            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person
+            // (GitHub #3677).
             ColumnSet = new ColumnSet(
                 "sprk_documentname", "createdon", "modifiedon",
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
