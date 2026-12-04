@@ -193,6 +193,78 @@ public sealed class Issue3154_LinkedTermAffordanceTests : IClassFixture<External
             _fixture.Data.EventUpdates.Should().BeEmpty("nothing is written");
         }
     }
+
+    // ── part 4: the event canDelete affordances (the list and the single GET) ──────────────────────────────────────────
+    // The event delete route asks Read on the row's roots (plus the creator stamp per row) behind its DeleteEvent ceiling
+    // (Delete on sprk_event). For a licensed user whose Read on the matter is ONLY the linked contact's, a role without that
+    // Delete binds the term away, so the route would refuse: neither the list nor the single GET may offer Delete.
+
+    [Theory]
+    [InlineData("linked-only, role lacks Delete on sprk_event", true, true, false)]  // must fire
+    [InlineData("linked-only, role holds Delete on sprk_event", true, false, true)]  // must not: the contact could delete
+    [InlineData("the user's own, role lacks Delete on sprk_event", false, true, true)] // must not: the ceiling never binds it
+    public async Task EventCanDelete_OnTheListAndTheSingleGet_IsTheDeleteRoutesAnswer_ForTheLinkedTerm(
+        string because, bool linkedOnly, bool roleLacksEventDelete, bool expected)
+    {
+        _fixture.Principal = LinkedUser(linkedOnly);
+        if (roleLacksEventDelete)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.EventTable, AccessRights.Delete);
+        OpenEventOnTheMatter();
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var list = await client.GetAsync($"/api/v1/external/matters/{Matter}/events");
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        list.StatusCode.Should().Be(HttpStatusCode.OK, "the list's own ceiling (Read) is met: " + await list.Content.ReadAsStringAsync());
+        get.StatusCode.Should().Be(HttpStatusCode.OK, "the GET's own ceiling (Read) is met: " + await get.Content.ReadAsStringAsync());
+        (await Json(list)).GetProperty("canDelete").GetBoolean().Should().Be(expected, "the list: " + because);
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().Be(expected, "the single GET: " + because);
+    }
+
+    // ── part 4: assignable-people — the create right and the edit right, each on its own route's binding ───────────────
+    // The route admits a caller who may create an event on the record (CreateEventCeiling + Create) OR edit one there
+    // (UpdateEvent + Write). Its own ceiling (Matter Read + Contact Read) is met in every case, so the linked term reaches the
+    // handler; each half must then decide on the principal its write route would hand ITS handler.
+
+    public static TheoryData<string, bool, AccessRights, HttpStatusCode> AssignablePeopleCases => new()
+    {
+        // must fire: neither the create route nor the PATCH would let the linked contact act
+        { "linked-only, role lacks Create and Write on sprk_event", true, AccessRights.Create | AccessRights.Write, HttpStatusCode.Forbidden },
+        // must not: the edit half alone admits
+        { "linked-only, role lacks Create on sprk_event only", true, AccessRights.Create, HttpStatusCode.OK },
+        // must not: the create half alone admits
+        { "linked-only, role lacks Write on sprk_event only", true, AccessRights.Write, HttpStatusCode.OK },
+        // must not: the role meets both sets
+        { "linked-only, role holds both", true, AccessRights.None, HttpStatusCode.OK },
+        // must not: the user's own rights are never ceiling-bound
+        { "the user's own, role lacks Create and Write on sprk_event", false, AccessRights.Create | AccessRights.Write, HttpStatusCode.OK },
+    };
+
+    [Theory]
+    [MemberData(nameof(AssignablePeopleCases))]
+    public async Task AssignablePeople_TheCreateAndEditRights_FollowTheLinkedTermsBinding(
+        string because, bool linkedOnly, AccessRights roleLacks, HttpStatusCode expected)
+    {
+        _fixture.Principal = LinkedUser(linkedOnly);
+        _fixture.ContactAccess.Answer = Knows(Colleague);
+        if (roleLacks != AccessRights.None)
+            _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(WorkforceRoleCeilingGate.EventTable, roleLacks);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{Matter}/assignable-people");
+
+        response.StatusCode.Should().Be(expected, because + ": " + await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            (await ReasonCode(response)).Should().Be(ExternalProjectDataEndpoints.EventAssignDeniedReasonCode);
+            _fixture.ContactAccess.Calls.Should().BeEmpty("no contact id is read for a caller the route refuses");
+        }
+        else
+        {
+            (await Json(response)).GetProperty("value").EnumerateArray()
+                .Select(p => p.GetProperty("contactId").GetString()).Should().Equal(Colleague.ToString());
+        }
+    }
 }
 
 /// <summary>
