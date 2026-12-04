@@ -32,7 +32,7 @@ Source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1 (PR #3665, still 
 3. **Positions schema:** profile file (`core/skills/spaarke-accelerator-setup/references/profile-template.md`) must use the server positions' schema and topic ids (import path). **Needs a task.**
 4. **Review rules:** skill review instructions and the server Action `agreement-edit-plan` (`AgreementEditPlanAssembler.cs`) from one source, or a drift check. **Needs a task.**
 5. **Package rules:** in place since #3592.
-- **Output label (new requirement):** outputs say positions are "applied by the assistant from your profile file, not verified by Spaarke" and that firm floors are not enforced. **Needs a task** (summary page 1, dashboard, chat).
+- **Output label: REJECTED by the owner (2026-12-04, here):** "we do not need/want to constantly provide disclaimers. the user knows they are using an AI tool". No "not verified by Spaarke" label; the existing provenance line (which playbook was applied) stays. specialist-legal-agents-r1 told, so §5.1 of PR #3665 drops it.
 - Optional connected mode (call the server when the connector is present) may follow later.
 - **Open:** §5.1 describes one user with a zip; our four-tier package also has team tiers (shared and IT-deployed agents). Ask the owner whether the team tiers fall under D7 too.
 
