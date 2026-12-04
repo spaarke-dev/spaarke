@@ -1,6 +1,6 @@
 # Current Task State — specialist-legal-agents-r1 (umbrella), Phase 0
 
-> **Last Updated**: 2026-11-30 ~20:00Z (checkpoint: task 022 B3 done, pilot waits on the owner)
+> **Last Updated**: 2026-12-04 ~16:20Z (platform decisions recorded; issues #3650–#3664; PR #3665; five-project plan awaiting owner)
 > **Worktree**: `C:\code_files\spaarke-wt-specialist-legal-agents-r1` · **Branch**: `work/specialist-legal-agents-r1` · **Board**: Issue #3002 under Epic #421
 > **Recovery**: read this file, then `CLAUDE.md` (binding rules, §4 coordination, §6 gotchas), then `tasks/TASK-INDEX.md`. History is in git log and `notes/decisions.md`.
 
@@ -21,30 +21,12 @@
 3. **Task 025 🔄** — plugin `spaarke-legal-pat-cowork-test` (app id `55352aad-2e90-41b5-a571-1d0e783ed9fc`, v1.0.0) built under `phase0/patents/package/` (zip gitignored); R4 row recorded PLANNED by coordination (row PAT-cw, `3314d3c510`); the owner may now upload via admin center Tools > Registry (never Cowork first) and runs SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md` "Spike package").
 4. **Task 021 ✅ (closed 2026-11-30, owner "Yes, close 021")** — value-hash re-run on `ab23e2aaec` done: run key = `X-Microsoft-AI-ConversationId` (per chat), agent = `X-Microsoft-AI-AgentId` (per agent); Recommendation for Phase 1 written (`phase0/g3/README.md`). New A7 finding: only 4 of 16 sends reached the BFF, Copilot answered the rest from earlier results; task 022 must count a scored step with no server `tools/call` line as a no-call. Fail-closed accepted on the production-host tests (owner).
 5. **Task 022 🔄: G1 pilot STOPPED by owner decision 2026-12-04; next action is to write the verdict.** The owner ruled that further testing is worth running only if it could change the build. It could not. Under FR-04's pass rule, (a) and (b) both have ratchet escapes, so the result is (c), server-side. The c2 "call again every time" wording did not stop skips: c2 Cowork on demo@ skipped 8 of 11 sends. All blocks run are in `phase0/g1-nda/pilot-results.md`. The last one is "Variant (c2), Cowork", a partial block that stopped after P4.1 (strict 10/15, lenient 15/15). Its raw run log is copied into that file. G1-PAT (026) is not needed: it repeats only (a)/(b), and neither is in contention. **Next:** close 022 with the verdict section in `pilot-results.md`; then task 030 `phase0/G1-decision.md`. Still to run, because each decides something in the build: 023 (G5/G2: one agent or several), 024 (G6), 025 (patent spike, owner judges). Run 023 only after the coordination replies (item 5a). Owner questions still open: ND scoring for (c)/(c2); the nda-04 "N years from Effective Date" term; c2 upload times. History of this item: `notes/handoff-history/2026-12-04-task022-item5.md`.
-5a. **Coordination sent 2026-12-04 (owner "Yes, send them")** to mcp-r2 [f01e10], mcp-r1 [693ac8] and intake-pipeline-r1 (offline, queued), on three points:
-   1. One review entry point: a JPS playbook run through `IPlaybookRunAi` / `spaarke_run_playbook`, with the profile resolved on the server. Intake FR-21 runs the same playbook. No new review tool.
-   2. One run record: `sprk_playbookrun` (`PlaybookRunRecordStore`); intake's `sprk_processingjob` links to it.
-   3. One agent-package rule across the Spaarke agent, intake's Copilot door and our specialist functions.
-
-   Also asked whether similar documents (`/api/ai/visualization/related`) and related-record matching get MCP exposure. mcp-r1: no reply yet.
-   **mcp-r2 replied 2026-12-04:**
-   - Points 1 and 2: agrees.
-   - Point 3, a correction: r2 builds no declarative agent (owner decisions 2026-11-25: the legacy agent is removed; one route `/mcp/legal-operations`, one connector; routing misses are fixed in tool descriptions and skills). The only package is the Copilot plugin `src/solutions/CopilotPlugins/spaarke/` v1.1.0 (connector "Spaarke MCP", skills spaarke-decisions and spaarke-email, 19 model-visible tools). r2's proposed rule: specialist functions join that package as skills plus playbooks run through `spaarke_run_playbook`. No second package, connector or route unless G5/G2 shows it is needed, and then it is an owner decision; `/mcp/patents` was always foreseen as separate. So 023 must test routing among skills in that one plugin, not between declarative agents.
-   - r2's asks:
-     - Tell r2 before adding an argument to `spaarke_run_playbook` or changing a `sprk_playbookrun` column (`Api/Mcp/**` is r2's).
-     - Take the `spike_*` tools off dev when Phase 1 starts. They confound r2's routing evals: run C saw 21 `spike_get_profile` picks.
-   - Caveats:
-     - #3615: `spaarke_get_playbook_run` returns no failure category yet.
-     - #3614: on dev, the "Quick Document Review" playbook has an AI node with no Action, so every run of it fails.
-     - Read `/api/ai/visualization/related`'s open issue (r2 `notes/defer-issues.md`) before relying on that route.
-   - Similar documents and record matching are outside r2's scope. They would come in as a server-side playbook step; message r2 first if a new tool is needed.
-   **intake-pipeline-r1 replied 2026-12-04, with a conflict on points 1 and 2, now an owner decision.** Intake already shipped an NDA review path (PR #3518 merged 2026-12-02, #3610 merged 2026-12-03; verified on master):
-   - The `IAgreementAi` facade runs `agreement-classify`, then `agreement-review`, which returns a schema-checked edit plan.
-   - The accelerator's deterministic engines then produce a redline, an external copy, a clean copy and a clause table in a Container Apps Job.
-   - Results are stored as a `sprk_analysis` plus output `sprk_documents`, with `sprk_processingjob` as the request record. No playbook run and no `sprk_playbookrun` are involved.
-
-   Points 1 and 2 as sent (review through a playbook, `sprk_playbookrun`) therefore conflict with shipped code. Intake has put this to the owner; mcp-r2's agreement assumed the playbook path. Intake agrees to point 3: FR-21 follows mcp-r2's package rule and takes identity from the user. FR-21 is Phase 2 and not started. Intake does not use document profiling or related-record matching today.
-
+5a. **Platform decisions settled 2026-12-04 (owner).** D1–D6 approved, D5 = yes; platform principles 1–6 and 8 recorded (`notes/decisions.md`, three rows dated 2026-12-04). The specialist NDA review extends intake's `IAgreementAi` harness; there is one NDA standard (Mutual v1.2 plus overrides); intake writes a `sprk_playbookrun` row too. Outcome sent to mcp-r2, intake-r1, accelerator-r1 and mcp-r1 (delivered 2026-12-04). mcp-r2's standing asks still apply: tell r2 before changing `spaarke_run_playbook` arguments or `sprk_playbookrun` columns; take the `spike_*` tools off dev when Phase 1 starts (031).
+   - Review + synopsis: `notes/ai-component-assessment-2026-12-04/` (commit `1869f9cd9a`; artifact "Spaarke AI Synopsis").
+   - Defects and consolidation issues filed: #3650–#3664 (label `ai-platform-consolidation`).
+   - Platform model doc: **PR #3665** (`docs/ai-platform-model`, worktree `C:\code_files\spaarke-wt-ai-platform-doc`), owner review before merge. Remove that worktree with `Remove-WorktreeSafe.ps1` after merge.
+   - Five-project plan: `notes/ai-platform-plan-2026-12-04.md`, **owner approval pending**: a consolidation project, the Copilot-surface owner after mcp-r2's 090, accelerator-claude-r2, archiving mcp-r1.
+   - 023 is re-scoped by the plan: "Copilot routes to the right role skill in the one plugin". History: `notes/handoff-history/2026-12-04-task022-item5a.md`.
 ## Open items outside the task list
 
 - **G8 removal CONFIRMED 2026-11-30** (coordination): Registry search "legal-g8" returns 0 of 463; all G8 rows are Removed (X7–X12). NDA runs are clear of G8.
