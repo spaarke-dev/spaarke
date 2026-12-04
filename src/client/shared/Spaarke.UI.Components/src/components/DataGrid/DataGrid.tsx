@@ -934,17 +934,18 @@ const SHORT_HEADING_MAX_WIDTH = 13 * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
  * floor. A wide free-text column gives way instead: 0.35 of its configured width, so width flows from it to the
  * short-label columns.
  *
- * The label minimum may go past the configured width, up to {@link SHORT_HEADING_MAX_WIDTH}: a date column configured at
- * 100px still shows "Created" in full (measured on DEV 2026-12-03: it needs about 103px). A longer heading claims no
- * more than the larger of the two and truncates, so long headings cannot force the grid to scroll sideways.
+ * A short heading (one that fits in {@link SHORT_HEADING_MAX_WIDTH}) may push its column past the configured width: a
+ * date column configured at 100px still shows "Created" in full (measured on DEV 2026-12-03: it needs about 103px). A
+ * longer heading would truncate anyway, so it claims no more than the configured width, as before; only short headings
+ * add width, at most 160px a column.
  *
  * This is the minimum for the container fit only. A width the user dragged or the host saved clamps to
  * {@link MIN_COLUMN_WIDTH} alone (see `columnSizingOptions`), so it can be narrower than this.
  */
 function columnMinWidth(label: string, configuredWidth: number): number {
   const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
-  const labelAllowance = Math.max(configuredWidth, SHORT_HEADING_MAX_WIDTH);
-  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), Math.min(labelWidth, labelAllowance));
+  const labelMin = labelWidth <= SHORT_HEADING_MAX_WIDTH ? labelWidth : Math.min(labelWidth, configuredWidth);
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), labelMin);
 }
 
 /**

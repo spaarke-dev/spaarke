@@ -331,16 +331,16 @@ describe.each<Variant>(['config-only', 'host seams'])('DataGrid column sizing (%
     expect(widthOf('Summary')).toBe(126);
   });
 
-  it('(f) a long header label is not forced past the configured width, nor past the short-heading allowance', async () => {
+  it('(f) a header label longer than the short-heading allowance is not forced past the configured width', async () => {
     const longLabel = 'Date the document was first added to the record';
     const original = METADATA.attributes.sprk_added.displayName;
     METADATA.attributes.sprk_added.displayName = longLabel;
     try {
       containerWidth = 300;
       await renderLoaded(variant);
-      // The label would need about 440px. It gets the larger of the configured 140 and the 160px short-heading
-      // allowance, and truncates beyond that rather than forcing the grid to scroll sideways.
-      expect(widthOf(longLabel)).toBe(160);
+      // The label would need about 440px and truncates however wide the column is, so it claims no extra width: it
+      // stays at the configured 140 (claiming 160 would only push the grid toward scrolling sideways).
+      expect(widthOf(longLabel)).toBe(140);
     } finally {
       METADATA.attributes.sprk_added.displayName = original;
     }
