@@ -6,14 +6,19 @@
  */
 import {
   ASK_FOR_MORE,
+  DOCUMENT_NOT_OPENABLE,
+  GET_DOCUMENT_TOOL,
   MAY_BE_MORE,
   NARROW_ADVICE,
   NO_MORE_AFTER_THESE,
   PAGING_LIMIT,
   nextCallArguments,
+  desktopAppOf,
   noticesFor,
+  parseDocumentLinks,
   parseSearchResult,
   queryOf,
+  safeDesktopLink,
   safeLink,
   toResultItems,
   type SearchPage,
@@ -54,7 +59,15 @@ describe('parseSearchResult', () => {
       status: 'page',
       page: {
         kind: 'documents',
-        hits: [{ id: 'd1', title: 'MSA', excerpt: 'pdf · in matter Acme — text', link: 'https://x.example/a?b=1' }],
+        hits: [
+          {
+            id: 'd1',
+            title: 'MSA',
+            excerpt: 'pdf · in matter Acme — text',
+            link: 'https://x.example/a?b=1',
+            fileType: 'pdf',
+          },
+        ],
         limit: 10,
         offset: 0,
         nextOffset: 10,
@@ -157,6 +170,151 @@ describe('toResultItems and queryOf', () => {
     expect(queryOf({ query: 5 })).toBe('your search');
     expect(queryOf(undefined)).toBe('your search');
   });
+});
+
+describe('desktopAppOf', () => {
+  it.each([
+    ['doc', 'Word'],
+    ['docx', 'Word'],
+    ['docm', 'Word'],
+    ['dotx', 'Word'],
+    ['.docx', 'Word'],
+    ['DOCX', 'Word'],
+    ['.DocX', 'Word'],
+    ['xls', 'Excel'],
+    ['xlsx', 'Excel'],
+    ['xlsm', 'Excel'],
+    ['.XLSX', 'Excel'],
+    ['ppt', 'PowerPoint'],
+    ['pptx', 'PowerPoint'],
+    ['pptm', 'PowerPoint'],
+    ['.PPTX', 'PowerPoint'],
+  ])('%s opens in %s', (fileType, app) => expect(desktopAppOf(fileType)).toBe(app));
+
+  it.each([['pdf'], ['eml'], ['msg'], ['txt'], ['.pdf'], ['docx.pdf'], ['constructor'], ['toString'], [''], ['  ']])(
+    'has no desktop app for %p',
+    fileType => expect(desktopAppOf(fileType)).toBeNull()
+  );
+
+  it.each([[undefined], [null], [42], [{}]])('has no desktop app for the non-string %p', value =>
+    expect(desktopAppOf(value)).toBeNull()
+  );
+});
+
+describe('safeDesktopLink', () => {
+  const inner = 'https://contoso.sharepoint.com/sites/x/Shared%20Documents/a.docx';
+
+  it.each([['ms-word'], ['ms-excel'], ['ms-powerpoint']])('accepts %s abbreviated (the server form), with ofe and with ofv', scheme => {
+    expect(safeDesktopLink(`${scheme}:${inner}`)).toBe(`${scheme}:${inner}`);
+    expect(safeDesktopLink(`${scheme}:ofe|u|${inner}`)).toBe(`${scheme}:ofe|u|${inner}`);
+    expect(safeDesktopLink(`${scheme}:ofv|u|${inner}`)).toBe(`${scheme}:ofv|u|${inner}`);
+  });
+
+  it('accepts the exact shape DesktopUrlBuilder.FromMime returns for an SPE contentstorage file', () => {
+    const server = 'ms-word:https://contoso.sharepoint.com/contentstorage/CSP_1a2b/Document%20Library/Side%20letter.docx';
+    expect(safeDesktopLink(server)).toBe(server);
+  });
+
+  it('returns the value as sent (no re-encoding), and refuses a space inside', () => {
+    expect(safeDesktopLink('ms-word:ofe|u|https://contoso.sharepoint.com/a%20b?x=1&y=2')).toBe(
+      'ms-word:ofe|u|https://contoso.sharepoint.com/a%20b?x=1&y=2'
+    );
+    expect(safeDesktopLink('ms-word:ofe|u|https://contoso.sharepoint.com/a b')).toBeUndefined();
+  });
+
+  it.each([
+    ['javascript:alert(1)'],
+    ['data:text/html,<b>x</b>'],
+    ['ms-word:ofe|u|http://contoso.sharepoint.com/a.docx'],
+    ['ms-word:ofe|u|javascript:alert(1)'],
+    ['ms-word:ofe|u|data:text/html,x'],
+    ['ms-word:ofe|u|notaurl'],
+    ['ms-word:ofe|u|'],
+    ['ms-word:ofe|u|//contoso.sharepoint.com/a.docx'],
+    ['ms-word:ofn|u|https://contoso.sharepoint.com/a.docx'],
+    ['ms-word:ofe|https://contoso.sharepoint.com/a.docx'],
+    ['ms-word:http://contoso.sharepoint.com/a.docx'],
+    ['ms-word:javascript:alert(1)'],
+    ['ms-word:data:text/html,x'],
+    ['ms-word://contoso.sharepoint.com/a.docx'],
+    ['ms-word:'],
+    ['ms-foo:https://contoso.sharepoint.com/a.docx'],
+    ['ms-foo:ofe|u|https://contoso.sharepoint.com/a.docx'],
+    ['ms-visio:ofe|u|https://contoso.sharepoint.com/a.docx'],
+    ['https://contoso.sharepoint.com/a.docx'],
+    ['  '],
+    [''],
+    ['junk'],
+  ])('refuses %p', value => expect(safeDesktopLink(value)).toBeUndefined());
+
+  it.each([[undefined], [null], [42], [{}], [['ms-word:ofe|u|https://x.example/a.docx']]])(
+    'refuses the non-string %p',
+    value => expect(safeDesktopLink(value)).toBeUndefined()
+  );
+});
+
+describe('parseDocumentLinks', () => {
+  const web = 'https://org.example.crm/Doc.aspx?sourcedoc=1';
+  const desktop = 'ms-word:https://contoso.sharepoint.com/a.docx';
+
+  it('names the tool it reads', () => expect(GET_DOCUMENT_TOOL).toBe('spaarke_get_document'));
+
+  it('reads both links of a successful call', () => {
+    expect(
+      parseDocumentLinks({ document: { id: 'd1' }, links: { desktopUrl: desktop, webUrl: web }, linksError: null })
+    ).toEqual({ status: 'links', webUrl: web, desktopUrl: desktop });
+  });
+
+  it('reads a call that has only the web link', () => {
+    expect(parseDocumentLinks({ links: { webUrl: web } })).toEqual({
+      status: 'links',
+      webUrl: web,
+      desktopUrl: undefined,
+    });
+  });
+
+  it('drops a link that fails its check, and keeps the other', () => {
+    expect(
+      parseDocumentLinks({
+        links: { webUrl: 'javascript:alert(1)', desktopUrl: 'ms-word:ofe|u|http://x.example/a.docx' },
+      })
+    ).toEqual({ status: 'links', webUrl: undefined, desktopUrl: undefined });
+    expect(parseDocumentLinks({ links: { webUrl: web, desktopUrl: 'ms-foo:ofe|u|https://x.example/a' } })).toEqual({
+      status: 'links',
+      webUrl: web,
+      desktopUrl: undefined,
+    });
+  });
+
+  it('turns linksError into its message', () => {
+    expect(
+      parseDocumentLinks({
+        document: {},
+        links: null,
+        linksError: { reasonCode: 'LINKS_UNAVAILABLE', message: 'Try again.' },
+      })
+    ).toEqual({ status: 'error', message: 'Try again.' });
+  });
+
+  it('turns a failure body into its message', () => {
+    expect(
+      parseDocumentLinks(
+        { reasonCode: 'NOT_FOUND', message: 'No such document.', status: 404 },
+        { isError: true, message: 'transport text' }
+      )
+    ).toEqual({ status: 'error', message: 'No such document.' });
+  });
+
+  it('never reads links from a call the transport marked as failed', () => {
+    expect(
+      parseDocumentLinks({ links: { webUrl: web } }, { isError: true, message: 'The host did not answer.' })
+    ).toEqual({ status: 'error', message: 'The host did not answer.' });
+  });
+
+  it.each([[undefined], [null], ['text'], [42], [[]], [{}], [{ links: null }], [{ links: 'x' }], [{ linksError: {} }]])(
+    'says the fixed sentence for garbage %p',
+    value => expect(parseDocumentLinks(value)).toEqual({ status: 'error', message: DOCUMENT_NOT_OPENABLE })
+  );
 });
 
 describe('nextCallArguments', () => {

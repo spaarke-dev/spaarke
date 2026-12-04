@@ -6,7 +6,8 @@
  * through the host. The tests prove: hits draw; ZERO `fetch` / `Xrm` use; a link opens only through the host's `openLink`; actions the widget
  * cannot do are not drawn (no Load more without the call's arguments or a next offset, no score badge, a hit without a link is plain text);
  * 022's paging contract (`nextOffset` continues, a document search over every record advises narrowing); a trimmed or partial result says so;
- * AI/user text stays text; the theme follows the host. No test reads the clock: the "no result arrived" case uses jest's fake timers.
+ * AI/user text stays text; the theme follows the host. Each document hit has Open in browser / Open in Word|Excel|PowerPoint buttons that ask
+ * `spaarke_get_document` once per document and open the link through the host (record hits have none). No test reads the clock: the "no result arrived" case uses jest's fake timers.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
@@ -276,6 +277,277 @@ describe('Search results widget: links go through the host', () => {
     fireEvent.click(link); // the host rejects: the warning is back
     await waitFor(() => expect(openLink).toHaveBeenCalledTimes(3));
     expect(await screen.findByText(/Your host did not open that link/)).toBeInTheDocument();
+  });
+});
+
+describe('Search results widget: opening a document', () => {
+  const WEB_URL = 'https://org.example.crm/WopiFrame.aspx?sourcedoc=side-letter';
+  // The shape the server sends (DesktopUrlBuilder.FromMime, abbreviated: no ofe|u|).
+  const DESKTOP_URL = 'ms-word:https://contoso.sharepoint.com/contentstorage/CSP_1a2b/Side%20letter.docx';
+  const linksBody = (links: Record<string, unknown> = { webUrl: WEB_URL, desktopUrl: DESKTOP_URL }) => ({
+    document: { id: 'doc-2' },
+    links,
+    linksError: null,
+  });
+  const groupOf = (title: string) => within(screen.getByRole('group', { name: `Open ${title}` }));
+  const render = (callTool: jest.Mock, openLink: jest.Mock) =>
+    renderWith({ isConnected: true, toolResult: documentsResult(), toolInput: { query: 'q' }, callTool, openLink });
+
+  it('draws Open in browser on every document hit, and the desktop app button only for an Office file', () => {
+    render(jest.fn(), jest.fn());
+
+    expect(screen.getAllByRole('button', { name: 'Open in browser' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Open in (Word|Excel|PowerPoint)$/ })).toHaveLength(1);
+    expect(groupOf('Side letter').getByRole('button', { name: 'Open in Word' })).toBeInTheDocument();
+    // doc-1 is a pdf: the browser button only.
+    expect(groupOf('Master services agreement').getAllByRole('button')).toHaveLength(1);
+    expect(
+      groupOf('Master services agreement').queryByRole('button', { name: /Open in (Word|Excel|PowerPoint)/ })
+    ).toBeNull();
+  });
+
+  it.each([
+    ['xlsx', 'Open in Excel'],
+    ['PPTX', 'Open in PowerPoint'],
+    ['.docx', 'Open in Word'],
+  ])('names the desktop app by the file type: %s -> %s', (fileType, label) => {
+    renderWith({
+      isConnected: true,
+      toolResult: documentsResult({ items: [{ id: 'd', name: 'Deck', fileType }] }),
+      toolInput: { query: 'q' },
+    });
+    expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+  });
+
+  it.each([['eml'], ['msg'], ['txt'], [undefined]])('draws no desktop app button for a %s hit', fileType => {
+    renderWith({
+      isConnected: true,
+      toolResult: documentsResult({ items: [{ id: 'd', name: 'Other', fileType }] }),
+      toolInput: { query: 'q' },
+    });
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Open in browser' })).toBeInTheDocument();
+  });
+
+  it('draws no Open buttons on record hits', () => {
+    renderWith({ isConnected: true, toolResult: recordsResult(), toolInput: { query: 'acme' } });
+
+    expect(screen.getByText('Acme v. Globex')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Open in/ })).not.toBeInTheDocument();
+  });
+
+  it('Open in browser asks spaarke_get_document once with the document id and hands the web link to the host', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    expect(openLink).toHaveBeenCalledWith(WEB_URL);
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('spaarke_get_document', { documentId: 'doc-2' });
+    expect(screen.queryByText(/did not open/)).not.toBeInTheDocument();
+    noNetworkOrXrm();
+  });
+
+  it('Open in Word hands the desktop link to the host', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledWith(DESKTOP_URL));
+    expect(callTool).toHaveBeenCalledWith('spaarke_get_document', { documentId: 'doc-2' });
+  });
+
+  it('asks once per document: a second click on either button of the same hit uses the cached links', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(3));
+
+    expect(openLink.mock.calls.map(call => call[0])).toEqual([WEB_URL, WEB_URL, DESKTOP_URL]);
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('a different document is a different call', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    fireEvent.click(groupOf('Master services agreement').getByRole('button', { name: 'Open in browser' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+
+    expect(callTool.mock.calls.map(call => call[1])).toEqual([{ documentId: 'doc-2' }, { documentId: 'doc-1' }]);
+  });
+
+  it('a new opening result forgets the cached links', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    const view = render(callTool, openLink);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+
+    view.update({
+      isConnected: true,
+      toolResult: documentsResult(), // a new object: a new search
+      toolInput: { query: 'again' },
+      callTool,
+      openLink,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(callTool).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the tool message when the links are not available, and opens nothing', async () => {
+    const callTool = hostCalling({
+      document: { id: 'doc-2' },
+      links: null,
+      linksError: {
+        reasonCode: 'LINKS_UNAVAILABLE',
+        message: 'The open links could not be made right now. Try again.',
+      },
+    });
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+
+    expect(await screen.findByText('The open links could not be made right now. Try again.')).toBeInTheDocument();
+    expect(openLink).not.toHaveBeenCalled();
+    // an error is not cached: asking again asks again
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+    await waitFor(() => expect(callTool).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows the failure message of a call that failed', async () => {
+    const callTool = jest.fn().mockResolvedValue({
+      isError: true,
+      structuredContent: { reasonCode: 'NOT_FOUND', message: 'That document was not found.', status: 404 },
+      content: [{ type: 'text', text: 'That document was not found.' }],
+    });
+    const openLink = jest.fn();
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+
+    expect(await screen.findByText('That document was not found.')).toBeInTheDocument();
+    expect(openLink).not.toHaveBeenCalled();
+  });
+
+  it('says the fixed sentence when the answer has no usable link for the button', async () => {
+    const callTool = hostCalling(
+      linksBody({ webUrl: 'javascript:alert(1)', desktopUrl: 'ms-word:ofe|u|http://x.example/a.docx' })
+    );
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+
+    expect(
+      await screen.findByText("This document can't be opened from here. Open it from the Spaarke Console.")
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Word' }));
+    await waitFor(() => expect(screen.getAllByText(/can't be opened from here/)).toHaveLength(1));
+    expect(openLink).not.toHaveBeenCalled();
+  });
+
+  it('says so when the host did not open the web link, and clears the notice on the next try', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(callTool, openLink);
+    const button = groupOf('Side letter').getByRole('button', { name: 'Open in browser' });
+
+    fireEvent.click(button);
+    expect(await screen.findByText(/Your host did not open that link/)).toBeInTheDocument();
+
+    fireEvent.click(button);
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/Your host did not open that link/)).not.toBeInTheDocument());
+  });
+
+  it('says to use Open in browser when the host did not open the desktop app, also when openLink rejects', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('bridge'));
+    render(callTool, openLink);
+    const button = screen.getByRole('button', { name: 'Open in Word' });
+
+    fireEvent.click(button);
+    expect(await screen.findByText('Copilot did not open the desktop app. Use Open in browser.')).toBeInTheDocument();
+    expect(screen.queryByText(/Your host did not open that link/)).not.toBeInTheDocument();
+
+    fireEvent.click(button);
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Copilot did not open the desktop app. Use Open in browser.')).toBeInTheDocument();
+  });
+
+  it('keeps the hit buttons focusable while its links load, with a busy state', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const callTool = jest.fn().mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+    const group = groupOf('Side letter');
+    const button = group.getByRole('button', { name: 'Open in browser' });
+    button.focus();
+
+    fireEvent.click(button);
+
+    expect(await screen.findByText('Getting the links')).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(button).not.toBeDisabled(); // a disabled button drops focus to the page
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(group.getByRole('button', { name: 'Open in Word' })).toHaveAttribute('aria-disabled', 'true');
+    // the other hit is not busy
+    expect(groupOf('Master services agreement').getByRole('button', { name: 'Open in browser' })).not.toHaveAttribute(
+      'aria-disabled'
+    );
+    fireEvent.click(button);
+    expect(callTool).toHaveBeenCalledTimes(1); // asking again while loading does nothing
+
+    await act(async () => {
+      finish({ structuredContent: linksBody(), content: [{ type: 'text', text: 'ok' }] });
+    });
+    await waitFor(() => expect(openLink).toHaveBeenCalledWith(WEB_URL));
+    expect(screen.queryByText('Getting the links')).not.toBeInTheDocument();
+    expect(button).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('leaves the title link as it was: it opens the record through the host and asks for no links', async () => {
+    const callTool = jest.fn();
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(screen.getByRole('link', { name: 'Master services agreement' }));
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledWith(DOC_URL));
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('a click on an Open button is not taken by the delegated link handler', async () => {
+    const callTool = hostCalling(linksBody());
+    const openLink = jest.fn().mockResolvedValue(true);
+    render(callTool, openLink);
+
+    fireEvent.click(groupOf('Side letter').getByRole('button', { name: 'Open in browser' }));
+
+    await waitFor(() => expect(openLink).toHaveBeenCalledTimes(1));
+    expect(openLink).not.toHaveBeenCalledWith(DOC_URL); // only the link from the tool, never a record link
   });
 });
 

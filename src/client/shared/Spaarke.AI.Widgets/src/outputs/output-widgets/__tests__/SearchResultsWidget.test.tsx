@@ -54,4 +54,29 @@ describe('SearchResultsWidget', () => {
     const { container } = renderWithTheme(<SearchResultsWidget {...props} isLoading={true} />, webDarkTheme);
     expect(container.firstChild).toBeTruthy();
   });
+
+  describe('renderResultActions', () => {
+    it('renders the returned node in each result card, with the result it was asked for', () => {
+      const render = jest.fn((result: { id: string }) => <button type="button">Open {result.id}</button>);
+      const { getByRole } = renderWithTheme(
+        <SearchResultsWidget {...props} renderResultActions={render} />,
+        webLightTheme
+      );
+      expect(getByRole('button', { name: 'Open r1' })).toBeTruthy();
+      expect(render).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', title: 'Contract Analysis 2024' }));
+    });
+
+    it('draws nothing extra when it returns null', () => {
+      const { queryByRole } = renderWithTheme(
+        <SearchResultsWidget {...props} renderResultActions={() => null} />,
+        webLightTheme
+      );
+      expect(queryByRole('button')).toBeNull();
+    });
+
+    it('draws nothing extra when the prop is absent (existing users are unchanged)', () => {
+      const { queryByRole } = renderWithTheme(<SearchResultsWidget {...props} />, webLightTheme);
+      expect(queryByRole('button')).toBeNull();
+    });
+  });
 });
