@@ -88,7 +88,7 @@ The Legal AI Accelerator (spaarke-legal-ai-accelerator-r1 for Copilot and Word; 
 | Install | A zip and instructions | Tenant, the one Spaarke plugin and connector |
 | Runs the review | Copilot, Cowork or Claude, inside the skill | The Spaarke server (intake's `IAgreementAi` service, D1) |
 | Positions | The user's own profile file | The server profile: firm → role → person → matter |
-| Firm floor | **Not enforced**; outputs say so ("applied by the assistant from your profile file, not verified by Spaarke") | Enforced on the server (§2) |
+| Firm floor | **Not enforced.** That is a property of the edition, not an on-output disclaimer (owner, 2026-12-04: the user knows they are using an AI tool) | Enforced on the server (§2) |
 | Results | Files in the user's folder | Spaarke records and the run record |
 | Automated door | None | Intake |
 
@@ -101,7 +101,7 @@ The Legal AI Accelerator (spaarke-legal-ai-accelerator-r1 for Copilot and Word; 
 4. **The review rules.** The skill's review instructions and the server Action prompt (`agreement-edit-plan`) come from one source, or a check fails when they drift.
 5. **Package rules.** The same skill names, with `scripts/quality/check-copilot-packages.py` on every build (already enforced since #3592).
 
-The G1 evidence (§2) applies: in this edition the assistant applies positions with no server check, so positions can slip. The deterministic engines limit the damage, and the label says so. An optional **connected mode** may follow: when the Spaarke connector is present, the same skill calls the server capability.
+The G1 evidence (§2) applies: in this edition the assistant applies positions with no server check, so positions can slip. The deterministic engines limit the damage. Outputs carry no disclaimer; the accelerator's existing provenance line, which names the playbook applied, is enough. An optional **connected mode** may follow: when the Spaarke connector is present, the same skill calls the server capability.
 
 ## 6. Specialist agents: role agents and personal agents
 
@@ -159,3 +159,4 @@ The 2026-12-04 review found these gaps between this model and the code. Each is 
 |---|---|
 | 2026-12-04 | Created from the owner's platform principles and the four-part review |
 | 2026-12-04 | §5.1 added: the accelerator is a sanctioned standalone edition (owner "Yes, sanction it"); D7 |
+| 2026-12-04 | §5.1: no on-output disclaimer in the standalone edition (owner, relayed by the acclerator-r1 session) |
