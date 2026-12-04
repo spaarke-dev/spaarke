@@ -27,7 +27,7 @@
 
 ## After-BFF ACME steps (uac-r2 checklist; each needs owner OK, pass `-SolutionUniqueName(s) SpaarkeMaster`)
 
-1. `Set-BffDecisionRecordReaderRole.ps1` dry → `-Apply` → `-Verify` (BffApplicationIds b4882848, c21420a8). Never `-Apply` without the owner's OK.
+1. ~~`Set-BffDecisionRecordReaderRole.ps1` dry → `-Apply` → `-Verify`~~ — not needed: 2026-12-04 dry run (owner "Yes, dry run it") showed both BFF users (b4882848, c21420a8) already hold the role, nothing to assign or strip; `-Verify` PASS, exit 0. No `-Apply` run. Logs: scratchpad `drreader-dry-acme.log`, `drreader-verify-acme.log`.
 2. `Invoke-DocumentItemIdBoundBackfill`, then `DocumentPointer__ItemIdBoundBackfillComplete=true`.
 3. `Set-FieldMappingRuleSyncMode`; #3421 refresh check.
 4. ~~W5 `Load-DemoSampleData -CustomerId acme -Billing -WhatIf`, then the real run~~ — done 2026-12-04 with owner OK (8/8 accepted, In Review).
