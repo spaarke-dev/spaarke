@@ -520,9 +520,19 @@ public sealed class WorkforcePrincipal
     /// "no link". <see cref="LinkedHomeContactId"/> is null then (its grants add nothing), and because a No Access entry
     /// naming that unknown contact would wall this user off a secure record, the composition removes every secure candidate,
     /// and every candidate filed under a secure parent, whole (as <see cref="ContactUnreadable"/> fails closed). A clean read
-    /// that finds no contact, or a removed or inactive one, leaves this false.
+    /// that finds no contact, or a removed or inactive one, leaves this false. A removal whose marker is not proven
+    /// (<see cref="BindingDecision.RemovedMarkerUnproven"/>) is unknown too (#3154 round 3), so it sets this.
     /// </summary>
     public bool LinkedHomeContactUnreadable { get; init; }
+
+    /// <summary>
+    /// #3154 round 3 (decision: a removed or inactive linked contact's walls still bind): the WorkforceHome contact on the
+    /// stored link that is INACTIVE, or removed with a proven marker. It adds NO grants (<see cref="LinkedHomeContactId"/> is
+    /// null then), but it stays a VETO subject exactly as an active linked contact is: a No Access entry naming it, or one of
+    /// its organizations, removes a Secure record whole and cuts the contact terms elsewhere. A wall names a person, so
+    /// dropping it because the row was deactivated would fail open. Null on every other principal.
+    /// </summary>
+    public Guid? LinkedHomeVetoOnlyContactId { get; init; }
 
     /// <summary>The workforce AAD object id (<c>oid</c> claim) the caller was resolved by.</summary>
     public required string Oid { get; init; }
@@ -587,10 +597,13 @@ public sealed class WorkforcePrincipalResolution
     /// <paramref name="contactUnreadable"/>: the derived contact could not be read (task 132 — see
     /// <see cref="WorkforcePrincipal.ContactUnreadable"/>); ignored when a contact was derived.
     /// <paramref name="linkedHomeContactId"/>: #3154, the A9-linked WorkforceHome contact (see
-    /// <see cref="WorkforcePrincipal.LinkedHomeContactId"/>); <see cref="Guid.Empty"/> is read as none.</summary>
+    /// <see cref="WorkforcePrincipal.LinkedHomeContactId"/>); <see cref="Guid.Empty"/> is read as none.
+    /// <paramref name="linkedHomeVetoOnlyContactId"/>: #3154 round 3, an inactive or removed linked contact that adds no
+    /// grants but stays a veto subject (<see cref="WorkforcePrincipal.LinkedHomeVetoOnlyContactId"/>).</summary>
     public static WorkforcePrincipalResolution ForSystemUser(
         Guid systemUserId, Guid? derivedContactId, string oid, string tenantId, string? email = null,
-        bool contactUnreadable = false, Guid? linkedHomeContactId = null, bool linkedHomeContactUnreadable = false)
+        bool contactUnreadable = false, Guid? linkedHomeContactId = null, bool linkedHomeContactUnreadable = false,
+        Guid? linkedHomeVetoOnlyContactId = null)
         => Resolved(new WorkforcePrincipal
         {
             Kind = WorkforcePrincipalKind.SystemUser,
@@ -599,6 +612,7 @@ public sealed class WorkforcePrincipalResolution
             ContactUnreadable = derivedContactId is null && contactUnreadable,
             LinkedHomeContactId = linkedHomeContactId is { } linked && linked != Guid.Empty ? linked : null,
             LinkedHomeContactUnreadable = linkedHomeContactUnreadable,
+            LinkedHomeVetoOnlyContactId = linkedHomeVetoOnlyContactId is { } vetoOnly && vetoOnly != Guid.Empty ? vetoOnly : null,
             Oid = oid,
             TenantId = tenantId,
             Email = email ?? string.Empty

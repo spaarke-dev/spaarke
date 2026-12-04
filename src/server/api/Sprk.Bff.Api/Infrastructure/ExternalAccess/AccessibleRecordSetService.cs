@@ -2445,6 +2445,15 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
         var linkedTermRead = linkedHomeContactId is { } linkedContact
             ? ComposeLinkedHomeContactTermAsync(systemUserId, linkedContact, entityType, ct)
             : null;
+        // #3154 round 3: the linked contact as a VETO subject — the active one above, or an inactive or removed one
+        // (WorkforcePrincipal.LinkedHomeVetoOnlyContactId), which adds no grants but whose walls still bind: a wall names a
+        // person, and dropping it because the row was deactivated would fail open on a secure record. Never a grant term.
+        var linkedHomeVetoSubject = linkedHomeContactId
+                                    ?? (IsGrantSupported(entityType)
+                                        && principal.LinkedHomeVetoOnlyContactId is { } vetoOnlyId && vetoOnlyId != Guid.Empty
+                                        && vetoOnlyId != principal.ContactId
+                                        ? vetoOnlyId
+                                        : (Guid?)null);
         if (linkedTermRead is not null)
         {
             Observe(linkedTermRead);
@@ -2609,8 +2618,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             : null;
         // #3154 review round 1: the linked WorkforceHome contact's organizations, for the systemuser's deny veto (the wall
         // subjects on a secure record, and the non-secure list). Under the same condition as the derived contact's.
-        var linkedOrgsRead = vetoReadsOrganizations && linkedHomeContactId is not null
-            ? ReadActiveOrgMembershipsAsync(linkedHomeContactId, ct)
+        var linkedOrgsRead = vetoReadsOrganizations && linkedHomeVetoSubject is not null
+            ? ReadActiveOrgMembershipsAsync(linkedHomeVetoSubject, ct)
             : Task.FromResult(ActiveOrgMemberships.None);
         Observe(ownFlagsRead);
         Observe(activeOrgsRead);
@@ -2766,7 +2775,7 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
             // 1: plus the A9-linked WorkforceHome contact and its organizations (one person with the user).
             veto = await ResolveSystemUserDenyVetoAsync(
                     entityType, candidates, systemUserId, grantContactId, activeOrgs, flags, ancestry, ct, referencedOrgsRead,
-                    linkedHomeContactId, linkedOrgs,
+                    linkedHomeVetoSubject, linkedOrgs,
                     linkedHomeUnreadable: principal.LinkedHomeContactUnreadable && IsGrantSupported(entityType))
                 .ConfigureAwait(false);
         }

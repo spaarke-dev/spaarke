@@ -48,9 +48,39 @@ public class GrantAccessNotifierExternalTests
     private readonly ListLogger _log = new();
     private readonly Mock<IGenericEntityService> _bell = new();
 
+    /// <summary>#3154 round 3 (F5): the read path's evaluator, as the home-linked user's composition asks it. By default the
+    /// linked contact's grant term opens <see cref="_matter"/> (the answer the real evaluator gives with no veto; the vetoes
+    /// themselves run over the real evaluator in <c>Issue3154_LinkedHomeContactUnionTests</c>).</summary>
+    private readonly Mock<IAccessibleRecordSetService> _accessibleSet = new();
+    private readonly Mock<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService> _userIdentity = new();
+
     public GrantAccessNotifierExternalTests()
     {
         _dataverse.Names[_matter] = RecordName;
+        _accessibleSet
+            .Setup(s => s.ComposeAsync(It.IsAny<WorkforcePrincipal>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WorkforcePrincipal _, string entity, CancellationToken _) => LinkedTermSet(entity, opens: true));
+        _userIdentity
+            .Setup(i => i.ResolveAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid user, CancellationToken _) =>
+                new Sprk.Bff.Api.Services.Ai.Membership.Models.PersonIdentity(user, ContactId: Guid.NewGuid()));
+    }
+
+    /// <summary>A systemuser set whose linked-contact term ran; on the matter table it opens <see cref="_matter"/> when
+    /// <paramref name="opens"/>.</summary>
+    private AccessibleRecordSet LinkedTermSet(string entity, bool opens, bool termRan = true)
+    {
+        var open = opens && entity == "sprk_matter";
+        return new AccessibleRecordSet
+        {
+            PrincipalKind = WorkforcePrincipalKind.SystemUser,
+            EntityType = entity,
+            Rights = open
+                ? new Dictionary<Guid, AccessRights> { [_matter] = AccessRights.Read }
+                : new Dictionary<Guid, AccessRights>(),
+            Sources = new AccessibleRecordSetSources(true, true, false, LinkedContactGrants: termRan),
+            LinkedContactRecordIds = open ? new HashSet<Guid> { _matter } : new HashSet<Guid>(),
+        };
     }
 
     // ── fixture ─────────────────────────────────────────────────────────────────────────────────────
@@ -74,7 +104,7 @@ public class GrantAccessNotifierExternalTests
             new CustomerIdentity(
                 Options.Create(new CustomerOptions { Id = customerId ?? string.Empty }), config,
                 NullLogger<CustomerIdentity>.Instance),
-            config, _log)
+            config, _log, _accessibleSet.Object, _userIdentity.Object)
         {
             SendTimeout = sendTimeout ?? GrantAccessNotifier.DefaultSendTimeout,
         };
@@ -359,6 +389,11 @@ public class GrantAccessNotifierExternalTests
             .ReturnsAsync(tenant ?? HomeTenantLookup.FromStored(HomeTenant.ToString("D")));
         _identities.Setup(i => i.FindHomeLinkedSystemUsersAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
             .ReturnsAsync(link ?? HomeLinkLookup.Of());
+        // #3154 round 3 (F5): the linked WorkforceHome contact lookup the composition makes (this contact, on its home pair).
+        _identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ContactLookup.Of(new ContactBindingRow(
+                id, 0, HomeOid.ToString("D"), (int)IdentityPlaneMarker.WorkforceHome, Email: HomeAddress,
+                RawExternalTenantId: HomeTenant.ToString("D"))));
         return id;
     }
 
@@ -468,6 +503,70 @@ public class GrantAccessNotifierExternalTests
 
         outcome.Should().Be(GrantNotificationOutcome.Failed, "an unanswerable wall check tells nobody; the grant stands");
         _emails.Sent.Should().BeEmpty();
+        NoIdentityValueWasLogged();
+    }
+
+    // #3154 round 3 (F5): the email follows the composed linked term — the read path's own answer, asked of the evaluator.
+
+    [Fact]
+    public async Task AWorkforceHomeContact_WhoseGrantTheComposedLinkedTermDoesNotOpen_IsNotEmailed_MustFire()
+    {
+        var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
+        _accessibleSet
+            .Setup(s => s.ComposeAsync(It.IsAny<WorkforcePrincipal>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WorkforcePrincipal _, string entity, CancellationToken _) => LinkedTermSet(entity, opens: false));
+
+        var outcome = await Notifier(guard: WallGuard(RootRecordFlags.None, walled: false)).NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.NotApplicable,
+            "a veto cut the linked term on this non-secure record, so the grant does not open it for that sign-in");
+        _emails.Sent.Should().BeEmpty();
+        _bell.Invocations.Should().BeEmpty();
+        _accessibleSet.Verify(s => s.ComposeAsync(
+            It.Is<WorkforcePrincipal>(p => p.SystemUserId == LicensedUser && p.LinkedHomeContactId == contact),
+            "sprk_matter", It.IsAny<CancellationToken>()), Times.Once,
+            "the principal composed is the linked user's, carrying this contact as its linked term");
+        NoIdentityValueWasLogged();
+    }
+
+    [Theory]
+    [InlineData("the evaluator throws")]
+    [InlineData("the linked term did not run")]
+    [InlineData("the user's own contact cannot be read")]
+    [InlineData("the linked-contact lookup failed")]
+    public async Task AWorkforceHomeContact_WhoseLinkedUsersCompositionCannotBeAnswered_IsNotEmailed_Failed(string because)
+    {
+        var contact = HomeContact(link: HomeLinkLookup.Of(LinkRow(LicensedUser, disabled: false)));
+        var compose = _accessibleSet.Setup(s =>
+            s.ComposeAsync(It.IsAny<WorkforcePrincipal>(), It.IsAny<string>(), It.IsAny<CancellationToken>()));
+        switch (because)
+        {
+            case "the evaluator throws":
+                compose.ThrowsAsync(new HttpRequestException("evaluator down"));
+                break;
+            case "the linked term did not run":
+                compose.ReturnsAsync((WorkforcePrincipal _, string entity, CancellationToken _) =>
+                    LinkedTermSet(entity, opens: false, termRan: false));
+                break;
+            case "the user's own contact cannot be read":
+                _userIdentity.Setup(i => i.ResolveAsync(LicensedUser, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new Sprk.Bff.Api.Services.Ai.Membership.Models.PersonIdentity(LicensedUser)
+                    {
+                        Faults = Sprk.Bff.Api.Services.Ai.Membership.Models.IdentityReadFaults.SystemUser,
+                    });
+                break;
+            default:
+                _identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ContactLookup.Failed);
+                break;
+        }
+
+        var outcome = await Notifier(guard: WallGuard(RootRecordFlags.None, walled: false)).NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, _matter, contact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.Failed, because);
+        _emails.Sent.Should().BeEmpty(because);
         NoIdentityValueWasLogged();
     }
 
@@ -737,7 +836,7 @@ public class GrantAccessNotifierExternalTests
     // ── doubles ───────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The email seam: records each send; <see cref="Fail"/> makes a send throw instead.</summary>
-    private sealed class RecordingEmails : RegistrationEmailService
+    internal sealed class RecordingEmails : RegistrationEmailService
     {
         public RecordingEmails() : base(
             null!,
@@ -783,7 +882,7 @@ public class GrantAccessNotifierExternalTests
     /// <summary>
     /// The Dataverse client: answers a record's name read from <see cref="Names"/>. No HTTP.
     /// </summary>
-    private sealed class FakeDataverse : DataverseWebApiClient
+    internal sealed class FakeDataverse : DataverseWebApiClient
     {
         public FakeDataverse()
             : base(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

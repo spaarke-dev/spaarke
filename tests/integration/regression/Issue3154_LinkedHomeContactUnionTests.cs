@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -778,6 +779,260 @@ public class Issue3154_LinkedHomeContactUnionTests
             identities.Object, new AssignedAccessTestDoubles.FakeAssignedAccessStore(),
             new GrantPolicyTestDoubles.FlagStubParticipationService(RootRecordFlags.None), null!, null!, world.Sut(), portalData,
             NullLogger<AssignTaskRecipientGate>.Instance, userIdentity.Object);
+    }
+
+    // ── round 3 (F5): the grant email follows the COMPOSED linked term — a wall that cuts it on a non-secure record means
+    //    no email, because the read path will not open the record through that grant ─────────────────────────────────────
+
+    private static readonly Guid UnrelatedContact = Guid.Parse("a3154000-0000-4000-8000-000000000005");
+    private static readonly Guid UnrelatedOrg = Guid.Parse("a3154000-0000-4000-8000-0000000000d2");
+    private static readonly RootRecordFlags SecureFlags = new(IsSecure: true, IsRestricted: false);
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("organization")]
+    public async Task GrantEmail_AWallCuttingTheLinkedTermOnANonSecureRecord_SendsNoEmail_MustFire(string subject)
+    {
+        World Build()
+        {
+            var w = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+            w.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+            return w;
+        }
+
+        var (control, controlEmails) = GrantNotifier(Build());
+        (await control.NotifyContactGrantAsync(
+                ExternalGrantRootType.Matter, LinkedMatter, LinkedContact, ExternalAccessLevel.Collaborate, Granter()))
+            .Should().Be(GrantNotificationOutcome.Sent, "control: with no wall the grant opens the record for the linked user");
+        controlEmails.Sent.Should().ContainSingle();
+
+        var world = Build();
+        if (subject == "contact")
+            world.DeniedForContact[LinkedContact] = new HashSet<Guid> { LinkedMatter };
+        else
+            world.DeniedForOrganization[LinkedOrg] = new HashSet<Guid> { LinkedMatter };
+        var (notifier, emails) = GrantNotifier(world);
+
+        var outcome = await notifier.NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, LinkedMatter, LinkedContact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.NotApplicable,
+            "the wall cuts the linked term on this non-secure record, so the read path will not open it through the grant");
+        emails.Sent.Should().BeEmpty("the email would name a record the grant does not open");
+    }
+
+    [Fact]
+    public async Task GrantEmail_AWallOnAnUnrelatedContactOrOrganization_StillEmails_MustNotFire()
+    {
+        var world = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.Collaborate);
+        world.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+        world.DeniedForContact[UnrelatedContact] = new HashSet<Guid> { LinkedMatter };
+        world.DeniedForOrganization[UnrelatedOrg] = new HashSet<Guid> { LinkedMatter };
+        var (notifier, emails) = GrantNotifier(world);
+
+        var outcome = await notifier.NotifyContactGrantAsync(
+            ExternalGrantRootType.Matter, LinkedMatter, LinkedContact, ExternalAccessLevel.Collaborate, Granter());
+
+        outcome.Should().Be(GrantNotificationOutcome.Sent, "a wall naming someone else cuts nothing of the linked term");
+        emails.Sent.Should().ContainSingle().Which.To.Should().Be(TokenEmail);
+    }
+
+    // ── round 3 (K7): an inactive or removed linked contact adds NO grants but stays a VETO subject — a wall names a
+    //    person, and dropping it because the row was deactivated would fail open on a secure record ─────────────────────
+
+    [Theory]
+    [InlineData("inactive")]
+    [InlineData("removed")]
+    public async Task AnInactiveOrRemovedLinkedContact_IsCarriedAsAVetoOnlySubject_NeverAsAGrantTerm(string state)
+    {
+        var principal = await ResolvedWithLinkedContact(state);
+
+        principal.SystemUserId.Should().Be(SystemUser, "the systemuser still resolves");
+        principal.LinkedHomeContactId.Should().BeNull("an inactive or removed contact adds no grants");
+        principal.LinkedHomeVetoOnlyContactId.Should().Be(LinkedContact, "its walls still bind");
+        principal.LinkedHomeContactUnreadable.Should().BeFalse("the lookup read cleanly");
+    }
+
+    [Theory]
+    [InlineData("inactive", "contact")]
+    [InlineData("inactive", "organization")]
+    [InlineData("removed", "contact")]
+    [InlineData("removed", "organization")]
+    public async Task AWallNamingAnInactiveOrRemovedLinkedContact_OnASecureRecord_RemovesItWhole_AndItsGrantsAddNothing_MustFire(
+        string state, string subject)
+    {
+        var principal = await ResolvedWithLinkedContact(state);
+        World Build()
+        {
+            var w = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess);
+            w.Participations.Flags[OwnMatter] = SecureFlags;
+            w.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+            return w;
+        }
+
+        var control = await Build().Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+        control.Contains(OwnMatter).Should().BeTrue("control: with no wall the user reads its own secure record");
+
+        var world = Build();
+        if (subject == "contact")
+            world.DeniedForContact[LinkedContact] = new HashSet<Guid> { OwnMatter };
+        else
+            world.DeniedForOrganization[LinkedOrg] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().BeFalse(
+            "a wall naming the linked contact (or its organization) binds after that contact is deactivated or removed");
+        set.Contains(LinkedMatter).Should().BeFalse("an inactive or removed contact's grant opens nothing");
+        set.Sources.LinkedContactGrants.Should().BeFalse();
+        set.LinkedContactRecordIds.Should().BeEmpty();
+        world.Participations.GrantReads.Should().NotContainKey(LinkedContact, "no grant of that contact is read");
+    }
+
+    [Fact]
+    public async Task AWallNamingAnInactiveLinkedContact_OnANonSecureRecord_CutsTheContactTermsOnly_TheOwnTermStays()
+    {
+        var principal = await ResolvedWithLinkedContact("inactive");
+
+        var control = await new World().GrantDerived(LinkedMatter).Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+        control.Contains(LinkedMatter).Should().BeTrue("control: the derived contact's grant opens it");
+
+        var world = new World().GrantDerived(LinkedMatter);
+        world.DeniedForContact[LinkedContact] = new HashSet<Guid> { LinkedMatter, OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        set.Contains(LinkedMatter).Should().BeFalse("on a non-secure record the wall cuts the contact terms");
+        set.RightsFor(OwnMatter).Should().Be(MembershipRights, "and never the systemuser's own term there");
+    }
+
+    [Fact]
+    public async Task ALinkedContactRemovedWithAnUnprovenMarker_IsAnUnknownSubject_SecureCandidatesAreRemovedWhole()
+    {
+        var store = new Mock<IContactIdentityStore>();
+        store.Setup(s => s.FindHomeLinkedSystemUsersAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HomeLinkLookup.Of(new HomeLinkRow(SystemUser, false, HomeTenant.ToString("D"), HomeOid.ToString("D"))));
+        store.Setup(s => s.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ContactLookup.Of(new ContactBindingRow(
+                LinkedContact, 0, HomeOid.ToString("D"), ContactBindingDecision.WorkforceHomePlaneValue,
+                RawExternalTenantId: HomeTenant.ToString("D")) { RemovedMarkerUnproven = true }));
+        var binder = new ContactIdentityBinder(store.Object, Tenants(CustomerTenant), new FakeTimeProvider(Now),
+            NullLogger<ContactIdentityBinder>.Instance, NoOwnerUnderTest);
+
+        var principal = (await Resolver(binder).ResolveAsync(HomeUser(), CancellationToken.None)).Principal!;
+
+        principal.LinkedHomeContactUnreadable.Should().BeTrue("a removal whose marker is not proven is an unknown subject");
+        principal.LinkedHomeContactId.Should().BeNull();
+        principal.LinkedHomeVetoOnlyContactId.Should().BeNull();
+
+        var secure = new World();
+        secure.Participations.Flags[OwnMatter] = SecureFlags;
+        (await secure.Sut().ComposeAsync(principal, Matter, CancellationToken.None)).Contains(OwnMatter)
+            .Should().BeFalse("a wall naming the unknown contact cannot be ruled out: secure candidates removed whole");
+        (await new World().Sut().ComposeAsync(principal, Matter, CancellationToken.None)).Contains(OwnMatter)
+            .Should().BeTrue("a non-secure record the user reaches itself is untouched");
+    }
+
+    [Theory]
+    [InlineData("inactive")]
+    [InlineData("removed")]
+    public async Task AnInactiveOrRemovedLinkedContact_WithNoWall_LeavesExactlyTheUsersOwnAnswer_MustNotFire(string state)
+    {
+        var principal = await ResolvedWithLinkedContact(state);
+        World Build()
+        {
+            var w = new World().GrantLinked(LinkedMatter, ExternalAccessLevel.FullAccess);
+            w.Participations.Flags[OwnMatter] = SecureFlags;
+            w.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+            return w;
+        }
+
+        var own = await Build().Sut().ComposeAsync(UnlinkedPrincipal(), Matter, CancellationToken.None);
+        var set = await Build().Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        own.Contains(OwnMatter).Should().BeTrue("the premise: the user reads its own secure record");
+        set.Rights.Should().BeEquivalentTo(own.Rights, "no contact grant is added and nothing extra is removed");
+        set.LinkedContactRecordIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APlainSystemUserWithNoLink_IsUnchanged_AWallNamingAContactItIsNotLinkedTo_DoesNotBindIt_Control()
+    {
+        var principal = UnlinkedPrincipal();
+        principal.LinkedHomeVetoOnlyContactId.Should().BeNull();
+        var world = new World();
+        world.Participations.Flags[OwnMatter] = SecureFlags;
+        world.Participations.Memberships[LinkedContact] = MemberOf(LinkedOrg);
+        world.DeniedForContact[LinkedContact] = new HashSet<Guid> { OwnMatter };
+        world.DeniedForOrganization[LinkedOrg] = new HashSet<Guid> { OwnMatter };
+
+        var set = await world.Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        set.Contains(OwnMatter).Should().BeTrue("a user with no link is not that contact: its walls do not bind them");
+    }
+
+    /// <summary>The systemuser the A9 home sign-in resolves to, whose linked WorkforceHome contact is
+    /// <paramref name="state"/> ("inactive": statecode 1; "removed": a proven removed marker).</summary>
+    private static async Task<WorkforcePrincipal> ResolvedWithLinkedContact(string state)
+    {
+        var store = LinkedStore();
+        AddWorkforceHomeContact(store, LinkedContact, oid: HomeOid.ToString("D"));
+        if (state == "inactive")
+            store.Contacts[LinkedContact].StateCode = 1;
+        else
+            store.Contacts[LinkedContact].RemovedOn = Now;
+        return (await Resolver(store).ResolveAsync(HomeUser(), CancellationToken.None)).Principal!;
+    }
+
+    private static ClaimsPrincipal Granter() => new(new ClaimsIdentity(
+        new[] { new Claim("oid", Guid.Parse("a3154000-0000-4000-8000-0000000000e1").ToString()), new Claim("name", "Gina Granter") },
+        "Test"));
+
+    /// <summary>
+    /// The PRODUCTION grant notifier over the world's REAL evaluator: the grantee is the linked WorkforceHome contact (an
+    /// onboarded home binding with an email), whose home pair the enabled licensed user carries; the user's own No Access
+    /// check reads no secure flag. Doubled are only the I/O boundaries (the identity store, the user-identity read, the record
+    /// name read, the email send).
+    /// </summary>
+    private static (GrantAccessNotifier Notifier, GrantAccessNotifierExternalTests.RecordingEmails Emails) GrantNotifier(World world)
+    {
+        var tenant = HomeTenant.ToString("D");
+        var row = new ContactBindingRow(LinkedContact, 0, HomeOid.ToString("D"), (int)IdentityPlaneMarker.WorkforceHome,
+            Email: TokenEmail, RawExternalTenantId: tenant);
+        var identities = new Mock<IContactIdentityStore>(MockBehavior.Strict);
+        identities.Setup(i => i.GetContactAsync(LinkedContact, It.IsAny<CancellationToken>())).ReturnsAsync(ContactLookup.Of(row));
+        identities.Setup(i => i.ReadHomeTenantAsync(LinkedContact, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HomeTenantLookup.FromStored(tenant));
+        identities.Setup(i => i.FindHomeLinkedSystemUsersAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HomeLinkLookup.Of(new HomeLinkRow(SystemUser, false, tenant, HomeOid.ToString("D"))));
+        identities.Setup(i => i.FindHomeContactsAsync(HomeTenant, HomeOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ContactLookup.Of(row));
+        var userIdentity = new Mock<IIdentityNormalizationService>(MockBehavior.Strict);
+        userIdentity.Setup(i => i.ResolveAsync(SystemUser, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PersonIdentity(SystemUser, ContactId: DerivedContact));
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ExternalAccess:PortalUrl"] = "https://external.spaarke.test" })
+            .Build();
+        var participations = new GrantPolicyTestDoubles.FlagStubParticipationService(RootRecordFlags.None);
+        var wallIdentities = new InMemoryContactIdentityStore();
+        wallIdentities.AddSystemUser(SystemUser, Guid.NewGuid(), "licensed@customer.example");
+        var guard = new Sprk.Bff.Api.Infrastructure.ExternalAccess.SecureShareNoAccessGuard(
+            participations, new GrantPolicyTestDoubles.SeamNoAccessListReader(), wallIdentities,
+            AssignedAccessTestDoubles.NoFilingRows(),
+            NullLogger<Sprk.Bff.Api.Infrastructure.ExternalAccess.SecureShareNoAccessGuard>.Instance);
+        var emails = new GrantAccessNotifierExternalTests.RecordingEmails();
+
+        var notifier = new GrantAccessNotifier(
+            new Sprk.Bff.Api.Services.NotificationService(
+                new Mock<IGenericEntityService>().Object, NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance),
+            new GrantAccessNotifierExternalTests.FakeDataverse(), identities.Object,
+            new AssignedAccessTestDoubles.FakeAssignedAccessStore(), guard, participations, emails,
+            new Sprk.Bff.Api.Configuration.CustomerIdentity(
+                Microsoft.Extensions.Options.Options.Create(new Sprk.Bff.Api.Configuration.CustomerOptions { Id = "acme" }), config,
+                NullLogger<Sprk.Bff.Api.Configuration.CustomerIdentity>.Instance),
+            config, NullLogger<GrantAccessNotifier>.Instance, world.Sut(), userIdentity.Object);
+        return (notifier, emails);
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────

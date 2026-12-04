@@ -550,15 +550,12 @@ public class AssignTaskRecipientGate
     /// <summary>
     /// #3154 review round 1 (F4; R4 D-40, owner ruling "Yes, union"): the principal the portal composes for a WorkforceHome
     /// contact's home sign-in that the stored link resolves as licensed user <paramref name="systemUserId"/> — the systemuser
-    /// principal <c>WorkforcePrincipalResolver</c> builds for it: the user's derived contact
-    /// (<see cref="Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService.ResolveAsync"/>), and the linked
-    /// WorkforceHome contact found by the same reader and decision the resolver uses
-    /// (<see cref="IContactIdentityStore.FindHomeContactsAsync"/> + <see cref="ContactBindingDecision.DecideHomeContact"/>, on
-    /// the stored tenant and the bound oid), composed by <see cref="WorkforcePrincipalStrategy.ComposeAsync"/>.
+    /// principal <c>WorkforcePrincipalResolver</c> builds for it (<see cref="LinkedHomeUserPrincipal.ComposeAsync"/>, on the
+    /// stored tenant and the bound oid; shared with the grant notifier since round 3).
     /// </summary>
     /// <returns><see langword="null"/> (Unverified) when the user's derived contact cannot be read, or no identity service was
     /// supplied, or when the linked-contact lookup did not read cleanly or threw (review round 2: unknown, not "no link"). A
-    /// removed or inactive linked contact adds nothing (the user's own rights still decide). An evaluator fault propagates (the
+    /// removed or inactive linked contact adds no grants but its walls still bind (round 3). An evaluator fault propagates (the
     /// decision is Unverified); an unreadable stored tenant throws
     /// <see cref="HomeTenantUnreadableException"/>. Cancellation propagates.</returns>
     internal virtual async Task<ContactPrincipalComposition?> ComposeLinkedUserPrincipalAsync(
@@ -574,56 +571,16 @@ public class AssignTaskRecipientGate
 
         var homeTenant = await ReadStoredHomeTenantAsync(contact.ContactId, ct).ConfigureAwait(false);
 
-        Sprk.Bff.Api.Services.Ai.Membership.Models.PersonIdentity identity;
-        try
-        {
-            identity = await _userIdentity.ResolveAsync(systemUserId, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        var (composed, unverified) = await LinkedHomeUserPrincipal.ComposeAsync(
+                _identities, _userIdentity, _accessibleSet, systemUserId, homeTenant, homeOid, contact.Email, ct)
+            .ConfigureAwait(false);
+        if (composed is null)
         {
             _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
-                "[ASSIGN-TASK-NOTIFY] user {UserId}'s own contact could not be read ({ExceptionType}).", systemUserId, ex.GetType().Name);
-            return null;
+                "[ASSIGN-TASK-NOTIFY] user {UserId}'s principal could not be composed: {Reason}.", systemUserId, unverified);
         }
 
-        if (identity.ContactUnreadable)
-        {
-            _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
-                "[ASSIGN-TASK-NOTIFY] user {UserId}'s own contact could not be read.", systemUserId);
-            return null;
-        }
-
-        // #3154 review round 2: a lookup that did not read cleanly (or threw) is UNKNOWN, not "no link" — the portal then
-        // fails secure records closed, and this gate cannot tell what that sign-in sees: Unverified (null), never a guess.
-        Guid? linkedHomeContactId = null;
-        try
-        {
-            var decision = ContactBindingDecision.DecideHomeContact(
-                await _identities.FindHomeContactsAsync(homeTenant, homeOid, ct).ConfigureAwait(false), homeTenant, homeOid);
-            if (decision is { Action: BindingAction.ResolveByOid, ContactId: { } linked } && linked != Guid.Empty)
-            {
-                linkedHomeContactId = linked;
-            }
-            else if (WorkforcePrincipalResolver.IsUnreadableHomeContactDecision(decision))
-            {
-                _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
-                    "[ASSIGN-TASK-NOTIFY] the linked WorkforceHome contact read for user {UserId} did not read cleanly ({DenyCode}).",
-                    systemUserId, decision!.DenyCode);
-                return null;
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(AssignTaskNotifierEvents.EmailSkipped,
-                "[ASSIGN-TASK-NOTIFY] the linked WorkforceHome contact read for user {UserId} threw ({ExceptionType}).",
-                systemUserId, ex.GetType().Name);
-            return null;
-        }
-
-        var principal = WorkforcePrincipalResolution.ForSystemUser(
-            systemUserId, identity.ContactId, homeOid.ToString("D"), homeTenant.ToString("D"), contact.Email,
-            linkedHomeContactId: linkedHomeContactId).Principal!;
-        return await WorkforcePrincipalStrategy.ComposeAsync(_accessibleSet, principal, contact.Email, ct).ConfigureAwait(false);
+        return composed;
     }
 
     /// <summary>The contact's stored home tenant, or <see cref="HomeTenantUnreadableException"/> (fail closed; the same
