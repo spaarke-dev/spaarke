@@ -274,3 +274,9 @@ The owner approved the coordination message. mcp-r2 replied, and specialist-lega
 3. **Package rule.** mcp-r2 builds no declarative agent; the owner's 2026-11-25 decisions stand: one route, one connector, no agent. Specialist functions join `src/solutions/CopilotPlugins/spaarke/` as skills, and their playbooks run through `spaarke_run_playbook`. A second package, connector or route only if their G5/G2 tests (task 023) show it is needed, and then the owner decides.
 
 specialist-legal-agents-r1 messages mcp-r2 before changing any `spaarke_run_playbook` argument or `sprk_playbookrun` column. It asks uac-r2 to take `spike_*` off dev when its Phase 1 starts. Similar documents and related-record matching are not in r2's scope; if they are added, they belong as a server-side playbook step.
+
+**Update 2026-12-04 (owner decisions, relayed by specialist-legal-agents-r1; recorded as relayed, not heard here):**
+- Point 1 is superseded. The specialist NDA review extends intake's `IAgreementAi` harness, not a playbook run. Copilot reaches it through intake's FR-21 submit tool inside the one Spaarke plugin; point 3's package rule stands.
+- Point 2 is refined: intake keeps `sprk_processingjob` and also writes a `sprk_playbookrun` row (after #3615).
+- Platform rules (PR #3665, `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md`): one platform, several orchestrators. Copilot is the chat surface; the Console Assistant is mainly for Compose. The node engine is frozen legacy, and new work goes to Actions and coded workflows behind Bindings. #3663: `spaarke_run_playbook` moves to Binding runs once Bindings take arguments.
+- Issues touching r2's area: #3658, #3659, #3660, #3662, #3663, #3664. Owners are not yet assigned; nothing is asked of r2 now.
