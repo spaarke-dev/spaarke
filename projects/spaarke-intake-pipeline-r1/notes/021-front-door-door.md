@@ -773,3 +773,10 @@ On that path the request's decision is the only authority and must be positive: 
 - Rollback: delete the setting (the door is off by default).
 - Owed on the first real run: confirm a plain request decides `ResolvedFallback` (else every run holds, safely).
 - **uac-r2 GATE PASS** for the door switch (15:46:04Z–16:17Z, code `ace5b6e053`): no intake or FrontDoor warnings. The window's 12 exceptions were inbound-email processing errors that predate the write (also at 04:53–05:08Z); uac-r2 is handling them. The setting stays on.
+
+## First real Front Door run on dev (2026-12-04, BFF 2c7a4879e3)
+
+- RQST-0019, synthetic NDA (`nda-01-bluefin-harbor-mutual.docx`), requester Tony Howe (WorkforceHome), owner team Spaarke Business Unit 1. Run 50bbaad2: submitted 20:44:49Z, awaiting approval 20:51:24Z; 16/16 edits applied, redline check passed, 3 outputs + analysis filed.
+- Draft container: excused (held only by this run's request); the request's decision (Fallback, not secure) stood. Reported to uac-r2 (first-run ResolvedFallback item closed).
+- uac-r2 checks: container PASS (same drive, harness check); owner PASS (team); access as designed (floor Standard + own Restricted until Return); approval item NOT MET: dev has no POL-INTAKE-APPROVAL / POL-INTAKE-TRIAGE (`Apply-IntakeApprovalPolicy.ps1 -Verify` → ABSENT), so the trigger found policies=0 and no Signal exists. Applying the policies needs the owner's go (dev step 3).
+- Claim race on every continuation (3 per run, 1-minute retry each): #3688.
