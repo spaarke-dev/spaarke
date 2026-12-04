@@ -66,8 +66,9 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     /// <summary>Must fire: the email document's PATCH carries no record lookup; must not fire: the same rules write the other
-    /// document, and the plain-data column is written to both. MUTATION: removing the per-child check puts both lookups in
-    /// ChildA's payload.</summary>
+    /// document, and the plain-data column is written to both. MUTATION: removing the per-child check leaves the safety net to
+    /// strip the lookups from ChildA's payload, but drops its per-child skips (this test fails on them); removing both puts the
+    /// lookups in ChildA's payload.</summary>
     [Theory]
     [MemberData(nameof(EmailDocumentMarkerValues))]
     public async Task Apply_AnEmailDocumentChild_GetsNoRecordLookupFromARule_TheOtherDocumentDoes(string marker, object value)
@@ -190,6 +191,47 @@ public partial class FieldMappingPushFamilyContractTests
         var read = MarkerReadIds(world).ToList();
         read.Should().Contain(ChildA, "the writable child is read");
         read.Should().NotContain(ChildB, "a child the caller may not write is never read app-only");
+    }
+
+    /// <summary>UAC-r2 F1: on the apply, a child the caller may not write fails before any rule with the honest code, as the
+    /// preview counts it: not skipped, no per-field result, no email-document warning; the writable child is still written.
+    /// Only lookup rules, so without the check every rule would be refused for it and it would read as "skipped".</summary>
+    [Fact]
+    public async Task Apply_AChildTheCallerMayNotWrite_Fails_AsNotWritable_NotAsAnEmailDocumentSkip()
+    {
+        await using var world = await World.StartAsync(
+            writable: [ChildA], target: "sprk_document", targetSet: "sprk_documents",
+            rules: [.. EmailDocumentLinkTargets.Select(t => PushHost.Rule(Column, 0, t, 0))],
+            filingColumn: "sprk_matter");
+        world.Dataverse.AttributeNames.UnionWith(EmailDocumentLinkTargets);
+        world.Host.Entities
+            .Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_document" && q.ColumnSet.Columns.Contains("sprk_isemailarchive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection(
+                q.Criteria.Conditions.Single().Values.Cast<Guid>()
+                    .Select(id => new Entity("sprk_document", id) { ["sprk_isemailarchive"] = false }).ToList()));
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_document",
+            childIds = new[] { ChildA, ChildB },
+        });
+
+        var text = await response.Content.ReadAsStringAsync();
+        var body = JsonNode.Parse(text)!;
+        body["failedCount"]!.GetValue<int>().Should().Be(1, text);
+        body["skippedCount"]!.GetValue<int>().Should().Be(0, "a child the caller may not write is not a skip");
+        body["updatedCount"]!.GetValue<int>().Should().Be(1, "the writable child is written");
+        var error = body["errors"]!.AsArray().Should().ContainSingle().Subject!;
+        error["recordId"]!.GetValue<string>().Should().Be(ChildB.ToString("D"));
+        error["reasonCode"]!.GetValue<string>().Should().Be(Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints.ChildNotWritableCode);
+        body["fieldResults"]!.AsArray().Should().NotContain(r => r!["recordId"] != null
+            && r["recordId"]!.GetValue<string>() == ChildB.ToString("D"), "nothing about it is reported but the refusal");
+        text.Should().NotContain(EmailDocumentMappingTargets.ReasonCode, "no email-document skip or warning (the read was not of it)");
+        world.Host.Writes.Select(w => w.Id).Should().NotContain(ChildB);
     }
 
     /// <summary>UAC-r2 condition 2: neither response carries a marker value. Every id in the body is one the caller sent (the

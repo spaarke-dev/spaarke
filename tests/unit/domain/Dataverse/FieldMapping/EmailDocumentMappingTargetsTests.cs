@@ -245,7 +245,8 @@ public class EmailDocumentMappingTargetsTests
         var callers = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
                         && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
-            .Where(f => File.ReadAllText(f).Contains("EmailDocumentsAmongAsync(", StringComparison.Ordinal))
+            // Any reference: a call (with or without a space before the parenthesis), a method group, a nameof.
+            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"\bEmailDocumentsAmongAsync\b"))
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
             .Order(StringComparer.Ordinal)
             .ToList();

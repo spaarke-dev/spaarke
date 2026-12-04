@@ -121,7 +121,9 @@ internal static class EmailDocumentMappingTargets
     /// <remarks>
     /// <para><b>Only children the caller may write.</b> <paramref name="writableAmong"/> answers, as the caller, which ids they may
     /// write (required; asked only when the read is needed). Only those ids are read. Every other id is counted as an email
-    /// document without being read, so the answer about a row the caller cannot write never depends on its markers.</para>
+    /// document without being read, so the answer about a row the caller cannot write never depends on its markers. Those ids
+    /// are added to <paramref name="notWritable"/> when given: the push apply fails each one before any rule
+    /// (<c>field_mapping.push.child_not_writable</c>), as the preview counts it.</para>
     /// <para><b>Fails closed.</b> With no reader every id is an email document, and so is an id the read does not return. A fault
     /// propagates (nothing has been written yet).</para>
     /// <para><b>A refusal input only.</b> The answer decides which mapping values are skipped; it is never shown as data, and
@@ -131,7 +133,8 @@ internal static class EmailDocumentMappingTargets
     internal static async Task<IReadOnlySet<Guid>> EmailDocumentsAmongAsync(
         IGenericEntityService? appOnly, string? table, IReadOnlyCollection<Guid> ids, IEnumerable<string?> targetColumns,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>> writableAmong,
-        CancellationToken ct)
+        CancellationToken ct,
+        ISet<Guid>? notWritable = null)
     {
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(targetColumns);
@@ -143,12 +146,18 @@ internal static class EmailDocumentMappingTargets
         }
 
         var distinct = ids.Distinct().ToList();
-        if (appOnly is null)
-            return distinct.ToHashSet();
-
         var writable = (await writableAmong(distinct, ct).ConfigureAwait(false) ?? [])
             .Where(distinct.Contains)
             .ToHashSet();
+        if (notWritable is not null)
+        {
+            foreach (var id in distinct.Where(id => !writable.Contains(id)))
+                notWritable.Add(id);
+        }
+
+        if (appOnly is null)
+            return distinct.ToHashSet();
+
         var notEmailDocuments = new HashSet<Guid>();
         foreach (var chunk in distinct.Where(writable.Contains).Chunk(IdsPerQuery))
         {

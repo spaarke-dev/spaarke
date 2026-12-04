@@ -1590,15 +1590,32 @@ public static class FieldMappingEndpoints
         // Task 080: which children are email documents (EmailDocumentMappingTargets), read app-only in batches before any child is
         // written, and only when a rule targets a column refused on an email document only. A child the read does not return
         // counts as one (fail closed); a fault fails the push before anything is written.
+        var notWritable = new HashSet<Guid>();
         var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
             appOnlyEntities, targetEntity, childRecordIds, rules.Select(r => (string?)r.TargetField),
             // Only children the caller may write (asked as the caller) are read; with no answer, none is (every child counts as one).
             writableAmong ?? NoChildWritable,
-            ct);
+            ct,
+            notWritable: notWritable);
 
         foreach (var childRecordId in childRecordIds)
         {
             ct.ThrowIfCancellationRequested();
+
+            // Task 080 (UAC-r2 F1): a child the caller may not write (asked as the caller, above) fails here, before any rule, as
+            // the preview counts it: it is never written, and nothing about it is reported but the refusal. Never left to the
+            // write itself: if the rights answer was not to be had, that write could succeed unchecked.
+            if (notWritable.Contains(childRecordId))
+            {
+                failed++;
+                errors.Add(new PushFieldMappingsError
+                {
+                    RecordId = childRecordId,
+                    Error = ChildNotWritableMessage,
+                    ReasonCode = ChildNotWritableCode,
+                });
+                continue;
+            }
 
             try
             {
@@ -2305,8 +2322,15 @@ public static class FieldMappingEndpoints
     private static string CorrelationId() =>
         System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
 
+    /// <summary>Task 080 (UAC-r2 F1): the stable code and fixed text for a child the caller may not write, failed before any rule
+    /// when the push asked the caller's rights (to read the email-document markers of writable children only).</summary>
+    internal const string ChildNotWritableCode = "field_mapping.push.child_not_writable";
+
+    internal const string ChildNotWritableMessage = "Not written: you may not change this record";
+
     /// <summary>Task 080: the write filter when a caller of <see cref="ApplyMappingsToChildRecordsAsync"/> gives none: no child is
-    /// taken as writable, so no marker is read and every document child counts as an email document (fail closed).</summary>
+    /// taken as writable, so no marker is read and, when the markers are needed, every child fails as not writable (fail
+    /// closed).</summary>
     private static Task<IReadOnlyCollection<Guid>> NoChildWritable(IReadOnlyList<Guid> ids, CancellationToken ct) =>
         Task.FromResult<IReadOnlyCollection<Guid>>([]);
 
