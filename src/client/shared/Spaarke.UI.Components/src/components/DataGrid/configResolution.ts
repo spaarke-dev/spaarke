@@ -191,6 +191,38 @@ export function parseLayoutColumns(layoutXml: string | undefined): {
   }
 }
 
+/**
+ * The attribute logical names the grid needs entity metadata for: every layoutXml
+ * column, every column the config record declares, and every attribute a filter
+ * chip is pinned to (allowlist / explicit).
+ *
+ * Passed to `IDataverseClient.retrieveEntityMetadata(entityName, attributeNames)`.
+ * `Xrm.Utility.getEntityMetadata` returns an EMPTY `Attributes` collection when it
+ * is called without an attribute list (verified live, ISS-067), which leaves every
+ * column on the default renderer (raw status codes, ISO date strings) and every
+ * option-set chip without options. Returns `undefined` when nothing is declared,
+ * so the caller falls back to the argument-less call.
+ *
+ * Pure; order-stable; de-duplicated.
+ */
+export function collectRequestedAttributeNames(
+  layoutXml: string | undefined,
+  configRecord: DataGridConfiguration | null | undefined
+): string[] | undefined {
+  const names = new Set<string>();
+  const add = (name: unknown): void => {
+    if (typeof name === 'string' && name.trim().length > 0) names.add(name.trim());
+  };
+
+  for (const col of parseLayoutColumns(layoutXml).columns) add(col.name);
+  for (const name of Object.keys(configRecord?.columns ?? {})) add(name);
+  const chips = configRecord?.filterChips;
+  for (const name of chips?.allowlist ?? []) add(name);
+  for (const chip of chips?.explicit ?? []) add(chip?.field);
+
+  return names.size > 0 ? [...names] : undefined;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Renderer derivation from attribute type — used when configjson does not override
 // ─────────────────────────────────────────────────────────────────────────────
@@ -327,7 +359,9 @@ function buildResolvedColumn(
   const isPrimaryName =
     layoutCol.name === entityMetadata.primaryNameAttribute || attrMeta?.isPrimaryName === true || layoutCol.isFirstCell;
 
-  const derivedRenderer = isPrimaryName ? 'link' : rendererFromAttributeType(attrMeta?.attributeType, attrMeta?.format, attrMeta?.dateTimeBehavior);
+  const derivedRenderer = isPrimaryName
+    ? 'link'
+    : rendererFromAttributeType(attrMeta?.attributeType, attrMeta?.format, attrMeta?.dateTimeBehavior);
 
   return {
     name: layoutCol.name,
