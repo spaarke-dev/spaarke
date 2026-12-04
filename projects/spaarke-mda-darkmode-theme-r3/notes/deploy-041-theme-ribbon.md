@@ -160,3 +160,15 @@ Live theme nodes (RetrieveEntityRibbon on https://spaarkedev1.crm.dynamics.com, 
   (application)                  theme node(s): 6
 DRY RUN PASSED.
 ```
+
+## Step 3: sprk_ThemeMenu.js upload (owner "Go for both", 2026-12-04)
+`scripts/Deploy-ThemeMenuJs.ps1 -DataverseUrl https://spaarkedev1.crm.dynamics.com`: updated web resource dd0777e3-…, published that web resource only (PublishXml). 17:38:11Z–17:38:27Z.
+
+## Step 4: import slot
+uac-r2: clear (no entity/application ribbon import planned; noted the ribbon command cache lag: verify with several RetrieveEntityRibbon reads). ebilling-r1: clear. field-mapping-r1: clear (and a condition for #3643, decisions.md#native-create-condition).
+
+## Step 5: pilot -Apply, sprk_matter only (owner "Go for both")
+Inputs: one-table list + the sprk_matter part of command-bar-standard.json (10 apply, 11 skipped). Live dry run of the pilot passed first.
+Result 17:4xZ–17:43:09Z: **stopped before any import or publish.** Both packages packed; `Import-SolutionScoped.ps1` refused (D-103): publishing `sprk_matter` would also publish a pending, unpublished change that is not ours: the "Matter main form" (systemform 4fa382f2-c273-f011-b4cb-6045bdd6a665). Not from spike A (it used form copies, all reverted).
+Checked afterwards (read-only): no `SpaarkeThemeSwitchRibbons` solution on dev; sprk_matter still has its 1 old theme menu and no ThemeSwitch; the application ribbon still has its 6 theme nodes. Dev unchanged apart from the step-3 web resource.
+Waiting on the owner: publish or discard the pending Matter form change first, or re-run with `-AllowPendingCollateral` (publishes it too).
