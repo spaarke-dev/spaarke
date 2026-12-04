@@ -765,3 +765,5 @@ On that path the request's decision is the only authority and must be positive: 
 **Access review.** uac-r2 set the three conditions above (stored row and every link column; request is the authority on the excused path; must-fire and must-not-fire tests with the real resolver). Re-read requested on the PR.
 
 **uac-r2 re-read (2026-12-04): PASS** on all three conditions; no access rule touched. Confirmed that holding on an `Unresolved` request decision on the excused path is the fail-closed choice. **Dev check owed on the first real Front Door run after the door go:** a plain request on dev must decide `ResolvedFallback` (its business-unit container), not `Unresolved`; otherwise every run holds (safely). The test world shows `ResolvedFallback`; dev data is not yet proven.
+
+**On dev (2026-12-04):** uac-r2 deployed BFF `ace5b6e053` (carries #3640, merge `e1b8d64349`) on the owner's go; GATE PASS 14:08Z–14:44Z (0 exceptions, no intake warnings). FrontDoor still unset. (An earlier BEFORE for the same SHA came from uac-r2's Remote Control route without a go and was withdrawn; nothing deployed then.)
