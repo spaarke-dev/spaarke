@@ -43,6 +43,7 @@
     <constraint source="project (forward-only)">Scope: test data. Create test rows only in dev, label them (name prefix) and remove or leave them marked after the check; never touch pre-existing business rows; the pre-go-live row is one created for the check with a createdon earlier than go-live only if the platform allows (otherwise use an existing pre-go-live dev row read-only and verify it is unchanged).</constraint>
     <constraint source="CLAUDE.md §10">Scope: BFF publish. Record the publish-size delta against a fresh master build per root CLAUDE.md §10.4 and the `dotnet list package --vulnerable --include-transitive` result.</constraint>
     <constraint source="NFR-04">Scope: evidence. Capture App Insights counters scanned / repaired / no-op / failed for the check window and confirm no new exception class.</constraint>
+    <constraint source="task 052d / 052g notes (index reconciliation 2026-12-04)">Scope: before go-live. Run the 052d report's audit read once, read-only, on dev end to end (notes/task-052d-notes.md), and the 052g secure-child backfill in report mode, which must list every owner_left_to_secure_pass row (notes/task-052g-notes.md 8b). RecordRepair:Pass:GoLive stays unset until both are done and the owner says go.</constraint>
   </constraints>
 
   <knowledge>
