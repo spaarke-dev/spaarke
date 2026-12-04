@@ -477,8 +477,11 @@ internal sealed class ParentLineageWalk
 /// 81, extended by round 84): the MOST RESTRICTIVE <c>sprk_accesspermission</c> of the records at the top of its filing.
 /// </summary>
 /// <remarks>
-/// <para><b>Display only on To Do, Event and Communication.</b> No access decision reads their value (round 2 Q6; round 81):
-/// enforcement keeps reading the roots. A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
+/// <para><b>Display only on To Do, Event and Communication</b>, with one exception. No access decision reads their value (round
+/// 2 Q6; round 81): enforcement keeps reading the roots. The exception (spaarkeai-word-add-in-r1 task 160, uac-r2 review M4):
+/// THE external document narrowing hides a document from a caller who is not an internal systemuser when the first
+/// communication on its chain reads Restricted or unreadable (<c>ExternalDocumentNarrowing</c>); the communication itself is
+/// still decided by its roots. A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
 /// (BUT in future we might need to revisit)"). A DOCUMENT may narrow: under D7 (#2126) its own Restricted hides it from
 /// partners, so its stored value is max(own, inherited) and is never lowered below its own narrowing (task 189,
 /// <see cref="DecideDocument"/>).</para>
