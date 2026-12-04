@@ -189,6 +189,7 @@ This round carries the six owner-decided fixes of 2026-12-02 and task 160's open
   - **Side effects of the test** (normal pipeline behaviour, to be cleaned up with the zz- data):
     - Decision Record `8d4df05c…`: the comms gate denied the outgoing email (rule matched, confidence below threshold).
     - Decision Record `f777759b…` and event `fea9a59b…`: "Review assessed communication" on the incoming reply.
+  - **Clean-up (owner's go 2026-12-04): done and confirmed by query.** MAT-000032's assigned firm is back to empty. Deleted: the zz-195 contact, firm and fee-change Communication; the Signal; the service request; the outgoing and incoming Communications; their two archived `.eml` document rows (each restricted its Communication's delete); the outcome To Do; the review event; and the three Decision Records (owner chose to delete them). No record created after 04:25Z remains in those tables. **Left behind:** the two archived `.eml` files in SharePoint Embedded (and any search-index chunks). Only the row was deleted, as in the 2026-11-30 clean-up (deploy-log), because the BFF's `DELETE /api/documents/{id}` (file first, then row) was not callable from this session. The test emails stay in the owner's and the shared mailbox.
 - **Item 7 correction:** the owner has no Communication Account, so "your own account's archive switch" does not exist. Item 7 must run as testuser1 (whose account exists), or after an account is created for the owner (a Dataverse write, on the owner's go).
 
 ## Owner completion statement
