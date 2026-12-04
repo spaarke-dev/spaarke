@@ -11,10 +11,12 @@ public interface IDocumentDataverseService
 
     /// <summary>
     /// Reads the details a document search shows for each result, for many documents in one query (GitHub #3500). Each returned
-    /// <see cref="DocumentEntity"/> carries only <c>Id</c>, <c>Name</c>, <c>CreatedOn</c>, <c>ModifiedOn</c>, <c>CreatedBy</c>,
-    /// <c>ModifiedBy</c>, <c>FileSize</c>, <c>Summary</c>, <c>Tldr</c>, <c>GraphDriveId</c> and <c>GraphItemId</c>; use
-    /// <see cref="GetDocumentAsync"/> for a whole document. A document that no longer exists is absent from the result, not a
-    /// fault. Reads with the service's own identity, like <see cref="GetDocumentAsync"/>: the caller decides who may see each row.
+    /// <see cref="DocumentEntity"/> carries only <c>Id</c>, <c>Name</c>, <c>CreatedOn</c>, <c>ModifiedOn</c>, <c>FileSize</c>,
+    /// <c>Summary</c>, <c>Tldr</c>, <c>GraphDriveId</c> and <c>GraphItemId</c>; use <see cref="GetDocumentAsync"/> for a whole
+    /// document. A document that no longer exists is absent from the result, not a fault. Reads with the service's own identity,
+    /// like <see cref="GetDocumentAsync"/>: the caller decides who may see each row. Absent means deleted only while that identity
+    /// has organization-level Read on <c>sprk_document</c>: a document it cannot read is absent too (a single
+    /// <see cref="GetDocumentAsync"/> would fault instead).
     /// </summary>
     Task<IReadOnlyList<DocumentEntity>> GetDocumentSearchDetailsAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct = default);
     Task UpdateDocumentFieldsAsync(string documentId, Dictionary<string, object?> fields, CancellationToken ct = default);

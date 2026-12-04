@@ -573,29 +573,16 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // statecode filter, so an inactive document reads the same as through GetDocumentAsync.
         var query = new QueryExpression("sprk_document")
         {
+            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person.
             ColumnSet = new ColumnSet(
-                "sprk_documentname", "createdon", "modifiedon", "createdby", "modifiedby",
+                "sprk_documentname", "createdon", "modifiedon",
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
             TopCount = ids.Length,
         };
         query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids));
 
         var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Select(MapToDocumentSearchDetails).ToList();
-    }
-
-    /// <summary>
-    /// Maps a <c>sprk_document</c> row read by <see cref="GetDocumentSearchDetailsAsync"/>. Public and pure, like
-    /// <see cref="MapToDocumentEntity"/>, so it is tested without a ServiceClient.
-    /// </summary>
-    public static DocumentEntity MapToDocumentSearchDetails(Entity entity)
-    {
-        var doc = MapToDocumentEntity(entity);
-        // Created by / modified by: no other read fills these (#3500). A lookup read through the SDK carries the related
-        // record's primary name.
-        doc.CreatedBy = entity.GetAttributeValue<EntityReference>("createdby")?.Name;
-        doc.ModifiedBy = entity.GetAttributeValue<EntityReference>("modifiedby")?.Name;
-        return doc;
+        return results.Entities.Select(MapToDocumentEntity).ToList();
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)

@@ -588,7 +588,8 @@ public sealed class Issue3422_CrossRecordPagingTests : IClassFixture<Issue3422_C
                 .Setup(p => p.ProcessAsync(It.IsAny<SemanticSearchResponse>(), It.IsAny<SemanticSearchRequest>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((SemanticSearchResponse response, SemanticSearchRequest _, string _, CancellationToken _) => new ResultPostprocessorResult(response, WasModified: false));
 
-            // Every document in the index exists in Dataverse (GitHub #3351 drops one that does not).
+            // Every document in the index exists in Dataverse (GitHub #3351 drops one that does not). Ids that are not GUIDs are
+            // not read from Dataverse at all since #3500; their rows are kept as they are.
             var documents = new Mock<IDocumentDataverseService>();
             documents
                 .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))

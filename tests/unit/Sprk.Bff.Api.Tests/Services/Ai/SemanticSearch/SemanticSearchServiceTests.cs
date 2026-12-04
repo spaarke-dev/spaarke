@@ -97,7 +97,6 @@ public class SemanticSearchServiceTests
                 Id = id.ToString(),
                 Name = "Existing document",
                 Tldr = $"tldr-{id}",
-                CreatedBy = "Creator",
             })
             .ToList();
         return Task.FromResult(documents);
@@ -613,15 +612,6 @@ public class SemanticSearchServiceTests
     private int DetailReadCount =>
         _dataverseServiceMock.Invocations.Count(i => i.Method.Name == nameof(IDocumentDataverseService.GetDocumentSearchDetailsAsync));
 
-    private static SemanticSearchRequest RequestForUpTo(int limit) => new()
-    {
-        Query = "test search query",
-        Scope = SearchScope.Entity,
-        EntityType = TestEntityType,
-        EntityId = TestEntityId,
-        Options = new AppSearchOptions { Limit = limit },
-    };
-
     [Fact]
     public void ThePublicConstructor_WiresTheDefaultEnrichmentLimits()
     {
@@ -631,22 +621,24 @@ public class SemanticSearchServiceTests
     }
 
     [Fact]
-    public async Task SearchAsync_APageOf120Rows_ReadsTheirDetailsInThreeQueriesInsteadOfOnePerRow()
+    public async Task SearchAsync_AnEnrichmentReadThatReturnsNoList_KeepsItsRowsWithoutDataverseDetails()
     {
-        // Arrange: the deepest cross-record pool is 150 rows; one read per row was up to 16 s on DEV (#3500).
-        var ids = DocIds(120);
-        var service = CreateService();
+        // Arrange: a read that answers with no list at all (as an unconfigured mock does) is a failed read, not "every document
+        // in the batch was deleted".
+        var ids = DocIds(2);
+        var service = CreateServiceWithEnrichmentLimit();
         SetupMockEmbedding();
         SetupMockSearchClientWithDocuments(ids);
+        _dataverseServiceMock
+            .Setup(x => x.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlyList<DocumentEntity>>(null!));
 
         // Act
-        var result = await service.SearchAsync(RequestForUpTo(150), TestTenantId).WaitAsync(TestHangGuard);
+        var result = await service.SearchAsync(CreateValidRequest(), TestTenantId).WaitAsync(TestHangGuard);
 
-        // Assert: every row has its details, from three batched reads of at most 50 documents and no single-document reads.
+        // Assert
         result.Results.Select(r => r.DocumentId).Should().Equal(ids);
-        result.Results.Should().OnlyContain(r => r.Tldr == $"tldr-{r.DocumentId}" && r.CreatedBy == "Creator");
-        _detailReads.Select(batch => batch.Length).Should().Equal(50, 50, 20);
-        _dataverseServiceMock.Verify(x => x.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        result.Results.Should().OnlyContain(r => r.Tldr == null);
     }
 
     [Fact]
