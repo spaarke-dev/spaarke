@@ -138,3 +138,16 @@ Open question for the owner: was that save intentional, and did the add-in say t
 Owner pressed Send in the Spaarke compose widget (Cowork subject "MCP-R2-049-TEST – Brightwater Mutual NDA WP3"); arrived in the owner's mailbox with the 30 KB attachment. Dataverse: communication `29cf6148-28ef-f111-a5ed-002248359bb2` (14:46:14Z); one attachment row `6bcf6148-…` → document `21be120d-…` (the matter's NDA); one archived `.eml` `4acf6148-…` (14:46:17Z). Nothing doubled for this send.
 
 Owner feedback: the tracking footer ("This message is filed with Spaarke regarding … Ref: <signed token>", `CommunicationService.ApplyTrackingFooterAsync`, `TrackingFooterOptions`) is confusing and takes a lot of space; make it more discreet.
+
+### Footer check after #3595, 2026-12-03 23:57:59Z (dev BFF 8bd9d9aa4f): PASS
+
+On the owner's instruction ("You send it"), mcp-r2 sent one email to the owner's own mailbox from the Spaarke email window in Copilot **Chat** (browser pane, owner's account):
+- Subject "MCP-R2 footer check 2026-12-03", regarding MCP-R2-049-TEST, no attachments.
+- The prompt named Spaarke, and Chat opened the Spaarke window. To was empty ("recipient address not populated") and had to be typed in.
+- Widget: "Email sent. It was filed under the matter in Spaarke." Dataverse: communication `9ddb265e-75ef-f111-a5ed-002248359bb2`.
+
+The received message (owner's inbox, from the shared mailbox) ends with:
+- The footer as its own paragraph: `font-size:8pt; color:#8a8a8a; border-top:1px solid #e0e0e0; margin-top:16px; word-break:break-all`.
+- The text "This message is filed with Spaarke regarding a Spaarke record. Ref: <token>". Small grey text under a faint line, as #3595 intended.
+
+`sprk_body` stores the body without the footer: the footer is added at send time, not filed.
