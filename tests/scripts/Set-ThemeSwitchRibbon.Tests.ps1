@@ -45,7 +45,7 @@ BeforeAll {
 
     # A table's EFFECTIVE ribbon as RetrieveEntityRibbon returns it, built from the expanded template: -Grid/-Form/-SubGrid = how many
     # theme switches each bar holds; -OldRow adds one per-entity sprk.ThemeMenu.* control; -Commands are extra command ids.
-    function New-LiveRibbon([string] $Table, [int] $Grid = 1, [int] $Form = 1, [int] $SubGrid = 0, [switch] $OldRow, [string[]] $Commands = @('sprk.matter.wizard.Command'), [string[]] $Controls = @()) {
+    function New-LiveRibbon([string] $Table, [int] $Grid = 1, [int] $Form = 1, [int] $SubGrid = 0, [switch] $OldRow, [string[]] $Commands = @('sprk.matter.wizard.Command'), [string[]] $Controls = @(), [string[]] $DropGroups = @(), [string] $ExtraGridXml = '') {
         $fragment = (Get-ThemeSwitchFragment $Table $script:Template).DocumentElement
         $flyouts = @($fragment.SelectNodes('//*[local-name()="FlyoutAnchor"]'))
         $repeat = {
@@ -59,12 +59,14 @@ BeforeAll {
         $formXml = if ($Form -gt 0) { & $repeat $flyouts[1] 'Form' $Form } else { '' }
         $subXml = if ($SubGrid -gt 0) { & $repeat $flyouts[0] 'Grid' $SubGrid } else { '' }
         $old = if ($OldRow) { "<Button Id=`"sprk.ThemeMenu.$Table.SetAuto`" Command=`"sprk.ThemeMenu.$Table.SetAuto.Command`" />" } else { '' }
-        $extra = -join ($Controls | ForEach-Object { "<Button Id=`"$_`" />" })
+        $extra = (-join ($Controls | ForEach-Object { "<Button Id=`"$_`" />" })) + $ExtraGridXml
+        $gridGroup = if ($DropGroups -contains 'Grid') { "Mscrm.HomepageGrid.$Table.MainTab.Other" } else { "Mscrm.HomepageGrid.$Table.MainTab.Actions" }
+        $formGroup = if ($DropGroups -contains 'Form') { "Mscrm.Form.$Table.MainTab.Other" } else { "Mscrm.Form.$Table.MainTab.Actions" }
         $commandsXml = (-join @($fragment.SelectSingleNode("*[local-name()='CommandDefinitions']").InnerXml)) + (-join ($Commands | ForEach-Object { "<CommandDefinition Id=`"$_`"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>" }))
         $rules = $fragment.SelectSingleNode("*[local-name()='RuleDefinitions']").OuterXml
         [xml] ('<RibbonDefinitions><UI><Ribbon><Tabs>' +
-            "<Tab Id=`"Mscrm.HomepageGrid.$Table.MainTab`"><Groups><Group Id=`"Mscrm.HomepageGrid.$Table.MainTab.Actions`"><Controls Id=`"Mscrm.HomepageGrid.$Table.MainTab.Actions.Controls`">$gridXml$old$extra</Controls></Group></Groups></Tab>" +
-            "<Tab Id=`"Mscrm.Form.$Table.MainTab`"><Groups><Group Id=`"Mscrm.Form.$Table.MainTab.Actions`"><Controls Id=`"Mscrm.Form.$Table.MainTab.Actions.Controls`">$formXml</Controls></Group></Groups></Tab>" +
+            "<Tab Id=`"Mscrm.HomepageGrid.$Table.MainTab`"><Groups><Group Id=`"$gridGroup`"><Controls Id=`"Mscrm.HomepageGrid.$Table.MainTab.Actions.Controls`">$gridXml$old$extra</Controls></Group></Groups></Tab>" +
+            "<Tab Id=`"Mscrm.Form.$Table.MainTab`"><Groups><Group Id=`"$formGroup`"><Controls Id=`"Mscrm.Form.$Table.MainTab.Actions.Controls`">$formXml</Controls></Group></Groups></Tab>" +
             "<Tab Id=`"Mscrm.SubGrid.$Table.MainTab`"><Groups><Group Id=`"Mscrm.SubGrid.$Table.MainTab.Actions`"><Controls Id=`"Mscrm.SubGrid.$Table.MainTab.Actions.Controls`">$subXml</Controls></Group></Groups></Tab>" +
             "</Tabs></Ribbon></UI><CommandDefinitions>$commandsXml</CommandDefinitions>$rules</RibbonDefinitions>")
     }
@@ -261,7 +263,20 @@ Describe 'merging the switch into a table export (acceptance: remove the old, ke
 
     It 'refuses a set on a control the table''s RibbonDiff does not define, and a kind it does not support' {
         { Merge-Matter (Read-Doc $script:Export) @([pscustomobject] @{ kind = 'set'; row = 'x'; control = 'no.such.Button'; attributes = [pscustomobject] @{ LabelText = 'x' } }) } | Should -Throw "*no.such.Button*"
-        { Merge-Matter (Read-Doc $script:Export) @([pscustomobject] @{ kind = 'group'; row = 'x' }) } | Should -Throw "*not supported*"
+        { Merge-Matter (Read-Doc $script:Export) @([pscustomobject] @{ kind = 'explode'; row = 'x' }) } | Should -Throw "*not supported*"
+    }
+
+    It 'a table with no customisation also gets a command-bar fix (a hide row) in the same pass, and nothing else changes' {
+        $hide = [pscustomobject] @{ kind = 'hide'; bar = 'HomepageGrid'; row = 'project-hide'; location = 'Mscrm.HomepageGrid.sprk_project.Charts' }
+        $doc = Read-Doc (Join-Path $script:Fx 'export-no-customisation.RibbonDiff.xml')
+        $result = Merge-TableRibbonDiff $doc 'sprk_project' $script:Template @($hide)
+        $hideNode = $doc.SelectSingleNode('//*[local-name()="HideCustomAction"]')
+        $hideNode.GetAttribute('HideActionId') | Should -Be 'sprk.Mscrm.HomepageGrid.sprk_project.Charts.Hide'
+        $hideNode.GetAttribute('Location') | Should -Be 'Mscrm.HomepageGrid.sprk_project.Charts'
+        @($doc.SelectNodes('//*[local-name()="HideCustomAction"]')) | Should -HaveCount 1
+        @(Get-Ids $doc | Where-Object { $_ -notlike 'sprk.ThemeSwitch.sprk_project.*' -and $_ -ne 'Mscrm.Templates' }) | Should -HaveCount 0
+        @(Get-Ids $doc | Where-Object { $_ -like '*CustomAction' }) | Should -HaveCount 2
+        $result.Removed | Should -HaveCount 0
     }
 
     It 'throws, so nothing is imported, when a per-entity theme node would survive the merge' {
@@ -336,7 +351,7 @@ Describe 'the command-bar standard' {
         # with the agreement recorded, the same kind of change applies (sprk_matter's remove carries ownedBy + agreement)
         $matter = Get-CommandBarChanges $standard 'sprk_matter'
         $matter.Waiting | Should -HaveCount 0
-        @($matter.Apply | Where-Object ownedBy) | Should -HaveCount 1
+        @($matter.Apply | Where-Object ownedBy) | Should -HaveCount 2
     }
 
     It 'a table with no entry has no changes' {
@@ -355,6 +370,229 @@ Describe 'the command-bar standard' {
         $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
         Set-Content -LiteralPath $path -Value $Json
         { Read-CommandBarStandard $path (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter') } | Should -Throw "*$Expect*"
+    }
+}
+
+Describe 'command-bar ownership (the loader requires ownedBy; the agreement must be a GitHub issue-comment URL)' {
+    BeforeAll {
+        $script:Schema = Join-Path $script:Dir 'command-bar-standard.schema.json'
+        function Read-StandardText([string] $Json) {
+            $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+            Set-Content -LiteralPath $path -Value $Json
+            Read-CommandBarStandard $path $script:Schema @('sprk_matter')
+        }
+        function New-StandardJson([string] $Row) { "{`"version`":1,`"tables`":{`"sprk_matter`":[$Row]}}" }
+    }
+
+    It 'refuses, naming ownedBy, a row on a control another project owns that does not name its owner: <Name>' -ForEach @(
+        @{ Name = 'set on a sprk.* control'; Row = '{"kind":"set","bar":"Form","row":"r","control":"sprk.Wizard.Matter.CreateEvent.Button","attributes":{"LabelText":"x"}}' }
+        @{ Name = 'remove of a sprk.* CustomAction'; Row = '{"kind":"remove","bar":"Form","row":"r","customAction":"sprk.Wizard.Matter.PlaybookLibrary.CustomAction"}' }
+        @{ Name = 'group'; Row = '{"kind":"group","bar":"Form","row":"r","menu":{"id":"sprk.CommandBar.sprk_matter.Form.Create","label":"Create","location":"Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children","sequence":"60"},"members":["sprk.Wizard.Matter.CreateEvent.Button"]}' }
+        @{ Name = 'unhide of a HideCustomAction'; Row = '{"kind":"unhide","bar":"Form","row":"r","hideAction":"sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide"}' }
+        @{ Name = 'hide of a sprk.* control'; Row = '{"kind":"hide","bar":"Form","row":"r","location":"sprk.Wizard.Matter.CreateEvent.Button"}' }
+    ) {
+        { Read-StandardText (New-StandardJson $Row) } | Should -Throw '*ownedBy*'
+    }
+
+    It 'accepts a row that needs no owner: a hide of a platform or AccessChecker control, and a set on the switch''s own node' -ForEach @(
+        @{ Row = '{"kind":"hide","bar":"HomepageGrid","row":"r","location":"Mscrm.HomepageGrid.sprk_matter.Charts"}' }
+        @{ Row = '{"kind":"hide","bar":"Form","row":"r","location":"AccessChecker.OpenDialog.sprk_matter.Button"}' }
+        @{ Row = '{"kind":"set","bar":"Form","row":"r","control":"sprk.ThemeSwitch.sprk_matter.Form.Flyout","attributes":{"Sequence":"900"}}' }
+    ) {
+        { Read-StandardText (New-StandardJson $Row) } | Should -Not -Throw
+    }
+
+    It 'accepts the same rows once they name an owner' {
+        $row = '{"kind":"set","bar":"Form","row":"r","control":"sprk.Wizard.Matter.CreateEvent.Button","attributes":{"LabelText":"x"},"ownedBy":"wizard ribbon family"}'
+        { Read-StandardText (New-StandardJson $row) } | Should -Not -Throw
+    }
+
+    It 'never lets a Theme switch control be hidden, and refuses an id that is not a plain ribbon id' -ForEach @(
+        @{ Row = '{"kind":"hide","bar":"Form","row":"r","location":"sprk.ThemeSwitch.sprk_matter.Form.Flyout","ownedBy":"x"}' }
+        @{ Row = '{"kind":"hide","bar":"Form","row":"r","location":"Mscrm.X'' or ''a''=''a"}' }
+        @{ Row = '{"kind":"group","bar":"Form","row":"r","menu":{"id":"sprk.CommandBar.sprk_matter.Form.Create","label":"Create","location":"Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children","sequence":"60"},"members":[],"ownedBy":"x"}' }
+    ) {
+        { Read-StandardText (New-StandardJson $Row) } | Should -Throw '*does not match*'
+    }
+
+    It 'a row that bypasses the loader is still refused at the merge (Get-CommandBarChanges asserts the same rule)' {
+        $standard = [pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @([pscustomobject] @{ kind = 'remove'; row = 'r'; customAction = 'sprk.Wizard.Matter.PlaybookLibrary.CustomAction' }) } }
+        { Get-CommandBarChanges $standard 'sprk_matter' } | Should -Throw '*ownedBy*'
+    }
+
+    It 'applies a row whose agreement is a GitHub issue-comment URL; skips and reports one whose agreement is missing or is anything else' -ForEach @(
+        @{ Agreement = 'https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-4000000001'; Applied = $true }
+        @{ Agreement = 'https://example.invalid/agreed'; Applied = $false }
+        @{ Agreement = 'https://github.com/other-org/spaarke/issues/3000#issuecomment-1'; Applied = $false }
+        @{ Agreement = 'https://github.com/spaarke-dev/spaarke/issues/3000'; Applied = $false }
+        @{ Agreement = 'https://github.com/spaarke-dev/spaarke/pull/3000#issuecomment-1'; Applied = $false }
+        @{ Agreement = 'agreed on the call'; Applied = $false }
+        @{ Agreement = $null; Applied = $false }
+    ) {
+        $row = [pscustomobject] @{ kind = 'remove'; row = 'r1'; customAction = 'sprk.Wizard.Matter.PlaybookLibrary.CustomAction'; ownedBy = 'wizard ribbon family' }
+        if ($Agreement) { $row | Add-Member agreement $Agreement }
+        $changes = Get-CommandBarChanges ([pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @($row) } }) 'sprk_matter'
+        $changes.Apply.Count | Should -Be ([int] $Applied)
+        $changes.Waiting.Count | Should -Be ([int] (-not $Applied))
+        if (-not $Applied) {
+            $message = Format-SkippedChange 'sprk_matter' $changes.Waiting[0]
+            $message | Should -Match "^SKIPPED sprk_matter: r1 touches wizard ribbon family's control; "
+            if ($Agreement) { $message | Should -Match 'is not a GitHub issue-comment URL' } else { $message | Should -Match 'no recorded agreement' }
+        }
+    }
+
+    It 'the dry run lists a row with a malformed agreement as SKIPPED' {
+        $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', (Join-Path $script:Fx 'command-bar' 'bad-agreement.json'))
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match "SKIPPED sprk_matter: fx-bad-agreement touches wizard ribbon family's control; its agreement 'https://example.invalid/agreed' is not a GitHub issue-comment URL"
+        $r.Output | Should -Match '0 change\(s\) to apply, 1 skipped'
+    }
+}
+
+Describe 'command-bar change kinds (one fixture and test per kind; the input task 044 writes)' {
+    BeforeAll {
+        $script:CbDir = Join-Path $script:Fx 'command-bar'
+        $script:CbExport = Join-Path $script:CbDir 'ribbondiff-matter-form.xml'
+        function Merge-CommandBar([string] $Kind, [xml] $Doc = (Read-Doc $script:CbExport)) {
+            $standard = Read-CommandBarStandard (Join-Path $script:CbDir "$Kind.json") (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter')
+            $changes = Get-CommandBarChanges $standard 'sprk_matter'
+            if ($changes.Waiting.Count -gt 0) { throw "fixture $Kind.json has a row that waits for an agreement" }
+            $result = Merge-TableRibbonDiff $Doc 'sprk_matter' $script:Template $changes.Apply
+            [pscustomobject] @{ Doc = $Doc; Result = $result; Changes = $changes.Apply; Standard = $standard }
+        }
+        # Everything except the listed ids is exactly as exported (theme ids aside, which the merge owns).
+        function Assert-OthersUnchanged([xml] $After, [string[]] $Except = @(), [string[]] $Added = @()) {
+            $before = Get-OwnedNodes (Read-Doc $script:CbExport)
+            $now = Get-OwnedNodes $After
+            foreach ($id in $before.Keys) {
+                if ($Except -contains $id) { continue }
+                $now.ContainsKey($id) | Should -BeTrue -Because "$id must survive"
+                $now[$id] | Should -BeExactly $before[$id] -Because "$id must be unchanged"
+            }
+            @($now.Keys | Where-Object { -not $before.ContainsKey($_) } | Sort-Object) | Should -Be @($Added | Sort-Object)
+        }
+    }
+
+    It 'the fixture holds what the kinds act on' {
+        $ids = Get-Ids (Read-Doc $script:CbExport)
+        foreach ($id in 'sprk.Wizard.Matter.CreateEvent.Button', 'sprk.Wizard.Matter.PlaybookLibrary.CustomAction', 'sprk.Matter.NewWizard.Grid.Button') { $ids | Should -Contain $id }
+        (Read-Doc $script:CbExport).SelectSingleNode('//*[@HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide"]') | Should -Not -BeNullOrEmpty
+    }
+
+    It 'hide: adds a HideCustomAction for a platform control, an AccessChecker control and a sprk.* control; nothing else changes' {
+        $r = Merge-CommandBar 'hide'
+        $expected = @{
+            'sprk.Mscrm.HomepageGrid.sprk_matter.Charts.Hide'               = 'Mscrm.HomepageGrid.sprk_matter.Charts'
+            'sprk.AccessChecker.OpenDialog.sprk_matter.Button.Hide'         = 'AccessChecker.OpenDialog.sprk_matter.Button'
+            'sprk.sprk.Wizard.Matter.CreateEvent.Button.Hide'               = 'sprk.Wizard.Matter.CreateEvent.Button'
+        }
+        foreach ($id in $expected.Keys) { $r.Doc.SelectSingleNode("//*[@HideActionId='$id']").GetAttribute('Location') | Should -Be $expected[$id] }
+        Assert-OthersUnchanged $r.Doc -Added $expected.Keys
+        # a second pass does not stack a second hide
+        [void] (Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes)
+        @($r.Doc.SelectNodes('//*[local-name()="HideCustomAction"]')) | Should -HaveCount 5
+    }
+
+    It 'unhide: removes the named dead HideCustomAction only, reports it as touched (not lost), and is idempotent' {
+        $r = Merge-CommandBar 'unhide'
+        $r.Doc.SelectSingleNode('//*[@HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide"]') | Should -BeNullOrEmpty
+        $r.Result.Touched | Should -Contain 'sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide'
+        Assert-OthersUnchanged $r.Doc -Except @('sprk.Mscrm.HomepageGrid.sprk_matter.MBPF.ConvertTo.Hide')
+        $again = Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes
+        $again.Touched | Should -HaveCount 0
+        @($r.Doc.SelectNodes('//*[local-name()="HideCustomAction"]')) | Should -HaveCount 1
+    }
+
+    It 'set: relabels, re-icons and re-sequences a control the RibbonDiff defines, and changes nothing else' {
+        $r = Merge-CommandBar 'set'
+        $button = $r.Doc.SelectSingleNode('//*[@Id="sprk.Matter.NewWizard.Grid.Button"]')
+        $button.GetAttribute('LabelText') | Should -Be 'New Matter'
+        $button.GetAttribute('ModernImage') | Should -Be 'Add'
+        $button.GetAttribute('Sequence') | Should -Be '1'
+        $button.GetAttribute('Command') | Should -Be 'sprk.Matter.NewWizard.Grid.Command'
+        Assert-OthersUnchanged $r.Doc -Except @('sprk.Matter.NewWizard.Grid.CustomAction')
+    }
+
+    It 'set: fails with a clear error naming the control and the table when the RibbonDiff does not define it' {
+        $change = [pscustomobject] @{ kind = 'set'; row = 'fx-set-missing'; control = 'sprk.No.Such.Button'; attributes = [pscustomobject] @{ LabelText = 'x' }; ownedBy = 'x'; agreement = 'https://github.com/spaarke-dev/spaarke/issues/1#issuecomment-1' }
+        { Merge-TableRibbonDiff (Read-Doc $script:CbExport) 'sprk_matter' $script:Template @($change) } | Should -Throw "*fx-set-missing*sprk.No.Such.Button*not defined in this table's RibbonDiff*"
+    }
+
+    It 'group: adds the Create menu and moves the named buttons into its section, in the listed order; nothing else changes' {
+        $r = Merge-CommandBar 'group'
+        $menu = 'sprk.CommandBar.sprk_matter.Form.Create'
+        $action = $r.Doc.SelectSingleNode("//*[local-name()='CustomAction'][@Id='$menu.CustomAction']")
+        $action.GetAttribute('Location') | Should -Be 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'
+        $action.GetAttribute('Sequence') | Should -Be '60'
+        $flyout = $action.SelectSingleNode('.//*[local-name()="FlyoutAnchor"]')
+        $flyout.GetAttribute('Id') | Should -Be $menu
+        $flyout.GetAttribute('ModernImage') | Should -Be 'Add'
+        $flyout.GetAttribute('LabelText') | Should -Be "`$LocLabels:$menu.Label"
+        $flyout.SelectSingleNode('Menu').GetAttribute('Id') | Should -Be "$menu.Menu"
+        $flyout.SelectSingleNode('Menu/MenuSection').GetAttribute('Id') | Should -Be "$menu.Section"
+        $flyout.SelectSingleNode('Menu/MenuSection/Controls').GetAttribute('Id') | Should -Be "$menu.Controls"
+        $r.Doc.SelectSingleNode("//*[local-name()='CommandDefinition'][@Id='$menu.Command']") | Should -Not -BeNullOrEmpty
+        $r.Doc.SelectSingleNode("//*[local-name()='LocLabel'][@Id='$menu.Label']//*[local-name()='Title']").GetAttribute('description') | Should -Be 'Create'
+
+        $members = 'CreateEvent', 'CreateProject', 'CreateTodo', 'SummarizeFiles', 'FindSimilar'
+        for ($i = 0; $i -lt $members.Count; $i++) {
+            $moved = $r.Doc.SelectSingleNode("//*[local-name()='CustomAction'][@Id='sprk.Wizard.Matter.$($members[$i]).CustomAction']")
+            $moved.GetAttribute('Location') | Should -Be "$menu.Controls._children"
+            $moved.GetAttribute('Sequence') | Should -Be ([string] (10 * ($i + 1)))
+            $moved.SelectSingleNode('.//*[local-name()="Button"]').HasAttribute('TemplateAlias') | Should -BeFalse
+        }
+        # the Create To Do button keeps its own icon; the Playbook Library CustomAction (not a member) is untouched
+        $r.Doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.CreateTodo.Button"]').GetAttribute('Image16by16') | Should -Be '$webresource:sprk_ToDoCheckmark32.svg'
+        $movedIds = $members | ForEach-Object { "sprk.Wizard.Matter.$_.CustomAction" }
+        Assert-OthersUnchanged $r.Doc -Except $movedIds -Added @("$menu.CustomAction", "$menu.Command", "$menu.Label")
+        $r.Result.Touched | Should -Contain $menu
+    }
+
+    It 'group: is idempotent (a second merge of the output gives the same output and one menu)' {
+        $r = Merge-CommandBar 'group'
+        $first = Save-ToText $r.Doc
+        $again = Read-Doc (Join-Path $TestDrive 'group-first.xml' | ForEach-Object { Set-Content -LiteralPath $_ -Value $first -NoNewline; $_ })
+        [void] (Merge-TableRibbonDiff $again 'sprk_matter' $script:Template $r.Changes)
+        (Save-ToText $again) | Should -BeExactly $first
+        @($again.SelectNodes('//*[@Id="sprk.CommandBar.sprk_matter.Form.Create"]')) | Should -HaveCount 1
+    }
+
+    It 'group: fails naming the member when it is not defined in the RibbonDiff, and changes nothing' {
+        $r = Read-Doc $script:CbExport
+        $before = Save-ToText $r
+        $change = [pscustomobject] @{ kind = 'group'; row = 'fx-group-missing'; menu = [pscustomobject] @{ id = 'sprk.CommandBar.sprk_matter.Form.Create'; label = 'Create'; location = 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'; sequence = '60' }; members = @('sprk.Wizard.Matter.CreateEvent.Button', 'sprk.Wizard.Matter.Nope.Button'); ownedBy = 'x' }
+        { Invoke-CommandBarChange $r.DocumentElement $change } | Should -Throw "*fx-group-missing*sprk.Wizard.Matter.Nope.Button*"
+        (Save-ToText $r) | Should -BeExactly $before
+    }
+
+    It 'remove: removes the CustomAction and everything in it, keeps the command and label, reports the ids as touched; idempotent' {
+        $r = Merge-CommandBar 'remove'
+        $r.Doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.PlaybookLibrary.CustomAction"]') | Should -BeNullOrEmpty
+        $r.Doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.PlaybookLibrary.Flyout"]') | Should -BeNullOrEmpty
+        $r.Doc.SelectSingleNode('//*[local-name()="CommandDefinition"][@Id="sprk.Wizard.Matter.PlaybookLibrary.Command"]') | Should -Not -BeNullOrEmpty
+        $r.Result.Touched | Should -Contain 'sprk.Wizard.Matter.PlaybookLibrary.Button'
+        Assert-OthersUnchanged $r.Doc -Except @('sprk.Wizard.Matter.PlaybookLibrary.CustomAction')
+        $again = Merge-TableRibbonDiff $r.Doc 'sprk_matter' $script:Template $r.Changes
+        $again.Touched | Should -HaveCount 0
+    }
+
+    It 'refuses a kind it does not support' {
+        { Invoke-CommandBarChange (Read-Doc $script:CbExport).DocumentElement ([pscustomobject] @{ kind = 'explode'; row = 'x' }) } | Should -Throw '*not supported*'
+    }
+
+    It 'the merge guard: a control the merge loses that no change explains stops it, naming the control (control ids, not only command ids)' {
+        Mock Invoke-CommandBarChange {
+            $victim = $Root.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.PlaybookLibrary.CustomAction"]')
+            [void] $victim.ParentNode.RemoveChild($victim)
+            @()
+        }
+        $change = [pscustomobject] @{ kind = 'hide'; row = 'x'; location = 'Mscrm.X' }
+        { Merge-TableRibbonDiff (Read-Doc $script:CbExport) 'sprk_matter' $script:Template @($change) } | Should -Throw '*dropped existing control*sprk.Wizard.Matter.PlaybookLibrary.CustomAction*'
+    }
+
+    It 'the merge guard does not fire when a change explains the loss (remove) or when only theme nodes go' {
+        { Merge-CommandBar 'remove' } | Should -Not -Throw
+        { Merge-TableRibbonDiff (Read-Doc (Join-Path $script:Fx 'export-sprk_matter.RibbonDiff.xml')) 'sprk_matter' $script:Template } | Should -Not -Throw
     }
 }
 
@@ -411,6 +649,104 @@ Describe '-Verify checks (offline live-ribbon fixtures)' {
     }
 }
 
+Describe '-Verify compares control ids too (a lost control, or a hidden control that reappears, fails unless a row or the theme change explains it)' {
+    BeforeAll {
+        $script:SendMenu = '<FlyoutAnchor Id="Mscrm.HomepageGrid.sprk_matter.Send"><Menu><MenuSection><Controls><Button Id="Mscrm.HomepageGrid.sprk_matter.Send.Selected" /></Controls></MenuSection></Menu></FlyoutAnchor>'
+        $script:PlaybookMenu = '<FlyoutAnchor Id="sprk.Wizard.Matter.PlaybookLibrary.Flyout"><Menu><MenuSection><Controls><Button Id="sprk.Wizard.Matter.PlaybookLibrary.Button" /></Controls></MenuSection></Menu></FlyoutAnchor>'
+        $script:Url = 'https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1'
+        function Get-Failures($Live, $BeforeRibbon, [object[]] $Changes = @(), [string[]] $Explained = @()) {
+            Test-LiveTable 'sprk_matter' $Live @() $Changes (Get-LiveControls $BeforeRibbon) $Explained
+        }
+    }
+
+    It 'records Button, FlyoutAnchor and SplitButton ids with the control above each' {
+        $map = Get-LiveControls (New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu)
+        $map['Mscrm.HomepageGrid.sprk_matter.Send'] | Should -Be ''
+        $map['Mscrm.HomepageGrid.sprk_matter.Send.Selected'] | Should -Be 'Mscrm.HomepageGrid.sprk_matter.Send'
+        $map.Contains('sprk.ThemeSwitch.sprk_matter.Grid1.Light') | Should -BeTrue
+        $map['sprk.ThemeSwitch.sprk_matter.Grid1.Light'] | Should -Be 'sprk.ThemeSwitch.sprk_matter.Grid1.Flyout'
+    }
+
+    It 'passes when every control is as before' {
+        $ribbon = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        (Get-Failures $ribbon $ribbon).Count | Should -Be 0
+    }
+
+    It 'fails a control that was visible before and is gone, naming it' {
+        $before = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        $failures = Get-Failures (New-LiveRibbon 'sprk_matter') $before
+        ($failures -join '|') | Should -Match 'a control present before the import is gone.*: Mscrm\.HomepageGrid\.sprk_matter\.Send(\||$)'
+        ($failures -join '|') | Should -Match 'Mscrm\.HomepageGrid\.sprk_matter\.Send\.Selected'
+    }
+
+    It 'fails a hidden control that is visible again (a lost hide), naming it' {
+        $live = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        $failures = Get-Failures $live (New-LiveRibbon 'sprk_matter')
+        ($failures -join '|') | Should -Match 'visible that was not before.*: Mscrm\.HomepageGrid\.sprk_matter\.Send(\||$)'
+    }
+
+    It 'a hide row explains a control (and the controls below it) that went' {
+        $before = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        $hide = [pscustomobject] @{ kind = 'hide'; bar = 'HomepageGrid'; row = 'r'; location = 'Mscrm.HomepageGrid.sprk_matter.Send' }
+        (Get-Failures (New-LiveRibbon 'sprk_matter') $before @($hide)).Count | Should -Be 0
+    }
+
+    It 'a hide row does not excuse a different control that went' {
+        $before = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu -Controls 'Mscrm.HomepageGrid.sprk_matter.Other'
+        $hide = [pscustomobject] @{ kind = 'hide'; bar = 'HomepageGrid'; row = 'r'; location = 'Mscrm.HomepageGrid.sprk_matter.Send' }
+        ((Get-Failures (New-LiveRibbon 'sprk_matter') $before @($hide)) -join '|') | Should -Match 'Mscrm\.HomepageGrid\.sprk_matter\.Other'
+    }
+
+    It 'a remove row explains the CustomAction''s control and what is below it' {
+        $before = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:PlaybookMenu
+        $remove = [pscustomobject] @{ kind = 'remove'; bar = 'Form'; row = 'r'; customAction = 'sprk.Wizard.Matter.PlaybookLibrary.CustomAction'; control = 'sprk.Wizard.Matter.PlaybookLibrary.Flyout'; ownedBy = 'x' }
+        (Get-Failures (New-LiveRibbon 'sprk_matter') $before @($remove)).Count | Should -Be 0
+        (Get-Failures (New-LiveRibbon 'sprk_matter') $before @()).Count | Should -BeGreaterThan 0
+    }
+
+    It 'an unhide row explains a control that appears (the hide it removed was hiding it); without the row it fails' {
+        $live = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        $unhide = [pscustomobject] @{ kind = 'unhide'; bar = 'HomepageGrid'; row = 'r'; hideAction = 'sprk.Mscrm.HomepageGrid.sprk_matter.Send.Hide'; ownedBy = 'x' }
+        (Get-Failures $live (New-LiveRibbon 'sprk_matter') @($unhide)).Count | Should -Be 0
+        (Get-Failures $live (New-LiveRibbon 'sprk_matter') @()).Count | Should -BeGreaterThan 0
+    }
+
+    It 'a group row explains the new menu; the theme switch explains its own controls; ids the merge recorded as touched are explained' {
+        $menu = '<FlyoutAnchor Id="sprk.CommandBar.sprk_matter.Form.Create"><Menu><MenuSection><Controls><Button Id="sprk.Wizard.Matter.CreateEvent.Button" /></Controls></MenuSection></Menu></FlyoutAnchor>'
+        $before = New-LiveRibbon 'sprk_matter' -Grid 0 -Form 0 -Controls 'sprk.Wizard.Matter.CreateEvent.Button'
+        $live = New-LiveRibbon 'sprk_matter' -ExtraGridXml $menu
+        $group = [pscustomobject] @{ kind = 'group'; bar = 'Form'; row = 'r'; menu = [pscustomobject] @{ id = 'sprk.CommandBar.sprk_matter.Form.Create' }; members = @('sprk.Wizard.Matter.CreateEvent.Button'); ownedBy = 'x' }
+        (Get-Failures $live $before @($group)).Count | Should -Be 0 -Because 'the theme switch (new) and the menu (group row) are both explained'
+        ((Get-Failures $live $before @()) -join '|') | Should -Match 'sprk\.CommandBar\.sprk_matter\.Form\.Create'
+        (Get-Failures $live $before @() @('sprk.CommandBar.sprk_matter.Form.Create')).Count | Should -Be 0
+    }
+
+    It 'a before-list with no controls (the old shape) skips the control comparison; an empty control list does not' {
+        $live = New-LiveRibbon 'sprk_matter' -ExtraGridXml $script:SendMenu
+        (Test-LiveTable 'sprk_matter' $live @() @() $null).Count | Should -Be 0
+        (Test-LiveTable 'sprk_matter' $live @() @() ([ordered] @{})).Count | Should -BeGreaterThan 0
+    }
+
+    It 'reads a before-list entry in either shape' {
+        (ConvertTo-BeforeEntry @('a', 'b')).Commands | Should -Be @('a', 'b')
+        (ConvertTo-BeforeEntry @('a', 'b')).Controls | Should -BeNullOrEmpty
+        $object = '{"commands":["c1"],"controls":{"x":"","y":"x"},"explained":["e1"]}' | ConvertFrom-Json
+        $entry = ConvertTo-BeforeEntry $object
+        $entry.Commands | Should -Be @('c1')
+        $entry.Controls['y'] | Should -Be 'x'
+        $entry.Explained | Should -Be @('e1')
+        (ConvertTo-BeforeEntry $null).Commands | Should -HaveCount 0
+    }
+
+    It 'checks a group row in the live ribbon: the menu must hold every member' {
+        $menu = '<FlyoutAnchor Id="sprk.CommandBar.sprk_matter.Form.Create"><Menu><MenuSection><Controls><Button Id="sprk.Wizard.Matter.CreateEvent.Button" /></Controls></MenuSection></Menu></FlyoutAnchor>'
+        $group = [pscustomobject] @{ kind = 'group'; bar = 'Form'; row = 'r-group'; menu = [pscustomobject] @{ id = 'sprk.CommandBar.sprk_matter.Form.Create' }; members = @('sprk.Wizard.Matter.CreateEvent.Button'); ownedBy = 'x' }
+        Test-StandardChange (New-LiveRibbon 'sprk_matter' -ExtraGridXml $menu) $group | Should -BeNullOrEmpty
+        Test-StandardChange (New-LiveRibbon 'sprk_matter') $group | Should -Match 'r-group.*menu sprk\.CommandBar\.sprk_matter\.Form\.Create is not on the Form bar'
+        Test-StandardChange (New-LiveRibbon 'sprk_matter' -ExtraGridXml $menu.Replace('sprk.Wizard.Matter.CreateEvent.Button', 'sprk.Other.Button')) $group | Should -Match 'sprk\.Wizard\.Matter\.CreateEvent\.Button is not inside the menu'
+    }
+}
+
 Describe '-Verify as a command (child process, offline fixtures)' {
     BeforeAll {
         $script:TwoTables = Join-Path $script:Fx 'tables-two.json'
@@ -452,6 +788,27 @@ Describe '-Verify as a command (child process, offline fixtures)' {
         $r.Output | Should -Match '\[PASS\] sprk_project.*all 1 before-commands present'
     }
 
+    It 'with a before-list that records controls (the shape -Apply writes), passes when they are all accounted for' {
+        $dir = New-GoodLiveDir
+        $before = Join-Path $TestDrive 'before-controls.json'
+        $entry = { param($t) [ordered] @{ commands = @('sprk.matter.wizard.Command'); controls = (Get-LiveControls (New-LiveRibbon $t)); explained = @() } }
+        [ordered] @{ sprk_matter = (& $entry 'sprk_matter'); sprk_project = (& $entry 'sprk_project'); '(application)' = @() } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $before
+        $r = Invoke-VerifyRun $dir $before
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match '\[PASS\] sprk_matter.*all 1 before-commands present; all \d+ before-controls accounted for'
+    }
+
+    It 'with a before-list that records controls, fails a control that was visible and is gone, naming it' {
+        $dir = New-GoodLiveDir
+        $before = Join-Path $TestDrive 'before-lost-control.json'
+        $controls = Get-LiveControls (New-LiveRibbon 'sprk_matter')
+        $controls['Mscrm.HomepageGrid.sprk_matter.Send'] = ''
+        [ordered] @{ sprk_matter = [ordered] @{ commands = @(); controls = $controls; explained = @() }; '(application)' = @() } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $before
+        $r = Invoke-VerifyRun $dir $before
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match 'FAIL\] sprk_matter: a control present before the import is gone and no standard row explains it: Mscrm\.HomepageGrid\.sprk_matter\.Send'
+    }
+
     It 'fails when the application ribbon still holds the global theme action' {
         $dir = New-LiveDir @{ sprk_matter = (New-LiveRibbon 'sprk_matter').OuterXml; sprk_project = (New-LiveRibbon 'sprk_project').OuterXml } (Read-Doc (Join-Path $script:Fx 'application-export.RibbonCustomization.xml'))
         $r = Invoke-VerifyRun $dir
@@ -489,6 +846,34 @@ Describe 'parameter guards (each throws before any network call)' {
         $r.Output | Should -Match 'SpaarkeCore'
         $r.Output | Should -Not -Match 'APPLY to'
     }
+
+    It 'SpaarkeCore in sourceSolutions of the table list (read after the parameters): -Apply and the dry run both refuse, before any network call' -ForEach @(
+        @{ Arguments = @('-Apply', '-EnvironmentUrl', 'https://example.invalid') }
+        @{ Arguments = @() }
+    ) {
+        $r = Get-ChildProcessResult (@('-TablesPath', (Join-Path $script:Fx 'tables-spaarkecore.json')) + $Arguments)
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match 'SpaarkeCore.*sourceSolutions'
+        $r.Output | Should -Not -Match 'APPLY to'
+        $r.Output | Should -Not -Match 'DRY RUN PASSED'
+    }
+
+    It 'does not refuse a table list that names other solutions (the guard is not a blanket stop)' {
+        $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'))
+        $r.ExitCode | Should -Be 0
+    }
+
+    It '-Apply with -LiveRibbonDir: throws before anything runs (the offline fixtures would feed the checks while export and import hit the environment)' {
+        $r = Get-ChildProcessResult @('-Apply', '-EnvironmentUrl', 'https://example.invalid', '-LiveRibbonDir', (New-GoodLiveDir), '-TablesPath', (Join-Path $script:Fx 'tables-two.json'))
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Match '-LiveRibbonDir is for offline -Verify and dry runs'
+        $r.Output | Should -Not -Match 'APPLY to'
+    }
+
+    It '-Verify and the dry run still accept -LiveRibbonDir (the guard is for -Apply only)' {
+        (Get-ChildProcessResult @('-Verify', '-LiveRibbonDir', (New-GoodLiveDir), '-TablesPath', (Join-Path $script:Fx 'tables-two.json')) ).ExitCode | Should -Be 0
+        (Get-ChildProcessResult @('-LiveRibbonDir', (New-GoodLiveDir), '-TablesPath', (Join-Path $script:Fx 'tables-two.json'))).ExitCode | Should -Be 0
+    }
 }
 
 Describe 'the default invocation (dry run)' {
@@ -509,6 +894,18 @@ Describe 'the default invocation (dry run)' {
         $r.Output | Should -Match '\(application\)\s+theme node\(s\): 0'
     }
 
+    It 'with a live read, fails and names a table whose ribbon lacks the Actions group the switch goes in: <Name>' -ForEach @(
+        @{ Name = 'no HomepageGrid Actions group'; Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.Actions' }
+        @{ Name = 'no Form Actions group'; Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.Actions' }
+    ) {
+        $dir = New-LiveDir @{ sprk_matter = (New-LiveRibbon 'sprk_matter').OuterXml; sprk_project = (New-LiveRibbon 'sprk_project' -DropGroups $Drop).OuterXml } $script:CleanApplication
+        $r = Get-ChildProcessResult @('-LiveRibbonDir', $dir, '-TablesPath', (Join-Path $script:Fx 'tables-two.json'))
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match ('\[FAIL\] sprk_project: the live ribbon has no ' + [regex]::Escape($Group) + ' group')
+        $r.Output | Should -Not -Match '\[FAIL\] sprk_matter'
+        $r.Output | Should -Match 'DRY RUN FAILED'
+    }
+
     It 'lists a command-bar change that waits for another project''s agreement as SKIPPED' {
         $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', (Join-Path $script:Fx 'standard-sample.json'))
         $r.ExitCode | Should -Be 0
@@ -517,51 +914,145 @@ Describe 'the default invocation (dry run)' {
     }
 }
 
-Describe '-Apply (every outside call mocked)' {
+Describe 'pac output never becomes a function''s return value (a leaked line made -Apply crash at the export, and exit (array) exits 0)' {
+    BeforeEach {
+        $script:FakePac = Join-Path $TestDrive ('fakepac-' + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $script:FakePac -Value "'pac says hello'; 'and a second line'; exit 0"
+        $script:PacExe = $script:FakePac
+    }
+
+    It 'Invoke-Pac returns nothing, whatever pac prints' {
+        @(Invoke-Pac @('solution', 'export')) | Should -HaveCount 0
+    }
+
+    It 'Invoke-Pac still throws with pac''s exit code when pac fails' {
+        Set-Content -LiteralPath $script:FakePac -Value "'boom'; exit 7"
+        { Invoke-Pac @('solution', 'export') } | Should -Throw '*solution export failed (7)*'
+    }
+
+    It 'Export-UnpackedSolution returns exactly one value: the unpacked folder' {
+        $out = @(Export-UnpackedSolution 'SpaarkeMaster' $TestDrive)
+        $out | Should -HaveCount 1
+        $out[0] | Should -Be (Join-Path $TestDrive 'SpaarkeMaster.unpacked')
+    }
+
+    It 'Export-UnpackedSolution returns one value even when its caller''s pac wrapper prints (it guards its own return value)' {
+        Mock Invoke-Pac { 'noisy line 1'; 'noisy line 2' }
+        $out = @(Export-UnpackedSolution 'SpaarkeMaster' $TestDrive)
+        $out | Should -HaveCount 1
+    }
+
+    It 'Resolve-ExitCode: exactly one integer is the exit code; anything else is a failure (2), never 0' {
+        Resolve-ExitCode @(0) | Should -Be 0
+        Resolve-ExitCode @(1) | Should -Be 1
+        Resolve-ExitCode @('a leaked line', 0) | Should -Be 2
+        Resolve-ExitCode @('a leaked line', 1) | Should -Be 2
+        Resolve-ExitCode @() | Should -Be 2
+        Resolve-ExitCode @('1') | Should -Be 2
+    }
+}
+
+Describe 'Invoke-ScopedImport hands -AllowPendingCollateral to scripts/Import-SolutionScoped.ps1, and nothing it prints becomes a return value' {
+    BeforeAll {
+        $script:FakeRepo = Join-Path $TestDrive 'fakerepo'
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:FakeRepo 'scripts') | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:FakeRepo 'scripts' 'Import-SolutionScoped.ps1') -Value @'
+param([string] $EnvironmentUrl, [string] $ZipPath, [string] $SolutionUniqueName, [switch] $AllowPendingCollateral)
+[pscustomobject] @{ Allow = [bool] $AllowPendingCollateral; Zip = $ZipPath; Solution = $SolutionUniqueName; Url = $EnvironmentUrl } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'called.json')
+'import script noise'
+'more noise'
+'@
+    }
+
+    It 'passes the switch only when asked, and returns nothing' -ForEach @(
+        @{ Ask = $false }
+        @{ Ask = $true }
+    ) {
+        Mock git { $script:FakeRepo }
+        $out = @(if ($Ask) { Invoke-ScopedImport 'x.zip' 'SpaarkeThemeSwitchRibbons' -AllowPendingCollateral } else { Invoke-ScopedImport 'x.zip' 'SpaarkeThemeSwitchRibbons' })
+        $out | Should -HaveCount 0
+        $called = Get-Content -Raw (Join-Path $script:FakeRepo 'scripts' 'called.json') | ConvertFrom-Json
+        $called.Allow | Should -Be $Ask
+        $called.Solution | Should -Be 'SpaarkeThemeSwitchRibbons'
+        $called.Url | Should -Be 'https://example.invalid'
+    }
+}
+
+Describe '-Apply (every outside call mocked; pac prints noise and its export, unpack and pack run through the real wrappers)' {
     BeforeAll {
         $script:Config = [pscustomobject] @{ Tables = @('sprk_matter', 'sprk_project'); SourceSolutions = @('SpaarkeMaster') }
         $script:NoStandard = Get-Content -Raw (Join-Path $script:Dir 'command-bar-standard.json') | ConvertFrom-Json -Depth 20
         $script:SolutionXml = '<?xml version="1.0" encoding="utf-8"?><ImportExportXml><SolutionManifest><UniqueName>SpaarkeMaster</UniqueName><LocalizedNames><LocalizedName description="Master" languagecode="1033" /></LocalizedNames><Descriptions /><Version>9.9.9.9</Version><Managed>0</Managed><Publisher><UniqueName>examplepub</UniqueName><CustomizationPrefix>sprk</CustomizationPrefix></Publisher><RootComponents><RootComponent type="1" schemaName="sprk_matter" behavior="0" /></RootComponents><MissingDependencies><MissingDependency /></MissingDependencies></SolutionManifest></ImportExportXml>'
-        function Invoke-Apply([string] $Work, $Standard = $script:NoStandard, $Config = $script:Config) {
-            Invoke-ThemeSwitchApply $Config $Standard $script:Template @('SpaarkeMaster') 'ApplicationRibbon' 'SpaarkeThemeSwitchRibbons' $Work
+        function Invoke-Apply([string] $Work, $Standard = $script:NoStandard, $Config = $script:Config, [switch] $AllowPendingCollateral) {
+            Invoke-ThemeSwitchApply $Config $Standard $script:Template @('SpaarkeMaster') 'ApplicationRibbon' 'SpaarkeThemeSwitchRibbons' $Work -AllowPendingCollateral:$AllowPendingCollateral
+        }
+        function New-WorkDir([string] $Name) { $dir = Join-Path $TestDrive $Name; New-Item -ItemType Directory $dir | Out-Null; $dir }
+        # What `pac solution unpack` leaves in --folder for each solution.
+        function Write-FakeUnpack([string] $Zip, [string] $Folder) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $Folder 'Other') | Out-Null
+            if ([IO.Path]::GetFileNameWithoutExtension($Zip) -eq 'ApplicationRibbon') {
+                Copy-Item -LiteralPath (Join-Path $script:Fx 'application-export.RibbonCustomization.xml') -Destination (Join-Path $Folder 'Other/RibbonCustomization.xml')
+                return
+            }
+            Set-Content -LiteralPath (Join-Path $Folder 'Other/Solution.xml') -Value $script:SolutionXml
+            foreach ($entity in @{ sprk_Matter = 'export-sprk_matter.RibbonDiff.xml'; sprk_Project = 'export-no-customisation.RibbonDiff.xml' }.GetEnumerator()) {
+                if ($script:SkipEntities -contains $entity.Key) { continue }
+                $entityDir = Join-Path $Folder "Entities/$($entity.Key)"
+                New-Item -ItemType Directory -Force -Path $entityDir | Out-Null
+                Copy-Item -LiteralPath (Join-Path $script:Fx $entity.Value) -Destination (Join-Path $entityDir 'RibbonDiff.xml')
+                Set-Content -LiteralPath (Join-Path $entityDir 'Entity.xml') -Value "<Entity><Name LocalizedName=`"$($entity.Key)`" OriginalName=`"$($entity.Key)`">$($entity.Key)</Name></Entity>"
+            }
         }
     }
 
     BeforeEach {
         $script:SkipEntities = @()
-        $script:Imports = New-Object System.Collections.Generic.List[string]
+        $script:FailPack = $null
+        $script:FailImport = $null
+        $script:Events = New-Object System.Collections.Generic.List[string]
+        $script:ImportFlags = New-Object System.Collections.Generic.List[bool]
+        $script:ExportChecks = New-Object System.Collections.Generic.List[object]
+        $script:AppReads = 0
+        $script:LiveDir = $null
         Mock Get-DvToken { 'token' }
         Mock Start-Sleep { }
         Mock Get-LiveApplicationRibbon { $script:CleanApplication }
         Mock Get-LiveRibbon { New-LiveRibbon $Table }
-        Mock Invoke-Pac { }
-        Mock Invoke-ScopedImport { $script:Imports.Add($Solution) }
-        Mock Invoke-ExportCurrentCheck { @() }
-        Mock Export-UnpackedSolution {
-            $dir = Join-Path $Dir "$Name.unpacked"
-            New-Item -ItemType Directory -Force -Path (Join-Path $dir 'Other') | Out-Null
-            if ($Name -eq 'ApplicationRibbon') {
-                Copy-Item -LiteralPath (Join-Path $script:Fx 'application-export.RibbonCustomization.xml') -Destination (Join-Path $dir 'Other/RibbonCustomization.xml')
-            }
-            else {
-                Set-Content -LiteralPath (Join-Path $dir 'Other/Solution.xml') -Value $script:SolutionXml
-                foreach ($entity in @{ sprk_Matter = 'export-sprk_matter.RibbonDiff.xml'; sprk_Project = 'export-no-customisation.RibbonDiff.xml' }.GetEnumerator()) {
-                    if ($script:SkipEntities -contains $entity.Key) { continue }
-                    $folder = Join-Path $dir "Entities/$($entity.Key)"
-                    New-Item -ItemType Directory -Force -Path $folder | Out-Null
-                    Copy-Item -LiteralPath (Join-Path $script:Fx $entity.Value) -Destination (Join-Path $folder 'RibbonDiff.xml')
-                    Set-Content -LiteralPath (Join-Path $folder 'Entity.xml') -Value "<Entity><Name LocalizedName=`"$($entity.Key)`" OriginalName=`"$($entity.Key)`">$($entity.Key)</Name></Entity>"
+        # pac prints; a real pac does too. The wrappers must keep that out of their return values.
+        Mock Invoke-Pac {
+            Write-Output "pac noise: $($Arguments -join ' ')"
+            Write-Output 'pac noise: second line'
+            $arg = { param($name) $Arguments[[array]::IndexOf($Arguments, $name) + 1] }
+            switch ($Arguments[1]) {
+                'export' { Set-Content -LiteralPath (& $arg '--path') -Value 'zip' }
+                'unpack' { Write-FakeUnpack (& $arg '--zipfile') (& $arg '--folder') }
+                'pack' {
+                    $zip = & $arg '--zipfile'
+                    if ($script:FailPack -and (Split-Path -Leaf $zip) -like "$script:FailPack*") { throw "pac solution pack failed (1)." }
+                    Set-Content -LiteralPath $zip -Value 'packed'
+                    $script:Events.Add("pack:$([IO.Path]::GetFileNameWithoutExtension($zip).Replace('.merged', ''))")
                 }
             }
-            $dir
         }
+        Mock Invoke-ScopedImport {
+            Write-Output 'import noise'
+            if ($script:FailImport -eq $Solution) { throw 'publish failed.' }
+            $script:Events.Add("import:$Solution")
+            $script:ImportFlags.Add([bool] $AllowPendingCollateral)
+        }
+        Mock Invoke-ExportCurrentCheck { $script:ExportChecks.Add($UnpackedDir); @() }
     }
 
-    It 'merges every listed table and the application ribbon, imports the ribbon package then the application ribbon, and verifies' {
-        $work = Join-Path $TestDrive 'apply-ok'; New-Item -ItemType Directory $work | Out-Null
-        $code = @(Invoke-Apply $work) | Select-Object -Last 1
-        $code | Should -Be 0
-        $script:Imports | Should -Be @('SpaarkeThemeSwitchRibbons', 'ApplicationRibbon')
+    It 'returns exactly one value (the exit code) although pac and the import print: merges every listed table and the application ribbon, imports, verifies' {
+        $work = New-WorkDir 'apply-ok'
+        $out = @(Invoke-Apply $work)
+        $out | Should -HaveCount 1
+        $out[0] | Should -BeOfType [int]
+        $out[0] | Should -Be 0
+        Resolve-ExitCode $out | Should -Be 0
+        ($script:Events | Where-Object { $_ -like 'import:*' }) | Should -Be @('import:SpaarkeThemeSwitchRibbons', 'import:ApplicationRibbon')
+        Should -Invoke Invoke-Pac -ParameterFilter { $Arguments[1] -eq 'export' } -Times 2 -Exactly
+        Should -Invoke Invoke-Pac -ParameterFilter { $Arguments[1] -eq 'unpack' } -Times 2 -Exactly
         Should -Invoke Invoke-Pac -ParameterFilter { $Arguments[1] -eq 'pack' } -Times 2 -Exactly
 
         $matter = Read-Doc (Join-Path $work 'SpaarkeThemeSwitchRibbons.unpacked/Entities/sprk_Matter/RibbonDiff.xml')
@@ -575,8 +1066,58 @@ Describe '-Apply (every outside call mocked)' {
         (Get-Ids $application) | Should -Contain 'sprk.Global.SidePaneManager.Button'
     }
 
-    It 'builds a ribbon-only package: the publisher from the fresh export, entity shells with behavior 2, no entity definition' {
-        $work = Join-Path $TestDrive 'apply-package'; New-Item -ItemType Directory $work | Out-Null
+    It 'a failed verify gives exit code 1, from exactly one value; the process would not exit 0' {
+        $work = New-WorkDir 'apply-verify-fails'
+        Mock Get-LiveRibbon { New-LiveRibbon $Table -Form 0 }
+        $out = @(Invoke-Apply $work)
+        $out | Should -HaveCount 1
+        $out[0] | Should -Be 1
+        Resolve-ExitCode $out | Should -Be 1
+        Should -Invoke Start-Sleep -Times 5 -Exactly
+    }
+
+    It 'passes on a retry when the effective ribbon catches up with the publish' {
+        $work = New-WorkDir 'apply-catchup'
+        $script:Reads = 0
+        Mock Get-LiveRibbon { $script:Reads++; if ($script:Reads -le 4) { New-LiveRibbon $Table -Form 0 } else { New-LiveRibbon $Table } }
+        $out = @(Invoke-Apply $work)
+        $out | Should -HaveCount 1
+        $out[0] | Should -Be 0
+        Should -Invoke Start-Sleep -Times 1 -Exactly
+    }
+
+    It 'packs BOTH packages before it imports either, then imports the ribbon package and the application ribbon' {
+        $work = New-WorkDir 'apply-order'
+        [void] (Invoke-Apply $work)
+        @($script:Events | Where-Object { $_ -like 'pack:*' -or $_ -like 'import:*' }) | Should -Be @('pack:SpaarkeThemeSwitchRibbons', 'pack:ApplicationRibbon', 'import:SpaarkeThemeSwitchRibbons', 'import:ApplicationRibbon')
+    }
+
+    It 'imports nothing when the second package cannot be packed' {
+        $work = New-WorkDir 'apply-packfail'
+        $script:FailPack = 'ApplicationRibbon'
+        { Invoke-Apply $work } | Should -Throw '*pac solution pack failed*'
+        Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
+    }
+
+    It 'says which imports completed and which did not when an import fails' -ForEach @(
+        @{ Fails = 'ApplicationRibbon'; Expect = '*Scoped import of ApplicationRibbon failed: publish failed.*Imports completed: SpaarkeThemeSwitchRibbons.*Not imported: ApplicationRibbon.*' }
+        @{ Fails = 'SpaarkeThemeSwitchRibbons'; Expect = '*Scoped import of SpaarkeThemeSwitchRibbons failed*Imports completed: none.*Not imported: SpaarkeThemeSwitchRibbons, ApplicationRibbon.*' }
+    ) {
+        $work = New-WorkDir "apply-importfail-$Fails"
+        $script:FailImport = $Fails
+        { Invoke-Apply $work } | Should -Throw $Expect
+    }
+
+    It 'passes -AllowPendingCollateral to both imports only when asked' {
+        [void] (Invoke-Apply (New-WorkDir 'apply-collateral-default'))
+        $script:ImportFlags | Should -Be @($false, $false)
+        $script:ImportFlags.Clear()
+        [void] (Invoke-Apply (New-WorkDir 'apply-collateral-on') -AllowPendingCollateral)
+        $script:ImportFlags | Should -Be @($true, $true)
+    }
+
+    It 'builds a ribbon-only package: the publisher from the fresh export, lower-case RootComponent names, behavior 2, no entity definition' {
+        $work = New-WorkDir 'apply-package'
         [void] (Invoke-Apply $work)
         $staging = Join-Path $work 'SpaarkeThemeSwitchRibbons.unpacked'
         [xml] $solution = Get-Content -Raw (Join-Path $staging 'Other/Solution.xml')
@@ -586,20 +1127,63 @@ Describe '-Apply (every outside call mocked)' {
         $components = @($manifest.SelectNodes('RootComponents/RootComponent'))
         $components | Should -HaveCount 2
         foreach ($c in $components) { $c.GetAttribute('behavior') | Should -Be '2'; $c.GetAttribute('type') | Should -Be '1' }
+        $names = @($components | ForEach-Object { $_.GetAttribute('schemaName') })
+        $names | Should -Be @('sprk_matter', 'sprk_project')
+        foreach ($name in $names) { $name | Should -BeExactly $name.ToLowerInvariant() }
         [xml] $shell = Get-Content -Raw (Join-Path $staging 'Entities/sprk_Matter/Entity.xml')
         $shell.SelectNodes('//attribute').Count | Should -Be 0
     }
 
-    It 'writes the live before-list first, including the application ribbon' {
-        $work = Join-Path $TestDrive 'apply-before'; New-Item -ItemType Directory $work | Out-Null
+    It 'empties the staging folder first: a reused -WorkDir does not carry a table or a file an earlier run left' {
+        $work = New-WorkDir 'apply-reused'
+        $staging = Join-Path $work 'SpaarkeThemeSwitchRibbons.unpacked'
+        New-Item -ItemType Directory -Force -Path (Join-Path $staging 'Entities/sprk_OldTable') | Out-Null
+        Set-Content -LiteralPath (Join-Path $staging 'Entities/sprk_OldTable/RibbonDiff.xml') -Value '<RibbonDiffXml />'
+        Set-Content -LiteralPath (Join-Path $staging 'leftover.txt') -Value 'x'
+        [void] (Invoke-Apply $work)
+        Test-Path (Join-Path $staging 'Entities/sprk_OldTable') | Should -BeFalse
+        Test-Path (Join-Path $staging 'leftover.txt') | Should -BeFalse
+        @(Get-ChildItem (Join-Path $staging 'Entities') -Directory | ForEach-Object Name | Sort-Object) | Should -Be @('sprk_Matter', 'sprk_Project')
+        [xml] $solution = Get-Content -Raw (Join-Path $staging 'Other/Solution.xml')
+        @($solution.SelectNodes('//RootComponent')) | Should -HaveCount 2
+    }
+
+    It 'New-RibbonPackage refuses to empty a folder that is not a <solution>.unpacked staging folder' {
+        { New-RibbonPackage @() @() (Join-Path $TestDrive 'important-files') 'X' } | Should -Throw '*Refusing to clear*'
+    }
+
+    It 'refuses -LiveRibbonDir: with offline fixtures its checks would not read the environment' {
+        $script:LiveDir = 'C:\somewhere\fixtures'
+        try { { Invoke-Apply (New-WorkDir 'apply-livedir') } | Should -Throw '*-LiveRibbonDir is for offline*' }
+        finally { $script:LiveDir = $null }
+        Should -Invoke Get-DvToken -Times 0 -Exactly
+        Should -Invoke Invoke-Pac -Times 0 -Exactly
+    }
+
+    It 'writes the live before-list first: commands and visible controls per table, and the application ribbon''s commands' {
+        $work = New-WorkDir 'apply-before'
         [void] (Invoke-Apply $work)
         $before = Get-Content -Raw (Join-Path $work 'before.json') | ConvertFrom-Json
-        @($before.sprk_matter) | Should -Contain 'sprk.matter.wizard.Command'
+        @($before.sprk_matter.commands) | Should -Contain 'sprk.matter.wizard.Command'
+        @($before.sprk_matter.controls.PSObject.Properties.Name) | Should -Contain 'sprk.ThemeSwitch.sprk_matter.Grid1.Flyout'
         $before.PSObject.Properties.Name | Should -Contain '(application)'
+        @($before.'(application)') | Should -Not -BeNullOrEmpty
+    }
+
+    It 'REFUSES, importing nothing, when a listed table''s live ribbon lacks the Actions group the switch goes in, before any export' -ForEach @(
+        @{ Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.Actions' }
+        @{ Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.Actions' }
+    ) {
+        $work = New-WorkDir "apply-nogroup-$($Drop[0])"
+        $script:DropGroups = $Drop
+        Mock Get-LiveRibbon { if ($Table -eq 'sprk_project') { New-LiveRibbon $Table -DropGroups $script:DropGroups } else { New-LiveRibbon $Table } }
+        { Invoke-Apply $work } | Should -Throw "*sprk_project: $Group*Nothing was imported*"
+        Should -Invoke Invoke-Pac -Times 0 -Exactly
+        Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
     }
 
     It 'REFUSES, importing nothing, when the export lacks or holds an older version of something the environment holds' {
-        $work = Join-Path $TestDrive 'apply-stale'; New-Item -ItemType Directory $work | Out-Null
+        $work = New-WorkDir 'apply-stale'
         Mock Invoke-ExportCurrentCheck { @('sprk_Matter: command sprk.matter.live.Only is missing from the export') }
         { Invoke-Apply $work } | Should -Throw '*Nothing was imported*'
         Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
@@ -607,7 +1191,7 @@ Describe '-Apply (every outside call mocked)' {
     }
 
     It 'REFUSES, importing nothing, when the application ribbon export lacks a sprk.* command the environment has' {
-        $work = Join-Path $TestDrive 'apply-stale-app'; New-Item -ItemType Directory $work | Out-Null
+        $work = New-WorkDir 'apply-stale-app'
         $live = Read-Doc (Join-Path $script:Fx 'application-export.RibbonCustomization.xml')
         $command = $live.SelectSingleNode('//*[local-name()="CommandDefinitions"]').AppendChild($live.CreateElement('CommandDefinition'))
         $command.SetAttribute('Id', 'sprk.Global.OnlyLive.Command')
@@ -618,33 +1202,90 @@ Describe '-Apply (every outside call mocked)' {
     }
 
     It 'REFUSES, importing nothing, when a listed table is in none of the exports' {
-        $work = Join-Path $TestDrive 'apply-missing'; New-Item -ItemType Directory $work | Out-Null
+        $work = New-WorkDir 'apply-missing'
         $script:SkipEntities = @('sprk_Project')
         { Invoke-Apply $work } | Should -Throw '*sprk_project*Nothing was imported*'
         Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
     }
 
     It 'imports nothing when a command-bar change cannot be applied' {
-        $work = Join-Path $TestDrive 'apply-badchange'; New-Item -ItemType Directory $work | Out-Null
-        $bad = [pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @([pscustomobject] @{ kind = 'set'; row = 'x'; control = 'no.such.Button'; attributes = [pscustomobject] @{ LabelText = 'x' } }) } }
+        $work = New-WorkDir 'apply-badchange'
+        $bad = [pscustomobject] @{ tables = [pscustomobject] @{ sprk_matter = @([pscustomobject] @{ kind = 'set'; row = 'x'; control = 'no.such.Button'; attributes = [pscustomobject] @{ LabelText = 'x' }; ownedBy = 'x'; agreement = 'https://github.com/spaarke-dev/spaarke/issues/1#issuecomment-1' }) } }
         { Invoke-Apply $work $bad } | Should -Throw '*no.such.Button*'
         Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
     }
 
-    It 'retries the verify on a bounded schedule and reports failure when the ribbon never catches up' {
-        $work = Join-Path $TestDrive 'apply-lag'; New-Item -ItemType Directory $work | Out-Null
-        Mock Get-LiveRibbon { New-LiveRibbon $Table -Form 0 }
-        $code = @(Invoke-Apply $work) | Select-Object -Last 1
-        $code | Should -Be 1
-        Should -Invoke Start-Sleep -Times 5 -Exactly
+    It 'applies a command-bar row with its agreement and skips (reports) one without, in the same pass' {
+        $work = New-WorkDir 'apply-rows'
+        $standard = Get-Content -Raw (Join-Path $script:Fx 'standard-sample.json') | ConvertFrom-Json -Depth 20
+        $standard.tables.PSObject.Properties.Remove('sprk_project')
+        $standard.tables.sprk_matter[2].agreement = 'https://example.invalid/agreed'
+        @(Invoke-Apply $work $standard) | Should -HaveCount 1
+        $matter = Read-Doc (Join-Path $work 'SpaarkeThemeSwitchRibbons.unpacked/Entities/sprk_Matter/RibbonDiff.xml')
+        $matter.SelectSingleNode('//*[@HideActionId="sprk.Mscrm.HomepageGrid.sprk_matter.Charts.Hide"]') | Should -Not -BeNullOrEmpty
+        $matter.SelectSingleNode('//*[@Id="sprk.matter.wizard.Button"]').GetAttribute('LabelText') | Should -Be 'New Matter'
+        $matter.SelectSingleNode('//*[@Id="sprk.Access.Matter.Form.CustomAction"]') | Should -Not -BeNullOrEmpty -Because 'its agreement is not a GitHub issue-comment URL, so the remove row waits'
     }
 
-    It 'passes on a retry when the effective ribbon catches up with the publish' {
-        $work = Join-Path $TestDrive 'apply-catchup'; New-Item -ItemType Directory $work | Out-Null
-        $script:Reads = 0
-        Mock Get-LiveRibbon { $script:Reads++; if ($script:Reads -le 4) { New-LiveRibbon $Table -Form 0 } else { New-LiveRibbon $Table } }
-        $code = @(Invoke-Apply $work) | Select-Object -Last 1
-        $code | Should -Be 0
-        Should -Invoke Start-Sleep -Times 1 -Exactly
+    It 're-runs the export-current check on the MERGED content right before it packs, and refuses what it finds that nothing explains' {
+        $work = New-WorkDir 'apply-merged-check'
+        $script:ExportChecks.Clear()
+        $script:MergedSeen = $null
+        Mock Invoke-ExportCurrentCheck {
+            $script:ExportChecks.Add($UnpackedDir)
+            if ($script:ExportChecks.Count -eq 2) {
+                $script:MergedSeen = (Get-Content -Raw (Join-Path $UnpackedDir 'Entities/sprk_Matter/RibbonDiff.xml')) -match 'sprk\.ThemeSwitch\.sprk_matter\.Grid\.CustomAction'
+                return @('sprk_Matter: custom/hide action or label sprk.Late.Added.CustomAction missing')
+            }
+            @()
+        }
+        { Invoke-Apply $work } | Should -Throw '*merged package*sprk.Late.Added.CustomAction*Nothing was imported*'
+        $script:ExportChecks | Should -HaveCount 2
+        $script:ExportChecks[1] | Should -Be (Join-Path $work 'SpaarkeThemeSwitchRibbons.unpacked')
+        $script:MergedSeen | Should -BeTrue -Because 'the second check reads the staging folder after the merge was saved'
+        Should -Invoke Invoke-Pac -ParameterFilter { $Arguments[1] -eq 'pack' } -Times 0 -Exactly
+        Should -Invoke Invoke-ScopedImport -Times 0 -Exactly
+    }
+
+    It 'the merged-content check ignores theme ids and ids a command-bar change touched, and nothing else' {
+        $work = New-WorkDir 'apply-merged-ignored'
+        $standard = Get-Content -Raw (Join-Path $script:Fx 'standard-sample.json') | ConvertFrom-Json -Depth 20
+        $standard.tables.PSObject.Properties.Remove('sprk_project')
+        Mock Invoke-ExportCurrentCheck {
+            $script:ExportChecks.Add($UnpackedDir)
+            if ($script:ExportChecks.Count -eq 2) {
+                return @(
+                    'sprk_Matter: custom/hide action or label sprk.ThemeMenu.Matter.FlyoutAnchor.CustomAction missing'
+                    'sprk_Matter: command sprk.ThemeMenu.Matter.SetAuto.Command missing'
+                    'sprk_Matter: custom/hide action or label sprk.ThemeSwitch.sprk_matter.Grid.CustomAction changed (the live content differs from the export)'
+                    'sprk_Matter: custom/hide action or label sprk.Access.Matter.Form.CustomAction missing'
+                    'sprk_Matter: custom/hide action or label sprk.matter.wizard.CustomAction changed (the live content differs from the export)'
+                )
+            }
+            @()
+        }
+        $script:ExportChecks.Clear()
+        # the remove row (sprk.Access.Matter.Form.CustomAction) and the set row (sprk.matter.wizard.Button, in sprk.matter.wizard.CustomAction) are touched; nothing else is
+        { Invoke-Apply $work $standard } | Should -Not -Throw
+        $script:ExportChecks | Should -HaveCount 2
+    }
+
+    It 'refuses a merged application ribbon that lacks a sprk.* command the environment gained since the export; the theme commands it dropped are not that' {
+        $work = New-WorkDir 'apply-merged-app'
+        $script:AppReads = 0
+        $script:WithTheme = Read-Doc (Join-Path $script:Fx 'application-export.RibbonCustomization.xml')
+        Mock Get-LiveApplicationRibbon { $script:AppReads++; if ($script:AppReads -le 3) { $script:WithTheme } else { $script:CleanApplication } }
+        $out = @(Invoke-Apply $work)
+        $out[0] | Should -Be 0 -Because 'the live ribbon still held the global theme action when it was checked; the merge removes it on purpose'
+
+        $script:Events.Clear()
+        $work2 = New-WorkDir 'apply-merged-app-late'
+        $script:AppReads = 0
+        $late = Read-Doc (Join-Path $script:Fx 'application-export.RibbonCustomization.xml')
+        $late.SelectSingleNode('//*[local-name()="CommandDefinitions"]').AppendChild($late.CreateElement('CommandDefinition')).SetAttribute('Id', 'sprk.Global.AddedLate.Command')
+        $script:LateApp = $late
+        Mock Get-LiveApplicationRibbon { $script:AppReads++; if ($script:AppReads -eq 3) { $script:LateApp } else { $script:WithTheme } }
+        { Invoke-Apply $work2 } | Should -Throw '*merged application ribbon*sprk.Global.AddedLate.Command*Nothing was imported*'
+        @($script:Events | Where-Object { $_ -like 'import:*' -or $_ -like 'pack:*' }) | Should -HaveCount 0
     }
 }

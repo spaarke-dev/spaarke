@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Command-bar standard (read by Set-ThemeSwitchRibbon.ps1)",
-  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a platform control), set (attributes of a control this table's RibbonDiff defines), remove (a CustomAction this table's RibbonDiff defines). A change that touches a control another project owns carries ownedBy; it is applied only when agreement is also set.",
+  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId), set (relabel / icon / sequence of a control this table's RibbonDiff defines), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed.",
   "type": "object",
   "required": ["version", "tables"],
   "additionalProperties": false,
@@ -16,7 +16,9 @@
         "items": {
           "oneOf": [
             { "$ref": "#/definitions/hide" },
+            { "$ref": "#/definitions/unhide" },
             { "$ref": "#/definitions/set" },
+            { "$ref": "#/definitions/group" },
             { "$ref": "#/definitions/remove" }
           ]
         }
@@ -25,12 +27,14 @@
   },
   "definitions": {
     "bar": { "enum": ["HomepageGrid", "Form", "SubGrid"] },
+    "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.]*$", "description": "A ribbon id (letters, digits, underscore, dot)." },
+    "notThemeSwitch": { "not": { "pattern": "^sprk\\.ThemeSwitch\\." } },
     "trace": {
       "type": "object",
       "properties": {
         "row": { "type": "string", "minLength": 1, "description": "The approved review row (notes/ribbon-review) this change implements." },
-        "ownedBy": { "type": "string", "minLength": 1, "description": "The other project or family that owns the control. Without agreement the change is skipped and reported." },
-        "agreement": { "type": "string", "minLength": 1, "description": "Where that owner agreed (issue comment URL)." }
+        "ownedBy": { "type": "string", "minLength": 1, "description": "The other project or family that owns the control. Required where the loader says so; without a valid agreement the change is skipped and reported." },
+        "agreement": { "type": "string", "description": "Where that owner agreed: a GitHub issue-comment URL (https://github.com/spaarke-dev/spaarke/issues/<n>#issuecomment-<n>). Anything else leaves the row skipped." }
       }
     },
     "hide": {
@@ -43,7 +47,23 @@
         "row": { "$ref": "#/definitions/trace/properties/row" },
         "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
         "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
-        "location": { "type": "string", "pattern": "^Mscrm\\.[A-Za-z0-9_.]+$", "description": "Id of the platform control to hide, e.g. Mscrm.HomepageGrid.sprk_matter.Charts. The HideActionId is sprk.<location>.Hide." }
+        "location": {
+          "allOf": [{ "$ref": "#/definitions/id" }, { "$ref": "#/definitions/notThemeSwitch" }],
+          "description": "Id of the control to hide, e.g. Mscrm.HomepageGrid.sprk_matter.Charts or AccessChecker.OpenDialog.sprk_matter.Button. The HideActionId is sprk.<location>.Hide. A sprk.* control needs ownedBy."
+        }
+      }
+    },
+    "unhide": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "hideAction"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "unhide" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "hideAction": { "$ref": "#/definitions/id", "description": "HideActionId of an existing HideCustomAction in this table's RibbonDiff, removed (a dead hide). Already gone is not an error." }
       }
     },
     "set": {
@@ -56,7 +76,7 @@
         "row": { "$ref": "#/definitions/trace/properties/row" },
         "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
         "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
-        "control": { "type": "string", "minLength": 1, "description": "Id of a Button or FlyoutAnchor in this table's exported RibbonDiff." },
+        "control": { "$ref": "#/definitions/id", "description": "Id of a Button, FlyoutAnchor or CustomAction in this table's exported RibbonDiff; the merge fails with a clear error when it is not defined there." },
         "attributes": {
           "type": "object",
           "minProperties": 1,
@@ -74,6 +94,38 @@
         }
       }
     },
+    "group": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "menu", "members"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "group" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "menu": {
+          "type": "object",
+          "required": ["id", "label", "location", "sequence"],
+          "additionalProperties": false,
+          "description": "The new FlyoutAnchor menu. Its ids are <id>, <id>.CustomAction, <id>.Command, <id>.Label, <id>.Menu, <id>.Section and <id>.Controls.",
+          "properties": {
+            "id": { "allOf": [{ "$ref": "#/definitions/id" }, { "$ref": "#/definitions/notThemeSwitch" }] },
+            "label": { "type": "string", "minLength": 1 },
+            "icon": { "type": "string", "description": "A $webresource:<name> (Image16by16 and Image32by32) or a Fluent ModernImage name." },
+            "location": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.]*\\.Controls\\._children$", "description": "Where the menu goes, e.g. Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children." },
+            "sequence": { "type": "string", "pattern": "^[0-9]+$" }
+          }
+        },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/id" },
+          "description": "Ids of existing buttons defined in this table's RibbonDiff, moved into the menu in this order (their CustomActions are re-targeted into the menu's section and re-sequenced 10, 20, ...)."
+        }
+      }
+    },
     "remove": {
       "type": "object",
       "required": ["kind", "bar", "row", "customAction"],
@@ -84,8 +136,8 @@
         "row": { "$ref": "#/definitions/trace/properties/row" },
         "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
         "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
-        "customAction": { "type": "string", "minLength": 1, "description": "Id of a CustomAction in this table's exported RibbonDiff." },
-        "control": { "type": "string", "description": "Id of the control that CustomAction adds; -Verify fails while the live ribbon still has it." }
+        "customAction": { "$ref": "#/definitions/id", "description": "Id of a CustomAction in this table's exported RibbonDiff." },
+        "control": { "$ref": "#/definitions/id", "description": "Id of the control that CustomAction adds; -Verify fails while the live ribbon still has it." }
       }
     }
   }

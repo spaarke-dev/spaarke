@@ -10,7 +10,7 @@
 
       theme-switch.template.xml      the one definition ({table} placeholder)
       theme-switch.tables.json       the tables that get it (adding a table is one line)
-      command-bar-standard.json      per-table command-bar changes (hide / set / remove), merged in the SAME per-table pass so
+      command-bar-standard.json      per-table command-bar changes (hide / unhide / set / group / remove), merged in the SAME pass so
                                      each table is imported once (content: task 044; schema: command-bar-standard.schema.json)
 
       DRY RUN (default; writes nothing, exit 0 = pass): validates the template, the table list and the command-bar standard
@@ -63,7 +63,12 @@
 
 .PARAMETER LiveRibbonDir
     Offline fixtures: a folder with <table>.xml (an effective ribbon) per table and _application.xml. -Verify and the dry
-    run read these instead of the environment. Used by the tests.
+    run read these instead of the environment. Used by the tests. Never with -Apply (the script throws: the export and the
+    import would hit the environment while the checks read the fixtures).
+
+.PARAMETER AllowPendingCollateral
+    -Apply: passed to scripts/Import-SolutionScoped.ps1 -AllowPendingCollateral (D-103: publishing would also publish someone
+    else's pending, unpublished changes). Off by default: the import stops and lists them.
 
 .EXAMPLE
     pwsh ./Set-ThemeSwitchRibbon.ps1                                                       # dry run, sources only
@@ -82,6 +87,7 @@ param(
     [string] $BeforeList,
     [string] $WorkDir,
     [string] $LiveRibbonDir,
+    [switch] $AllowPendingCollateral,
     [string] $TablesPath,
     [string] $StandardPath,
     [string] $TemplatePath
@@ -112,28 +118,71 @@ function Read-ThemeSwitchTables([string] $Path) {
     [pscustomobject] @{ Tables = $tables; SourceSolutions = @($cfg.sourceSolutions) }
 }
 
-# Loader for command-bar-standard.json: schema check, then every table must be one the switch is merged into.
+# Loader for command-bar-standard.json: schema check, then every table must be one the switch is merged into, then every row's
+# ownership (a row that touches a control this script does not own must name its owner).
 function Read-CommandBarStandard([string] $Path, [string] $SchemaPath, [string[]] $Tables) {
     $text = Get-Content -Raw -LiteralPath $Path
     $errors = $null
     $valid = Test-Json -Json $text -SchemaFile $SchemaPath -ErrorVariable errors -ErrorAction SilentlyContinue
     if (-not $valid) { throw "$Path does not match $SchemaPath`: $(@($errors | ForEach-Object { $_.ToString() }) -join '; ')" }
     $standard = $text | ConvertFrom-Json -Depth 20
-    foreach ($name in @($standard.tables.PSObject.Properties | ForEach-Object Name)) {
-        if ($Tables -notcontains $name) { throw "${Path}: table '$name' is not in theme-switch.tables.json." }
+    foreach ($entry in @($standard.tables.PSObject.Properties)) {
+        if ($Tables -notcontains $entry.Name) { throw "${Path}: table '$($entry.Name)' is not in theme-switch.tables.json." }
+        foreach ($row in @($entry.Value)) { Assert-CommandBarRow $row $entry.Name }
     }
     return $standard
 }
 
-# A change that touches a control another project owns is applied only once that project's agreement is recorded.
+# The ids a change touches (what ownership is judged on).
+function Get-ChangeTargets($Change) {
+    switch ($Change.kind) {
+        'hide' { return @($Change.location) }
+        'unhide' { return @($Change.hideAction) }
+        'set' { return @($Change.control) }
+        'remove' { return @($Change.customAction) }
+        'group' { return @($Change.members) }
+        default { return @() }
+    }
+}
+
+function Test-OwnId([string] $Id) { return $Id.StartsWith('sprk.ThemeSwitch.', [StringComparison]::Ordinal) }
+
+# Ownership never depends on the author remembering: set / remove / group / unhide on anything but this script's own
+# sprk.ThemeSwitch.* nodes, and a hide of a sprk.* control, require ownedBy. A hide of a Theme switch control is never allowed
+# (the merge removes and re-adds those). Throws; the schema holds the same shape rules for the file, this holds them for any caller.
+function Assert-CommandBarRow($Change, [string] $Table = '') {
+    $where = "command-bar change '$($Change.row)'$(if ($Table) { " ($Table)" })"
+    foreach ($id in @(@(Get-ChangeTargets $Change) + @($Change.menu.id)) | Where-Object { $_ }) {
+        if ($id -cnotmatch '^[A-Za-z][A-Za-z0-9_.]*$') { throw "${where}: '$id' is not a valid ribbon id." }
+    }
+    if ($Change.kind -eq 'hide' -and (Test-OwnId $Change.location)) { throw "${where}: a Theme switch control (sprk.ThemeSwitch.*) is never hidden." }
+    if ($Change.kind -eq 'group' -and (Test-OwnId $Change.menu.id)) { throw "${where}: the menu id must not start with sprk.ThemeSwitch.; that namespace is the switch's." }
+    $targets = @(Get-ChangeTargets $Change)
+    $needsOwner = if ($Change.kind -eq 'hide') { "$($Change.location)".StartsWith('sprk.', [StringComparison]::Ordinal) }
+    else { @($targets | Where-Object { -not (Test-OwnId $_) }).Count -gt 0 }
+    if ($needsOwner -and -not $Change.ownedBy) {
+        throw "${where}: kind '$($Change.kind)' on $($targets -join ', ') touches a control this script does not own, so the row must name ownedBy (the project or family that owns it)."
+    }
+}
+
+$script:AgreementPattern = '^https://github\.com/spaarke-dev/spaarke/issues/\d+#issuecomment-\d+$'
+
+# A change that touches a control another project owns is applied only once that project's agreement is recorded as a GitHub
+# issue-comment URL; anything else (absent, or not such a URL) leaves the row waiting, and it is reported as skipped.
 function Get-CommandBarChanges($Standard, [string] $Table) {
     $apply = New-Object System.Collections.Generic.List[object]
     $waiting = New-Object System.Collections.Generic.List[object]
     $entry = if ($Standard) { $Standard.tables.PSObject.Properties[$Table] }
     foreach ($change in @(if ($entry) { $entry.Value })) {
-        if ($change.ownedBy -and -not $change.agreement) { $waiting.Add($change) } else { $apply.Add($change) }
+        Assert-CommandBarRow $change $Table
+        if ($change.ownedBy -and "$($change.agreement)" -cnotmatch $script:AgreementPattern) { $waiting.Add($change) } else { $apply.Add($change) }
     }
     [pscustomobject] @{ Apply = $apply.ToArray(); Waiting = $waiting.ToArray() }
+}
+
+function Format-SkippedChange([string] $Table, $Change) {
+    $reason = if ($Change.agreement) { "its agreement '$($Change.agreement)' is not a GitHub issue-comment URL" } else { 'no recorded agreement' }
+    "SKIPPED ${Table}: $($Change.row) touches $($Change.ownedBy)'s control; $reason"
 }
 
 # -- The definition --------------------------------------------------------------------------------------------------
@@ -248,35 +297,126 @@ function Remove-ThemeNodes([System.Xml.XmlElement] $Root) {
     return , $removed
 }
 
+# Every id (Id and HideActionId) in a node and below it.
+function Get-NodeIds([System.Xml.XmlNode] $Node) {
+    @($Node.SelectNodes('descendant-or-self::*[@Id or @HideActionId]') |
+            ForEach-Object { if ($_.HasAttribute('Id')) { $_.GetAttribute('Id') } else { $_.GetAttribute('HideActionId') } })
+}
+
+# The ids a RibbonDiffXml's CustomActions define: each CustomAction, each Button / FlyoutAnchor / SplitButton in them and each
+# HideCustomAction's HideActionId (what a merge must not lose unless a command-bar change says so).
+function Get-RibbonControlIds([System.Xml.XmlElement] $Root) {
+    $actions = $Root.SelectSingleNode("*[local-name()='CustomActions']")
+    if (-not $actions) { return @() }
+    $ids = @($actions.SelectNodes('*[@Id]') | ForEach-Object { $_.GetAttribute('Id') })
+    $ids += @($actions.SelectNodes(".//*[local-name()='Button' or local-name()='FlyoutAnchor' or local-name()='SplitButton'][@Id]") | ForEach-Object { $_.GetAttribute('Id') })
+    $ids += @($actions.SelectNodes('*[@HideActionId]') | ForEach-Object { $_.GetAttribute('HideActionId') })
+    @($ids | Sort-Object -Unique)
+}
+
+function Remove-RibbonNode([System.Xml.XmlNode] $Node) {
+    $parent = $Node.ParentNode
+    $previous = $Node.PreviousSibling
+    if ($previous -and $previous.NodeType -in 'Whitespace', 'SignificantWhitespace') { [void] $parent.RemoveChild($previous) }
+    [void] $parent.RemoveChild($Node)
+}
+
+function ConvertTo-XmlText([string] $Text) { [Security.SecurityElement]::Escape($Text) }
+
+# group: a new FlyoutAnchor menu (id, label, icon, location, sequence) and the named existing buttons moved into it. A moved
+# button keeps its CustomAction and its command; the CustomAction is re-targeted into the menu's section (and re-sequenced in the
+# listed order). A menu item takes no group template alias, so TemplateAlias is dropped from the moved controls.
+function Invoke-GroupChange([System.Xml.XmlElement] $Root, [System.Xml.XmlElement] $Actions, $Change) {
+    $menu = $Change.menu
+    $menuId = [string] $menu.id
+    $touched = New-Object System.Collections.Generic.List[string]
+    $commands = Get-RibbonSection $Root 'CommandDefinitions' $script:SectionOrder
+    $labels = Get-RibbonSection $Root 'LocLabels' $script:SectionOrder
+
+    $memberActions = New-Object System.Collections.Generic.List[System.Xml.XmlElement]
+    foreach ($member in @($Change.members)) {
+        $owner = $Actions.SelectSingleNode("*[local-name()='CustomAction' and @Id!='$menuId.CustomAction' and .//*[@Id='$member']]")
+        if (-not $owner) { throw "command-bar change '$($Change.row)': member '$member' is not defined in a CustomAction of this table's RibbonDiff, so it cannot be moved into $menuId." }
+        $memberActions.Add($owner)
+    }
+    foreach ($old in @($Actions.SelectNodes("*[local-name()='CustomAction' and @Id='$menuId.CustomAction']"))) { Remove-RibbonNode $old }
+    foreach ($old in @($commands.SelectNodes("*[local-name()='CommandDefinition' and @Id='$menuId.Command']"))) { Remove-RibbonNode $old }
+    foreach ($old in @($labels.SelectNodes("*[local-name()='LocLabel' and @Id='$menuId.Label']"))) { Remove-RibbonNode $old }
+
+    $images = ''
+    if ($menu.icon) {
+        $icon = ConvertTo-XmlText $menu.icon
+        $images = if ("$($menu.icon)".StartsWith('$webresource:', [StringComparison]::Ordinal)) { " Image16by16=`"$icon`" Image32by32=`"$icon`"" } else { " ModernImage=`"$icon`"" }
+    }
+    $action = ('<CustomAction Id="{id}.CustomAction" Location="{location}" Sequence="{sequence}"><CommandUIDefinition>' +
+        '<FlyoutAnchor Id="{id}" Command="{id}.Command" LabelText="$LocLabels:{id}.Label" Alt="$LocLabels:{id}.Label" ToolTipTitle="$LocLabels:{id}.Label"{images} PopulateDynamically="false" TemplateAlias="o1">' +
+        '<Menu Id="{id}.Menu"><MenuSection Id="{id}.Section" Sequence="10" DisplayMode="Menu16"><Controls Id="{id}.Controls" /></MenuSection></Menu>' +
+        '</FlyoutAnchor></CommandUIDefinition></CustomAction>').Replace('{id}', $menuId).Replace('{location}', (ConvertTo-XmlText $menu.location)).Replace('{sequence}', (ConvertTo-XmlText $menu.sequence)).Replace('{images}', $images)
+    $command = '<CommandDefinition Id="{id}.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>'.Replace('{id}', $menuId)
+    $label = ('<LocLabel Id="{id}.Label"><Titles><Title description="{text}" languagecode="1033" /></Titles></LocLabel>').Replace('{id}', $menuId).Replace('{text}', (ConvertTo-XmlText $menu.label))
+
+    $newAction = $Root.OwnerDocument.ImportNode(([xml] $action).DocumentElement, $true)
+    if ($memberActions.Count -gt 0) { [void] $Actions.InsertBefore($newAction, $memberActions[0]) } else { [void] $Actions.AppendChild($newAction) }
+    [void] $commands.AppendChild($Root.OwnerDocument.ImportNode(([xml] $command).DocumentElement, $true))
+    [void] $labels.AppendChild($Root.OwnerDocument.ImportNode(([xml] $label).DocumentElement, $true))
+    foreach ($id in "$menuId.CustomAction", "$menuId.Command", "$menuId.Label", $menuId) { $touched.Add($id) }
+
+    for ($i = 0; $i -lt $memberActions.Count; $i++) {
+        $moved = $memberActions[$i]
+        $moved.SetAttribute('Location', "$menuId.Controls._children")
+        $moved.SetAttribute('Sequence', [string] (10 * ($i + 1)))
+        foreach ($control in @($moved.SelectNodes(".//*[local-name()='Button' or local-name()='FlyoutAnchor' or local-name()='SplitButton'][@TemplateAlias]"))) { $control.RemoveAttribute('TemplateAlias') }
+        $touched.Add($moved.GetAttribute('Id'))
+    }
+    return $touched.ToArray()
+}
+
+# One command-bar change. Returns the ids it deliberately touched (removed, replaced or modified): a merge never loses an id
+# outside that list.
 function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change) {
+    Assert-CommandBarRow $Change
     $actions = Get-RibbonSection $Root 'CustomActions' $script:SectionOrder
+    $touched = New-Object System.Collections.Generic.List[string]
     switch ($Change.kind) {
         'hide' {
             $id = "sprk.$($Change.location).Hide"
-            foreach ($old in @($actions.SelectNodes("*[local-name()='HideCustomAction' and @HideActionId='$id']"))) { [void] $actions.RemoveChild($old) }
+            foreach ($old in @($actions.SelectNodes("*[local-name()='HideCustomAction' and @HideActionId='$id']"))) { Remove-RibbonNode $old }
             $hide = $Root.OwnerDocument.CreateElement('HideCustomAction')
             $hide.SetAttribute('HideActionId', $id)
             $hide.SetAttribute('Location', $Change.location)
             [void] $actions.AppendChild($hide)
         }
+        'unhide' {
+            # Removes an existing HideCustomAction by its HideActionId (a dead hide). Already gone is fine: a re-run on a fresh export.
+            foreach ($old in @($actions.SelectNodes("*[local-name()='HideCustomAction' and @HideActionId='$($Change.hideAction)']"))) { $touched.Add($Change.hideAction); Remove-RibbonNode $old }
+        }
         'set' {
             $control = $actions.SelectSingleNode(".//*[@Id='$($Change.control)']")
             if (-not $control) { throw "command-bar change '$($Change.row)': control '$($Change.control)' is not defined in this table's RibbonDiff." }
+            $owner = $control
+            while ($owner.ParentNode -and $owner.ParentNode -ne $actions) { $owner = $owner.ParentNode }
+            $touched.Add($owner.GetAttribute('Id'))
             foreach ($a in $Change.attributes.PSObject.Properties) { $control.SetAttribute($a.Name, [string] $a.Value) }
         }
         'remove' {
-            foreach ($old in @($actions.SelectNodes("*[local-name()='CustomAction' and @Id='$($Change.customAction)']"))) { [void] $actions.RemoveChild($old) }
+            foreach ($old in @($actions.SelectNodes("*[local-name()='CustomAction' and @Id='$($Change.customAction)']"))) {
+                foreach ($id in @(Get-NodeIds $old)) { $touched.Add($id) }
+                Remove-RibbonNode $old
+            }
         }
+        'group' { foreach ($id in @(Invoke-GroupChange $Root $actions $Change)) { $touched.Add($id) } }
         default { throw "command-bar change '$($Change.row)': kind '$($Change.kind)' is not supported by this script." }
     }
+    return $touched.ToArray()
 }
 
 # One table: remove the theme nodes, add the expanded definition, apply the table's command-bar changes. Fails closed: a
-# command that was there and is not theme is never allowed to disappear.
+# command or a control that was there and is neither theme nor deliberately changed is never allowed to disappear.
 function Merge-TableRibbonDiff([xml] $Doc, [string] $Table, [string] $TemplatePath, [object[]] $Changes = @()) {
     $root = $Doc.DocumentElement
     if ($root.LocalName -ne 'RibbonDiffXml') { throw "Expected a RibbonDiffXml root for $Table, found '$($root.LocalName)'." }
     $beforeCommands = Get-CommandIds $root
+    $beforeControls = Get-RibbonControlIds $root
     $removed = Remove-ThemeNodes $root
 
     $fragment = (Get-ThemeSwitchFragment $Table $TemplatePath).DocumentElement
@@ -300,17 +440,21 @@ function Merge-TableRibbonDiff([xml] $Doc, [string] $Table, [string] $TemplatePa
             $added.Add($node.GetAttribute('Id'))
         }
     }
-    foreach ($change in $Changes) { Invoke-CommandBarChange $root $change }
+    $touched = New-Object System.Collections.Generic.List[string]
+    foreach ($change in $Changes) { foreach ($id in @(Invoke-CommandBarChange $root $change)) { $touched.Add($id) } }
 
     $afterCommands = Get-CommandIds $root
     $lost = @($beforeCommands | Where-Object { -not (Test-ThemeId $_) -and $afterCommands -notcontains $_ })
     if ($lost.Count -gt 0) { throw "The merge dropped existing command(s) of ${Table}: $($lost -join ', '). Nothing should be imported." }
+    $afterControls = Get-RibbonControlIds $root
+    $lostControls = @($beforeControls | Where-Object { -not (Test-ThemeId $_) -and $afterControls -notcontains $_ -and $touched -notcontains $_ })
+    if ($lostControls.Count -gt 0) { throw "The merge dropped existing control(s) of ${Table} that no command-bar change explains: $($lostControls -join ', '). Nothing should be imported." }
     $stale = @($root.SelectNodes('//*[@Id]') | ForEach-Object { $_.GetAttribute('Id') } |
             Where-Object { $_.StartsWith('sprk.ThemeMenu.', [StringComparison]::Ordinal) -or $_.StartsWith('sprk.Global.ThemeMenu.', [StringComparison]::Ordinal) })
     if ($stale.Count -gt 0) { throw "A per-entity theme node survived the merge of ${Table}: $($stale -join ', ')." }
     $unique = @($added | Sort-Object -Unique).Count
     if ($added.Count -ne $unique) { throw "The template defines an id twice for $Table." }
-    [pscustomobject] @{ Table = $Table; Removed = $removed.ToArray(); Added = $added.ToArray(); Commands = $afterCommands }
+    [pscustomobject] @{ Table = $Table; Removed = $removed.ToArray(); Added = $added.ToArray(); Commands = $afterCommands; Touched = @($touched | Sort-Object -Unique) }
 }
 
 # The application ribbon: only the theme action goes. An application ribbon import replaces the whole ribbon, so every
@@ -382,6 +526,32 @@ function Get-LiveCommandIds([System.Xml.XmlNode] $Ribbon) {
     @($Ribbon.SelectNodes('//*[local-name()="CommandDefinition"]') | ForEach-Object { $_.GetAttribute('Id') }) | Sort-Object -Unique
 }
 
+# The visible controls of an effective ribbon (Button, FlyoutAnchor, SplitButton): id -> the id of the nearest control above it
+# ('' at the top). A hidden control is absent from the effective ribbon, so this is what the user can see.
+function Get-LiveControls([System.Xml.XmlNode] $Ribbon) {
+    $map = [ordered] @{}
+    foreach ($e in @($Ribbon.SelectNodes('//*[local-name()="Button" or local-name()="FlyoutAnchor" or local-name()="SplitButton"][@Id]'))) {
+        $parent = ''
+        for ($n = $e.ParentNode; $n -is [System.Xml.XmlElement]; $n = $n.ParentNode) {
+            if ($n.LocalName -in 'Button', 'FlyoutAnchor', 'SplitButton' -and $n.GetAttribute('Id')) { $parent = $n.GetAttribute('Id'); break }
+        }
+        $map[$e.GetAttribute('Id')] = $parent
+    }
+    return $map
+}
+
+# Every control below $RootId in a Get-LiveControls map.
+function Get-ControlDescendants($Map, [string] $RootId) {
+    if ($null -eq $Map) { return }
+    foreach ($id in @($Map.Keys)) {
+        $p = [string] $Map[$id]
+        for ($depth = 0; $p -and $depth -lt 50; $depth++) {
+            if ($p -ceq $RootId) { $id; break }
+            $p = if ($Map.Contains($p)) { [string] $Map[$p] } else { '' }
+        }
+    }
+}
+
 # The bar a control sits on, from the nearest ancestor whose Id names one (Mscrm.HomepageGrid. / Mscrm.Form. / Mscrm.SubGrid.).
 function Get-ControlBar([System.Xml.XmlNode] $Control) {
     for ($n = $Control.ParentNode; $n -is [System.Xml.XmlElement]; $n = $n.ParentNode) {
@@ -391,6 +561,13 @@ function Get-ControlBar([System.Xml.XmlNode] $Control) {
         if ($id.StartsWith('Mscrm.SubGrid.', [StringComparison]::Ordinal)) { return 'SubGrid' }
     }
     return 'unknown'
+}
+
+# The two command-bar groups the switch is placed in. A table whose live ribbon lacks one cannot take the switch there.
+function Get-MissingActionGroups([System.Xml.XmlNode] $Ribbon, [string] $Table) {
+    foreach ($id in "Mscrm.HomepageGrid.$Table.MainTab.Actions", "Mscrm.Form.$Table.MainTab.Actions") {
+        if (-not $Ribbon.SelectSingleNode("//*[@Id='$id']")) { $id }
+    }
 }
 
 # A command-bar standard gap, or $null.
@@ -409,12 +586,48 @@ function Test-StandardChange([System.Xml.XmlNode] $Ribbon, $Change) {
         'remove' {
             if ($Change.control -and $Ribbon.SelectSingleNode("//*[@Id='$($Change.control)']")) { return "command-bar standard ($($Change.row)): control $($Change.control) is still on the $($Change.bar) bar" }
         }
+        'group' {
+            $menu = $Ribbon.SelectSingleNode("//*[@Id='$($Change.menu.id)']")
+            if (-not $menu) { return "command-bar standard ($($Change.row)): menu $($Change.menu.id) is not on the $($Change.bar) bar" }
+            foreach ($member in @($Change.members)) {
+                if (-not $menu.SelectSingleNode(".//*[@Id='$member']")) { return "command-bar standard ($($Change.row)): $member is not inside the menu $($Change.menu.id)" }
+            }
+        }
+        # unhide: the removed HideCustomAction leaves no node in the effective ribbon to look for; -Verify's control comparison
+        # (a newly visible control no row explains) is what catches a hide that was lost instead.
     }
     return $null
 }
 
-# -Verify for one table. Returns the failures.
-function Test-LiveTable([string] $Table, [System.Xml.XmlNode] $Ribbon, [string[]] $Before = @(), [object[]] $Changes = @()) {
+# Control ids a standard row or the theme change accounts for, so that a lost or a newly visible control they explain is not a
+# failure. $BeforeControls / $Live are Get-LiveControls maps (what was there, what is there); $Applied are ids the merge recorded.
+function Get-ExplainedControlIds([object[]] $Changes, $BeforeControls, $Live, [string[]] $Applied = @()) {
+    $set = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+    foreach ($id in @($Applied | Where-Object { $_ })) { [void] $set.Add($id) }
+    foreach ($change in $Changes) {
+        switch ($change.kind) {
+            'hide' { [void] $set.Add($change.location); foreach ($d in @(Get-ControlDescendants $BeforeControls $change.location)) { [void] $set.Add($d) } }
+            'remove' {
+                foreach ($id in $change.customAction, $change.control | Where-Object { $_ }) { [void] $set.Add($id) }
+                if ($change.control) { foreach ($d in @(Get-ControlDescendants $BeforeControls $change.control)) { [void] $set.Add($d) } }
+            }
+            'unhide' {
+                if ($change.hideAction -cmatch '^sprk\.(?<location>.+)\.Hide$') {
+                    $location = $Matches.location
+                    [void] $set.Add($location)
+                    foreach ($d in @(Get-ControlDescendants $Live $location)) { [void] $set.Add($d) }
+                }
+            }
+            'group' { [void] $set.Add($change.menu.id) }
+        }
+    }
+    return , $set
+}
+
+# -Verify for one table. Returns the failures. $BeforeControls is the Get-LiveControls map -Apply recorded (or $null: a before-list
+# from before controls were recorded); with it, a visible control that went and a control that appeared, neither explained by a
+# standard row or by the theme switch, fail (a hide that was lost makes a hidden control reappear).
+function Test-LiveTable([string] $Table, [System.Xml.XmlNode] $Ribbon, [string[]] $Before = @(), [object[]] $Changes = @(), $BeforeControls = $null, [string[]] $Explained = @()) {
     $failures = New-Object System.Collections.Generic.List[string]
     $ids = @(Get-LiveCommandIds $Ribbon)
     if ($ids.Count -eq 0) { $failures.Add('the effective ribbon could not be read (no command definitions)') }
@@ -447,6 +660,18 @@ function Test-LiveTable([string] $Table, [System.Xml.XmlNode] $Ribbon, [string[]
     foreach ($command in @($Before | Where-Object { $_ })) {
         if (-not (Test-ThemeId $command) -and $ids -notcontains $command) { $failures.Add("a command present before the import is gone: $command") }
     }
+    if ($null -ne $BeforeControls) {
+        $live = Get-LiveControls $Ribbon
+        $explained = Get-ExplainedControlIds $Changes $BeforeControls $live $Explained
+        foreach ($id in @($BeforeControls.Keys)) {
+            if (-not (Test-ThemeId $id) -and -not $live.Contains($id) -and -not $explained.Contains($id)) { $failures.Add("a control present before the import is gone and no standard row explains it: $id") }
+        }
+        foreach ($id in @($live.Keys)) {
+            if (-not (Test-ThemeId $id) -and -not $BeforeControls.Contains($id) -and -not $explained.Contains($id)) {
+                $failures.Add("a control is visible that was not before the import and no standard row or theme change explains it (an un-hidden control, or one added meanwhile): $id")
+            }
+        }
+    }
     return , $failures
 }
 
@@ -463,17 +688,37 @@ function Test-LiveApplication([System.Xml.XmlNode] $Ribbon, [string[]] $Before =
     return , $failures
 }
 
+# A before-list entry is either the old shape (an array of command ids) or { commands, controls, explained }.
+function ConvertTo-BeforeEntry($Value) {
+    $entry = [pscustomobject] @{ Commands = @(); Controls = $null; Explained = @() }
+    if ($null -eq $Value) { return $entry }
+    if ($Value -is [System.Collections.IDictionary] -or $Value -is [pscustomobject]) {
+        $get = { param($name) if ($Value -is [System.Collections.IDictionary]) { $Value[$name] } else { $Value.$name } }
+        $entry.Commands = @(& $get 'commands' | Where-Object { $_ })
+        $controls = & $get 'controls'
+        if ($null -ne $controls) {
+            $map = [ordered] @{}
+            if ($controls -is [System.Collections.IDictionary]) { foreach ($k in @($controls.Keys)) { $map[$k] = [string] $controls[$k] } }
+            else { foreach ($p in @($controls.PSObject.Properties)) { $map[$p.Name] = [string] $p.Value } }
+            $entry.Controls = $map
+        }
+        $entry.Explained = @(& $get 'explained' | Where-Object { $_ })
+    }
+    else { $entry.Commands = @($Value | Where-Object { $_ }) }
+    return $entry
+}
+
 function Invoke-Verify($Tables, $Standard, [System.Collections.IDictionary] $BeforeByTable) {
     $token = if ($script:LiveDir) { $null } else { Get-DvToken }
     $failed = 0
     foreach ($table in $Tables) {
-        $before = @(if ($BeforeByTable -and $BeforeByTable.Contains($table)) { $BeforeByTable[$table] })
+        $entry = ConvertTo-BeforeEntry $(if ($BeforeByTable -and $BeforeByTable.Contains($table)) { $BeforeByTable[$table] })
         $changes = (Get-CommandBarChanges $Standard $table).Apply
-        $failures = Test-LiveTable $table (Get-LiveRibbon $table $token) $before $changes
-        if ($failures.Count -eq 0) { Write-Host "[PASS] ${table}: one switch on the HomepageGrid and Form bars, none on a SubGrid$(if ($changes.Count) { "; $($changes.Count) command-bar change(s) in place" })$(if ($before.Count) { "; all $($before.Count) before-commands present" })" }
+        $failures = Test-LiveTable $table (Get-LiveRibbon $table $token) $entry.Commands $changes $entry.Controls $entry.Explained
+        if ($failures.Count -eq 0) { Write-Host "[PASS] ${table}: one switch on the HomepageGrid and Form bars, none on a SubGrid$(if ($changes.Count) { "; $($changes.Count) command-bar change(s) in place" })$(if ($entry.Commands.Count) { "; all $($entry.Commands.Count) before-commands present" })$(if ($null -ne $entry.Controls) { "; all $($entry.Controls.Count) before-controls accounted for" })" }
         else { $failed++; foreach ($f in $failures) { Write-Host "[FAIL] ${table}: $f" -ForegroundColor Red } }
     }
-    $beforeApp = @(if ($BeforeByTable -and $BeforeByTable.Contains('(application)')) { $BeforeByTable['(application)'] })
+    $beforeApp = @((ConvertTo-BeforeEntry $(if ($BeforeByTable -and $BeforeByTable.Contains('(application)')) { $BeforeByTable['(application)'] })).Commands)
     $appFailures = Test-LiveApplication (Get-LiveApplicationRibbon $token) $beforeApp
     if ($appFailures.Count -eq 0) { Write-Host "[PASS] (application): no theme node$(if ($beforeApp.Count) { "; all $($beforeApp.Count) before-commands present" })" }
     else { $failed++; foreach ($f in $appFailures) { Write-Host "[FAIL] (application): $f" -ForegroundColor Red } }
@@ -482,16 +727,19 @@ function Invoke-Verify($Tables, $Standard, [System.Collections.IDictionary] $Bef
 
 # -- Apply ---------------------------------------------------------------------------------------------------------------
 
+# Every function on the -Apply path returns exactly what it is documented to return: pac prints a lot, and anything a native
+# command writes to the pipeline would become part of a function's return value (and make `exit (array)` exit 0), so native and
+# child-script output goes to the host.
 function Invoke-Pac([string[]] $Arguments) {
-    & $script:PacExe @Arguments
+    & $script:PacExe @Arguments | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "pac $($Arguments[0..1] -join ' ') failed ($LASTEXITCODE)." }
 }
 
 function Export-UnpackedSolution([string] $Name, [string] $Dir) {
     $zip = Join-Path $Dir "$Name.zip"
     $unpacked = Join-Path $Dir "$Name.unpacked"
-    Invoke-Pac @('solution', 'export', '--environment', $script:EnvUrl, '--name', $Name, '--path', $zip, '--overwrite')
-    Invoke-Pac @('solution', 'unpack', '--zipfile', $zip, '--folder', $unpacked, '--packagetype', 'Unmanaged', '--allowDelete', 'true')
+    Invoke-Pac @('solution', 'export', '--environment', $script:EnvUrl, '--name', $Name, '--path', $zip, '--overwrite') | Out-Host
+    Invoke-Pac @('solution', 'unpack', '--zipfile', $zip, '--folder', $unpacked, '--packagetype', 'Unmanaged', '--allowDelete', 'true') | Out-Host
     return $unpacked
 }
 
@@ -499,21 +747,35 @@ function Invoke-ExportCurrentCheck([string] $UnpackedDir, [string] $Token) {
     @(& (Join-Path (Split-Path -Parent $script:Here) 'Test-RibbonExportCurrent.ps1') -EnvironmentUrl $script:EnvUrl -Token $Token -UnpackedDir $UnpackedDir)
 }
 
-function Invoke-ScopedImport([string] $Zip, [string] $Solution) {
+function Invoke-ScopedImport([string] $Zip, [string] $Solution, [switch] $AllowPendingCollateral) {
     $repoRoot = (& git -C $script:Here rev-parse --show-toplevel).Trim()
-    & (Join-Path $repoRoot 'scripts/Import-SolutionScoped.ps1') -EnvironmentUrl $script:EnvUrl -ZipPath $Zip -SolutionUniqueName $Solution
+    & (Join-Path $repoRoot 'scripts/Import-SolutionScoped.ps1') -EnvironmentUrl $script:EnvUrl -ZipPath $Zip -SolutionUniqueName $Solution -AllowPendingCollateral:$AllowPendingCollateral | Out-Host
 }
 
 # The application ribbon's own stale-export guard (Test-RibbonExportCurrent.ps1 reads per-table folders only): a sprk.*
-# command the live application ribbon has and the export lacks would be deleted by the import.
-function Test-ApplicationExportCurrent([xml] $Export, [xml] $Live) {
+# command the live application ribbon has and the export lacks would be deleted by the import. -IgnoreTheme: the merged
+# content, which has deliberately lost the theme action.
+function Test-ApplicationExportCurrent([xml] $Export, [xml] $Live, [switch] $IgnoreTheme) {
     $have = @(Get-CommandIds $Export.DocumentElement)
-    @(Get-LiveCommandIds $Live | Where-Object { $_.StartsWith('sprk.', [StringComparison]::Ordinal) -and $have -notcontains $_ } | ForEach-Object { "(application): command $_ missing" })
+    @(Get-LiveCommandIds $Live | Where-Object { $_.StartsWith('sprk.', [StringComparison]::Ordinal) -and $have -notcontains $_ -and -not ($IgnoreTheme -and (Test-ThemeId $_)) } |
+            ForEach-Object { "(application): command $_ missing" })
+}
+
+# The export-current check run on MERGED content: a line about a theme id (the merge replaced it) or an id a command-bar change
+# deliberately touched is expected; anything else is something the merge would delete or overwrite. A line this cannot read stays.
+function Select-UnexplainedGaps([string[]] $Lines, [string[]] $Touched = @()) {
+    foreach ($line in @($Lines | Where-Object { $_ })) {
+        if ($line -cmatch '^[^:]+: (?:.+ )?(?<id>\S+) (?:missing|changed)(?:\s|$)' -and ((Test-ThemeId $Matches.id) -or $Touched -contains $Matches.id)) { continue }
+        $line
+    }
 }
 
 # A ribbon-only package (the unpacked layout pac solution pack reads) holding each listed table as an entity shell with its
-# exported RibbonDiff. Tables found in none of the exports are returned in Missing; nothing is built for them.
+# exported RibbonDiff. Tables found in none of the exports are returned in Missing; nothing is built for them. The staging folder
+# is emptied first: a reused -WorkDir must not carry a table an earlier run put there.
 function New-RibbonPackage([string[]] $SourceDirs, [string[]] $Tables, [string] $Staging, [string] $UniqueName) {
+    if ((Split-Path -Leaf $Staging) -notlike '*.unpacked') { throw "Refusing to clear '$Staging': a staging folder is named <solution>.unpacked." }
+    if (Test-Path -LiteralPath $Staging) { Remove-Item -LiteralPath $Staging -Recurse -Force }
     $missing = New-Object System.Collections.Generic.List[string]
     $shells = New-Object System.Collections.Generic.List[object]
     foreach ($table in $Tables) {
@@ -536,7 +798,7 @@ function New-RibbonPackage([string[]] $SourceDirs, [string[]] $Tables, [string] 
             "  <Name LocalizedName=`"$([Security.SecurityElement]::Escape($name.GetAttribute('LocalizedName')))`" OriginalName=`"$([Security.SecurityElement]::Escape($name.GetAttribute('OriginalName')))`">$($name.InnerText)</Name>`n" +
             "  <EntityInfo>`n    <entity Name=`"$($name.InnerText)`" unmodified=`"1`">`n      <attributes />`n    </entity>`n  </EntityInfo>`n  <RibbonDiffXml />`n</Entity>`n"
         [IO.File]::WriteAllText((Join-Path $target 'Entity.xml'), $shell, (New-Object System.Text.UTF8Encoding($false)))
-        $shells.Add([pscustomobject] @{ Table = $table; Folder = $folder.Name; SchemaName = $name.InnerText })
+        $shells.Add([pscustomobject] @{ Table = $table; Folder = $folder.Name; SchemaName = $name.InnerText.ToLowerInvariant() })
     }
     if ($missing.Count -eq 0) {
         $other = Join-Path $Staging 'Other'
@@ -563,18 +825,28 @@ function New-RibbonPackage([string[]] $SourceDirs, [string[]] $Tables, [string] 
     [pscustomobject] @{ Missing = $missing.ToArray(); Shells = $shells.ToArray() }
 }
 
-function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [string[]] $Solutions, [string] $ApplicationSolution, [string] $RibbonSolution, [string] $WorkDir) {
+# Returns exactly one value: the exit code (0 applied and verified, 1 applied but verify failed). Throws before any import on a
+# refusal.
+function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [string[]] $Solutions, [string] $ApplicationSolution, [string] $RibbonSolution, [string] $WorkDir, [switch] $AllowPendingCollateral) {
+    if ($script:LiveDir) { throw '-LiveRibbonDir is for offline -Verify and dry runs. -Apply exports and imports on the environment, so its checks must read the environment too: nothing was done.' }
     $token = Get-DvToken
     $tables = $Config.Tables
-    Write-Host "APPLY to $script:EnvUrl: $($tables.Count) table(s) from $($Solutions -join ', '), application ribbon from $ApplicationSolution, package $RibbonSolution. Work folder: $WorkDir"
+    Write-Host "APPLY to $script:EnvUrl`: $($tables.Count) table(s) from $($Solutions -join ', '), application ribbon from $ApplicationSolution, package $RibbonSolution. Work folder: $WorkDir"
 
-    # 1. The live command lists before anything changes.
+    # 1. The live command and control lists before anything changes, and the check that every table has the two groups the switch
+    #    goes into (a table without one would get a switch that never renders).
     $beforeByTable = [ordered] @{}
-    foreach ($table in $tables) { $beforeByTable[$table] = @(Get-LiveCommandIds (Get-LiveRibbon $table $token)) }
+    $noGroup = New-Object System.Collections.Generic.List[string]
+    foreach ($table in $tables) {
+        $ribbon = Get-LiveRibbon $table $token
+        $beforeByTable[$table] = [ordered] @{ commands = @(Get-LiveCommandIds $ribbon); controls = (Get-LiveControls $ribbon); explained = @() }
+        foreach ($group in @(Get-MissingActionGroups $ribbon $table)) { $noGroup.Add("${table}: $group") }
+    }
     $beforeByTable['(application)'] = @(Get-LiveCommandIds (Get-LiveApplicationRibbon $token))
     $beforePath = Join-Path $WorkDir 'before.json'
-    $beforeByTable | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $beforePath -Encoding utf8
+    $beforeByTable | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $beforePath -Encoding utf8
     Write-Host "Recorded the live before-list: $beforePath"
+    if ($noGroup.Count -gt 0) { throw "The live ribbon of these table(s) lacks the command-bar group the switch goes in, so it cannot be placed: $($noGroup -join '; '). Remove the table from theme-switch.tables.json or fix its ribbon. Nothing was imported." }
 
     # 2. Export fresh, build the package, check everything. Nothing is imported unless all of it passes.
     $applicationDir = Export-UnpackedSolution $ApplicationSolution $WorkDir
@@ -589,30 +861,46 @@ function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [st
     $lostApplication = @(Test-ApplicationExportCurrent $applicationRibbon (Get-LiveApplicationRibbon $token))
     if ($lostApplication.Count -gt 0) { throw "The application ribbon export lacks what the environment holds ($($lostApplication -join '; ')); importing it would delete them. Nothing was imported." }
 
-    # 3. Merge (still nothing imported; a merge that would drop a command throws here).
+    # 3. Merge (still nothing imported; a merge that would drop a command or a control throws here).
+    $touched = New-Object System.Collections.Generic.List[string]
     foreach ($table in $tables) {
         $diffPath = Join-Path $staging "Entities/$(($package.Shells | Where-Object Table -eq $table).Folder)/RibbonDiff.xml"
         [xml] $doc = Get-Content -Raw -LiteralPath $diffPath
         $changes = Get-CommandBarChanges $Standard $table
-        foreach ($w in $changes.Waiting) { Write-Host "  SKIPPED ${table}: $($w.row) touches $($w.ownedBy)'s control and has no recorded agreement" -ForegroundColor Yellow }
+        foreach ($w in $changes.Waiting) { Write-Host "  $(Format-SkippedChange $table $w)" -ForegroundColor Yellow }
         $result = Merge-TableRibbonDiff $doc $table $TemplatePath $changes.Apply
         Save-RibbonXml $doc $diffPath
+        $beforeByTable[$table].explained = @($result.Touched)
+        foreach ($id in $result.Touched) { $touched.Add($id) }
         Write-Host "  $($table.PadRight(30)) removed $($result.Removed.Count) theme node(s), added $($result.Added.Count)"
     }
     $applicationResult = Merge-ApplicationRibbonDiff $applicationRibbon
     Save-RibbonXml $applicationRibbon $applicationFile
     Write-Host "  (application) removed: $($applicationResult.Removed -join ', ')"
+    $beforeByTable | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $beforePath -Encoding utf8
 
-    # 4. Pack and import (D-83: each import publishes only its own solution's components).
-    $packages = @(
-        @{ Name = $RibbonSolution; Folder = $staging }
-        @{ Name = $ApplicationSolution; Folder = $applicationDir }
-    )
-    foreach ($p in $packages) {
-        $packed = Join-Path $WorkDir "$($p.Name).merged.zip"
-        Invoke-Pac @('solution', 'pack', '--zipfile', $packed, '--folder', $p.Folder, '--packagetype', 'Unmanaged')
-        try { Invoke-ScopedImport $packed $p.Name }
-        catch { throw "Scoped import of $($p.Name) failed: $($_.Exception.Message) Re-run -Apply (idempotent)." }
+    # The export-current check again, on the MERGED content, right before it is packed: it must still hold everything the
+    # environment holds, apart from the theme nodes and what a command-bar change deliberately touched.
+    $mergedGaps = @(Select-UnexplainedGaps (Invoke-ExportCurrentCheck $staging $token) $touched.ToArray())
+    if ($mergedGaps.Count -gt 0) { throw "The merged package lacks, or holds a different version of, what the environment holds ($($mergedGaps -join '; ')); importing it would delete or overwrite them. Nothing was imported." }
+    $mergedApplicationGaps = @(Test-ApplicationExportCurrent $applicationRibbon (Get-LiveApplicationRibbon $token) -IgnoreTheme)
+    if ($mergedApplicationGaps.Count -gt 0) { throw "The merged application ribbon lacks what the environment holds ($($mergedApplicationGaps -join '; ')); importing it would delete them. Nothing was imported." }
+
+    # 4. Pack BOTH packages, then import them (D-83: each import publishes only its own solution's components). A pack failure
+    #    leaves nothing imported; an import failure names what already went in.
+    $packed = @(foreach ($p in @(@{ Name = $RibbonSolution; Folder = $staging }, @{ Name = $ApplicationSolution; Folder = $applicationDir })) {
+            $zip = Join-Path $WorkDir "$($p.Name).merged.zip"
+            Invoke-Pac @('solution', 'pack', '--zipfile', $zip, '--folder', $p.Folder, '--packagetype', 'Unmanaged') | Out-Host
+            [pscustomobject] @{ Name = $p.Name; Zip = $zip }
+        })
+    $done = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $packed) {
+        try { Invoke-ScopedImport $p.Zip $p.Name -AllowPendingCollateral:$AllowPendingCollateral | Out-Host }
+        catch {
+            $notYet = @($packed | Where-Object { $done -notcontains $_.Name } | ForEach-Object { $_.Name })
+            throw "Scoped import of $($p.Name) failed: $($_.Exception.Message) Imports completed: $(if ($done.Count) { $done -join ', ' } else { 'none' }). Not imported: $($notYet -join ', '). Re-run -Apply: it exports fresh and is idempotent."
+        }
+        $done.Add($p.Name)
     }
 
     # 5. Verify, retrying while the effective ribbon catches up with the publish.
@@ -628,6 +916,16 @@ function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [st
     if ($failed -gt 0) { Write-Host "APPLIED, but VERIFY FAILED on $failed table(s) after $attempt attempts - see above." -ForegroundColor Red; return 1 }
     Write-Host 'APPLIED and VERIFIED.' -ForegroundColor Green
     return 0
+}
+
+# The process exit code from a function's output: exactly one integer, or 2 (`exit` of an array would otherwise exit 0).
+function Resolve-ExitCode($Result) {
+    $values = @($Result)
+    if ($values.Count -ne 1 -or $values[0] -isnot [int]) {
+        Write-Host "INTERNAL ERROR: expected one exit code, got $($values.Count) value(s); treating it as a failure." -ForegroundColor Red
+        return 2
+    }
+    return [int] $values[0]
 }
 
 # -- Dry run ---------------------------------------------------------------------------------------------------------------
@@ -648,7 +946,7 @@ function Invoke-ThemeSwitchDryRun($Config, $Standard, [string] $TemplatePath) {
     foreach ($table in $Config.Tables) {
         $changes = Get-CommandBarChanges $Standard $table
         $applied += $changes.Apply.Count
-        foreach ($w in $changes.Waiting) { $skipped++; Write-Host "  SKIPPED ${table}: $($w.row) touches $($w.ownedBy)'s control; no recorded agreement" -ForegroundColor Yellow }
+        foreach ($w in $changes.Waiting) { $skipped++; Write-Host "  $(Format-SkippedChange $table $w)" -ForegroundColor Yellow }
     }
     Write-Host "Command-bar standard: $applied change(s) to apply, $skipped skipped (waiting for another project's agreement)."
 
@@ -666,6 +964,7 @@ function Invoke-ThemeSwitchDryRun($Config, $Standard, [string] $TemplatePath) {
         $token = if ($script:LiveDir) { $null } else { Get-DvToken }
         foreach ($table in $Config.Tables) {
             $ribbon = Get-LiveRibbon $table $token
+            foreach ($group in @(Get-MissingActionGroups $ribbon $table)) { $problems.Add("${table}: the live ribbon has no $group group, so the switch cannot be placed there") }
             $ids = @($ribbon.SelectNodes('//*[local-name()="FlyoutAnchor"]') | ForEach-Object { $_.GetAttribute('Id') } | Where-Object { Test-ThemeId $_ })
             $old = @($ids | Where-Object { -not $_.StartsWith('sprk.ThemeSwitch.', [StringComparison]::Ordinal) }).Count
             Write-Host ("  {0,-30} per-entity menus {1}, ThemeSwitch menus {2}" -f $table, $old, ($ids.Count - $old))
@@ -686,14 +985,19 @@ function Invoke-ThemeSwitchDryRun($Config, $Standard, [string] $TemplatePath) {
 
 # -- Main ------------------------------------------------------------------------------------------------------------------
 
+# The Solution guard: a ribbon is never imported through SpaarkeCore. pwsh -File passes -Solutions A,B as one string: split on commas.
+function Assert-NoSpaarkeCore([string[]] $Names, [string] $Source) {
+    $named = @($Names | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($named -contains 'SpaarkeCore') { throw "Never import a ribbon through SpaarkeCore (ribbon-edit skill); $Source names it." }
+}
+
 # Dot-sourcing (the tests) loads the functions only.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($Apply -and $Verify) { throw 'Use -Apply OR -Verify (-Apply runs -Verify itself).' }
 if (($Apply -or $Verify) -and -not $EnvironmentUrl -and -not ($Verify -and $LiveRibbonDir)) { throw '-EnvironmentUrl is required for -Apply and -Verify.' }
-# pwsh -File passes -Solutions A,B as one string: split on commas before checking.
-$named = @(@($Solutions) + $ApplicationSolution + $RibbonSolution | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-if ($named -contains 'SpaarkeCore') { throw 'Never import a ribbon through SpaarkeCore (ribbon-edit skill).' }
+if ($Apply -and $LiveRibbonDir) { throw '-LiveRibbonDir is for offline -Verify and dry runs. -Apply exports and imports on the environment, so its checks must read the environment too.' }
+Assert-NoSpaarkeCore (@($Solutions) + $ApplicationSolution + $RibbonSolution) '-Solutions, -ApplicationSolution or -RibbonSolution'
 if ($Solutions) { $Solutions = @($Solutions | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 if ($EnvironmentUrl) { $script:EnvUrl = $EnvironmentUrl.TrimEnd('/') }
 if ($LiveRibbonDir) { $script:LiveDir = $LiveRibbonDir }
@@ -703,13 +1007,14 @@ if (-not $TemplatePath) { $TemplatePath = Join-Path $PSScriptRoot 'theme-switch.
 
 $config = Read-ThemeSwitchTables $TablesPath
 if (-not $Solutions) { $Solutions = $config.SourceSolutions }
+Assert-NoSpaarkeCore $Solutions 'the solution list (-Solutions or sourceSolutions of theme-switch.tables.json)'
 $standard = Read-CommandBarStandard $StandardPath (Join-Path $PSScriptRoot 'command-bar-standard.schema.json') $config.Tables
 
 if ($Verify) {
     $beforeByTable = $null
     if ($BeforeList) {
         $beforeByTable = @{}
-        (Get-Content -Raw -LiteralPath $BeforeList | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $beforeByTable[$_.Name] = @($_.Value) }
+        (Get-Content -Raw -LiteralPath $BeforeList | ConvertFrom-Json -Depth 20).PSObject.Properties | ForEach-Object { $beforeByTable[$_.Name] = $_.Value }
     }
     $failed = Invoke-Verify $config.Tables $standard $beforeByTable
     if ($failed -gt 0) { Write-Host "VERIFY FAILED on $failed table(s)." -ForegroundColor Red; exit 1 }
@@ -717,11 +1022,12 @@ if ($Verify) {
     exit 0
 }
 
-if (-not $Apply) { exit (Invoke-ThemeSwitchDryRun $config $standard $TemplatePath) }
+if (-not $Apply) { exit (Resolve-ExitCode @(Invoke-ThemeSwitchDryRun $config $standard $TemplatePath)) }
 
 if (-not $WorkDir) { $WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('theme-switch-ribbon-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $script:PacExe = (Get-Command pac -CommandType Application -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -in '.cmd', '.exe', '.bat' } | Select-Object -First 1).Source
 if (-not $script:PacExe) { throw 'pac CLI not found: need pac.cmd or pac.exe on PATH.' }
-exit (Invoke-ThemeSwitchApply $config $standard $TemplatePath $Solutions $ApplicationSolution $RibbonSolution $WorkDir)
+# The exit code is explicit: exactly one integer from Invoke-ThemeSwitchApply, else 2.
+exit (Resolve-ExitCode @(Invoke-ThemeSwitchApply $config $standard $TemplatePath $Solutions $ApplicationSolution $RibbonSolution $WorkDir -AllowPendingCollateral:$AllowPendingCollateral))
