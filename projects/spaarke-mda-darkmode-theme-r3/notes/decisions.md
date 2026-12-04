@@ -110,7 +110,7 @@ Review page: https://claude.ai/artifact/LX9QXPcfWgj34aodbDXvSv (328 changes on 3
 | 1 | Standard on forms and subgrids too | Yes (the by-analogy rows are approved) |
 | 2 | Hide Email a Link on forms | Yes (adds a form hide on every table where it shows) |
 | 3 | Button order | New first only; no full fixed order for now |
-| 4 | Create To Do icon | **The Microsoft To Do icon** (owner-approved specific asset; overrides the recommendation to keep `sprk_ToDoCheckmark32.svg`). Task 044 adds it as an `sprk_` SVG web resource taken from Microsoft's official product icon set, unmodified, used only on the Create To Do button(s) |
+| 4 | Create To Do icon | **The Microsoft To Do icon** (owner-approved specific asset; overrides the recommendation to keep `sprk_ToDoCheckmark32.svg`). It already exists on dev and in source as the web resource `sprk_/icons/apps/microsoft-to-do.svg` (display name "Microsoft To Do Icon"); task 044 uses it unmodified (`$webresource:sprk_/icons/apps/microsoft-to-do.svg`) on the Create To Do button(s) and adds no new copy |
 | 5 | Icons | CalendarAdd, FolderAdd, DocumentSearch, TextDescription, ArrowUpload (Fluent), as `sprk_` SVG web resources |
 | 6 | Playbook Library | Remove on Matter, Project and Event |
 | 7 | Check Access | Hide on every table |
