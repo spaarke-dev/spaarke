@@ -34,7 +34,7 @@ Source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1 (PR #3665, still 
 5. **Package rules:** in place since #3592.
 - **Output label: REJECTED by the owner (2026-12-04, here):** "we do not need/want to constantly provide disclaimers. the user knows they are using an AI tool". No "not verified by Spaarke" label; the existing provenance line (which playbook was applied) stays. specialist-legal-agents-r1 told, so §5.1 of PR #3665 drops it.
 - Optional connected mode (call the server when the connector is present) may follow later.
-- **Open:** §5.1 describes one user with a zip; our four-tier package also has team tiers (shared and IT-deployed agents). Ask the owner whether the team tiers fall under D7 too.
+- **D7 covers ALL four tiers (owner 2026-12-04, here: "Yes, all tiers"):** individual base/advanced AND team without IT / with IT (shared and admin-deployed agents) are the standalone edition: no Spaarke server, review inside the skill. specialist-legal-agents-r1 told so §5.1 (which describes one user with a zip) covers team installs too.
 
 ## Open owner questions
 1. WP-7 runs (above).
