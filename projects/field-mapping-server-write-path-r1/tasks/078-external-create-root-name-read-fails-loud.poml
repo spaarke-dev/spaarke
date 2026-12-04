@@ -4,7 +4,7 @@
     <title>External to-do and event creates refuse on a failed root-name read (#1409)</title>
     <phase>6 W6 Standard, guards, docs, retirement</phase>
     <gate>UAC-r2 access review of the PR before merge (ExternalDataService is external-access code); owner go in UAC-r2's session for any dev deploy</gate>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes a BFF create path on the external-access surface (.cs, bff-api).</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -113,7 +113,7 @@
 | 068 | [The push refuses typed-writer target columns (DI-053, #3326)](068-push-refuses-typed-writer-targets.poml) | FR-08 (owner 2026-11-28) | opus / high | FULL | W6 | 067; UAC-r2 approved | ✅ 2026-11-28 on `task/fm-068` (50c8c68c52); own PR after 067 |
 | 069 | [Report regarding pairs that name a deleted record (report-only job; #3396)](069-dangling-regarding-pair-report-job.poml) | #3396 (owner 2026-11-30) | opus / high | FULL | W6 | UAC-r2 access review before merge | ✅ |
 | 077 | [External event create writes the ADR-024 regarding fields (#2686)](077-external-event-create-writes-resolver-fields.poml) | #2686 (owner 2026-12-03, from spa-r4) | opus / high | FULL | W6 | UAC-r2 access review before merge | ✅ |
-| 078 | [External to-do and event creates refuse on a failed root-name read (#1409)](078-external-create-root-name-read-fails-loud.poml) | #1409 (owner 2026-12-03) | sonnet / high | FULL | W6 | 077; UAC-r2 access review before merge | 🔲 |
+| 078 | [External to-do and event creates refuse on a failed root-name read (#1409)](078-external-create-root-name-read-fails-loud.poml) | #1409 (owner 2026-12-03) | sonnet / high | FULL | W6 | 077; UAC-r2 access review before merge | ✅ |
 
 ## Phase 7 — W7 Record family service and Family tool (spec amendment 2026-10-27; design.md §12)
 
