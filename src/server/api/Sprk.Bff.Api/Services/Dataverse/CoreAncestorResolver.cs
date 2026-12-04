@@ -1438,6 +1438,203 @@ public sealed class CoreAncestorResolver
         return parents.Count == 0 ? null : decision.Target;
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // THE RETURN RELEASE (spaarke-intake-pipeline-r1 task 021b; uac-r2's release shape, notes/021b-release-shape-uac-r2.md)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>Task 021b: what the Return release does with one output document.</summary>
+    internal enum ReturnReleaseKind
+    {
+        /// <summary>The until-return hold is on the row, untouched: lift it (value and record in one update, at the version read).</summary>
+        Release,
+
+        /// <summary>No hold and no own narrowing on the row: a release already landed (a re-run counts it as done). Nothing written.</summary>
+        AlreadyReleased,
+
+        /// <summary>An own narrowing without the marker, or the marked value changed by hand: a person's narrowing stays (round 87).
+        /// Nothing written.</summary>
+        KeptByHand,
+    }
+
+    /// <summary>Task 021b: one document of a <see cref="ReturnReleasePlan"/>. <see cref="Target"/>, <see cref="Record"/> and
+    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>.</summary>
+    internal sealed record ReturnReleaseRow(
+        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null);
+
+    /// <summary>
+    /// Task 021b: the typed plan the Return release writer (<see cref="ExecuteReturnReleaseAsync"/>) executes. <see cref="Held"/>
+    /// set (a closed <see cref="ReturnReleaseHoldCodes"/> value): nothing may be written, for ANY of the documents, and the caller
+    /// holds the run (fail closed).
+    /// </summary>
+    internal sealed record ReturnReleasePlan
+    {
+        public string? Held { get; init; }
+        public IReadOnlyList<ReturnReleaseRow> Rows { get; init; } = Array.Empty<ReturnReleaseRow>();
+        public bool IsHeld => Held is not null;
+    }
+
+    /// <summary>Task 021b: why a Return release plan holds. Closed; logged with ids only.</summary>
+    internal static class ReturnReleaseHoldCodes
+    {
+        public const string NoColumns = "release_columns_missing";
+        public const string NotFound = "release_document_not_found";
+        public const string ReadFailed = "release_read_failed";
+        public const string StoredLevelUnknown = "release_stored_level_unknown";
+        public const string RecordUnreadable = "release_record_unreadable";
+        public const string NoRowVersion = "release_no_row_version";
+        public const string ParentsUndetermined = "release_parents_undetermined";
+        public const string DecisionUndetermined = "release_decision_undetermined";
+    }
+
+    private const string VersionNumberColumn = "versionnumber";
+
+    /// <summary>
+    /// Task 021b (uac-r2's release shape, points 1–3): the Return release decision for <paramref name="documentIds"/> (the run's
+    /// ReturnRoles outputs; the caller has checked their ids and provenance). Reads each document app-only and decides, with no
+    /// write:
+    /// <list type="bullet">
+    /// <item><b>The marker gates the lift.</b> Only a row whose record still carries the until-return hold
+    /// (<see cref="AccessInheritance.OwnUntilReturn"/>) with its stored value untouched since the record was written is released.
+    /// An own narrowing without the marker, or a marked row whose value a person changed, is <see cref="ReturnReleaseKind.KeptByHand"/>
+    /// (round 87: a value set on the row stays). A row with neither marker nor own narrowing is <see cref="ReturnReleaseKind.AlreadyReleased"/>.</item>
+    /// <item><b>One decision.</b> The new value and record are <see cref="InheritedAccessPermission.DecideDocument"/> on the row's
+    /// record with the own narrowing removed (<see cref="AccessInheritance.WithoutOwnNarrowing"/>), whose stored value is that
+    /// record's last floor: the parents' live floor (most restrictive across parents), never lower; a parentless row keeps the
+    /// floor its record holds. It is exactly what the reconciler decides for the released row next, so nothing flips back.</item>
+    /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
+    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document holds the whole plan
+    /// (<see cref="ReturnReleasePlan.Held"/>): nothing is written for any of them.</item>
+    /// </list>
+    /// Never throws (cancellation aside): a fault is <see cref="ReturnReleaseHoldCodes.ReadFailed"/>.
+    /// </summary>
+    internal async Task<ReturnReleasePlan> PlanReturnReleaseAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        const string releaseTable = "sprk_document";
+        try
+        {
+            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var columns = await walk.ColumnsForAsync(releaseTable, ct).ConfigureAwait(false);
+            if (!columns.Contains(InheritedAccessPermission.Column)
+                || !(await _columnProbe(releaseTable, ct).ConfigureAwait(false)).Contains(AccessInheritance.Column))
+                return HoldRelease(ReturnReleaseHoldCodes.NoColumns, null);
+
+            var rows = new List<ReturnReleaseRow>();
+            foreach (var documentId in documentIds.Distinct())
+            {
+                Entity row;
+                try
+                {
+                    row = await _entityService.RetrieveAsync(
+                            releaseTable, documentId, [.. columns, AccessInheritance.Column, VersionNumberColumn], ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+                {
+                    return HoldRelease(ReturnReleaseHoldCodes.NotFound, documentId);
+                }
+
+                var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                var storedRank = SecureRootInheritance.RankOf(stored);
+                if (storedRank < 0)
+                    return HoldRelease(ReturnReleaseHoldCodes.StoredLevelUnknown, documentId);
+
+                var (record, unreadable) = AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column));
+                if (unreadable)
+                    return HoldRelease(ReturnReleaseHoldCodes.RecordUnreadable, documentId);
+
+                if (record is not { OwnUntilReturn: true })
+                {
+                    rows.Add(new ReturnReleaseRow(documentId,
+                        record is { OwnPermission: null } || (record is null && storedRank == 0)
+                            ? ReturnReleaseKind.AlreadyReleased
+                            : ReturnReleaseKind.KeptByHand));
+                    continue;
+                }
+
+                var untouched = storedRank == Math.Max(
+                    SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission));
+                if (!untouched)
+                {
+                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand));
+                    continue;
+                }
+
+                if (RowVersionOf(row) is not { } version)
+                    return HoldRelease(ReturnReleaseHoldCodes.NoRowVersion, documentId);
+
+                var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
+                int? inherited = null;
+                if (parents.Count > 0)
+                {
+                    var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (releaseTable, documentId)).ConfigureAwait(false);
+                    if (answer.Status != ParentTopsStatus.Found || answer.Value is null)
+                        return HoldRelease(ReturnReleaseHoldCodes.ParentsUndetermined, documentId);
+                    inherited = answer.Value;
+                }
+
+                var released = record.WithoutOwnNarrowing();
+                var decision = InheritedAccessPermission.DecideDocument(released.FloorPermission, released.Serialize(), parents, inherited);
+                if (decision.Undetermined is not null || decision.Own is not null)
+                    return HoldRelease(ReturnReleaseHoldCodes.DecisionUndetermined, documentId);
+
+                rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.Release, version, decision.Target, decision.Record ?? released));
+            }
+
+            return new ReturnReleasePlan { Rows = rows };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "[RETURN-RELEASE] The Return release could not be decided ({ExceptionType}); nothing is released.", ex.GetType().Name);
+            return new ReturnReleasePlan { Held = ReturnReleaseHoldCodes.ReadFailed };
+        }
+    }
+
+    private ReturnReleasePlan HoldRelease(string code, Guid? documentId)
+    {
+        _logger.LogWarning(
+            "[RETURN-RELEASE] Document {DocumentId}: the Return release holds ({ReasonCode}); nothing is released.", documentId, code);
+        return new ReturnReleasePlan { Held = code };
+    }
+
+    private static string? RowVersionOf(Entity row) =>
+        row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
+            ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : string.IsNullOrWhiteSpace(row.RowVersion) ? null : row.RowVersion;
+
+    /// <summary>
+    /// Task 021b (uac-r2's release shape, point 5): THE Return release writer. Executes <paramref name="plan"/>'s
+    /// <see cref="ReturnReleaseKind.Release"/> rows in ONE <c>ExecuteTransaction</c>, each update carrying the value and its record
+    /// together, conditional on the row version the plan read (<c>IfRowVersionMatches</c>): all or nothing. A conflict (the
+    /// reconciler or a person wrote the row since) or any other failure THROWS and nothing is released; the caller holds the run,
+    /// and a re-run plans again (rows that landed read as <see cref="ReturnReleaseKind.AlreadyReleased"/>). App-only; no grant,
+    /// share or SPE permission is written. Returns how many documents were released (0: nothing to write, no call).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The plan is held.</exception>
+    internal async Task<int> ExecuteReturnReleaseAsync(ReturnReleasePlan plan, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.IsHeld)
+            throw new InvalidOperationException("A held Return release plan is never executed.");
+
+        var updates = plan.Rows.Where(r => r.Kind == ReturnReleaseKind.Release).Select(BuildReturnReleaseUpdate).ToList();
+        if (updates.Count == 0)
+            return 0;
+
+        await _entityService.ExecuteTransactionAsync(updates, ct).ConfigureAwait(false);
+        return updates.Count;
+    }
+
+    /// <summary>Task 021b: one release update, the value and its record together, at the version the plan read.</summary>
+    private static Microsoft.Xrm.Sdk.Messages.UpdateRequest BuildReturnReleaseUpdate(ReturnReleaseRow row)
+    {
+        var update = new Entity("sprk_document", row.DocumentId) { RowVersion = row.RowVersion };
+        update[InheritedAccessPermission.Column] = new OptionSetValue(row.Target);
+        update[AccessInheritance.Column] = row.Record!.Serialize();
+        return new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
     private async Task<int?> InheritedAccessPermissionAsync(
         string hostEntityLogicalName,
         IReadOnlyList<(string Table, Guid Id)> payloadParents,

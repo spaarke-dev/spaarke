@@ -219,7 +219,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
     private static readonly IReadOnlyDictionary<string, ReviewedType> ReviewedOnRoster = new Dictionary<string, ReviewedType>(StringComparer.Ordinal)
     {
         ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] = new(
-            "(a) writes the access-permission column only", ["RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
+            "(a) writes the access-permission column only (and a document's access record with it: the Return release, " +
+            "spaarke-intake-pipeline-r1 task 021b, ExecuteReturnReleaseAsync writes only sprk_document rows)",
+            ["ExecuteReturnReleaseAsync", "RefreshDocumentAccessPermissionAsync", "RefreshInheritedAccessPermissionAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceAdjustmentService"] = new(
             "(a) writes a line's active state and the invoice totals; the added line's row is decided by Check where it is built",
             ["ApplyRemoveAsync", "FinishAddAsync", "UndoRemovalAsync"]),

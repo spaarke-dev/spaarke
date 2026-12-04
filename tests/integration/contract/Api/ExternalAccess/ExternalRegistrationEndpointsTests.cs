@@ -644,8 +644,10 @@ public sealed class ExternalRegistrationEndpointsTests : IClassFixture<ExternalR
         inactive.Flag.Should().BeNull();
         _store.Contacts.Should().ContainSingle();
         log.Entries.Should().NotContain(e => e.Message.Contains("Set-ContactIdentityBindingSchema"));
-        log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("503: service unavailable"),
-            "the generic error log still carries the status and text");
+        // #3313: the generic error log carries the write's status and the Dataverse error code, never the error's text.
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("could NOT be flagged")
+            && e.Message.Contains(nameof(StoreWriteStatus.Failed)) && e.Message.Contains("(no error code)"));
+        log.Entries.Should().NotContain(e => e.Message.Contains("service unavailable"));
     }
 
     // ── The bind's own faults (fix round 1 leftover) ───────────────────────────────────────────────

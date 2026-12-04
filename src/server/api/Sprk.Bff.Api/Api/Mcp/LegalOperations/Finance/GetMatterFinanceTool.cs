@@ -70,7 +70,8 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
     internal const string Description =
         "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, the month-over-month "
         + "spend velocity, and the active spend signals (budget exceeded, budget warning, velocity spike) with their severity. Needs the "
-        + "matter's id. Available to internal Spaarke users who can read the matter. "
+        + "matter's id. Available to internal Spaarke users who can read the matter. A matter has no finance position until Spaarke records "
+        + "its first spend (an invoice); until then the answer is not found, even when the matter has a budget. "
         + "Not for: invoices, invoice review or approval, or searching invoices; matters across a portfolio (use spaarke_get_portfolio); "
         + "changing anything. A user who may not read the matter's finance information is refused with a reason.";
 

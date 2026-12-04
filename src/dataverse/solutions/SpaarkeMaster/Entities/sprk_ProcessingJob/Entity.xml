@@ -1196,7 +1196,7 @@
           <IsRetrievable>0</IsRetrievable>
           <IsLocalizable>0</IsLocalizable>
           <Format>text</Format>
-          <MaxLength>10000</MaxLength>
+          <MaxLength>20000</MaxLength>
           <displaynames>
             <displayname description="Stage Status" languagecode="1033" />
           </displaynames>

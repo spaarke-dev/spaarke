@@ -224,7 +224,7 @@ describe('the wizard', () => {
     expect(headings[0]).toHaveTextContent(/beta item/i);
     // The wizard's own title bar (a Close) and its N-of-M counter are not drawn; no window controls.
     expect(screen.queryByRole('button', { name: /^close$/i })).toBeNull();
-    expect(screen.queryByText(/1 of 2|2 of 2/)).toBeNull();
+    expect(screen.queryByText(/\b1 of 2\b|\b2 of 2\b/)).toBeNull();
     expect(screen.queryByRole('button', { name: /maximi[sz]e|restore/i })).toBeNull();
   });
 

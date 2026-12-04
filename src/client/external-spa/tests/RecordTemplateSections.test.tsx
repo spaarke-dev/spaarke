@@ -384,6 +384,11 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe.each(CASES)('$label grid', c => {
+  // The New message child below needs the geometry jsdom lacks (see jsdomLayout, FAILURE-MODES G-21): without it tabster
+  // reads the child as display:none and its aria-hidden pass hides the open child, which a browser never does.
+  beforeEach(() => installLayout());
+  afterEach(() => uninstallLayout());
+
   it("opens the record template with the record's read-only fields when a row is clicked", async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     renderWidget(c.Body);
@@ -405,8 +410,6 @@ describe.each(CASES)('$label grid', c => {
     expect(inputs).toHaveLength(0);
     expect(dialog.querySelectorAll('input[type="file"]')).toHaveLength(0);
     if (c.entityName !== 'sprk_document') {
-      // Let the record's own modal layer finish its ~250 ms hide pass first, or the child opened in it is hidden with it.
-      await act(async () => void (await new Promise(resolve => setTimeout(resolve, 350))));
       fireEvent.click(await within(dialog).findByRole('button', { name: 'New message' }));
       const compose = await screen.findByRole('dialog', { name: 'New message' });
       const boxes = Array.from(compose.querySelectorAll('input, textarea, select, [role="textbox"]'));
@@ -583,9 +586,6 @@ describe('browsing', () => {
       await within(dialog).findByTestId('record-messages-empty');
       // Task 004: the compose box lives in the New message dialog the section header opens (a child of this modal, so while it is
       // open the record's own controls are aria-hidden by the modal layer - they are read with hidden: true below).
-      // A real timer must run here: the record's own modal layer hides everything outside it for ~250 ms after it opens
-      // (tabster's debounce), and a child opened inside that window would be hidden with it.
-      await act(async () => void (await new Promise(resolve => setTimeout(resolve, 350))));
       fireEvent.click(await within(dialog).findByRole('button', { name: 'New message' }));
       const compose = await screen.findByRole('dialog', { name: 'New message' });
       // Same debounce for the child itself (the record is hidden behind it): once it ran the child is not aria-hidden.

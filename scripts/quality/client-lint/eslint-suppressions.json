@@ -744,14 +744,11 @@
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/CommandBar.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
-    },
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/defaults.ts": {
     "no-restricted-syntax": {
-      "count": 3
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/configResolution.ts": {

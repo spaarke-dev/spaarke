@@ -1082,8 +1082,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} — {Body}",
-                parentKind, parentId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} {ErrorCode}",
+                parentKind, parentId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create document: {response.StatusCode}");
         }
 
@@ -1193,16 +1193,40 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the payload untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in body.Keys.Where(NamesCreatorColumn).ToList())
             body.Remove(key);
 
-        if (systemUserId is { } person)
-            RecordCreatorPersonColumn.BindIfKnown(body, person);
+        if (stamp.IsPerson)
+            RecordCreatorPersonColumn.BindIfKnown(body, stamp.Id);
         else
-            body[CreatedByContactBindKey] = $"/contacts({contactId!.Value:D})";
+            body[CreatedByContactBindKey] = $"/contacts({stamp.Id:D})";
+    }
+
+    /// <summary>
+    /// The one creator column a row created by <paramref name="creator"/> carries, and its value: <c>sprk_createdbyperson</c> = the
+    /// systemuser id for a principal that has one (even when it also carries a linked contact), otherwise <c>sprk_createdbycontact</c> =
+    /// the contact id for a contact principal. Null for a principal that is neither (or carries an empty id).
+    /// </summary>
+    /// <remarks>
+    /// THE selection rule of <see cref="StampCreator(IDictionary{string, object?}, CallerPrincipal)"/> and its SDK overload, extracted
+    /// (spaarke-intake-pipeline-r1 task 021c-5) so a reader that asks "did this caller create the row" (the intake requester-content gate,
+    /// <c>IntakeRunStore.IsRequesterContentAsync</c>) applies the writer's own rule and cannot drift from it. Never "either column".
+    /// </remarks>
+    internal static RecordCreator? CreatorOf(CallerPrincipal creator)
+    {
+        ArgumentNullException.ThrowIfNull(creator);
+        if (creator.SystemUserId is { } person)
+            return person == Guid.Empty ? null : new RecordCreator(true, person);
+        return creator.IsContactPrincipal ? new RecordCreator(false, creator.ContactId) : null;
+    }
+
+    /// <summary>Who created a row: a systemuser (<see cref="IsPerson"/>) or a contact, and the id in that column.</summary>
+    internal readonly record struct RecordCreator(bool IsPerson, Guid Id)
+    {
+        /// <summary>The logical name of the creator column this creator is stamped in.</summary>
+        public string Column => IsPerson ? RecordCreatorPersonColumn.LogicalName : CreatedByContactColumn;
     }
 
     /// <summary>The <c>sprk_createdbycontact</c> (→ contact) lookup's logical name: what an SDK create payload sets.</summary>
@@ -1222,16 +1246,15 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the row untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in row.Attributes.Keys.Where(NamesCreatorColumn).ToList())
             row.Attributes.Remove(key);
 
-        if (systemUserId is { } person)
-            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, person);
+        if (stamp.IsPerson)
+            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, stamp.Id);
         else
-            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", contactId!.Value);
+            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", stamp.Id);
     }
 
     /// <summary>Whether <paramref name="creator"/> is attributable: a systemuser (non-empty id) or a contact principal.
@@ -1555,8 +1578,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} — {Body}",
-                requestType, requesterContactId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} {ErrorCode}",
+                requestType, requesterContactId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
 
             // 429 and 5xx are Dataverse being unavailable or throttling: retryable, so a 503 upstream. Anything else
             // (a 4xx the payload earned) stays a plain failure and a 500.
@@ -3474,7 +3497,7 @@ public class ExternalDataService
         var token = await GetAppOnlyTokenAsync(ct);
 
         // ADR-024 (task 077, #2686): the root's display name and its sprk_recordtype_ref, as CreateTodoAsync reads them.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
+        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, EventRootRefusal, ct);
         var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, EventRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
@@ -3503,8 +3526,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create event: {response.StatusCode}");
         }
 
@@ -3893,11 +3916,11 @@ public class ExternalDataService
 
         var token = await GetAppOnlyTokenAsync(ct);
 
-        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. Absent root
-        // yields an empty name rather than a throw, matching the prior project-only behaviour.
+        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. An absent root (404) yields an
+        // empty name; a read that FAILED refuses the create with a 503 (#1409), before anything is written.
         // ⚠️ The column differs per root (sprk_projectname / sprk_mattername / sprk_name) and is NOT
         // the PrimaryNameAttribute for project or matter — see TodoRootBinding's remarks.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
+        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, TodoRootRefusal, ct);
 
         // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
@@ -3939,8 +3962,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create to-do: {response.StatusCode}");
         }
 
@@ -4092,16 +4115,40 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Returns empty
-    /// when the root is absent or unreadable — matching the prior project-only behaviour, which
-    /// surfaced a missing root as an empty resolver name rather than a failed create.
+    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Absent and unreadable are different
+    /// answers (#1409): a 404 (the root is gone — it passed the route's access check moments before, so the create's own
+    /// root bind fails if it was deleted in between) and a 200 whose name is missing or not a string give an empty name
+    /// and the create goes on; a read that FAILED (a non-success status other than 404, a transport error or timeout, an
+    /// unreadable body) proves nothing, so the create is refused with a 503 rather than written with an empty name. A
+    /// cancelled request still surfaces <see cref="OperationCanceledException"/>. Both creates fetch their token before
+    /// this read, so a token failure there is not this refusal.
     /// </summary>
+    /// <param name="refusal">Names the row being created in the 503 (<see cref="TodoRootRefusal"/> /
+    /// <see cref="EventRootRefusal"/>), so an event refusal never says a to-do failed.</param>
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the read failed; nothing was created.</exception>
     private async Task<string> GetRootDisplayNameAsync(
-        TodoRootBinding binding, Guid rootId, CancellationToken ct)
+        TodoRootBinding binding, Guid rootId, (string Code, string Noun) refusal, CancellationToken ct)
     {
         var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}";
 
-        var row = await GetSingleAsync<Dictionary<string, JsonElement>>(url, ct);
+        Dictionary<string, JsonElement>? row;
+        try
+        {
+            row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+        }
+        catch (DataverseUnavailableException ex)
+        {
+            _logger.LogError(
+                "[EXT-DATA] The root '{Entity}' {RootId} could not be read ({ExceptionType}: {Reason}); the create is "
+                + "refused with {RefusalCode} rather than written with an empty regarding name.",
+                binding.EntityLogicalName, rootId, ex.GetType().Name, ex.Message, refusal.Code);
+            throw new SdapProblemException(
+                refusal.Code,
+                $"The {refusal.Noun} could not be created",
+                "Its record could not be read just now, so nothing was created. Please try again.",
+                StatusCodes.Status503ServiceUnavailable);
+        }
+
         if (row is null || !row.TryGetValue(binding.DisplayNameAttribute, out var value))
             return string.Empty;
 
@@ -4187,8 +4234,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} — {Body}",
-                todoId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} {ErrorCode}",
+                todoId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to update to-do: {response.StatusCode}");
         }
     }
@@ -4443,8 +4490,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 var errorBody = await response.Content.ReadAsStringAsync(ct);
-                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} — {Body}",
-                    binding.EntityLogicalName, id, response.StatusCode, errorBody);
+                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} {ErrorCode}",
+                    binding.EntityLogicalName, id, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
                 throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode} to the delete.");
             }
 
@@ -4692,6 +4739,12 @@ public class ExternalDataService
 
     /// <summary>The 503 an event create's failed record-type read returns (task 077).</summary>
     private static readonly (string Code, string Noun) EventRecordTypeRefusal = ("event_record_type_unreadable", "event");
+
+    /// <summary>The 503 a to-do create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) TodoRootRefusal = ("todo_root_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) EventRootRefusal = ("event_root_unreadable", "event");
 
     /// <summary>
     /// Resolve the <c>sprk_recordtype_ref</c> GUID + display name for an entity logical name.

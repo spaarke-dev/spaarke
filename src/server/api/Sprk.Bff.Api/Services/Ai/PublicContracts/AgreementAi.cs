@@ -119,6 +119,30 @@ public sealed class AgreementAi : IAgreementAi
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<AgreementTypeInfo>> GetAgreementTypesAsync(CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<AgreementTypeRow> registry;
+        try
+        {
+            registry = await _registryReader.GetRowsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsPassThrough(ex, cancellationToken))
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw Fail(AgreementAiException.CompletionFailed, ConsumerTypes.AgreementClassify, subjectId: null, ex,
+                "Reading the agreement type registry failed.");
+        }
+
+        return registry
+            .Select(r => new AgreementTypeInfo(
+                r.Key, r.Name, r.ConfidenceThreshold is { } threshold ? (double)threshold : null, r.ClassificationCue, r.IsFallback))
+            .ToList();
+    }
+
+    /// <inheritdoc />
     public async Task<AgreementEditPlan> BuildEditPlanAsync(
         AgreementEditPlanRequest request,
         CancellationToken cancellationToken = default)

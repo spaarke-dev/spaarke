@@ -8,6 +8,7 @@ import { CheckmarkCircle20Regular, DismissCircle20Regular } from '@fluentui/reac
 import { IDatasetColumn, IDatasetRecord } from '../types/DatasetTypes';
 import { ColumnRenderer, DataverseAttributeType } from '../types/ColumnRendererTypes';
 import { isDateOnlyString, parseDueDate } from '../utils/dateLocal';
+import { odataFormattedValueOf } from '../utils/formattedValue';
 
 /**
  * Column renderer registry
@@ -159,16 +160,19 @@ export class ColumnRendererService {
     const num = Number(value);
     if (isNaN(num)) return String(value);
 
-    // Check for currency code in record (e.g., transactioncurrencyid_formatted)
-    const currencyField = `${column.name}_currency`;
-    const currencyCode = (record[currencyField] as string) || 'USD';
+    // The record's ISO currency code for this column (e.g. `{column}_currency`), when it has a well-formed one.
+    // With no code the amount is the plain number: never a guessed currency (#3046).
+    const code = record[`${column.name}_currency`];
+    if (typeof code === 'string' && /^[A-Za-z]{3}$/.test(code)) {
+      try {
+        return <Text>{num.toLocaleString(undefined, { style: 'currency', currency: code.toUpperCase() })}</Text>;
+        // eslint-disable-next-line no-restricted-syntax -- toLocaleString throws RangeError for a code it does not know; the amount then shows as a plain number
+      } catch {
+        /* a code the runtime rejects: fall through to the plain number */
+      }
+    }
 
-    const formatted = num.toLocaleString(undefined, {
-      style: 'currency',
-      currency: currencyCode,
-    });
-
-    return <Text>{formatted}</Text>;
+    return <Text>{num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</Text>;
   }
 
   /**
@@ -237,8 +241,7 @@ export class ColumnRendererService {
     if (value == null) return '';
 
     // Use formatted value if available (e.g., "columnname@OData.Community.Display.V1.FormattedValue")
-    const formattedValue =
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) || String(value);
+    const formattedValue = odataFormattedValueOf(record, column.name) ?? String(value);
 
     return (
       <Badge appearance="outline" color="informative">
@@ -258,8 +261,7 @@ export class ColumnRendererService {
     if (value == null) return '';
 
     // Multi-select values come as comma-separated string or array
-    const formattedValue =
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) || String(value);
+    const formattedValue = odataFormattedValueOf(record, column.name) ?? String(value);
     const options = formattedValue.split(';').map((s: string) => s.trim());
 
     return (
@@ -291,10 +293,7 @@ export class ColumnRendererService {
 
     // Lookup formatted value is in columnname_formatted or @OData annotation
     const lookupName =
-      (record[`${column.name}_formatted`] as string) ||
-      (record[`${column.name}@OData.Community.Display.V1.FormattedValue`] as string) ||
-      (record[`_${column.name}_value@OData.Community.Display.V1.FormattedValue`] as string) ||
-      String(value);
+      (record[`${column.name}_formatted`] as string) || odataFormattedValueOf(record, column.name) || String(value);
 
     // Could add click handler to open related record (future enhancement)
     return <Link>{lookupName}</Link>;

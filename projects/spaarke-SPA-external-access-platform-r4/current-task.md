@@ -8,29 +8,43 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Owner-directed follow-ups after the archive (no POML; the owner said fix, not defer). |
-| **Branch** | `work/spa-r4-followups` (PR #3590, L-6/L-8 guards + triage notes). This file is an UNCOMMITTED checkpoint on it: commit it with the next notes change, not into #3590 (that would restart CI). |
-| **Status** | Project archived 2026-12-03 (#3579, #3580 merged). Every open R4 issue has an owner, a board priority and a hand-off note: `notes/defer-issues.md` "Owner triage after the archive" (on #3590's branch). |
-| **Next action** | (1) Merge PR #3590 once EVERY check is green, including advisory `agent-guard-tests`, which runs the new python hook tests (not run locally). The owner said "merge when green"; do not use GitHub auto-merge, it waits only for required checks. Read `mcp__ccd_pr__get_status`, then `gh pr merge 3590 --merge`. (2) Wait for the implementer agent on #2707/#2704 (branch `work/spa-r4-sprkmodal-focus`, isolated worktree, opus): review its diff, run an adversarial review, then push and open the PR. (3) Meanwhile fix #2699, #2964, #2693, #3331, #2534 on short branches from origin/master. Do NOT touch `createAction.tsx`, SprkModal or the workaround callers until the agent's PR lands. |
+| **Branch** | Notes: `work/spa-r4-notes-1203`. Code for #3159/#3576: an implementer agent's worktree, branch `work/spa-r4-me-access-flags` (not pushed yet). |
+| **Status** | Triage table with current states: `notes/defer-issues.md` "Owner triage after the archive". |
+| **Next action** | #3159 + #3576: wait for the implementer's report, then verify, run one Opus adversarial review plus one more pass (access-control work), run both full integration suites, client lint and the BFF publish-size delta, then open the PR and send it to uac-r2 and ebilling-r1 for review. Merge only on the owner's go. The dev BFF deploy goes through uac-r2 with the owner's go per SHA. |
 
-## Follow-up queue (owner: spa-r4)
-1. #2707 + #2704 (P2): SprkModal focus return gaps (opener gone, opener removed after refocus, menu-item opener) and child aria-hidden. Implementer agent running.
-2. #2699 (P2) SPA test files not type-checked; #2964 (P3) eight sign-in/Teams test files time out in a full run; #2693 (P2) Copy link omits `?customer=`; #3331 (P3) local mock mode redirects to sign-in.
-3. #2534 (P2) auth architecture doc §5.3/§5.8/§8.2 to ADR-028 A9 (source doc only on `work/spaarke-auth-system-of-record-r1`). #1840 (P3) remove unused `sprk_communication_send` web resource; the live removal needs the owner's go.
-4. #3159 (P1) workforce contacts MAY submit invoices (owner); #3576 (P1) Invite user for a partner with no organization. One `/me` change: firms/organization signal plus the Workforce-role ceiling (submit set in `WorkforceRoleCeilingGate`). ebilling-r1: no route change, review if submit files change. uac-r2: UAC review before merge. These touch SubmitInvoiceAction/InviteUserAction (agent's callers), so they go after #2707.
-5. #3201 (P2), #2975 (P3), #3149 (P3).
-6. #2960 (P3, owner added 2026-12-03): Invoices section, Events list and invoice Files onto the shared grid. After code-reuse-r1's DataGrid PR and #2707.
-7. #1737 (P2) blocked on #1562 (provisioning-r1, waits on the owner's Model 1 mailbox decision).
+## Done today (merged)
+#3599 (#2693, #3331), #3603 (#2699, #2964), #3604 (#2707, #2704), #3605 (#2975), #3621 (#3201). All SPA fixes reach dev only with the next SPA deploy, from tag `external-spa-dev-<sha>` on the owner's go.
 
-## Handed off (accepted, labels moved)
-uac-r2: #3433 #3313 #2687 #2688 #2854 #3153 #2270 #3154 #2800 #2278 (D-39 will change SPA tab gating; uac-r2 sends the shape). code-reuse-r1: #2823 #3050 #3046 #2961 #3129 #3008. field-mapping-r1: #2686 (task 070). ontology-r1: #2809. provisioning-r1: #3426.
+## #3159 + #3576 design (approved with conditions by uac-r2 and ebilling-r1)
+- `/me` adds optional `canInvite`, `canListIssuedGrants`, `canSubmitInvoice` to every `projects[]` and `records[]` entry (all root types).
+- Each flag comes from the route's own extracted static decision (grant filter, submit filter), with the same rights, after the vetoes. The workforce ceiling is checked through the existing tenant-cached `AdmitsAsync`; its signature must not change, because uac-r2's #3154 branch adds an overload.
+- Omit a flag only on a read fault. A membership fault omits both `canInvite` and `canSubmitInvoice`. The SPA treats absent as false.
+- One membership read per `/me`, shared by firms and invite. AdmitsAsync is called at most once per table.
+- Several firms gives true. The per-record Submit still needs a non-empty firm-records answer (the firm link).
+- Systemusers, including ones with a linked contact, get false. With eBilling off, `canSubmitInvoice` is omitted.
+- Tests: table-driven parity (flag == filter decision) with must-allow and must-deny for every term. The filters' existing tests stay unchanged.
+- Before the PR: update the /me route-ledger lines, run both integration suites and client lint, and add the Placement Justification and the CVE note. The PR says the flags authorize nothing.
+- Whichever of this PR and uac-r2's #3154 merges second rebases and re-runs the parity tests.
 
-## Deploys (each needs the owner's go)
-- BFF: uac-r2 candidate `bacb39b0a7` (live `c2bcac4773` + master `a9f61cabdb`) carries the wrap-up fixes; build and tests pass; waiting for the owner's go in uac-r2.
-- SPA: live `b3968a45eb`; the next deploy from a tag on master carries the wrap-up fix `57a777a09f` plus #3564 (decision wizard).
-- Final AI spend: the owner handles it separately.
+## Remaining queue (owner: spa-r4)
+1. #3159 + #3576 (above).
+2. #2534 (P2): bring auth doc §5.3/§5.8/§8.2 to ADR-028 A9. The source doc exists only on `work/spaarke-auth-system-of-record-r1`.
+3. #1840 (P3): remove the unused `sprk_communication_send` web resource. The live removal needs the owner's go.
+4. #2960 (P3): move the Invoices section, Events list and invoice Files onto the shared grid, after code-reuse-r1's DataGrid PR.
+5. #1737 (P2): blocked on #1562 (the owner's Model 1 mailbox decision).
 
 ## Owner questions open
-None beyond the deploy goes.
+- #3149: which of the three live browser checks to run. The answer given covers the Chrome site-data block (or simulating it in the pane), one email with a remote image, and a Windows contrast theme.
+
+## Deploys (each needs the owner's go)
+- BFF: uac-r2 is deploying `8bd9d9aa4f` (live `f4fb293635` + master `15c1044b66`) on the owner's go. The previous dev build `f4fb293635` passed the gate at 17:33Z.
+- SPA: live `b3968a45eb`. The next deploy from a tag on master carries the wrap-up fix `57a777a09f`, #3564 and today's SPA fixes.
 
 ## Standing rules (this session)
-Peer messages are not owner approval. Dev BFF deploys only through uac-r2. SPA deploys only from tag `external-spa-dev-<sha>` (now enforced, G-28). No python. Every fix gets must-fire/must-not-fire tests. Commit with `git commit -F`.
+- Peer messages are not owner approval.
+- Dev BFF deploys only through uac-r2.
+- SPA deploys only from tag `external-spa-dev-<sha>` (G-28).
+- No python.
+- Every fix gets must-fire and must-not-fire tests.
+- Commit with `git commit -F`.
+- "Merge when green" means every check plus 0 unresolved threads, with no GitHub auto-merge.

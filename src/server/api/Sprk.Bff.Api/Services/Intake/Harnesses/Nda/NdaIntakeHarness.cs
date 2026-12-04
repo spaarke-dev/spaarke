@@ -399,6 +399,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Segment,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
         }, ct).ConfigureAwait(false);
@@ -484,7 +485,7 @@ public class NdaIntakeHarness : IIntakeHarness
             NotesFor(plan.RefusedEdits, paraKeys),
             plan.RefusedEdits.Where(r => r.Content is not null)
                 .Select(r => new NdaPrecheckContent(r.Index, r.Content!.Para, r.Content.EditJson)).ToList());
-        var blob = await StagePlanBlobAsync(request.RunId, EditPlanBlobName, staged, ct).ConfigureAwait(false);
+        var blob = await StagePlanBlobAsync(request.RunId, IntakeSubjectKeys.Scope(EditPlanBlobName, request.Subject), staged, ct).ConfigureAwait(false);
         if (blob is null)
         {
             return Hold(request, EditPlanStep, NdaIntakeCodes.PlanIntegrity);
@@ -618,7 +619,7 @@ public class NdaIntakeHarness : IIntakeHarness
             return Hold(request, IntakeEngineOperations.Redline, targetCode!);
         }
 
-        var (plan, planCode) = await ReadEditPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        var (plan, planCode) = await ReadEditPlanAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false);
         if (plan is null)
         {
             return Hold(request, IntakeEngineOperations.Redline, planCode!);
@@ -630,6 +631,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Redline,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
             OpenPlan = _ => Task.FromResult<Stream>(new MemoryStream(planBytes, writable: false)),
@@ -653,7 +655,7 @@ public class NdaIntakeHarness : IIntakeHarness
     private async Task<IntakeHarnessStepOutcome> RepairPlanAsync(
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
-        var (plan, planCode) = await ReadEditPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        var (plan, planCode) = await ReadEditPlanAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false);
         if (plan is null)
         {
             return Hold(request, RepairPlanStep, planCode!);
@@ -738,7 +740,7 @@ public class NdaIntakeHarness : IIntakeHarness
             NotesFor(result.StillRefused, ParaKeys(clauses)),
             result.StillRefused.Select(r => new NdaPrecheckRefusal(r.Index, r.Code, r.TopicId)).OrderBy(r => r.Index).ToList(),
             result.Replacements.Select(r => r.RefusedIndex).Order().ToList());
-        var blob = await StagePlanBlobAsync(request.RunId, RepairPlanBlobName, repair, ct).ConfigureAwait(false);
+        var blob = await StagePlanBlobAsync(request.RunId, IntakeSubjectKeys.Scope(RepairPlanBlobName, request.Subject), repair, ct).ConfigureAwait(false);
         if (blob is null)
         {
             return Hold(request, RepairPlanStep, NdaIntakeCodes.PlanIntegrity);
@@ -858,7 +860,7 @@ public class NdaIntakeHarness : IIntakeHarness
     private async Task<IntakeHarnessStepOutcome> RepairRedlineAsync(
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
-        var (repair, token, code) = await ReadRepairPlanAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        var (repair, token, code) = await ReadRepairPlanAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false);
         if (code is not null)
         {
             return Hold(request, RepairStep, code);
@@ -881,6 +883,7 @@ public class NdaIntakeHarness : IIntakeHarness
             RunId = request.RunId,
             Operation = IntakeEngineOperations.Redline,
             DispatchAttempt = request.DispatchAttempt,
+            Subject = request.Subject,
             CorrelationId = request.CorrelationId,
             OpenSource = t => OpenDraftAsync(target, t),
             OpenPlan = _ => Task.FromResult<Stream>(new MemoryStream(planBytes, writable: false)),
@@ -892,7 +895,7 @@ public class NdaIntakeHarness : IIntakeHarness
     /// to the recorded SHA-256. Anything else is a contract break or <see cref="NdaIntakeCodes.PlanIntegrity"/>.
     /// </summary>
     private async Task<(NdaRepairPlan? Plan, string? Token, string? Code)> ReadRepairPlanAsync(
-        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+        Guid runId, int subject, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
         if (!completedSteps.TryGetValue(RepairPlanStep, out var stored) || stored.Kind != RepairPlanKind)
         {
@@ -904,7 +907,7 @@ public class NdaIntakeHarness : IIntakeHarness
             return (null, stored.Reference, null);
         }
 
-        if (RecordedPlanHash(runId, RepairPlanBlobName, stored.Reference) is not { } sha)
+        if (RecordedPlanHash(runId, IntakeSubjectKeys.Scope(RepairPlanBlobName, subject), stored.Reference) is not { } sha)
         {
             return (null, null, IntakeRunCodes.HarnessContract);
         }
@@ -927,15 +930,15 @@ public class NdaIntakeHarness : IIntakeHarness
     /// accepted rewrite), in rewrite-index order, by code and topic.
     /// </summary>
     private async Task<(NdaFinalState? Final, string? Code)> ReadFinalStateAsync(
-        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+        Guid runId, int subject, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
-        var (plan, planCode) = await ReadEditPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        var (plan, planCode) = await ReadEditPlanAsync(runId, subject, completedSteps, ct).ConfigureAwait(false);
         if (plan is null)
         {
             return (null, planCode);
         }
 
-        var (repair, token, repairCode) = await ReadRepairPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        var (repair, token, repairCode) = await ReadRepairPlanAsync(runId, subject, completedSteps, ct).ConfigureAwait(false);
         if (repairCode is not null)
         {
             return (null, repairCode);
@@ -991,7 +994,7 @@ public class NdaIntakeHarness : IIntakeHarness
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
         // Task 015b: the final pass's outputs (the repair pass when it ran, else the first), checked against the plan that pass was sent.
-        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false);
         if (final is null)
         {
             return Hold(request, OutputsStep, finalCode!);
@@ -999,7 +1002,7 @@ public class NdaIntakeHarness : IIntakeHarness
 
         var unusable = await CheckPassOutputsAsync(final, ct).ConfigureAwait(false);
         if (unusable is not null && final.Repair == NdaFinalState.RepairPass
-            && await ReadFirstPassFinalAsync(request.RunId, completedSteps, ct).ConfigureAwait(false) is { } first)
+            && await ReadFirstPassFinalAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false) is { } first)
         {
             // The repair pass's outputs do not hold up as untrusted input (task 015b): never accepted, and no hold. The first pass's outputs
             // (checked when they were recorded, and checked again here) stand; the stored `outputs` reference says so for Persist.
@@ -1091,9 +1094,9 @@ public class NdaIntakeHarness : IIntakeHarness
 
     /// <summary>The first pass as the final state (its outputs are the ones the <c>redline</c> step recorded), or null when that is not recorded.</summary>
     private async Task<NdaFinalState?> ReadFirstPassFinalAsync(
-        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+        Guid runId, int subject, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
-        var (plan, _) = await ReadEditPlanAsync(runId, completedSteps, ct).ConfigureAwait(false);
+        var (plan, _) = await ReadEditPlanAsync(runId, subject, completedSteps, ct).ConfigureAwait(false);
         var first = EngineDispatch(runId, completedSteps, IntakeEngineOperations.Redline, IntakeEngineResultKinds.RedlinePassed);
         return plan is null || first is null ? null : FirstPassFinal(plan, first.Value, NdaRepairTokens.Skipped(NdaRepairTokens.OutputInvalid));
     }
@@ -1104,14 +1107,14 @@ public class NdaIntakeHarness : IIntakeHarness
         foreach (var (role, _, _) in Outputs)
         {
             var row = await RetrieveOrNullAsync(
-                IntakeRunStore.DocumentEntity, DeterministicId(request.RunId, "document:" + role), DocumentProvenanceColumns, ct).ConfigureAwait(false);
+                IntakeRunStore.DocumentEntity, OutputDocumentIdFor(request.RunId, role, request.Subject), DocumentProvenanceColumns, ct).ConfigureAwait(false);
             if (row is not null && !await IsOurDocumentAsync(row, request, target, role, ct).ConfigureAwait(false))
             {
                 return IntakeRunStore.DocumentEntity;
             }
         }
 
-        var analysisId = DeterministicId(request.RunId, "analysis");
+        var analysisId = DeterministicId(request.RunId, IntakeSubjectKeys.Scope("analysis", request.Subject));
         var analysis = await RetrieveOrNullAsync(AnalysisEntity, analysisId, AnalysisProvenanceColumns, ct).ConfigureAwait(false);
         if (analysis is not null && !await IsOurAnalysisAsync(analysis, request, target, ct).ConfigureAwait(false))
         {
@@ -1119,7 +1122,7 @@ public class NdaIntakeHarness : IIntakeHarness
         }
 
         var clauseTable = await RetrieveOrNullAsync(
-            AnalysisOutputEntity, DeterministicId(request.RunId, "clause-table"), ClauseTableProvenanceColumns, ct).ConfigureAwait(false);
+            AnalysisOutputEntity, DeterministicId(request.RunId, IntakeSubjectKeys.Scope("clause-table", request.Subject)), ClauseTableProvenanceColumns, ct).ConfigureAwait(false);
         return clauseTable is not null && !await IsOurClauseTableAsync(clauseTable, analysisId, ct).ConfigureAwait(false)
             ? AnalysisOutputEntity
             : null;
@@ -1257,7 +1260,7 @@ public class NdaIntakeHarness : IIntakeHarness
             throw new InvalidOperationException($"Intake run {request.RunId}: the NDA target does not hold up ({targetCode}).");
         }
 
-        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, completedSteps, ct).ConfigureAwait(false);
+        var (final, finalCode) = await ReadFinalStateAsync(request.RunId, request.Subject, completedSteps, ct).ConfigureAwait(false);
         if (final is null)
         {
             throw new InvalidOperationException($"Intake run {request.RunId}: the NDA edit plan does not hold up ({finalCode}).");
@@ -1341,7 +1344,7 @@ public class NdaIntakeHarness : IIntakeHarness
         RecordOwnerResolution owner,
         CancellationToken ct)
     {
-        var documentId = DeterministicId(request.RunId, "document:" + output.Role);
+        var documentId = OutputDocumentIdFor(request.RunId, output.Role, request.Subject);
         var fileName = SpeUploadPath.SanitizeFileName($"{Path.GetFileNameWithoutExtension(source.FileName)} - {output.Label}.docx");
         var existing = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, DocumentProvenanceColumns, ct).ConfigureAwait(false);
         if (existing is not null && !await IsOurDocumentAsync(existing, request, target, output.Role, ct).ConfigureAwait(false))
@@ -1359,7 +1362,7 @@ public class NdaIntakeHarness : IIntakeHarness
 
             // A flat path keyed by the run and the role only (no file name reaches the path or the logs): a redelivery replaces the
             // same item, never adds a second one. The display name is written to the row alone.
-            var uploadPath = SpeUploadPath.SanitizeFileName(UploadName(request.RunId, output.Role));
+            var uploadPath = SpeUploadPath.SanitizeFileName(UploadName(request.RunId, output.Role, request.Subject));
             FileHandleDto handle;
             using (var stream = bytes.ToStream())
             {
@@ -1409,15 +1412,26 @@ public class NdaIntakeHarness : IIntakeHarness
     /// for a submission. The external plane hides an own-Restricted document without a read (<c>ExternalDocumentNarrowing</c>,
     /// <c>own_restricted</c>), so the requester's documents list shows no output before approval; the request's owner team (the
     /// approvers) owns them, which Restricted does not narrow. Lifting it for <see cref="ReturnRoles"/> at Return is the door tasks'
-    /// (021, 043).
+    /// (021, 043). Task 021b (uac-r2's release shape, point 1): the record carries the until-return marker
+    /// (<see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilReturn"/>, whose ONE caller this is), so the
+    /// Return release can tell this system hold from a narrowing a person set. Everywhere else it is a plain own Restricted.
     /// </summary>
     internal static void RestrictUntilReturn(CreateDocumentRequest create)
     {
         ArgumentNullException.ThrowIfNull(create);
         const int restricted = InheritedAccessPermission.Restricted;
         create.AccessPermission = restricted;
-        create.AccessInheritanceRecord = Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(restricted).Serialize();
+        create.AccessInheritanceRecord = Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilReturn(restricted).Serialize();
     }
+
+    /// <summary>
+    /// Task 021b: the deterministic id of the output document this harness files for <paramref name="role"/> in run
+    /// <paramref name="runId"/> (the id <see cref="FileOutputAsync"/> creates at). The Front Door's Return release accepts a document
+    /// only at this id (uac-r2's release shape, point 3). Task 021c-2: per subject, keyed <c>IntakeSubjectKeys.Scope("document:" + role,
+    /// subject)</c>, so subject 0 keeps the id of a run with one subject and no two subjects of a run share an id.
+    /// </summary>
+    internal static Guid OutputDocumentIdFor(Guid runId, string role, int subject = 0) =>
+        DeterministicId(runId, IntakeSubjectKeys.Scope("document:" + role, subject));
 
     /// <summary>
     /// The <c>sprk_analysis</c> (regarding the request, of the submitted draft, stamped) and its clause-table
@@ -1441,7 +1455,7 @@ public class NdaIntakeHarness : IIntakeHarness
             throw new RecordOwnerUnresolvedException(AnalysisEntity, owner);
         }
 
-        var analysisId = DeterministicId(request.RunId, "analysis");
+        var analysisId = DeterministicId(request.RunId, IntakeSubjectKeys.Scope("analysis", request.Subject));
         await CreateOnceAsync(
             AnalysisEntity, analysisId, AnalysisProvenanceColumns,
             row => IsOurAnalysisAsync(row, request, target, ct),
@@ -1457,7 +1471,7 @@ public class NdaIntakeHarness : IIntakeHarness
             }, ct),
             ct).ConfigureAwait(false);
 
-        var clauseTableId = DeterministicId(request.RunId, "clause-table");
+        var clauseTableId = DeterministicId(request.RunId, IntakeSubjectKeys.Scope("clause-table", request.Subject));
         await CreateOnceAsync(
             AnalysisOutputEntity, clauseTableId, ClauseTableProvenanceColumns,
             row => IsOurClauseTableAsync(row, analysisId, ct),
@@ -1523,11 +1537,17 @@ public class NdaIntakeHarness : IIntakeHarness
     /// <summary>The edit plan's staging blob: named by the run and the SHA-256 (lower-case hex) of its exact bytes.</summary>
     internal static string EditPlanBlob(Guid runId, string sha256) => PlanBlob(runId, EditPlanBlobName, sha256);
 
-    /// <summary>A plan blob (<see cref="EditPlanBlobName"/> or <see cref="RepairPlanBlobName"/>): named by the run, the kind and the SHA-256 of its exact bytes.</summary>
+    /// <summary>
+    /// A plan blob (<see cref="EditPlanBlobName"/> or <see cref="RepairPlanBlobName"/>, scoped per subject by the caller with
+    /// <c>IntakeSubjectKeys.Scope</c>, task 021c-2): named by the run, the kind and the SHA-256 of its exact bytes.
+    /// </summary>
     internal static string PlanBlob(Guid runId, string name, string sha256) => $"{runId:D}/in/nda/{name}-{sha256}.json";
 
-    /// <summary>The SPE upload name of one output: the run and the role only (never the requester's file name).</summary>
-    internal static string UploadName(Guid runId, string role) => $"{runId:N}_{role}.docx";
+    /// <summary>
+    /// The SPE upload name of one output: the run and the role, scoped per subject (task 021c-2; subject 0 unchanged), never the
+    /// requester's file name.
+    /// </summary>
+    internal static string UploadName(Guid runId, string role, int subject = 0) => $"{runId:N}_{IntakeSubjectKeys.Scope(role, subject)}.docx";
 
     /// <summary>
     /// The stored target, re-checked at every read: its reference must parse, its draft must still be the request's first content
@@ -1564,10 +1584,10 @@ public class NdaIntakeHarness : IIntakeHarness
     /// recorded SHA-256. A missing or changed blob is <see cref="NdaIntakeCodes.PlanIntegrity"/>.
     /// </summary>
     private async Task<(NdaEditPlan? Plan, string? Code)> ReadEditPlanAsync(
-        Guid runId, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
+        Guid runId, int subject, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
     {
         if (!completedSteps.TryGetValue(EditPlanStep, out var stored) || stored.Kind != EditPlanKind
-            || RecordedPlanHash(runId, stored.Reference) is not { } sha)
+            || RecordedPlanHash(runId, IntakeSubjectKeys.Scope(EditPlanBlobName, subject), stored.Reference) is not { } sha)
         {
             return (null, IntakeRunCodes.HarnessContract);
         }
@@ -1622,8 +1642,15 @@ public class NdaIntakeHarness : IIntakeHarness
     private static Guid? DraftIdOf(IntakeHarnessRequest request) =>
         request.Content.FirstOrDefault()?.DocumentId is { } id && id != Guid.Empty ? id : null;
 
-    private static bool IsDocx(IntakeSourceFile source) =>
-        string.Equals(Path.GetExtension(source.FileName), ".docx", StringComparison.OrdinalIgnoreCase);
+    private static bool IsDocx(IntakeSourceFile source) => IsReviewableFileName(source.FileName);
+
+    /// <summary>
+    /// The one file rule of the NDA harness (the engines read .docx only): the harness holds a subject whose draft fails it
+    /// (<see cref="NdaIntakeCodes.SourceNotDocx"/>), and the Front Door's picker and submit refuse such a file before a run starts
+    /// (<see cref="IntakeSubjectClassifier.IsReviewableAsync"/>, task 021 review).
+    /// </summary>
+    internal static bool IsReviewableFileName(string? fileName) =>
+        string.Equals(Path.GetExtension(fileName), ".docx", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The engine dispatch a stored step result points at: its kind must be <paramref name="kind"/> and its reference exactly the output
@@ -1714,12 +1741,13 @@ public class NdaIntakeHarness : IIntakeHarness
 
         var item = await _spe.GetItemCreatorAsync(target.OutputDriveId, itemId, ct).ConfigureAwait(false);
         return item is not null
-            && string.Equals(item.Name, UploadName(request.RunId, role), StringComparison.Ordinal)
+            && string.Equals(item.Name, UploadName(request.RunId, role, request.Subject), StringComparison.Ordinal)
             && _containers.IsUploadedByTheBffIdentity(item);
     }
 
     /// <summary>
-    /// True when the row's Access Permission is Restricted and its record holds a non-provisional own narrowing of Restricted: the one
+    /// True when the row's Access Permission is Restricted and its record holds a non-provisional own narrowing of Restricted marked
+    /// until return (task 021b): the one
     /// shape <see cref="RestrictUntilReturn"/> writes. A row at an output's id in any other state is not adopted.
     /// </summary>
     private static bool IsRestrictedOwnNarrowing(Entity row)
@@ -1731,7 +1759,7 @@ public class NdaIntakeHarness : IIntakeHarness
 
         var (record, unreadable) = Sprk.Bff.Api.Services.Access.AccessInheritance.Parse(
             row.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
-        return !unreadable && record is { OwnPermission: InheritedAccessPermission.Restricted, OwnProvisional: false };
+        return !unreadable && record is { OwnPermission: InheritedAccessPermission.Restricted, OwnProvisional: false, OwnUntilReturn: true };
     }
 
     /// <summary>Provenance of an analysis found at the run's id: created by the BFF identity, regarding this request, of this draft.</summary>

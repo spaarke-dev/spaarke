@@ -37,7 +37,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | `sprk_progress` | Whole number | Optional | — | Percent, 0 to 100. |
 | `sprk_currentstage` | Text | Optional | 100 | The stage now running. **Intake runs store the stage name here** (Receive, Store, Classify, Route, Analyse, Build, Persist, Approve, Return, Record; spec FR-07). |
 | `sprk_stages` | Multiline text | Optional | 10 000 | JSON array of the run's stage definitions. Intake runs store the ten stages here. |
-| `sprk_stagestatus` | Multiline text | Optional | 10 000 | JSON object of per-stage completion. Resume reads it to continue at the failed stage without re-running a persisted AI stage. |
+| `sprk_stagestatus` | Multiline text | Optional | 20 000 | JSON object of per-stage completion. Resume reads it to continue at the failed stage without re-running a persisted AI stage. 20 000 (was 10 000) so a three-subject intake run fits with room; the intake run's stored form still fits 10 000 at its worst case (`IntakeRunStore.MaxStateLength`). |
 | `sprk_starteddate` | Date and time | Optional | — | When processing began. |
 | `sprk_completeddate` | Date and time | Optional | — | When the run reached a terminal state. |
 | `sprk_errorcode` | Text | Optional | 50 | Error code (Office: `OFFICE_xxx`). |
