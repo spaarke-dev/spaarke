@@ -310,15 +310,12 @@ public static class ExternalUserContextEndpoint
     /// after it (see <see cref="ActionFlagsAsync"/>). One set, so the gate asks once and every requirement must hold.
     /// </summary>
     /// <remarks>
-    /// Read on the core table is named explicitly (ebilling-r1, PR #3632): that PR narrows <c>ListInvoiceFirmRecords</c> to Create on the
-    /// submission table and moves the per-kind Read into a new <c>SubmitInvoiceFlowTo(table)</c>, which the record picker then uses. With
-    /// the Read stated here, this set equals <c>SubmitInvoiceFlowTo(table)</c> + <c>ReadInvoiceSubmissionsWithInvoice</c> whichever PR
-    /// lands first, so the flag never says yes for a kind the picker leaves out. Switch to the member once it is on master.
+    /// <c>SubmitInvoiceFlowTo(table)</c> is the set the firm-records picker offers a kind by (ebilling-r1, #3632: the submit plus Read
+    /// on that table); it includes the firm-records route's own ceiling (<c>ListInvoiceFirmRecords</c>, Create on the submission table).
+    /// The status read after the submit is added. So the flag never says yes for a kind the picker leaves out.
     /// </remarks>
     internal static IReadOnlyList<WorkforceCeilingRequirement> SubmitFlowCeiling(string coreTable) =>
-        WorkforceRoleCeilingGate.ListInvoiceFirmRecords
-            .Concat(WorkforceRoleCeilingGate.SubmitInvoiceTo(coreTable))
-            .Append(new WorkforceCeilingRequirement(coreTable, Spaarke.Dataverse.AccessRights.Read))
+        WorkforceRoleCeilingGate.SubmitInvoiceFlowTo(coreTable)
             .Concat(WorkforceRoleCeilingGate.ReadInvoiceSubmissionsWithInvoice)
             .ToArray();
 

@@ -67,7 +67,7 @@ public sealed class ExternalUserContextActionFlagsTests
     /// </summary>
     public enum Role
     {
-        AdmitsAll, RefusesGrant, RefusesList, RefusesSubmit, RefusesFirmRecords, RefusesStatusRead,
+        AdmitsAll, RefusesGrant, RefusesList, RefusesSubmit, NoReadOnWorkAssignment, RefusesStatusRead,
         NoAppendToMatter, NoAppendToWorkAssignment, Unavailable, ReadFailed, Throws,
     }
 
@@ -86,8 +86,9 @@ public sealed class ExternalUserContextActionFlagsTests
             case Role.RefusesSubmit:
                 privileges.Remove(WorkforceRoleCeilingGate.InvoiceSubmissionTable); // SubmitInvoiceTo(table) fails
                 break;
-            case Role.RefusesFirmRecords:
-                // SubmitInvoiceTo(sprk_project) still holds; ListInvoiceFirmRecords (Read on all three core tables) does not.
+            case Role.NoReadOnWorkAssignment:
+                // #3632: the firm-records picker offers a kind only when the role admits SubmitInvoiceFlowTo(its table), which needs
+                // Read on that table. Without Read on sprk_workassignment, work assignments are left out; projects and matters are not.
                 privileges[WorkforceRoleCeilingGate.WorkAssignmentTable] = AccessRights.AppendTo;
                 break;
             case Role.RefusesStatusRead:
@@ -225,8 +226,10 @@ public sealed class ExternalUserContextActionFlagsTests
         var ceiling = ExternalUserContextEndpoint.SubmitFlowCeiling(coreTable);
 
         ceiling.Should().Contain(r => r.Table == coreTable && r.Rights.HasFlag(AccessRights.Read));
-        // Must-not-fire: the rest of the flow is still required (the submit and the status read).
-        ceiling.Should().Contain(WorkforceRoleCeilingGate.SubmitInvoiceTo(coreTable));
+        // Must-not-fire: the rest of the flow is still required: the picker's set, the firm-records route's own ceiling, and the
+        // status read after the submit.
+        ceiling.Should().Contain(WorkforceRoleCeilingGate.SubmitInvoiceFlowTo(coreTable));
+        ceiling.Should().Contain(WorkforceRoleCeilingGate.ListInvoiceFirmRecords);
         ceiling.Should().Contain(WorkforceRoleCeilingGate.ReadInvoiceSubmissionsWithInvoice);
     }
 
@@ -379,13 +382,19 @@ public sealed class ExternalUserContextActionFlagsTests
     }
 
     [Fact]
-    public async Task A_workforce_contact_whose_role_admits_the_submit_but_not_the_firm_records_read_may_not_submit()
+    public async Task A_role_without_Read_on_a_kinds_table_may_not_submit_on_that_kind_but_may_on_the_others()
     {
-        var f = new Fixture(Member(FirmA)) { Role = Role.RefusesFirmRecords };
+        // #3632 (owner 2026-12-03): the firm-records picker offers a kind only when the role admits SubmitInvoiceFlowTo(its table).
+        var f = new Fixture(Member(FirmA)) { Role = Role.NoReadOnWorkAssignment };
 
-        var me = await f.MeAsync(Caller(Kind.WorkforceContact, Collaborate));
+        var me = await f.MeAsync(Caller(
+            Kind.WorkforceContact, Collaborate,
+            workAssignments: new Dictionary<Guid, AccessRights> { [WorkAssignmentId] = Collaborate }));
 
-        Project(me).CanSubmitInvoice.Should().BeFalse("every SPA submit path reads GET /invoice-submissions/firm-records first");
+        // Must-fire: the work assignment's flag is false, as the picker leaves work assignments out.
+        me.Records!.Single(r => r.RecordId == WorkAssignmentId).CanSubmitInvoice.Should().BeFalse();
+        // Must-not-fire: the project is still offered (before #3632 one missing table refused every kind).
+        Project(me).CanSubmitInvoice.Should().BeTrue();
         Project(me).CanInvite.Should().BeTrue();
     }
 
@@ -589,8 +598,10 @@ public sealed class ExternalUserContextActionFlagsTests
         new("role refuses grant and revoke", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesGrant, false, true, false, true),
         new("role refuses list", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesList, false, false, false, true),
         new("role refuses submit", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesSubmit, true, true, true, false),
-        new("role admits SubmitInvoiceTo but not ListInvoiceFirmRecords", Kind.WorkforceContact, Collaborate, Members.OneFirm,
-            Role.RefusesFirmRecords, true, true, true, false),
+        new("project: role lacks Read on work assignment (other kinds unaffected, #3632)", Kind.WorkforceContact, Collaborate,
+            Members.OneFirm, Role.NoReadOnWorkAssignment, true, true, true, true),
+        new("work assignment: role lacks Read on it, so the picker leaves it out (#3632)", Kind.WorkforceContact, Collaborate,
+            Members.OneFirm, Role.NoReadOnWorkAssignment, true, true, true, false, Root: Root.WorkAssignment),
         new("role admits the submit but not the status read", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.RefusesStatusRead,
             true, true, true, false),
         new("matter: role lacks AppendTo on matter", Kind.WorkforceContact, Collaborate, Members.OneFirm, Role.NoAppendToMatter,
@@ -769,6 +780,13 @@ public sealed class ExternalUserContextActionFlagsTests
         if (!firmRecords.Allowed)
         {
             return firmRecords;
+        }
+
+        // #3632: the firm-records handler lists a kind only when the role admits SubmitInvoiceFlowTo(its table). A kind it leaves
+        // out never reaches the picker, so the SPA cannot submit on it: a definite refusal, like a 403.
+        if (await CeilingAsync(f, caller, WorkforceRoleCeilingGate.SubmitInvoiceFlowTo(table)) is { } kindCeiling)
+        {
+            return kindCeiling;
         }
 
         if (await CeilingAsync(f, caller, WorkforceRoleCeilingGate.SubmitInvoiceTo(table)) is { } submitCeiling)
