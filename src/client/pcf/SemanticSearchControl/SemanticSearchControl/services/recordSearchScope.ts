@@ -8,6 +8,10 @@
  *
  * Keep this map in step with the BFF list. A type added there and not here is a search the control does not
  * offer; a type added here and not there is refused by the BFF and shown as "not available".
+ *
+ * The "not available" state also hides Add Document and "Open in Semantic Search". On the unsupported forms that
+ * host the control today (Budget, Event) the upload wizard does not support the record either; on a form it does
+ * support (account, contact, communication), placing the control would offer no upload.
  */
 import { SearchScope } from '../types';
 
@@ -41,6 +45,11 @@ export interface RecordSearchScope {
   /** The scope the control searches with. */
   scope: SearchScope;
   /**
+   * The record the scope is about: the form's record when searching within it, otherwise the configured scope id.
+   * Add Document and the full-page viewer use it as the parent record.
+   */
+  scopeId: string | null;
+  /**
    * True on a record form whose table search does not support: the control shows "not available" and sends no
    * search.
    */
@@ -51,26 +60,27 @@ export interface RecordSearchScope {
  * The scope for the control's host:
  * - on a record form of a supported table: a search within that record, whatever scope is configured;
  * - on a record form of any other table: an all-records search if that is the configured scope (it does not
- *   depend on the record), otherwise not available;
- * - not on a record form: the configured scope, as before.
+ *   depend on the record, so the form's record is not passed on as if it were the parent), otherwise not available;
+ * - not on a record form: the configured scope and scope id, as before.
  */
 export function resolveRecordSearchScope(
   pageEntityTypeName: string | null | undefined,
   pageEntityId: string | null | undefined,
-  configuredScope: SearchScope
+  configuredScope: SearchScope,
+  configuredScopeId: string | null = null
 ): RecordSearchScope {
   if (!pageEntityId) {
-    return { scope: configuredScope, unsupportedRecordType: false };
+    return { scope: configuredScope, scopeId: configuredScopeId, unsupportedRecordType: false };
   }
 
   const recordScope = searchScopeForRecordTable(pageEntityTypeName);
   if (recordScope) {
-    return { scope: recordScope, unsupportedRecordType: false };
+    return { scope: recordScope, scopeId: pageEntityId, unsupportedRecordType: false };
   }
 
   if (configuredScope === 'all') {
-    return { scope: 'all', unsupportedRecordType: false };
+    return { scope: 'all', scopeId: configuredScopeId, unsupportedRecordType: false };
   }
 
-  return { scope: configuredScope, unsupportedRecordType: true };
+  return { scope: configuredScope, scopeId: pageEntityId, unsupportedRecordType: true };
 }

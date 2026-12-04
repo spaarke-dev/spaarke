@@ -300,14 +300,12 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
   // "entity" without a scopeId returns no results (safe default).
   const configuredScope = (context.parameters.searchScope?.raw ?? 'entity') as SearchScope;
   const parameterScopeId = context.parameters.scopeId?.raw ?? null;
-  const { scope: searchScope, unsupportedRecordType } = resolveRecordSearchScope(
-    pageEntityTypeName,
-    pageEntityId,
-    configuredScope
-  );
-
-  // Use page entityId (GUID) when on a record form, otherwise use bound parameter
-  const scopeId = pageEntityId ?? parameterScopeId;
+  // scopeId: the form's record when searching within it, otherwise the bound parameter.
+  const {
+    scope: searchScope,
+    scopeId,
+    unsupportedRecordType,
+  } = resolveRecordSearchScope(pageEntityTypeName, pageEntityId, configuredScope, parameterScopeId);
 
   // Scope determination — debug log removed per FR-DOC-07.
 
