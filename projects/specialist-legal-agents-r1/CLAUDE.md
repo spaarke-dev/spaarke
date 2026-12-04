@@ -29,7 +29,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
 - MUST keep spike tools read-only, model-visible, on `/mcp/legal-operations` behind the existing auth chain. No second MCP route, server or OAuth registration (FR-02, ADR-028 A10).
 - MUST declare profile positions in the Action's input schema; undeclared inputs are dropped (ADR-043). MUST apply the profile's model tier explicitly (#1934) (FR-02).
 - MUST log request header **names** only. `Authorization`, cookies and tokens are never logged or committed (FR-03, NFR-05).
-- MUST send an R4 inventory row to COPILOT-PLATFORM-COORDINATION (Issue #3006) before **any** tenant upload. Install for the owner and the test user only (R7) (FR-01, NFR-01).
+- MUST send an R4 inventory row to the AI coordination point, the spaarke-ai-platform-consolidation-r1 session (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`; copilot-platform-coordination was folded into it on 2026-12-04, handover PR #3669), before **any** tenant upload. Install for the owner and the test user only (R7) (FR-01, NFR-01).
 - MUST run `python scripts/quality/check-copilot-packages.py --package <folder-or-zip>` on every new package before sending its R4 row (owner approved registration rules R1–R8 for the dev tenant, 2026-11-30; the guard runs in CI once coordination's PR merges; until then read it from that branch). Use `python`/`py`, never `python3`.
 - MUST NOT put `answer-key/` or the real NDAs (Corteva, RPX/Helios) anywhere an agent can read. Reuse the accelerator's `FORBIDDEN_IN_PACKAGE` list. All content is synthetic or public (NFR-02).
 - Patent test content is labelled `status: test`, drawn from **published** patents, with the publication number recorded (FR-09).
@@ -53,7 +53,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec 
 
 ## 4. Coordination
 
-- **COPILOT-PLATFORM-COORDINATION** (Issue #3006): R4 rows before uploads; inventory closure (FR-14).
+- **spaarke-ai-platform-consolidation-r1** (session `local_eb6b8a72-956c-4807-9ba2-543f707c39e9`; absorbed COPILOT-PLATFORM-COORDINATION, Issue #3006, on 2026-12-04): R4 rows before uploads; inventory closure (FR-14); cross-project AI coordination. Pending reports to it: PAT-cw install, G1c2 upload times, task 031 removals.
 - **spaarkeai-mcp-bff-api-r2** (session `local_d05d2f6b-4983-425e-8572-fa4d92b27338`):
   - owns `Api/Mcp/**`, McpModule, the catalogue and `PlaybookRunRecordStore`;
   - the spike branch is cut from master after its merged work;
