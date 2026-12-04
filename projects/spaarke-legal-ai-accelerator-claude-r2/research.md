@@ -323,7 +323,7 @@ New questions for the owner before `design.md`:
    plugin and the Microsoft 365 connector (work account) connected; Team-only tests (L5's org upload, local Cowork)
    need a Team org.
 6. **Offline v1 (added 2026-12-04):** confirm v1 as the offline variant under the AI platform model's §5 exception
-   (§9).
+   (§9). **Answered 2026-12-04: sanctioned** (decision D7; see §9).
 7. **Park r2 or fold it into accelerator-r1?** (Raised by the consolidation session, 2026-12-04.)
 
 ### 8.7 Live tests before the design is frozen
@@ -382,3 +382,15 @@ for all AI projects now runs through the AI platform consolidation session (tena
 - Under R1 there is **one tenant registration of the BFF MCP server (C1)**. v2's connector reuses it; r2 adds no
   second registration.
 - Tell the consolidation session when the owner answers the offline-v1 question or the park/fold question (§8.6).
+
+**Owner decision D7 (2026-12-04, "Yes, sanction it", given in the specialist-legal-agents-r1 session and relayed
+from there):** the accelerator editions, including r2's v1 get-started kit, are the sanctioned **standalone edition**
+(platform model §5.1, PR #3665). The offline-v1 exception is confirmed; v2 connected mode stays as described above.
+v1 must **single-source five things** with the connected edition:
+1. the NDA standard (Mutual v1.2);
+2. the engines (`src/accelerators`);
+3. the positions schema and topic ids;
+4. the review rules (one source, or a drift check);
+5. the package rules.
+
+Still open: park r2 or fold it into accelerator-r1 (§8.6 Q7).
