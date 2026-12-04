@@ -1,6 +1,6 @@
 # Spike B: template-location ribbon on one test table (task 004)
 
-Status: steps 1-4 done (read-only on dev). Steps 5-8 (import, render checks, revert, verdict) pending owner go.
+Status: done 2026-12-04. Imported (GO 1), checked three times, reverted (GO 2) and verified. **Verdict: FAIL** (template locations not usable for FR-18), section 8.
 Date: 2026-12-03. Environment: dev (`spaarkedev1`). Rigor STANDARD.
 
 Question: does one Application Ribbon command at the template locations
@@ -145,20 +145,24 @@ Publish All did not change it. Recommendation: record spike B as FAIL for the te
 
 | Surface | Spike command rendered? |
 |---|---|
-| `sprk_budget` HomepageGrid (view) | not yet (client feed lag); server definition complete |
-| `sprk_budget` main form | not yet (client feed lag); server definition complete |
-| Subgrid of `sprk_budget` (Matter main form, BILLING tab) | pending |
-| Another table's view and main form (`sprk_budgetbucket`) | pending |
+| `sprk_budget` HomepageGrid (view) | **No** (3 checks to 3.5 h, after Publish All); server definition complete, app feed has none of it |
+| `sprk_budget` main form | **No** (same); the app keeps a Form Actions group, the button is still absent |
+| Subgrid of `sprk_budget` (Matter main form, BILLING tab) | Absent (owner checked; the spike defines no subgrid action) |
+| Another table's view and main form (`sprk_budgetbucket`) | Not checked: nothing rendered on the test table, so there is nothing to leak |
 
 ## 7. Import and revert log
 
 | Step | Owner go | Result |
 |---|---|---|
 | GO 1: import `ApplicationRibbon_spikeb.zip` into dev and publish | "Go, import it" (2026-12-03, in session; uac-r2 clear) | Done 2026-12-04 00:47:13Z–00:48:57Z: `Import-SolutionScoped.ps1`, scoped publish of the application ribbon only, no tenant-wide publish |
-| GO 2: revert by importing the fresh pre-import export unchanged | pending owner go | not performed |
+| GO 2: revert by importing the fresh pre-import export unchanged | "Yes, fail and revert" (2026-12-04, in session) | Done 04:36:35Z–04:39:33Z, scoped publish of the application ribbon only. Before it, a fresh export matched the GO 1 content (line order and server build aside), so no one else's ribbon change was overwritten |
 
-State of dev now: `sprk.SpikeB.*` is present in the application ribbon (GO 1). Revert copy: `pre-import/ApplicationRibbon_current.zip`.
+State of dev now: reverted and verified (04:40Z). `RetrieveApplicationRibbon` has no `sprk.SpikeB.*` id; 4 of 4 `sprk_budget` HomepageGrid and Form samples have neither button nor command; `sprk_matter` has none; a fresh export's `customizations.xml` equals `pre-import/` (server build number aside) and `solution.xml` no longer lists the `sprk_budget` dependency the spike's EntityRule added.
 
 ## 8. Verdict
 
-pending owner go
+The command reached the server ribbon (`RetrieveEntityRibbon` complete on every sample) but never reached the app: the ribbon feed the app loads (`GetClientMetadata`, MetadataType `ribbon`) held none of the five elements after 3.5 h and after the owner's Publish All, on the form as well as the list. A template-location action in the ApplicationRibbon is therefore not a working way to put the Theme switch on every table in this app. Separately, an empty HomepageGrid Actions group is dropped by the app, so a list-view button needs a group the app keeps (e.g. Management).
+
+For task 040: its escalation trigger fires (spike B failed). The per-table route (plan Risk Register row 2: one definition merged into each table's ribbon from a fresh export, as the 11 existing per-table theme menus already render) is an owner decision.
+
+template locations usable for FR-18: no
