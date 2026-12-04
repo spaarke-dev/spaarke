@@ -4,7 +4,7 @@
     <title>v4 UAT rounds with the owner on dev</title>
     <phase>11 UAT</phase>
     <gate>055, 064, 102 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Owner walkthrough and recording; fixes found here become their own tasks.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -78,6 +78,8 @@
     <criterion testable="true">Given each refinement, when recorded, then it has a task id or an issue URL.</criterion>
     <criterion testable="true">The owner's completion statement is recorded.</criterion>
   </acceptance-criteria>
+  <completion>Done 2026-12-04: the owner declared UAT complete ("Yes, start 090"), recorded in notes/uat-v4-log.md "Owner completion statement". Rounds 1-5 are logged there with a date and pass or refine per rule; every refinement has a task id or an issue URL (notes/defer-issues.md). Round 5: items 1-7 PASS on dev BFF 29a17262f6 / ace5b6e053; item 8 has no UI surface (#3542). R23 (three dismissals) was not walked in UAT; task 090 proves success criterion 4 on dev instead. Dark mode: the round protocol (notes/uat-v4-log.md line 8) asks for each wizard check in light and dark; the log records results per item, not per theme, so a separate dark-mode result is not recorded.
+rework: none task 105</completion>
 
   <notes>Owner decision 1 (2026-10-05); reconciliation B.3, B.6.</notes>
 
