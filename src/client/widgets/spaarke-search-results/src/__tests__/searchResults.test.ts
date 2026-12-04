@@ -204,9 +204,15 @@ describe('desktopAppOf', () => {
 describe('safeDesktopLink', () => {
   const inner = 'https://contoso.sharepoint.com/sites/x/Shared%20Documents/a.docx';
 
-  it.each([['ms-word'], ['ms-excel'], ['ms-powerpoint']])('accepts %s with ofe and ofv', scheme => {
+  it.each([['ms-word'], ['ms-excel'], ['ms-powerpoint']])('accepts %s abbreviated (the server form), with ofe and with ofv', scheme => {
+    expect(safeDesktopLink(`${scheme}:${inner}`)).toBe(`${scheme}:${inner}`);
     expect(safeDesktopLink(`${scheme}:ofe|u|${inner}`)).toBe(`${scheme}:ofe|u|${inner}`);
     expect(safeDesktopLink(`${scheme}:ofv|u|${inner}`)).toBe(`${scheme}:ofv|u|${inner}`);
+  });
+
+  it('accepts the exact shape DesktopUrlBuilder.FromMime returns for an SPE contentstorage file', () => {
+    const server = 'ms-word:https://contoso.sharepoint.com/contentstorage/CSP_1a2b/Document%20Library/Side%20letter.docx';
+    expect(safeDesktopLink(server)).toBe(server);
   });
 
   it('returns the value as sent (no re-encoding), and refuses a space inside', () => {
@@ -227,6 +233,12 @@ describe('safeDesktopLink', () => {
     ['ms-word:ofe|u|//contoso.sharepoint.com/a.docx'],
     ['ms-word:ofn|u|https://contoso.sharepoint.com/a.docx'],
     ['ms-word:ofe|https://contoso.sharepoint.com/a.docx'],
+    ['ms-word:http://contoso.sharepoint.com/a.docx'],
+    ['ms-word:javascript:alert(1)'],
+    ['ms-word:data:text/html,x'],
+    ['ms-word://contoso.sharepoint.com/a.docx'],
+    ['ms-word:'],
+    ['ms-foo:https://contoso.sharepoint.com/a.docx'],
     ['ms-foo:ofe|u|https://contoso.sharepoint.com/a.docx'],
     ['ms-visio:ofe|u|https://contoso.sharepoint.com/a.docx'],
     ['https://contoso.sharepoint.com/a.docx'],
@@ -243,7 +255,7 @@ describe('safeDesktopLink', () => {
 
 describe('parseDocumentLinks', () => {
   const web = 'https://org.example.crm/Doc.aspx?sourcedoc=1';
-  const desktop = 'ms-word:ofe|u|https://contoso.sharepoint.com/a.docx';
+  const desktop = 'ms-word:https://contoso.sharepoint.com/a.docx';
 
   it('names the tool it reads', () => expect(GET_DOCUMENT_TOOL).toBe('spaarke_get_document'));
 

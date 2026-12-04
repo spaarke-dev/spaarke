@@ -282,7 +282,8 @@ describe('Search results widget: links go through the host', () => {
 
 describe('Search results widget: opening a document', () => {
   const WEB_URL = 'https://org.example.crm/WopiFrame.aspx?sourcedoc=side-letter';
-  const DESKTOP_URL = 'ms-word:ofe|u|https://contoso.sharepoint.com/sites/x/Side%20letter.docx';
+  // The shape the server sends (DesktopUrlBuilder.FromMime, abbreviated: no ofe|u|).
+  const DESKTOP_URL = 'ms-word:https://contoso.sharepoint.com/contentstorage/CSP_1a2b/Side%20letter.docx';
   const linksBody = (links: Record<string, unknown> = { webUrl: WEB_URL, desktopUrl: DESKTOP_URL }) => ({
     document: { id: 'doc-2' },
     links,

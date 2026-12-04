@@ -14,7 +14,7 @@
  * Opening a document (the buttons on a document hit): the widget also calls `spaarke_get_document` ({ documentId }), whose `structuredContent` is
  * `{ document, regardingMatter?, regardingProject?, links?: { desktopUrl?, webUrl? }, linksError?: { reasonCode, message } }` (camelCase; one of
  * `links` / `linksError` is set) or, for a failure, `{ reasonCode, message, status, correlationId? }`. `desktopUrl` is an Office protocol link
- * (`ms-word:ofe|u|https://...`); both links are checked here before they reach the host's `openLink`.
+ * (`ms-word:https://...`, the abbreviated form `DesktopUrlBuilder` builds); both links are checked here before they reach the host's `openLink`.
  *
  * Gaps against the component's props (`SearchResultItem`: `id, title, excerpt, score, url?`; `SearchResultsData`: `query, results`):
  *  - There is NO score: the tools expose none (ADR-015, 022). `score` is a required number, so this module sets it to 0 and the shell hides the
@@ -113,12 +113,14 @@ export function desktopAppOf(fileType: unknown): DesktopApp | null {
     : null;
 }
 
-const DESKTOP_LINK = /^(?:ms-word|ms-excel|ms-powerpoint):(?:ofe|ofv)\|u\|(\S+)$/;
+const DESKTOP_LINK = /^(?:ms-word|ms-excel|ms-powerpoint):(?:(?:ofe|ofv)\|u\|)?(\S+)$/;
 
 /**
- * A desktop link the widget may hand the host: `ms-word:` / `ms-excel:` / `ms-powerpoint:` + `ofe|u|` or `ofv|u|` + an absolute https URL, or
- * nothing. Any other scheme or shape (`javascript:`, `data:`, an http inner URL, an unknown protocol, junk) is refused. The accepted value is
- * returned as the tool sent it (the Office handler is sensitive to re-encoding); only its checked form decides.
+ * A desktop link the widget may hand the host: `ms-word:` / `ms-excel:` / `ms-powerpoint:`, optionally `ofe|u|` or `ofv|u|`, then an absolute
+ * https URL; or nothing. The server sends the abbreviated form (`ms-word:https://...`, `DesktopUrlBuilder.FromMime`: the full form is blocked by
+ * Office for SPE contentstorage URLs in the Restricted Sites zone); the full form is accepted too. Any other scheme or shape (`javascript:`,
+ * `data:`, an http inner URL, an unknown protocol or command, junk) is refused. The accepted value is returned as the tool sent it (the Office
+ * handler is sensitive to re-encoding); only its checked form decides.
  */
 export function safeDesktopLink(value: unknown): string | undefined {
   const raw = text(value);
