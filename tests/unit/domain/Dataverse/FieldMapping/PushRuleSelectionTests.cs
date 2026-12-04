@@ -42,6 +42,9 @@ public class PushRuleSelectionTests
 
         selected.Rules.Should().Equal(applied);
         selected.SkippedCount.Should().Be(4);
+        // #2181: only the plain Copy rule at One-time is named; the Default, Concat and Template rules are create-time rules.
+        selected.OneTimeRuleColumns.Should().Equal("sprk_b");
+        selected.Warnings.Should().ContainSingle().Which.Should().Be(PushRuleSelection.OneTimeRuleWarning("sprk_b"));
     }
 
     [Fact]
@@ -53,6 +56,57 @@ public class PushRuleSelectionTests
 
         selected.Rules.Should().BeEmpty();
         selected.SkippedCount.Should().Be(1);
+        // #2181, must fire: a rule with no sync mode set reads as One-time and is named by its target column.
+        selected.OneTimeRuleColumns.Should().Equal("t");
+        selected.Warnings.Should().ContainSingle().Which.Should().Contain("\"t\"").And.Contain("Manual Refresh");
+    }
+
+    /// <summary>#2181, must fire: a plain Copy rule at One-time is named in the warnings and in the columns, in rule order, once per column.</summary>
+    [Fact]
+    public void APlainCopyRuleAtOneTime_IsNamedByItsTargetColumn_InRuleOrder()
+    {
+        var first = Rule("sprk_second", syncMode: SyncMode.OneTime);
+        var applied = Rule("sprk_applied");
+        var repeated = Rule("SPRK_Second", syncMode: SyncMode.OneTime);
+        var last = Rule("sprk_first", syncMode: SyncMode.OneTime);
+
+        var selected = PushRuleSelection.Select([first, applied, repeated, last], Target, includeAssignedTo: false, AssignedTo);
+
+        selected.Rules.Should().Equal(applied);
+        selected.SkippedCount.Should().Be(3);
+        selected.OneTimeRuleColumns.Should().Equal("sprk_second", "sprk_first");
+        selected.Warnings.Should().HaveCount(3).And.OnlyContain(w =>
+            w.Contains("Manual Refresh", StringComparison.Ordinal) && w.Contains("One-time", StringComparison.Ordinal));
+        selected.Warnings[0].Should().Contain("\"sprk_second\"");
+        selected.Warnings[2].Should().Contain("\"sprk_first\"");
+    }
+
+    /// <summary>#2181, must fire: a profile whose only rule is a One-time Copy rule still names it.</summary>
+    [Fact]
+    public void AProfileWithOnlyAOneTimeRule_NamesIt()
+    {
+        var selected = PushRuleSelection.Select([Rule("sprk_a", syncMode: SyncMode.OneTime)], Target, includeAssignedTo: false, AssignedTo);
+
+        selected.Rules.Should().BeEmpty();
+        selected.SkippedCount.Should().Be(1);
+        selected.OneTimeRuleColumns.Should().Equal("sprk_a");
+        selected.Warnings.Should().ContainSingle();
+    }
+
+    /// <summary>#2181, must not fire: a Manual Refresh rule, and a rule with no target column, are not named as One-time.</summary>
+    [Fact]
+    public void AManualRefreshRule_AndARuleWithNoTarget_AreNotNamedAsOneTime()
+    {
+        var manual = Rule("sprk_a");
+        var noTarget = new FieldMappingRuleEntity { Name = "r", SourceField = "s", TargetField = string.Empty, IsActive = true };
+        var blankTarget = Rule("  ", syncMode: SyncMode.OneTime);
+
+        var selected = PushRuleSelection.Select([manual, noTarget, blankTarget], Target, includeAssignedTo: false, AssignedTo);
+
+        selected.Rules.Should().Equal(manual);
+        selected.SkippedCount.Should().Be(2);
+        selected.OneTimeRuleColumns.Should().BeEmpty();
+        selected.Warnings.Should().BeEmpty();
     }
 
     [Fact]
@@ -65,6 +119,23 @@ public class PushRuleSelectionTests
 
         selected.Rules.Should().Equal(ordinary);
         selected.SkippedCount.Should().Be(1);
+        selected.OneTimeRuleColumns.Should().BeEmpty();
+        selected.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>#2181, must not fire: an Assigned-To rule at One-time is never named as One-time, with the opt-in or without it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAssignedToRuleAtOneTime_IsNeverNamedAsOneTime(bool includeAssignedTo)
+    {
+        var assigned = Rule("sprk_assignedattorney", syncMode: SyncMode.OneTime);
+
+        var selected = PushRuleSelection.Select([assigned], Target, includeAssignedTo, AssignedTo);
+
+        selected.OneTimeRuleColumns.Should().BeEmpty();
+        selected.Warnings.Should().BeEmpty();
+        selected.SkippedCount.Should().Be(includeAssignedTo ? 0 : 1, "the selection itself is unchanged");
     }
 
     [Fact]
@@ -195,6 +266,9 @@ public class PushRuleSelectionTests
 
         selected.Rules.Should().Equal([plain], "a display copy is written only by the create; a push never re-maps it");
         selected.SkippedCount.Should().Be(2);
+        // #2181, must not fire: a display copy at One-time is never named as One-time.
+        selected.OneTimeRuleColumns.Should().BeEmpty();
+        selected.Warnings.Should().BeEmpty();
     }
 
     /// <summary>Must-not-fire: on the same invoice profile, a plain Manual Refresh column still pushes, with or without the opt-in.</summary>
@@ -246,6 +320,21 @@ public class PushRuleSelectionTests
         selected.SkippedCount.Should().Be(2);
         selected.Warnings.Should().HaveCount(2).And.OnlyContain(w =>
             w.Contains($"\"{column}\"", StringComparison.Ordinal) && w.Contains("managed by the server", StringComparison.Ordinal));
+        selected.OneTimeRuleColumns.Should().BeEmpty();
+    }
+
+    /// <summary>#2181, must not fire: a typed-writer target at One-time keeps its own warning only, never the One-time one.</summary>
+    [Fact]
+    public void ATypedWriterTargetAtOneTime_KeepsItsOwnWarningOnly()
+    {
+        var oneTime = Rule("sprk_firmhold", syncMode: SyncMode.OneTime);
+
+        var selected = PushRuleSelection.Select([oneTime], Invoice, includeAssignedTo: false, PushRuleSelection.AssignedToColumnsOf(Bound()));
+
+        selected.Rules.Should().BeEmpty();
+        selected.SkippedCount.Should().Be(1);
+        selected.Warnings.Should().ContainSingle().Which.Should().Contain("managed by the server").And.NotContain("One-time");
+        selected.OneTimeRuleColumns.Should().BeEmpty();
     }
 
     /// <summary>DI-053, must not fire: the same column name on a table where it is not a typed-writer column is selected.</summary>

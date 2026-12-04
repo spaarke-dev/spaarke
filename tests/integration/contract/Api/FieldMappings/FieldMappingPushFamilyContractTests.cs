@@ -337,6 +337,11 @@ public partial class FieldMappingPushFamilyContractTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         json["skippedRuleCount"]!.GetValue<int>().Should().Be(2);
+        // #2181: the One-time Copy rule is named by its column (warning and structured list); the Default rule is not.
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal(Column);
+        var warnings = json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).ToArray();
+        warnings.Should().ContainSingle().Which.Should().Be(PushRuleSelection.OneTimeRuleWarning(Column));
+        warnings.Should().NotContain(w => w.Contains("sprk_other", StringComparison.Ordinal));
         json["updatedCount"]!.GetValue<int>().Should().Be(0);
         json["success"]!.GetValue<bool>().Should().BeTrue();
         world.Host.Writes.Should().BeEmpty();
@@ -356,6 +361,11 @@ public partial class FieldMappingPushFamilyContractTests
         json["preview"]!.GetValue<bool>().Should().BeTrue();
         json["changes"]!.AsArray().Should().BeEmpty();
         json["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
+        // #2181: the preview names the One-time rule's column, and the generic sentence is not used.
+        json["oneTimeRuleColumns"]!.AsArray().Select(c => c!.GetValue<string>()).Should().Equal(Column);
+        var warnings = json["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).ToArray();
+        warnings.Should().ContainSingle().Which.Should().Contain($"\"{Column}\"").And.Contain("Manual Refresh");
+        warnings.Should().NotContain("None of this profile's rules is set to be pushed.");
     }
 
     /// <summary>Task 076c: an active profile whose rules are all off returns no rules at all. A preview must still answer AS a
