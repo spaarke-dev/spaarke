@@ -11,10 +11,11 @@
  * `nextOffset` (null: none is advised). A document search over every record never advises one; the tool tells the model to narrow the search
  * to one matter, project or invoice, and this widget says the same.
  *
- * Opening a document (the buttons on a document hit): the widget also calls `spaarke_get_document` ({ documentId }), whose `structuredContent` is
- * `{ document, regardingMatter?, regardingProject?, links?: { desktopUrl?, webUrl? }, linksError?: { reasonCode, message } }` (camelCase; one of
- * `links` / `linksError` is set) or, for a failure, `{ reasonCode, message, status, correlationId? }`. `desktopUrl` is an Office protocol link
- * (`ms-word:https://...`, the abbreviated form `DesktopUrlBuilder` builds); both links are checked here before they reach the host's `openLink`.
+ * Opening a document (the "Open in browser" button on a document hit): the widget also calls `spaarke_get_document` ({ documentId }), whose
+ * `structuredContent` is `{ document, regardingMatter?, regardingProject?, links?: { desktopUrl?, webUrl? }, linksError?: { reasonCode, message } }`
+ * (camelCase; one of `links` / `linksError` is set) or, for a failure, `{ reasonCode, message, status, correlationId? }`. Only `webUrl` is used,
+ * checked here before it reaches the host's `openLink`. `desktopUrl` (an `ms-word:` Office protocol link) is ignored: Copilot blocks those
+ * links "for safety" (dev check 2026-12-04), and Word Online's own "Open in Desktop App" opens the same document in place.
  *
  * Gaps against the component's props (`SearchResultItem`: `id, title, excerpt, score, url?`; `SearchResultsData`: `query, results`):
  *  - There is NO score: the tools expose none (ADR-015, 022). `score` is a required number, so this module sets it to 0 and the shell hides the
@@ -41,8 +42,6 @@ export interface SearchHit {
   title: string;
   excerpt: string;
   link?: string;
-  /** A document hit's file type as the index holds it (an extension such as "docx", no dot); absent for a record or a document without one. */
-  fileType?: string;
 }
 
 /** One successful page of hits. */
@@ -86,54 +85,6 @@ export function safeLink(value: unknown): string | undefined {
   }
 }
 
-export type DesktopApp = 'Word' | 'Excel' | 'PowerPoint';
-
-const DESKTOP_APP_BY_EXTENSION: Record<string, DesktopApp> = {
-  doc: 'Word',
-  docx: 'Word',
-  docm: 'Word',
-  dot: 'Word',
-  dotx: 'Word',
-  dotm: 'Word',
-  xls: 'Excel',
-  xlsx: 'Excel',
-  xlsm: 'Excel',
-  ppt: 'PowerPoint',
-  pptx: 'PowerPoint',
-  pptm: 'PowerPoint',
-};
-
-/** The Office desktop app a file type opens in, or null (pdf, eml, msg, txt and anything unknown have none). Case-insensitive; a leading dot is optional. */
-export function desktopAppOf(fileType: unknown): DesktopApp | null {
-  const raw = text(fileType);
-  if (!raw) return null;
-  const extension = raw.replace(/^\./, '').toLowerCase();
-  return Object.prototype.hasOwnProperty.call(DESKTOP_APP_BY_EXTENSION, extension)
-    ? DESKTOP_APP_BY_EXTENSION[extension]
-    : null;
-}
-
-const DESKTOP_LINK = /^(?:ms-word|ms-excel|ms-powerpoint):(?:(?:ofe|ofv)\|u\|)?(\S+)$/;
-
-/**
- * A desktop link the widget may hand the host: `ms-word:` / `ms-excel:` / `ms-powerpoint:`, optionally `ofe|u|` or `ofv|u|`, then an absolute
- * https URL; or nothing. The server sends the abbreviated form (`ms-word:https://...`, `DesktopUrlBuilder.FromMime`: the full form is blocked by
- * Office for SPE contentstorage URLs in the Restricted Sites zone); the full form is accepted too. Any other scheme or shape (`javascript:`,
- * `data:`, an http inner URL, an unknown protocol or command, junk) is refused. The accepted value is returned as the tool sent it (the Office
- * handler is sensitive to re-encoding); only its checked form decides.
- */
-export function safeDesktopLink(value: unknown): string | undefined {
-  const raw = text(value);
-  if (!raw) return undefined;
-  const match = DESKTOP_LINK.exec(raw);
-  if (!match) return undefined;
-  try {
-    return new URL(match[1]).protocol === 'https:' ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function sentenceCase(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
@@ -154,7 +105,6 @@ function documentHit(item: Record<string, unknown>): SearchHit | undefined {
     title: text(item.name) ?? 'Untitled document',
     excerpt: lineOf([text(item.fileType), parent], text(item.snippet)),
     link: safeLink(item.openLink),
-    fileType: text(item.fileType),
   };
 }
 
@@ -234,12 +184,12 @@ export function parseSearchResult(
 export const DOCUMENT_NOT_OPENABLE = "This document can't be opened from here. Open it from the Spaarke Console.";
 
 export type ParsedDocumentLinks =
-  { status: 'links'; webUrl?: string; desktopUrl?: string } | { status: 'error'; message: string };
+  { status: 'links'; webUrl?: string } | { status: 'error'; message: string };
 
 /**
- * Reads the answer of `spaarke_get_document`. `links` is read only from a successful call; each link is checked (`safeLink`,
- * `safeDesktopLink`) and one that fails the check is dropped. Anything else is an error carrying the text to show: the tool's `linksError.message`,
- * a failure's `message`, the transport's text, or a fixed sentence.
+ * Reads the answer of `spaarke_get_document`. `links` is read only from a successful call; its `webUrl` is checked (`safeLink`) and dropped if
+ * it fails the check. Anything else is an error carrying the text to show: the tool's `linksError.message`, a failure's `message`, the
+ * transport's text, or a fixed sentence.
  */
 export function parseDocumentLinks(
   structured: unknown,
@@ -249,7 +199,6 @@ export function parseDocumentLinks(
     return {
       status: 'links',
       webUrl: safeLink(structured.links.webUrl),
-      desktopUrl: safeDesktopLink(structured.links.desktopUrl),
     };
   }
   const message =
