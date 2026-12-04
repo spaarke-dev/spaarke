@@ -900,3 +900,10 @@ Criterion 89 (blank the writer client id, expect the writer-failure alert to fir
   - RuleReview (`sprk_rulereviewpage.html`, task 187).
   - Creating either page is not in task 185's scope.
 - **ui-tests 179–183:** owner checks on dev, hard reload first. Results: pending (see `notes/task-185-notes.md`).
+
+## 2026-12-04 — Task 160 dev check (UAT round 5), no deploy by ontology
+
+- **Builds:** dev BFF `29a17262f6` (items 1, 4-7) and `ace5b6e053` (items 2-3, deployed by uac-r2 14:08Z). The Console was current from master.
+- **Recipient cases, all PASS:** internal only → app link, footer "{name} ({number})"; external only (the shared intake mailbox, neither a licensed user nor a contact) → one portal line, no app line; mixed To → both lines, labelled. With any external recipient the footer names the approved subject (label internal-only by design, uac-r2 F1 / task 190).
+- **Reply resolves the inquiry:** PASS (item 4, no manual Cc, #3625 / DI-195).
+- **Test data:** zz-195, zz-197, zz-198 deleted and confirmed by query. Detail: `notes/uat-v4-log.md` round 5.
