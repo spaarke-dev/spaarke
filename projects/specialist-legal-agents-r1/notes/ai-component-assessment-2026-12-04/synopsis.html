@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spaarke AI Synopsis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a status document for the owner, conclusion and decisions first
+   IDEA a planning office's ruled register: the consistency matrix is the drawing
+   PICTURE capabilities x surfaces grid, each cell coloured shared / divergent / missing
+   COLOUR stone ground, black ink, brick for divergence, white panels
+   TYPE Schibsted Grotesk throughout, weight contrast
+   LAYOUT title and ask across the top, matrix full width beneath, then ruled sections; stacks under 600px */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#ffffff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5b5650,#a59e95);--rule:light-dark(#cfcac2,#3a3530);--brick:light-dark(#c8371e,#e8603f);--ok:light-dark(#2f6b4f,#6fbf94);--okbg:light-dark(#e3efe8,#1d2e25);--badbg:light-dark(#f7e1db,#3a211a);--nonebg:light-dark(#efece7,#1c1a17)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(22px,2.4vw,28px);line-height:1.15;letter-spacing:-.01em;margin:0 0 12px;font-weight:800;text-wrap:balance}
+h3{font-size:17px;margin:22px 0 6px;font-weight:700}
+p{margin:0 0 12px;max-width:72ch}
+.lede{font-size:18px;max-width:70ch}
+.meta{color:var(--mute);font-size:14px;margin-bottom:18px}
+.top{border-top:6px solid var(--ink)}
+.asks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:22px}
+.ask{background:var(--panel);border:1px solid var(--rule);padding:14px 16px}
+.ask b{display:block;font-size:15px;margin-bottom:4px}
+.ask span{font-size:15px;color:var(--mute)}
+.ask .rec{color:var(--ink);display:block;margin-top:6px;font-size:15px}
+.nav{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;padding-block:12px;border-block:1px solid var(--rule)}
+.nav a{color:var(--ink)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px;background:var(--panel)}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--rule)}
+thead th{font-weight:700;border-bottom:2px solid var(--ink);font-size:14px}
+.mx{min-width:820px;table-layout:fixed}
+.mx td{font-size:13.5px;line-height:1.35}
+.mx th:first-child{width:150px}
+.mx td.s{background:var(--okbg)}
+.mx td.d{background:var(--badbg);box-shadow:inset 3px 0 0 var(--brick)}
+.mx td.n{background:var(--nonebg);color:var(--mute)}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14px;margin:12px 0}
+.key i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border:1px solid var(--rule)}
+.tally{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px;margin:18px 0 6px}
+.tally div{border-top:3px solid var(--ink);padding-top:6px}
+.tally strong{display:block;font-size:clamp(28px,3vw,38px);line-height:1;font-weight:800}
+.tally .b{border-color:var(--brick)}.tally .b strong{color:var(--brick)}
+.tally span{font-size:14px;color:var(--mute)}
+.st{white-space:nowrap;font-weight:700;font-size:13px}
+.st.live{color:var(--ok)}.st.part{color:var(--brick)}.st.dead{color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+ol,ul{margin:0 0 12px;padding-left:22px}
+li{margin-bottom:6px}
+code{font-size:.9em;overflow-wrap:anywhere}
+.note{font-size:14px;color:var(--mute)}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12.5px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top"><div class="wrap">
+<h1>Spaarke AI: much is built, but NDA review is built three ways and Copilot reaches none of them</h1>
+<p class="meta">Synopsis for the owner, 4 December 2026. Sources: a four-part Fable review of master <code>b222fcc4e3</code>, the G1 Copilot pilot, and replies from mcp-r2 and intake-pipeline-r1. mcp-r1 has not replied.</p>
+<p class="lede">No current Fable-level review existed. The last full audit was July 2026, before the Copilot tools, intake's NDA path and the run records. Today's review found the search, matching and Copilot plumbing in good shape. The legal-review capability is fragmented: three NDA reviews, two NDA standards, three run records, and no path for an attorney's own positions. Six decisions, below, set one path for every project.</p>
+<div class="asks" id="asks"></div>
+</div></header>
+
+<nav class="band" style="padding-block:0"><div class="wrap nav">
+<a href="#matrix">Consistency matrix</a><a href="#built">What is built</a><a href="#split">Where it splits</a><a href="#projects">Project reports</a><a href="#plan">Plan</a><a href="#defects">Defects found</a><a href="#sources">Sources</a>
+</div></nav>
+
+<section class="band" id="matrix"><div class="wrap">
+<h2>One set of resources holds for half the capabilities</h2>
+<p>Each cell names the component a surface uses for a capability. Red cells reach the same capability through a different component from another surface; those are where "one set of AI resources" does not hold today. Source: review 04, section 4.</p>
+<div class="tally" id="tally"></div>
+<div class="key"><span><i style="background:var(--okbg)"></i>Shared with other surfaces</span><span><i style="background:var(--badbg);box-shadow:inset 3px 0 0 var(--brick)"></i>Different component for the same capability</span><span><i style="background:var(--nonebg)"></i>Not offered</span></div>
+<div class="scroll"><table class="mx" id="mx"></table></div>
+</div></section>
+
+<section class="band" id="built"><div class="wrap">
+<h2>What is built, and whether it works</h2>
+<p>Status is from code on master. Live environment settings were not checked; "off by default" means the code ships disabled unless a setting turns it on.</p>
+<div class="scroll"><table class="stack" id="comp"><thead><tr><th>Component</th><th>Status</th><th>Used by</th><th>What matters for the plan</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section class="band" id="split"><div class="wrap two">
+<div>
+<h2>Where the same job is done twice or more</h2>
+<ul>
+<li><b>NDA review, three times.</b> The Console advisory review (Action <code>agreement-review</code>), the intake redline harness (<code>IAgreementAi</code>, Action <code>agreement-edit-plan</code>, Python engines) and the Cowork accelerator skill, which never calls the BFF.</li>
+<li><b>NDA standard, twice.</b> KNW-011 clauses B1–B16 (Console) and "Spaarke NDA – Mutual v1.2" (intake and accelerator). Both are compiled in; neither is attorney-approved.</li>
+<li><b>Run record, three ways.</b> <code>sprk_playbookrun</code> (engine and MCP runs), <code>sprk_processingjob</code> (intake) and the chat session ledger. System and scheduled runs leave no record.</li>
+<li><b>Multi-step runtime, four ways.</b> The node engine, the legacy orchestrator, coded workflows and intake's stage runner.</li>
+<li><b>Search.</b> Three query builders over the files index; three record lookups; two writers for the records index whose field names disagree.</li>
+<li><b>Context.</b> <code>ContextBinder</code> on chat, and empty hand-built envelopes at eight other call sites, including the NDA edit plan.</li>
+</ul>
+</div>
+<div>
+<h2>What an attorney's profile can reach today</h2>
+<p>Nothing that reviews a document. The stated profile (<code>sprk_userprofile</code>) holds assistant preferences, reaches a model only on Assistant chat paths, and its reader is declared preference-only.</p>
+<p>Negotiating positions that change a redline belong beside the standard, in the Action's input, as overrides on its topics. That needs a new reader, a schema change and the caller's identity passed into <code>AgreementAi</code>. Intake runs as a background job, so the identity must be passed explicitly (review 03, section 7).</p>
+<p>The G1 pilot confirms this has to happen on the server. Copilot skipped tool calls on repeated requests, ignored a skill telling it to call every time, and claimed a profile it never fetched.</p>
+</div>
+</div></section>
+
+<section class="band" id="projects"><div class="wrap">
+<h2>What each project reported</h2>
+<div class="scroll"><table class="stack" id="proj"><thead><tr><th>Project</th><th>Where it stands</th><th>On the alignment points</th><th>Open asks</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section class="band" id="plan"><div class="wrap">
+<h2>The plan: decide six things, then each project builds one piece</h2>
+<h3>Decisions for the owner</h3>
+<div class="scroll"><table class="stack" id="dec"><thead><tr><th>#</th><th>Decision</th><th>Recommendation</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+<h3>Then, who does what</h3>
+<div class="scroll"><table class="stack" id="who"><thead><tr><th>Project</th><th>Next work</th><th>Depends on</th></tr></thead><tbody></tbody></table></div>
+<p class="note">Remaining specialist-legal Phase 0 tests are kept only where they decide something: 023 now tests skill routing inside the one Spaarke plugin, 024 tests coexistence with Microsoft's legal plugin, and 025 is the patent-drafting spike. G1-PAT (026) is dropped because it repeats only variants (a) and (b), which both failed.</p>
+</div></section>
+
+<section class="band" id="defects"><div class="wrap">
+<h2>Defects and stale docs the review found</h2>
+<p>The repository rule is that every defect found is fixed in scope or filed. None is filed yet; this list is ready to file.</p>
+<div class="scroll"><table class="stack" id="def"><thead><tr><th>Area</th><th>Defect</th><th>Evidence</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section class="band" id="sources"><div class="wrap">
+<h2>Sources</h2>
+<ul>
+<li>Review 01, document pipeline and NDA harness: <code>projects/specialist-legal-agents-r1/notes/ai-component-assessment-2026-12-04/01-document-pipeline.md</code></li>
+<li>Review 02, retrieval and matching: <code>…/02-retrieval-and-matching.md</code></li>
+<li>Review 03, execution core: <code>…/03-execution-core.md</code></li>
+<li>Review 04, surfaces and consumers: <code>…/04-surfaces-and-consumers.md</code></li>
+<li>G1 pilot results and the stop decision: <code>projects/specialist-legal-agents-r1/phase0/g1-nda/pilot-results.md</code>, <code>notes/decisions.md</code> (2026-12-04)</li>
+<li>July baseline, now stale: <code>projects/spaarke-ai-code-audit-r1/SPAARKE-AI-CODE-INVENTORY.md</code></li>
+</ul>
+<footer>All four reviews read code only. Dataverse rows, deployed settings and issue states were not checked. Branch <code>work/specialist-legal-agents-r1</code>.</footer>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const asks=[
+["1. One NDA review path","Console advisory, intake redline, Cowork skill.","Extend intake's IAgreementAi harness; retire or re-point the others."],
+["2. One NDA standard","KNW-011 B1–B16 versus Mutual v1.2.","Mutual v1.2 as the base; attorney positions as overrides on its topics."],
+["3. One run record","sprk_playbookrun, sprk_processingjob, chat ledger.","Intake keeps its state machine and also writes a sprk_playbookrun row."],
+["4. The Copilot door","No Copilot path reaches any NDA review.","Intake's submit tool, inside mcp-r2's one plugin."],
+["5. App-only retrieval","Email-triggered work cannot search documents.","Decide whether a scoped app-only path is allowed."],
+["6. Precedent and parties","No similar-documents seam, no counterparty data.","Assign one owner to build both before Phase 1 needs them."]
+];
+document.getElementById('asks').innerHTML=asks.map(a=>`<div class="ask"><b>${esc(a[0])}</b><span>${esc(a[1])}</span><span class="rec">${esc(a[2])}</span></div>`).join('');
+
+const cols=["Copilot (MCP)","Console Assistant","Console widgets","Word add-in","Front Door","Email / background"];
+const N=["n","—"];
+const mx=[
+["NDA review",[N,["d","agreement-review Action, KNW-011"],["d","Compose compare-to-playbook"],N,["d","IAgreementAi edit plan, Mutual v1.2"],["n","no email door yet"]]],
+["Document review",[["d","start_analysis creates the record only; run_playbook"],["d","Binding tool via dispatch"],["d","analysis create / execute"],N,N,["d","profile job"]]],
+["Summarize",[["d","matter only, IInsightsAi"],["d","/summarize, compose-summarize"],["d","IFileSummarizeAi"],["s","IDocumentProfileAi"],N,["s","IDocumentProfileAi"]]],
+["Search documents",[["s","ISemanticSearchService"],["d","IRagService handlers"],["s","ISemanticSearchService"],N,N,N]],
+["Find records",[["s","records index"],["d","Dataverse search"],["s","records index"],["s","records index"],N,["s","IRecordMatchingAi"]]],
+["Similar documents",[N,N,["s","visualization/related"],["s","visualization/related"],N,N]],
+["Run a playbook",[["d","IPlaybookRunAi, durable record"],["d","Binding tools (Actions)"],["d","analysis / playbook execute"],N,N,["d","scheduler job, no record"]]],
+["Compose email",[["d","Copilot's own model, then send_email"],["s","IEmailDraftAi"],["s","IEmailDraftAi"],["n","send only"],N,N]],
+["Briefing",[["s","DailyBriefingComposite"],["d","BriefingService"],["s","DailyBriefingComposite"],N,N,N]],
+["Decisions",[["s","IDecisionCapability"],["n","not verified"],["s","IDecisionCapability"],N,N,N]]
+];
+document.getElementById('mx').innerHTML=`<thead><tr><th>Capability</th>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>`+mx.map(r=>`<tr><th>${esc(r[0])}</th>${r[1].map(c=>`<td class="${c[0]}">${esc(c[1])}</td>`).join('')}</tr>`).join('')+'</tbody>';
+const caps=mx.length,split=mx.filter(r=>r[1].some(c=>c[0]==='d')).length;
+const cells=mx.flatMap(r=>r[1]);
+document.getElementById('tally').innerHTML=[
+[caps,"capabilities checked",""],
+[split,"reached through different components","b"],
+[caps-split,"consistent across surfaces",""],
+[cells.filter(c=>c[0]==='n').length+" of "+cells.length,"capability-surface cells with nothing offered",""]
+].map(t=>`<div class="${t[2]}"><strong>${esc(t[0])}</strong><span>${esc(t[1])}</span></div>`).join('');
+
+const comp=[
+["Semantic document search","live","part","Copilot, Console, PCF, code page","Hardened since August (it was open to any tenant user until then). Runs only for a signed-in caller; fails closed."],
+["Record search","live, partial","part","Copilot, Console, Word, email rungs","Its sync job is off by default; organizations and people are never filled; accounts and contacts are indexed but not searchable."],
+["Similar / related documents","live, UI only","part","Find Similar, relationship viewer, Word","No server-side caller seam and no MCP tool. Issue #3215 still open."],
+["Email association engine","live","live","Inbound email","The working matcher (thread continuity, participants, names, semantic). Needs an email envelope."],
+["Document profiling","live","live","Upload, Office, email, Front Door, Compose","Its output routes nothing. Each profile leaves an empty sprk_analysis row; \"Send to Index\" only re-profiles."],
+["Intake NDA harness (IAgreementAi + engines)","built, off by default","part","Front Door only","Produces redline, clean and external copies and a clause table, with attorney approval. No profile input; .docx and mutual NDAs only."],
+["Console NDA review","live","live","Console chat and Compose","Advisory risk and comments, no redline. Uses the KNW-011 standard."],
+["Cowork NDA accelerator","spike","part","Cowork sandbox","Same engines; calls no Spaarke service; test positions."],
+["Playbook engine (nodes)","live","live","Console, MCP run_playbook, scheduler","Declared frozen, yet it is the Copilot run surface. Cancel cannot work; failure reason lost after an hour (#3615); no validation at start (#3614 class)."],
+["Actions (ActionRunner)","live, main path","live","10 facades, chat dispatch","The path new capabilities should use. 27 facades now, versus 7 in July."],
+["Context binder + stated profile","live, chat only","part","Assistant chat","Holds preferences, not positions; no document review uses it."],
+["MemoryCompositionService","built, not wired","dead","none","Still uncalled; pinned memory now reaches chat through the binder."],
+["MCP host","live (off by default in code)","live","Copilot","25 tools, 19 model-visible, caller-only. Only matter summary starts a Binding."],
+["Copilot plugin package","live, narrow","part","Copilot","v1.1.0, two skills (decisions, email). The other 15 tools rely on their descriptions."]
+];
+document.querySelector('#comp tbody').innerHTML=comp.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td><span class="st ${r[2]}">${esc(r[1])}</span></td><td>${esc(r[3])}</td><td>${esc(r[4])}</td></tr>`).join('');
+
+const proj=[
+["specialist-legal-agents-r1","Phase 0. G1 decided: the profile is applied on the server (variant c), because (a) and (b) both had ratchet escapes. Pilot stopped by the owner. G3 done. Next: G1 verdict, then the go/no-go record (030).","Sent the three points; recorded both replies.","Owner rulings: ND scoring, nda-04 term, c2 upload times."],
+["spaarkeai-mcp-bff-api-r2","Copilot tools shipped (19 model-visible). One plugin package, no declarative agent (owner decision 2026-11-25).","Agreed one review path and one run record, assuming the playbook path. Package rule: specialist functions join its plugin as skills; a second package or route needs an owner decision.","Tell r2 before changing run_playbook arguments or sprk_playbookrun columns; take spike tools off dev when Phase 1 starts; fix #3614 data before testing."],
+["spaarke-intake-pipeline-r1","NDA harness merged (#3518, #3610), Front Door door only, off by default. Copilot door (FR-21) is Phase 2, not started.","Conflict on points 1 and 2: its review does not run as a playbook and stores results as sprk_analysis. Agrees on point 3.","Put points 1 and 2 to the owner."],
+["spaarkeai-mcp-bff-api-r1","No reply.","Not confirmed.","—"]
+];
+document.querySelector('#proj tbody').innerHTML=proj.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+
+const dec=[
+["D1","Which path runs a specialist NDA review?","Extend intake's IAgreementAi harness.","It already produces the redline and approval step. A playbook run cannot hold an approval wait, the node engine is declared frozen, and run_playbook's own description excludes contract review."],
+["D2","Which NDA standard?","Mutual v1.2 as the single base, with attorney positions as overrides on its topics.","One standard for Console, intake and Copilot. Retire KNW-011 B1–B16, or re-point the Console review at the same Action."],
+["D3","Which run record?","Intake keeps sprk_processingjob as its state machine and also writes a sprk_playbookrun row.","One place to see every AI run without forcing intake's claim-and-resume onto a record that has none. Fix #3615 first, and decide who may read a run no person started."],
+["D4","How does Copilot reach the review?","Intake's FR-21 submit tool, inside mcp-r2's one plugin. The Cowork accelerator stays a separate offline skill until G6 says otherwise.","One door, one connector, identity from the signed-in user."],
+["D5","May email-triggered work retrieve documents app-only?","Decide explicitly; today it fails closed.","Needed before intake from email can use precedent or similar documents. Security sign-off required."],
+["D6","Who builds precedent and party matching?","One owner: a caller seam for similar documents, a party field on the files index, record sync turned on and filled.","Neither the NDA review nor intake can find \"our earlier NDAs with this counterparty\" today."]
+];
+document.querySelector('#dec tbody').innerHTML=dec.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+
+const who=[
+["spaarke-intake-pipeline-r1","Add the server-resolved positions to the edit-plan request; add the Copilot submit tool (FR-21); write the cross-surface run row.","D1, D3, D4"],
+["specialist-legal-agents-r1","Positions reader and override schema; the attorney-profile tables (Phase 1); the specialist skills in the Spaarke plugin; finish Phase 0 (023, 024, 025, then 030).","D1, D2, D4"],
+["spaarkeai-mcp-bff-api-r2","Review new tool and skill additions to its plugin; fix #3614 and #3615; remove spike tools from dev at Phase 1.","D3, D4"],
+["Owner of D6 (to assign)","Similar-documents seam, party data, record sync.","D5, D6"],
+["Whoever owns the Console review","Re-point or retire the KNW-011 advisory review.","D2"]
+];
+document.querySelector('#who tbody').innerHTML=who.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+
+const def=[
+["Profiling","Each app-only profile leaves an empty sprk_analysis row","AppOnlyAnalysisService.cs:360 vs :811-859 (by reading)"],
+["Profiling","\"Send to Index\" only re-profiles and is a no-op for 7 days after a success","useDocumentActions.ts:127; DocumentOperationsEndpoints.cs:636"],
+["Profiling","Dead code still running: ProfileSummaryWorker; dead: AnalyzeEmailAsync, AnalyzeDocumentFromStreamAsync; AttachmentClassification has no producer","OfficeWorkersModule.cs:52; AppOnlyAnalysisService.cs:451,1394"],
+["Email","AutoEnqueueAi and AutoIndexToRag settings are never read","IncomingCommunicationProcessor.cs:177,184"],
+["Search","Two records-index writers disagree on field names; the admin sync is likely broken","RecordSyncJob.cs:216 vs DataverseIndexSyncService.cs:37,52"],
+["Search","Organizations and people never filled, yet offered as filters","RecordSyncJob.cs:886; RecordSearchService.cs:429,438"],
+["Search","Indexing failures swallowed; catch-up job off by default","PostUploadIndexingEnqueuer.cs:255-266; ScheduledRagIndexingService.cs:22"],
+["Runtime","Failure reason never read back from the run record (#3615)","PlaybookRunRecordStore.cs:706-715"],
+["Runtime","REST cancel route can never find a run","PlaybookOrchestrationService.cs:61-63; PlaybookRunEndpoints.cs:88"],
+["Runtime","No playbook validation at start; validator and runtime disagree (#3614 class)","PlaybookRunEndpoints.cs:133; PlaybookOrchestrationService.cs:397-405"],
+["Runtime","Two playbook seed sets disagree; PB ids reused for different playbooks","scripts/seed-data/playbooks.json vs ai-content/sprk_analysisplaybook.json"],
+["Console","Posts to /api/ai/playbook-dispatch/execute, which was never built","usePlaybookOptions.ts:110"],
+["Docs","Deployment guide still instructs the retired per-customer Copilot agent","SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md:2325"],
+["Docs","ADR-013 and the LLM output pattern still name IInvokePlaybookAi (deleted July); the wiring guide says Bindings are the only routing surface; the main AI architecture doc omits IAgreementAi, intake, run records and the context binder","ADR-013:8,45; ai-guide-consumer-wiring.md:36"]
+];
+document.querySelector('#def tbody').innerHTML=def.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${esc(r[1])}</td><td><code>${esc(r[2])}</code></td></tr>`).join('');
+}
+</script>
+</body>
+</html>
