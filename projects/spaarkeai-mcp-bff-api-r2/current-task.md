@@ -1,6 +1,6 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-05 ~07:00Z
+> **Last Updated**: 2026-12-05 ~11:00Z
 > **Phase**: Phases 0–3 on master and live on dev; 049 and **042 closed**. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it.
 > **Task 042 DONE 2026-12-05.**
 > - Report: `notes/nfr-latency-size.md`.
@@ -8,7 +8,9 @@
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
 > **#3206: PR #3712 MERGED 2026-12-05** (uac-r2 PASS; zip +756 B); C:\wt3206 removed. Not deployed to dev (next dev deploy from master carries it).
 > **Exact next action:**
-> - #3717: uac-r2 PASS; owner "Yes merge" → auto-merge (merge commit) set, waiting on CI. Remove C:\wt042 with Remove-WorktreeSafe.ps1 after it merges.
+> - #3717 MERGED 2026-12-05 10:31Z; C:wt042 removed. Not on dev yet (next dev deploy from master).
+> - #3716 breakdown posted (2026-12-05): ~0.3 s of 6.5 s is r2 runner work. The rest is access checks (unified-access-control, ~1.9 s), playbook load twice and analysis create (AI platform, ~3.7 s), and the accept wait (0.65 s). Owner question open: route the cuts to those owners, or give "start" a bound that includes creating the analysis record.
+> - #3714: no search calls on dev since 82100e5dfb; needs a fresh call (run D has no search rows).
 > - Run D results from the owner → score 041.
 > - Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
 
