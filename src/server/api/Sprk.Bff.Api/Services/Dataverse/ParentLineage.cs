@@ -480,7 +480,7 @@ internal sealed class ParentLineageWalk
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
 /// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
 /// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
-/// task 198) withholds a share from a user flagged external when the message's own value is Restricted (how it treats a value
+/// task 198) withholds a share from a user flagged external at grant only, when the message's own value is Restricted (how it treats a value
 /// it cannot classify is that class's own rule, stated there); (2) THE external document narrowing
 /// (<c>ExternalDocumentNarrowing</c>, spaarkeai-word-add-in-r1 task 160, uac-r2 review M4) hides a document from a caller
 /// who is not an internal systemuser when the first communication on its chain reads Restricted or unreadable (an absent
