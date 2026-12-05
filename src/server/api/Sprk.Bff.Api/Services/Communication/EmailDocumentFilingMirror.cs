@@ -23,17 +23,20 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// (its .eml archives and its attachments), and every document whose <c>sprk_parentdocument</c> is an .eml archive of C. A
 /// communication of another type (a chat or ACS message) and an invoice-submission email (a document of it carries
 /// <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
-/// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping): every record of C, the primary
-/// included, in its <c>sprk_related{type}</c> column; a direct column the document holds is cleared. Nothing else.</para>
+/// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping; owner 2026-12-05, option A): C's
+/// primary record (<see cref="PrimaryOf"/>) in the direct lookup of its table, every other record in its <c>sprk_related{type}</c>
+/// column, and every stale direct or related value the mapping owns cleared — all in ONE conditional update per document, so a
+/// failure leaves the old filing whole (uac-r2 condition 2). Nothing else.</para>
 /// <para><b>Order without a lock</b> (review M1 / P-A): C's owner settles at its version (#2143); then each document re-files at
 /// ITS version (a conditional write, so a concurrent writer's change is never overwritten — the next pass re-reads it); then C
 /// and its documents are read again, and the documents re-aligned to the latest filing, at most <see cref="MaxAlignAttempts"/>
 /// passes. Unfinished: C's inherited access value is refreshed, the marker is written, and the writer answers
 /// <c>refile_unfinished</c> (<see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>).</para>
 /// <para><b>Who acts</b> (review M5): before C's change is written, <see cref="Session.RefuseBeforeWriteAsync"/> asks the
-/// caller's Read and AppendTo on every record the documents would name. The documents are then written app-only through
-/// <see cref="DocumentRefileCaller.None"/> (K1: only the columns C's filing maps to, only C's stored records), with the caller
-/// of C's re-file as the F3 caller of a document that follows C out of a secure record.</para>
+/// caller's Read and AppendTo on every record the documents would name (direct and related). The documents are then written
+/// app-only through <see cref="DocumentRefileCaller.None"/> (K1: only the columns C's filing maps to, only C's stored records, and
+/// a direct column only for C's primary as this mirror read it — uac-r2 condition 1), with the caller of C's re-file as the F3
+/// caller of a document that follows C out of a secure record.</para>
 /// <para><b>Lifetime.</b> Scoped (the <see cref="SecureChildReconciler"/> the core composes is). The resolver, a singleton,
 /// resolves it from a scope of its own per re-file (the constructor cycle resolver → mirror → core → resolver is broken there,
 /// uac-r2 review R2-S8 N1). A document's own re-file never runs it again: <see cref="AppliesTo"/> is false for
@@ -95,9 +98,10 @@ public sealed class EmailDocumentFilingMirror
     private const string ItemIdColumn = "sprk_graphitemid";
     private const string FileNameColumn = "sprk_filename";
     private const string VersionNumberColumn = "versionnumber";
+    private const string RegardingRecordIdColumn = "sprk_regardingrecordid";
 
-    private static readonly string[] CommunicationColumns =
-        RegardingFieldMap.AllRegardingFields.Append(CommunicationTypeColumn).Append(AssociationStatusColumn).ToArray();
+    private static readonly string[] CommunicationColumns = RegardingFieldMap.AllRegardingFields
+        .Append(RegardingRecordIdColumn).Append(CommunicationTypeColumn).Append(AssociationStatusColumn).ToArray();
 
     private static readonly string[] DocumentColumns = EmailDocumentFilingMap.OwnedColumns
         .Concat(new[]
@@ -155,9 +159,23 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
+    /// <paramref name="communication"/>'s PRIMARY record as its row stores it (<see cref="EmailDocumentFilingMap.PrimaryOf"/>):
+    /// the record its regarding pair (<c>sprk_regardingrecordid</c>) names among its own typed regarding lookups, else the first
+    /// of them in <see cref="RegardingFieldMap.All"/> order. Read from the row as the server read it, never from a request (uac-r2
+    /// condition 1). <see langword="null"/> when it is filed to nothing.
+    /// </summary>
+    public static EntityReference? PrimaryOf(Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        return EmailDocumentFilingMap.PrimaryOf(
+            FilingOf(communication), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+    }
+
+    /// <summary>
     /// What every email document of <paramref name="communication"/> holds in each column the mapping owns
-    /// (<see cref="EmailDocumentFilingMap.TargetsFor"/>), or <see langword="null"/> when its filing is Suggested (unconfirmed:
-    /// owner Q1, nothing is written). THE one entry point for the archive create, this mirror and task 158's pass.
+    /// (<see cref="EmailDocumentFilingMap.TargetsFor"/>: its primary in the direct column of its table, the others in their
+    /// related columns), or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is written). THE
+    /// one entry point for the archive create, this mirror and task 158's pass.
     /// </summary>
     public static IReadOnlyDictionary<string, EntityReference?>? TargetsOf(Entity communication)
     {
@@ -165,7 +183,7 @@ public sealed class EmailDocumentFilingMirror
         if (communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Suggested)
             return null;
 
-        return EmailDocumentFilingMap.TargetsFor(FilingOf(communication));
+        return EmailDocumentFilingMap.TargetsFor(FilingOf(communication), PrimaryOf(communication));
     }
 
     /// <summary>One re-file of a communication, as the resolver runs it (<see cref="Session"/>).</summary>
@@ -196,18 +214,29 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// Review R2-S5: whether the change only moves records between columns — the same records before and after (a direct
-    /// column cleared while its record is set into the related twin). The resolver then confirms it moves no parent, or holds it.
+    /// Review R2-S5, under option A: whether <paramref name="changes"/> leave <paramref name="document"/> filed under the same
+    /// parents in the same primary order (<see cref="RecordOwnershipContext.OrderedParentsOf"/>, the order its owner is decided
+    /// in) with the same Secure-only parents — a record that only moves between columns without changing which parent governs
+    /// (a secondary moved from a direct column to its related twin). The resolver confirms it on the row it reads, or holds it.
+    /// A change that moves the governing parent (the primary moved into its direct column ahead of another record) is NOT one:
+    /// it is an ordinary re-file, so the owner, the access floor, secure-child status and the container follow it.
     /// </summary>
-    internal static bool SameRecords(Entity document, IReadOnlyDictionary<string, EntityReference?> targets)
+    internal static bool ParentsUnchangedBy(Entity document, IReadOnlyDictionary<string, EntityReference?> changes)
     {
-        var before = targets.Keys
-            .Select(column => document.GetAttributeValue<EntityReference>(column))
-            .Where(r => r is not null && r.Id != Guid.Empty)
-            .Select(r => r!.Id)
-            .ToHashSet();
-        var after = targets.Values.Where(r => r is not null && r.Id != Guid.Empty).Select(r => r!.Id).ToHashSet();
-        return before.SetEquals(after);
+        var after = new Entity(document.LogicalName, document.Id);
+        foreach (var (column, value) in document.Attributes)
+            after[column] = value;
+        foreach (var (column, value) in changes)
+        {
+            if (value is null || value.Id == Guid.Empty)
+                after.Attributes.Remove(column);
+            else
+                after[column] = value;
+        }
+
+        return RecordOwnershipContext.OrderedParentsOf(document).SequenceEqual(RecordOwnershipContext.OrderedParentsOf(after))
+               && RecordOwnershipContext.SecureOnlyParentsOf(document).ToHashSet()
+                   .SetEquals(RecordOwnershipContext.SecureOnlyParentsOf(after));
     }
 
     private static bool IsEmail(Entity communication) =>
@@ -293,9 +322,11 @@ public sealed class EmailDocumentFilingMirror
             if (attempt >= MaxAlignAttempts)
                 return false;
 
+            // Uac-r2 condition 1: the primary the core may write into a direct column is the one THIS read of C names.
+            var primary = PrimaryOf(communication);
             foreach (var document in misaligned)
             {
-                if (await RefileDocumentAsync(communicationId, document, targets, refiler).ConfigureAwait(false))
+                if (await RefileDocumentAsync(communicationId, document, targets, primary, refiler).ConfigureAwait(false))
                 {
                     changed[document.Id] = document;
                     // Review S10 / S12: the document's stored value follows its new filing now (max of its own narrowing and
@@ -308,11 +339,14 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// One document through task 159's core, written at its own version. <see langword="true"/> when written; a denial, a
-    /// refusal, a version conflict or a fault is logged and answers <see langword="false"/> (the next pass reads it again).
+    /// One document through task 159's core, written at its own version: every owned column that changes — the new direct
+    /// value, the others moved to related, and every stale value cleared — in ONE conditional update (uac-r2 condition 2), so a
+    /// failure leaves the document's old filing whole. <see langword="true"/> when written; a denial, a refusal, a version
+    /// conflict or a fault is logged and answers <see langword="false"/> (the next pass reads it again).
     /// </summary>
     private async Task<bool> RefileDocumentAsync(
-        Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, SecureRemovalCaller? refiler)
+        Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? primary,
+        SecureRemovalCaller? refiler)
     {
         var changes = ChangesFor(document, targets);
         if (VersionOf(document) is not { } version)
@@ -342,13 +376,16 @@ public sealed class EmailDocumentFilingMirror
                 {
                     DocumentId = document.Id,
                     ParentChanges = changes,
-                    // K1 (uac-r2 review of #3708): no caller — only C's stored records, only the columns C's filing maps to — with
-                    // the person who re-filed C answering F3 for a document that follows C out of a secure record.
-                    Caller = DocumentRefileCaller.None(communicationId, _appOnly).FollowingRefileBy(refiler),
-                    // Review M1: at the version read for this pass; a concurrent change makes it throw and nothing is written.
+                    // K1 (uac-r2 review of #3708; condition 1 of option A): no caller — only C's stored records, only the
+                    // columns C's filing maps to, a direct column only for C's primary as this pass read it (the core checks it
+                    // against C as it reads C itself) — with the person who re-filed C answering F3 for a document that follows
+                    // C out of a secure record.
+                    Caller = DocumentRefileCaller.None(communicationId, _appOnly, primary).FollowingRefileBy(refiler),
+                    // Review M1 / condition 2: every change in one update at the version read for this pass; a concurrent
+                    // change makes it throw and nothing is written.
                     WriteAsync = token => _appOnly.UpdateIfRowVersionMatchesAsync(DocumentTable, document.Id, version, fields, token),
                     RestampColumns = changes.Keys.ToArray(),
-                    ExpectParentsUnchanged = SameRecords(document, targets),
+                    ExpectParentsUnchanged = ParentsUnchangedBy(document, changes),
                 },
                 CancellationToken.None).ConfigureAwait(false);
             if (outcome.IsWritten)
@@ -605,7 +642,8 @@ public sealed class EmailDocumentFilingMirror
 
         /// <summary>
         /// C as the change leaves it, for <see cref="TargetsOf"/>: its regarding lookups as read, with the change's regarding
-        /// columns (ParentChanges and RegardingLinksSet, any key spelling) laid over them, and its association status as read.
+        /// columns (ParentChanges and RegardingLinksSet, any key spelling) laid over them, and its association status and
+        /// regarding pair as read (the pair only picks which record is the primary; the records asked about are the same).
         /// </summary>
         private static Entity RowAfterChange(Entity current, RecordReparent request)
         {
@@ -618,6 +656,8 @@ public sealed class EmailDocumentFilingMirror
 
             if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
                 after[AssociationStatusColumn] = status;
+            if (current.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair)
+                after[RegardingRecordIdColumn] = pair;
 
             foreach (var (key, value) in request.ParentChanges.Select(c => (c.Key, (EntityReference?)c.Value))
                          .Concat(request.RegardingLinksSet.Select(c => (c.Key, (EntityReference?)c.Value))))

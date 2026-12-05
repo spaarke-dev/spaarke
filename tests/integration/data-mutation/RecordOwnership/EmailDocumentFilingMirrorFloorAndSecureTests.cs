@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
 using ContainerWorld = TestRecordContainerResolver.DocumentPointerWorld;
@@ -65,7 +66,7 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeFalse();
-        Held(world.Row(Eml), "sprk_relatedmatter").Should().Be(NewMatter, "the document did move");
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "the document did move, its primary into the direct lookup");
         world.StampedAccess("sprk_document", Eml).Should().Be(Restricted, "an explicit level is never lowered by a re-file");
         world.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Table == "sprk_document" && w.Id == Eml && w.Value != Restricted);
     }
@@ -80,7 +81,11 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeFalse();
         foreach (var document in EmailDocuments)
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter, "a direct move (option A)");
             world.StampedAccess("sprk_document", document).Should().Be(Restricted, "the floor rises with the record it is now filed to");
+        }
+
         world.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Id == HandLinked, "a hand-linked document is not the email's");
     }
 
@@ -160,7 +165,7 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
         answer.DocumentFilingUnfinished.Should().BeFalse();
         foreach (var document in EmailDocuments)
         {
-            Held(world.Row(document), "sprk_relatedmatter").Should().Be(SecureMatter);
+            Held(world.Row(document), "sprk_matter").Should().Be(SecureMatter, "the secure primary, in the direct lookup");
             world.ShareTable.MaskOf("sprk_document", document, User(UserA)).Should().NotBeNull($"{document}: the secure record's people see its documents");
             world.ShareTable.MaskOf("sprk_document", document, User(UserB)).Should().BeNull($"{document}: B is on the secure record's No Access list");
         }
@@ -267,7 +272,7 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
         answer.IsRefused.Should().BeFalse(answer.Reason);
         foreach (var document in EmailDocuments)
         {
-            Held(world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter, "the plain primary, in the direct lookup");
             Held(world.Row(document), "sprk_relatedproject").Should().Be(SecureProject, "the secondary record goes to its related column");
         }
 
@@ -302,5 +307,124 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
         derived.Decided.Should().BeTrue(derived.Reason);
         derived.IsSecure.Should().BeFalse();
         derived.AllowedContainers.Should().Contain(PlainContainer).And.NotContain(SecureProjectContainer);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Option A (owner 2026-12-05): what follows a document whose DIRECT lookup moves (uac-r2 conditions 3 and 4)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private static readonly Guid OtherUnitMatter = Guid.Parse("15415415-0000-4000-8000-0000000002c4");
+
+    [Fact]
+    public async Task AnEmailDocumentMovedWithItsCommunicationToAMatterInAnotherBusinessUnit_TakesThatUnitsOwnerTeam()
+    {
+        // Condition 4: the owner follows the governing parent — the new primary, now in the direct lookup — through ForRow.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Directory.WithRecord("sprk_matter", OtherUnitMatter, OwnershipDirectory.CustomerChildBu, isSecure: false,
+            owningTeam: OwnershipDirectory.CustomerChildTeam);
+
+        var answer = await world.RefileAsync(MoveTo(OtherUnitMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in EmailDocuments)
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(OtherUnitMatter);
+            world.Directory.Assignments.Should().Contain(("sprk_document", document, OwnershipDirectory.CustomerChildTeam),
+                $"{document}: the owner follows the new primary's business unit");
+            world.Row(document).GetAttributeValue<EntityReference>("owningteam").Id.Should().Be(OwnershipDirectory.CustomerChildTeam);
+        }
+
+        world.Directory.Assignments.Should().NotContain(a => a.Id == HandLinked, "a hand-linked document is not the email's");
+    }
+
+    [Fact]
+    public async Task AnEmailDocumentMovedWithItsCommunicationToASecurePrimary_IsOwnedByTheSecureTeam_AndBelongsInItsContainer()
+    {
+        // Condition 4: secure-child status and the container follow a secure primary in the direct lookup.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Stamps
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", SecureMatter, ("sprk_accesspermission", new OptionSetValue(Standard)));
+
+        var answer = await world.RefileAsync(MoveTo(SecureMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in EmailDocuments)
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(SecureMatter);
+            world.Row(document).GetAttributeValue<EntityReference>("owningteam").Id.Should().Be(OwnershipDirectory.SecureNamedTeam,
+                $"{document}: a child of a secure record is owned by the secure owner team");
+        }
+
+        foreach (var document in new[] { Attachment, SavedAttachment })
+        {
+            var derived = await ContainerWorldOf(world).Build().DeriveDocumentContainersAsync(document);
+
+            derived.Decided.Should().BeTrue(derived.Reason);
+            derived.IsSecure.Should().BeTrue();
+            derived.AllowedContainers.Should().Equal(OtherSecureContainer);
+        }
+    }
+
+    /// <summary>The communication filed to <see cref="NewMatter"/> and <see cref="OtherProject"/>, with email documents that
+    /// still hold <see cref="SecureMatter"/> in their DIRECT lookup (an earlier filing they were not moved from).</summary>
+    private static EmailFilingMirrorWorld WorldWithASecureRecordInTheDirectSlot()
+    {
+        var world = new EmailFilingMirrorWorld();
+        world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+        world.EmlArchive(("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));
+        world.Document(Attachment,
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            ("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));
+        return world;
+    }
+
+    /// <summary>A caller of the communication's re-file who holds Full Access (Write and Delete) on every secure record.</summary>
+    private static SecureRemovalCaller FullAccessCaller() => new(
+        _ => Task.FromResult<Guid?>(OwnershipDirectory.CallerUserId),
+        (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Delete | AccessRights.Append | AccessRights.AppendTo),
+        (_, _, _) => Task.FromResult(ReadAndAppendTo));
+
+    [Fact]
+    public async Task AnEmailDocumentHoldingASecureRecordInItsDirectLookup_IsHeld_WhenTheCallerMayNotTakeItOut()
+    {
+        // Condition 3: the secure-root refusal reads the whole set the write names, the direct lookup included. The communication's
+        // own re-file leaves no secure record, so it is written; its documents would leave the secure matter in their direct
+        // lookup, which the caller (no Full Access, not the creator) may not do: held, nothing written, the re-file unfinished.
+        var world = WorldWithASecureRecordInTheDirectSlot();
+
+        var answer = await world.RefileAsync(RefileOf(world.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.IsRefused.Should().BeFalse("the communication's own change leaves no secure record");
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        world.DocumentWrites.Should().BeEmpty("a held document is not written");
+        foreach (var document in new[] { Eml, Attachment })
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(SecureMatter, "the secure record stays in the direct lookup");
+            Held(world.Row(document), "sprk_relatedproject").Should().Be(OtherProject);
+        }
+
+        world.MarkerWrites.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Control_AnEmailDocumentHoldingASecureRecordInItsDirectLookup_Moves_WhenTheCallerHoldsFullAccessOnIt()
+    {
+        // Must-not-fire control for the hold above: the same move by a caller with Full Access on the secure matter is written.
+        var world = WorldWithASecureRecordInTheDirectSlot();
+
+        var answer = await world.RefileAsync(RefileOf(FullAccessCaller(), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment })
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter);
+            Held(world.Row(document), "sprk_relatedproject").Should().Be(Project);
+        }
+
+        world.MarkerWrites.Should().BeEmpty();
     }
 }

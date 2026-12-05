@@ -62,8 +62,9 @@ public sealed class DocumentRefileK1BoundaryTests
             Filing.Add("sprk_communication", Communication, ("sprk_regardingmatter", Matter(NewMatter)));
         }
 
-        public DocumentRefileCaller NoCaller() =>
-            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object);
+        /// <summary>No caller; <paramref name="primary"/> is the communication's primary as the writer read it (option A).</summary>
+        public DocumentRefileCaller NoCaller(EntityReference? primary = null) =>
+            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object, primary);
 
         public DocumentRefileCaller Impersonated() => DocumentRefileCaller.ForImpersonatedUser(ActingUser, Access.Object);
 
@@ -107,7 +108,8 @@ public sealed class DocumentRefileK1BoundaryTests
         { "sprk_relatedcommunication", new EntityReference("sprk_communication", Guid.Parse("15415415-0000-4000-8000-0000000000b8")) },
         { "sprk_relatedagreement", null },
         { "sprk_email", null },
-        // A direct column is only ever cleared, even to the communication's own record.
+        // Without the primary context (option A, uac-r2 condition 1) a direct column is only cleared, even to the communication's
+        // own record.
         { "sprk_matter", Matter(NewMatter) },
         // A related column takes a record of its own table only.
         { "sprk_relatedproject", Matter(NewMatter) },
@@ -143,18 +145,90 @@ public sealed class DocumentRefileK1BoundaryTests
         rig.Access.VerifyNoOtherCalls();
     }
 
+    private static readonly Guid Project = Guid.Parse("15415415-0000-4000-8000-0000000000b9");
+
+    private static EntityReference ProjectRef(Guid id) => new("sprk_project", id);
+
+    /// <summary>Option A (uac-r2 condition 1): with the communication's primary <see cref="NewMatter"/> as context, a direct
+    /// change that is not "that matter into sprk_matter".</summary>
+    public static TheoryData<string, EntityReference?> DirectChangesThePrimaryContextDoesNotAllow => new()
+    {
+        // A direct column of another type than the primary's.
+        { "sprk_project", ProjectRef(Project) },
+        { "sprk_workassignment", new EntityReference("sprk_workassignment", NewMatter) },
+        // The primary's own id, in a direct column of another type.
+        { "sprk_project", Matter(NewMatter) },
+        // The primary's column, a record of another table.
+        { "sprk_matter", ProjectRef(NewMatter) },
+        // The primary's column, a direct id that is not the primary.
+        { "sprk_matter", Matter(OldMatter) },
+        { "sprk_Matter@odata.bind", Matter(OldMatter) },
+    };
+
+    [Theory]
+    [MemberData(nameof(DirectChangesThePrimaryContextDoesNotAllow))]
+    public async Task NoCaller_WithThePrimaryContext_ADirectChangeThatIsNotThePrimaryIntoItsOwnColumn_IsRefused_BeforeAnythingIsRead(
+        string column, EntityReference? target)
+    {
+        var rig = new Rig();
+
+        var outcome = await rig.RefileAsync(rig.NoCaller(Matter(NewMatter)), ("sprk_relatedmatter", null), (column, target));
+
+        rig.ShouldHaveDoneNothing(outcome);
+    }
+
+    [Fact]
+    public async Task NoCaller_APrimaryContextTheCommunicationDoesNotStore_IsDenied_OnTheCoresOwnRead_AndNothingIsWritten()
+    {
+        // The writer's primary is never trusted alone: the core reads the communication and its regarding pair names the project,
+        // so the matter is not the primary and may not take the direct column, whatever the writer passed.
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication,
+            ("sprk_regardingmatter", Matter(NewMatter)), ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingrecordid", Project.ToString()));
+
+        var outcome = await rig.RefileAsync(rig.NoCaller(Matter(NewMatter)), ("sprk_matter", Matter(NewMatter)));
+
+        outcome.IsWritten.Should().BeFalse();
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Ownership.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
     [Fact]
     public async Task NoCaller_TheMirrorsOwnShape_IsWritten()
     {
-        // Must-not-fire: the communication's record into its related column, the direct column cleared.
+        // Must-not-fire (option A): the communication's primary into its direct column, with the primary as context; the stale
+        // related value cleared.
         var rig = new Rig();
 
         var outcome = await rig.RefileAsync(
-            rig.NoCaller(), ("sprk_relatedmatter", Matter(NewMatter)), ("sprk_matter", null), ("sprk_relatedproject", null));
+            rig.NoCaller(Matter(NewMatter)), ("sprk_matter", Matter(NewMatter)), ("sprk_relatedmatter", null), ("sprk_relatedproject", null));
 
         outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
         rig.Writes.Should().Be(1);
         rig.Ownership.Reparents.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task NoCaller_APrimaryWithNoDirectColumn_AndASecondary_GoToTheirRelatedColumns_AndAreWritten()
+    {
+        // Must-not-fire: a primary of a table with no direct column (a service request) goes to its related column, and every
+        // other record to its own; no direct column is set.
+        var serviceRequest = Guid.Parse("15415415-0000-4000-8000-0000000000ba");
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication,
+            ("sprk_regardingmatter", Matter(NewMatter)),
+            ("sprk_regardingservicerequest", new EntityReference("sprk_servicerequest", serviceRequest)),
+            ("sprk_regardingrecordid", serviceRequest.ToString()));
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(new EntityReference("sprk_servicerequest", serviceRequest)),
+            ("sprk_relatedservicerequest", new EntityReference("sprk_servicerequest", serviceRequest)),
+            ("sprk_relatedmatter", Matter(NewMatter)), ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Writes.Should().Be(1);
     }
 
     [Fact]

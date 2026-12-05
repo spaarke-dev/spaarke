@@ -28,8 +28,23 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
 
     private static void ShouldBeFiledOnlyTo(Entity row, Guid matter)
     {
-        Held(row, "sprk_relatedmatter").Should().Be(matter, "every record goes to its sprk_related{type} column");
-        row.Attributes.ContainsKey("sprk_matter").Should().BeFalse("a direct column an email document holds is cleared");
+        Held(row, "sprk_matter").Should().Be(matter, "the communication's primary goes to the direct lookup of its table");
+        row.Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse("a stale related value the mirror owns is cleared");
+    }
+
+    /// <summary>
+    /// The email documents on the old matter in its related column only, and a document hand-linked to it: bringing the email
+    /// documents to the communication's filing (its primary matter in the direct lookup) takes a write.
+    /// </summary>
+    private static EmailFilingMirrorWorld EmailDocumentsOnTheRelatedColumnOnly()
+    {
+        var world = new EmailFilingMirrorWorld();
+        var onTheOldMatter = ("sprk_relatedmatter", (object)MatterRef(OldMatter));
+        world.EmlArchive(onTheOldMatter);
+        world.Document(Attachment,
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)), onTheOldMatter);
+        world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), onTheOldMatter);
+        return world.Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
     }
 
     /// <summary>Every attempt to write a document meets another writer's change first: nothing is ever filed.</summary>
@@ -57,7 +72,7 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
         // Must fire (R1-1): the move into a secure matter is written, then the owner write faults with an ordinary exception (not
         // RecordOwnerUnsettledException); the resolver puts the filing back and rethrows. The documents cannot be brought to the
         // communication's filing, so it is marked and the Warning is logged, whatever the failure was.
-        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        var world = EmailDocumentsOnTheRelatedColumnOnly();
         var failure = new InvalidOperationException("Test: missing prvAssignsprk_communication");
         world.Directory.AssignmentFault = failure;
         TheDocumentsCannotBeFiled(world);
@@ -76,8 +91,8 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
     public async Task AnOwnerWriteFault_AfterTheChangeIsWritten_LeavesTheDocumentsOnTheCommunicationsFilingAsReadThen_AndNoMarker()
     {
         // The same fault with documents that can be written: they end on the communication's filing as re-read after the
-        // put-back (its old matter), so nothing is unfinished and nothing is marked.
-        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        // put-back (its old matter, in the direct lookup), so nothing is unfinished and nothing is marked.
+        var world = EmailDocumentsOnTheRelatedColumnOnly();
         var failure = new InvalidOperationException("Test: missing prvAssignsprk_communication");
         world.Directory.AssignmentFault = failure;
 
@@ -185,8 +200,8 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
         answer.DocumentFilingUnfinished.Should().BeFalse();
         foreach (var document in EmailDocuments)
         {
-            Held(world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
-            Held(world.Row(document), "sprk_relatedproject").Should().Be(Project);
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter, "the primary matter goes to the direct lookup");
+            Held(world.Row(document), "sprk_relatedproject").Should().Be(Project, "a secondary record goes to sprk_related{type}");
         }
 
         world.MarkerWrites.Should().BeEmpty();

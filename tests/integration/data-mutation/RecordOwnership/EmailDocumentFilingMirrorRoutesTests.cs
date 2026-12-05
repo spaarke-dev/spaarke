@@ -3,8 +3,8 @@
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 154 (acceptance criterion 1) — re-filing an email communication through the
 //     two routes that write its filing (PATCH /api/communications/{id}/filing and the field-mapping push) leaves every email
-//     document of it filed to the communication's records in sprk_related{type}, with its direct lookup cleared, and writes
-//     nothing to a document hand-linked to the old record.
+//     document of it filed to the communication's records (its primary in the direct lookup of its table, every other record in
+//     sprk_related{type}), and writes nothing to a document hand-linked to the old record.
 //
 // The REAL route handlers, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse, the index queue and
 // the caller's rights are the only doubles, ADR-038 §4). EmailDocumentFilingMirrorTests holds the mirror's own cases.
@@ -74,8 +74,8 @@ public sealed class EmailDocumentFilingMirrorRoutesTests
 
     private void ShouldBeFiledOnlyTo(Guid document, Guid matter)
     {
-        Held(_world.Row(document), "sprk_relatedmatter").Should().Be(matter, "the record goes to its sprk_related{type} column");
-        _world.Row(document).Attributes.ContainsKey("sprk_matter").Should().BeFalse("the direct lookup is cleared");
+        Held(_world.Row(document), "sprk_matter").Should().Be(matter, "the communication's primary goes to the direct lookup of its table");
+        _world.Row(document).Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse("a stale related value the mirror owns is cleared");
     }
 
     private void HandLinkedIsUntouched(long version)

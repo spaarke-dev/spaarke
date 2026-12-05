@@ -421,31 +421,34 @@ public static class DocumentAssociationMap
 
 /// <summary>
 /// THE mapping from an email communication's filing to its email documents' record lookups (spaarkeai-word-add-in-r1 task 154,
-/// invariant E-1: every email document of a communication carries the communication's filing). Keyed by the TABLE of each record
-/// the communication is filed to: a record of a mapped table goes to that table's <c>sprk_related{type}</c> column, the primary
-/// included (uac-r2 standing rule 2026-09-04, settled for this task 2026-12-04: no new direct-lookup writes). One mapping, read by
-/// the archive create's record link (<c>CommunicationService.StageArchiveRecordLink</c>, which supersedes D-218), the re-file
-/// mirror (<c>EmailDocumentFilingMirror</c>) and task 158's alignment pass; never a copy.
+/// invariant E-1: every email document of a communication carries the communication's filing). Option A (owner 2026-12-05;
+/// supersedes the 2026-12-04 related-only rule): the communication's PRIMARY record (<see cref="PrimaryOf"/>) goes to the DIRECT
+/// lookup of its table (<c>sprk_matter</c>, <c>sprk_project</c>, <c>sprk_invoice</c>, <c>sprk_workassignment</c>); a primary of a
+/// table with no direct column, and every other record, goes to its table's <c>sprk_related{type}</c> column. That is the shape
+/// every create path already writes (direct = the primary record, related = the others), so the readers that follow only the
+/// direct lookup (form subgrids, the external record lists, Matter search, the graph) keep showing the document. One mapping,
+/// read by the archive create's record links (<c>CommunicationService.StageArchiveRecordLink</c>, which supersedes D-218), the
+/// re-file mirror (<c>EmailDocumentFilingMirror</c>) and task 158's alignment pass; never a copy.
 /// </summary>
 /// <remarks>
-/// <para><b>Owned columns.</b> The eight <see cref="RelatedFields"/> are set to the communication's record of their table, or cleared
-/// when it holds none. The four direct columns (<see cref="DirectFields"/>) are only ever CLEARED: their tables are all mapped, so the
-/// related column holds the record and a direct value would be a second, stale copy. Every other document column is never touched:
-/// <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> (what makes the row an email document), <c>sprk_email</c>,
-/// <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c> and <c>sprk_relatedvendororg</c> (no regarding column of a communication
-/// derives them).</para>
+/// <para><b>Owned columns.</b> The four <see cref="DirectFields"/> and the eight <see cref="RelatedFields"/>: each is set to the
+/// record the communication's filing puts there, or cleared when it puts none (a stale direct or related value the mirror owns).
+/// Every other document column is never touched: <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> (what makes the
+/// row an email document), <c>sprk_email</c>, <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c> and
+/// <c>sprk_relatedvendororg</c> (no regarding column of a communication derives them).</para>
 /// <para><b>Not derivable.</b> A communication filed to a budget, report card, analysis or account has no document column for that
 /// record (<c>sprk_document</c> has none), so that record is not mirrored.</para>
 /// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DocumentAssociationMap"/> chooses ONE column per type
 /// for a caller's association, the direct family first; <see cref="DocumentLinkFields"/> lists the columns with no choice.
 /// (2) Extension — this is the communication-side view over the same verified <see cref="DocumentLinkFields.All"/> entries
-/// (no column is named twice); <see cref="DocumentAssociationMap"/> keeps its direct-first choice for the save paths, which the
-/// related-only rule does not govern. (3) Cost of doing nothing — the mirror, the archive create and task 158 would each pick
-/// columns of their own, and an email document could carry a filing that differs between them.</para>
+/// (no column is named twice): it places a whole filing (a primary and its other records), which a single association does not
+/// have. (3) Cost of doing nothing — the mirror, the archive create and task 158 would each pick columns of their own, and an
+/// email document could carry a filing that differs between them.</para>
 /// </remarks>
 public static class EmailDocumentFilingMap
 {
-    /// <summary>Target table → the <c>sprk_related{type}</c> column a record of that table is written to.</summary>
+    /// <summary>Target table → the <c>sprk_related{type}</c> column a record of that table is written to when it is not the
+    /// primary, or is a primary of a table with no direct column.</summary>
     private static readonly IReadOnlyDictionary<string, string> RelatedColumnByTable =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -459,17 +462,24 @@ public static class EmailDocumentFilingMap
             ["contact"] = "sprk_relatedcontact",
         };
 
-    /// <summary>The direct columns the mapping only clears (each table's related column holds its record).</summary>
-    private static readonly IReadOnlyList<string> DirectColumns =
-        ["sprk_matter", "sprk_project", "sprk_invoice", "sprk_workassignment"];
+    /// <summary>Target table → the direct column the communication's PRIMARY record of that table is written to.</summary>
+    private static readonly IReadOnlyDictionary<string, string> DirectColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_matter",
+            ["sprk_project"] = "sprk_project",
+            ["sprk_invoice"] = "sprk_invoice",
+            ["sprk_workassignment"] = "sprk_workassignment",
+        };
 
     /// <summary>The eight related columns the mapping sets or clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
     public static readonly IReadOnlyList<DocumentLinkField> RelatedFields = RelatedColumnByTable.Values
         .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
         .ToArray();
 
-    /// <summary>The four direct columns the mapping only clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
-    public static readonly IReadOnlyList<DocumentLinkField> DirectFields = DirectColumns
+    /// <summary>The four direct columns the mapping sets (the primary only) or clears, as their <see cref="DocumentLinkFields.All"/>
+    /// entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> DirectFields = DirectColumnByTable.Values
         .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
         .ToArray();
 
@@ -484,20 +494,57 @@ public static class EmailDocumentFilingMap
             ? RelatedFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
             : null;
 
-    /// <summary>Whether <paramref name="column"/> is a direct column the mapping only clears.</summary>
+    /// <summary>The direct column the PRIMARY record of <paramref name="targetTable"/> is written to; <see langword="null"/> when
+    /// the table has none (its primary goes to its related column).</summary>
+    public static DocumentLinkField? DirectFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && DirectColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? DirectFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>Whether <paramref name="column"/> is one of the four direct columns (set only to the primary).</summary>
     public static bool IsDirectColumn(string? column) =>
-        column is not null && DirectColumns.Contains(column.Trim(), StringComparer.OrdinalIgnoreCase);
+        column is not null && DirectColumnByTable.Values.Contains(column.Trim(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// What every email document of a communication filed to <paramref name="filing"/> holds in each owned column: the record of
-    /// that column's table (a related column), or <see langword="null"/> (a related column the filing names no record for, and
-    /// every direct column). Records of a table with no document column are left out. The filing names at most one record per
-    /// table (one regarding column each); should it name two, the first wins.
+    /// The communication's PRIMARY record, as its writers already define it: the record its regarding pair names — the one of
+    /// <paramref name="filing"/> whose id is <paramref name="pairId"/> (<c>sprk_regardingrecordid</c>, written beside the typed
+    /// lookup of the same record by <c>IncomingAssociationResolver.PopulateResolverFieldsAsync</c> and
+    /// <c>CommunicationService.MapAssociationFieldsAsync</c>) — and when the pair names none of them (absent, or left naming a
+    /// record no lookup holds any more), the first record of <paramref name="filing"/>, which is the ADR-024 priority order those
+    /// writers pick the pair from (<c>RegardingFieldMap.All</c>; <c>ThreadResolver.MessageRegardingAnchorOf</c> reads a message's
+    /// primary the same way; D-218's archive link chose the same record). <see langword="null"/> only for an empty filing.
+    /// </summary>
+    /// <param name="filing">The communication's records IN <c>RegardingFieldMap.All</c> ORDER, each an
+    /// <see cref="Microsoft.Xrm.Sdk.EntityReference"/> whose <see cref="Microsoft.Xrm.Sdk.EntityReference.LogicalName"/> is the
+    /// record's table.</param>
+    /// <param name="pairId">The communication's <c>sprk_regardingrecordid</c> as stored (text).</param>
+    public static Microsoft.Xrm.Sdk.EntityReference? PrimaryOf(
+        IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> filing, string? pairId)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var records = filing.Where(r => r is not null && r.Id != Guid.Empty).ToArray();
+        if (Guid.TryParse(pairId?.Trim(), out var pair) && pair != Guid.Empty
+            && records.FirstOrDefault(r => r.Id == pair) is { } named)
+        {
+            return named;
+        }
+
+        return records.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// What every email document of a communication filed to <paramref name="filing"/> holds in each owned column:
+    /// <paramref name="primary"/> in the direct column of its table (when the table has one), every other record — and a primary
+    /// of a table with no direct column — in its table's related column, and <see langword="null"/> in every owned column the
+    /// filing puts nothing in (cleared). Records of a table with no document column are left out. The filing names at most one
+    /// record per table (one regarding column each); should it name two, the first wins.
     /// </summary>
     /// <param name="filing">The communication's records, each an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> whose
     /// <see cref="Microsoft.Xrm.Sdk.EntityReference.LogicalName"/> is the record's table.</param>
+    /// <param name="primary">The communication's primary record (<see cref="PrimaryOf"/>); <see langword="null"/>: none, so every
+    /// record goes to its related column.</param>
     public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
-        IEnumerable<Microsoft.Xrm.Sdk.EntityReference> filing)
+        IEnumerable<Microsoft.Xrm.Sdk.EntityReference> filing, Microsoft.Xrm.Sdk.EntityReference? primary)
     {
         ArgumentNullException.ThrowIfNull(filing);
         var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
@@ -506,7 +553,12 @@ public static class EmailDocumentFilingMap
 
         foreach (var record in filing)
         {
-            if (record is null || record.Id == Guid.Empty || RelatedFieldFor(record.LogicalName) is not { } field)
+            if (record is null || record.Id == Guid.Empty)
+                continue;
+
+            var isPrimary = primary is not null && primary.Id == record.Id
+                && string.Equals(primary.LogicalName, record.LogicalName, StringComparison.OrdinalIgnoreCase);
+            if (((isPrimary ? DirectFieldFor(record.LogicalName) : null) ?? RelatedFieldFor(record.LogicalName)) is not { } field)
                 continue;
 
             if (targets[field.LogicalName] is null)

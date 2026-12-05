@@ -161,12 +161,27 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         return (ids, plain);
     }
 
-    private async Task<string[]> ContactListAsync(string route = "projects")
+    private async Task<string[]> ContactListAsync(string route = "projects", Guid? record = null)
     {
         using var client = _fixture.CreateAuthenticatedClient();
-        var body = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/{route}/{P}/documents");
+        var body = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/{route}/{record ?? P}/documents");
         return body!.Value.Select(d => d.SprkDocumentid).ToArray();
     }
+
+    /// <summary>Option A, condition 5: the contact reads the NEW record's list too — the matter the email is re-filed to, read
+    /// through the real list path (<c>ExternalDataService.BuildDocumentListUrl</c>, the direct lookup).</summary>
+    private void TheContactAlsoReadsTheMatter(Guid matter) =>
+        _fixture.Principal = new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.CiamContact,
+            ContactId = _fixture.Principal!.ContactId,
+            Email = _fixture.Principal.Email,
+            ProjectAccess = _fixture.Principal.ProjectAccess,
+            MatterAccess = new Dictionary<Guid, AccessRights> { [matter] = AccessRights.Read },
+            WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+        };
+
+    private Task<string[]> MatterListAsync(Guid matter) => ContactListAsync("matters", matter);
 
     /// <summary>The contact opening one document of the project by itself (its content or its versions).</summary>
     private async Task<HttpResponseMessage> GetDocumentAsync(string documentId, string route)
@@ -202,6 +217,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
     public async Task ReFilingARestrictedRecord_ThroughToTheEnd_TheContactOfTheOldRecordSeesNoEmailDocument_AndKeepsThePlainOne()
     {
         TheEmailIsFiledToTheProject(targetRecordRestricted: true);
+        TheContactAlsoReadsTheMatter(NewMatter);
 
         var answer = await ReFileToAsync(NewMatter);
 
@@ -209,7 +225,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         answer.DocumentFilingUnfinished.Should().BeFalse();
         foreach (var document in EmailDocuments)
         {
-            Held(_world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
+            Held(_world.Row(document), "sprk_matter").Should().Be(NewMatter, "the new primary, in the direct lookup");
             _world.Row(document).Attributes.ContainsKey("sprk_project").Should().BeFalse("the old record is cleared");
         }
 
@@ -221,8 +237,9 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         (await ContactListAsync()).Should().Equal(plain);
         email.Should().HaveCount(EmailDocuments.Length);
 
-        // The documents now hold only sprk_related{type}, which the old record's list never reads. So the narrowing, which does
-        // read them (task 160's communication leg), is what shows a Restricted communication still hides them.
+        // The documents are on the new matter's list path now (its direct lookup); task 160's communication leg hides them there,
+        // because the communication is Restricted.
+        (await MatterListAsync(NewMatter)).Should().BeEmpty("a Restricted communication hides its documents on the new record's list");
         var narrowing = await NarrowAsync(email.Values);
         foreach (var document in email.Values)
             narrowing.ReasonFor(Guid.Parse(document)).Should().Be(DocumentNarrowingReason.CommunicationHidden);
@@ -231,15 +248,17 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
     [Fact]
     public async Task Control_ReFilingAStandardRecord_ThroughToTheEnd_TheNarrowingStillShowsEveryEmailDocument()
     {
-        // Must-not-fire control for the narrowing assertion above: with a Standard record the same documents are visible, so it is
-        // the Restricted value that hides them.
+        // Must-not-fire control for the hide above: with a Standard record the same documents are on the new matter's list, so it
+        // is the Restricted value that hides them.
         TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+        TheContactAlsoReadsTheMatter(NewMatter);
 
         var answer = await ReFileToAsync(NewMatter);
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeFalse();
         var (email, _) = ExportTheWorld();
+        (await MatterListAsync(NewMatter)).Should().BeEquivalentTo(email.Values);
         var narrowing = await NarrowAsync(email.Values);
         foreach (var document in email.Values)
             narrowing.IsVisible(Guid.Parse(document)).Should().BeTrue();
@@ -333,13 +352,13 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
     }
 
     [Fact]
-    public async Task Control_ReFilingAStandardRecord_ThroughToTheEnd_TheOldRecordsContactIsStillRefusedByTheRootRule_AndTheNarrowingShowsThem()
+    public async Task ReFilingAStandardRecord_ThroughToTheEnd_TheDocumentsLeaveTheOldRecordsList_AndAppearOnTheNewRecordsList()
     {
-        // Must-not-fire control: the marker is clear and the documents are on the new record (sprk_relatedmatter). The old
-        // record's contact is still refused each of them, now because they are no longer filed to the project (the route's
-        // root rule), not because of the marker. For a contact of the new record the list reads the direct lookup only
-        // (notes/154-mirror-notes.md §4), so what this pins for that contact is the narrowing's decision: visible.
+        // Option A, condition 5, both sides through the real list path: the marker is clear and the documents hold the new matter
+        // in their direct lookup. The old record's contact no longer sees them (they are not filed to the project: the route's
+        // root rule, not the marker), and the new record's list shows each of them.
         TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+        TheContactAlsoReadsTheMatter(NewMatter);
 
         var answer = await ReFileToAsync(NewMatter);
 
@@ -348,19 +367,34 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         _world.MarkerWrites.Should().BeEmpty();
         _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().BeNull();
         foreach (var document in EmailDocuments)
-            Held(_world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
+            Held(_world.Row(document), "sprk_matter").Should().Be(NewMatter);
 
         var (email, plain) = ExportTheWorld();
-        (await ContactListAsync()).Should().Equal(plain);
+        (await ContactListAsync()).Should().Equal(new[] { plain }, "the old record's list keeps only its own document");
         foreach (var document in email.Values)
         {
             using var refused = await GetDocumentAsync(document, "content");
             refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"email document {document} is no longer the project's");
         }
 
-        var narrowing = await NarrowAsync(email.Values);
-        foreach (var document in email.Values)
-            narrowing.IsVisible(Guid.Parse(document)).Should().BeTrue("the marker is clear and the communication is Standard");
+        (await MatterListAsync(NewMatter)).Should().BeEquivalentTo(email.Values, "the new record's list shows every email document");
+    }
+
+    [Fact]
+    public async Task WhileTheReFileIsUnfinished_TheNewRecordsListDoesNotShowTheEmailDocuments_AndTheMarkerStillHidesThemOnTheOld()
+    {
+        // Option A with fix round 1: the documents could not move (the marker is set), so the new matter's list does not name
+        // them, and the old record's list is still kept from them by the marker.
+        TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+        TheContactAlsoReadsTheMatter(NewMatter);
+        TheDocumentsCannotBeFiled();
+
+        var answer = await ReFileToAsync(NewMatter);
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        var (_, plain) = ExportTheWorld();
+        (await ContactListAsync()).Should().Equal(plain);
+        (await MatterListAsync(NewMatter)).Should().BeEmpty("the documents are still on the old record");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -399,17 +433,17 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
     public async Task EmailDocumentsFiledToSecondaryRecords_AreShownByTheNarrowing_WhenTheCommunicationIsStandard_AndHiddenWhenItIsRestricted(
         bool communicationRestricted)
     {
-        // The communication is filed to a matter (the primary) AND to a project (a secondary record). The mirror leaves each
-        // email document on BOTH in sprk_related{type}. The external record lists read the DIRECT typed lookup only
-        // (ExternalDataService.BuildDocumentListUrl; notes/154-mirror-notes.md §4), so the list never shows a document filed only
-        // to sprk_related{type} to any contact, primary or secondary. What this pins is the narrowing's decision for that shape:
-        // it follows the communication's own Access Permission, so the day a reader follows the related family a Restricted
-        // communication still hides the documents.
+        // The communication is filed to a matter (the primary) AND to a project (a secondary record). Option A: the mirror puts
+        // the matter in each email document's direct lookup and the project in sprk_relatedproject. The external record lists
+        // read the DIRECT typed lookup only (ExternalDataService.BuildDocumentListUrl; notes/154-mirror-notes.md §4), so the
+        // primary's list shows the documents (asserted at list level), and a contact of the secondary record only is decided by
+        // the narrowing, which follows the communication's own Access Permission.
         _world.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)));
         _world.StandardDocuments();
         _world.Stamps
             .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(communicationRestricted ? Restricted : Standard)))
             .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)));
+        TheContactAlsoReadsTheMatter(NewMatter);
 
         var answer = await _world.RefileAsync(RefileOf(
             _world.Caller(ReadAndAppendTo), ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(Project))));
@@ -417,8 +451,8 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         answer.IsRefused.Should().BeFalse(answer.Reason);
         foreach (var document in EmailDocuments)
         {
-            Held(_world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
-            Held(_world.Row(document), "sprk_relatedproject").Should().Be(Project, "the secondary record goes to its related column too");
+            Held(_world.Row(document), "sprk_matter").Should().Be(NewMatter, "the primary, in the direct lookup");
+            Held(_world.Row(document), "sprk_relatedproject").Should().Be(Project, "the secondary record goes to its related column");
         }
 
         // The re-file route refreshes the communication's own stored value after it settles (ChildRecordEndpoints).
@@ -426,6 +460,11 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(communicationRestricted ? Restricted : Standard);
 
         var (email, plain) = ExportTheWorld();
+        if (communicationRestricted)
+            (await MatterListAsync(NewMatter)).Should().BeEmpty("a Restricted communication hides its documents on the primary's list");
+        else
+            (await MatterListAsync(NewMatter)).Should().BeEquivalentTo(email.Values, "the primary's list shows every email document");
+
         var narrowing = await NarrowAsync(email.Values.Append(plain));
 
         narrowing.IsVisible(Guid.Parse(plain)).Should().BeTrue("a document that is not an email's is never narrowed by the communication");

@@ -61,7 +61,8 @@ public class DocumentRefileCallerSitesGuardTests
         new(
             "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs",
             nameof(DocumentRefileCaller.None),
-            "Task 154 email filing mirror: K1 refuses unmapped columns and parent-document clears; stored filing only; app-only reader."),
+            "Task 154 email filing mirror: K1 refuses unmapped columns and parent-document clears; a direct column only for the "
+            + "communication's stored primary (option A); stored filing only; app-only reader."),
     ];
 
     private static readonly Regex GuardedReference =
@@ -256,7 +257,8 @@ internal static class DocumentRefileCallerCallSeed
 /// <summary>Seeded compiled caller: a guarded factory as a method group. Never run.</summary>
 internal static class DocumentRefileCallerMethodGroupSeed
 {
-    internal static Func<Guid, IGenericEntityService, DocumentRefileCaller> Seed() => DocumentRefileCaller.None;
+    internal static Func<Guid, IGenericEntityService, Microsoft.Xrm.Sdk.EntityReference?, DocumentRefileCaller> Seed() =>
+        DocumentRefileCaller.None;
 }
 
 /// <summary>Seeded compiled reference to the request factory only: must not fire. Never run.</summary>

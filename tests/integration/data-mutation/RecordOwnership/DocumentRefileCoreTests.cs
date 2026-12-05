@@ -81,8 +81,8 @@ public sealed class DocumentRefileCoreTests
         public SecureChildShareWorld Filing { get; } = SecureChildShareWorld.Standard();
 
         /// <summary>No caller, re-filing an email document of <see cref="Communication"/>.</summary>
-        public DocumentRefileCaller NoCaller() =>
-            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object);
+        public DocumentRefileCaller NoCaller(EntityReference? primary = null) =>
+            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object, primary);
 
         /// <summary>The document is <see cref="Communication"/>'s own (its sprk_relatedcommunication), and the
         /// communication is filed to <paramref name="regarding"/> (typed regarding lookups).</summary>
@@ -353,8 +353,8 @@ public sealed class DocumentRefileCoreTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // No caller
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
-    // Task 154 (K1): with no caller a record is set only into its table's related column, so these name sprk_relatedmatter;
-    // the K1 refusals themselves are DocumentRefileK1BoundaryTests.
+    // Task 154 (K1, option A): with no caller the communication's primary is set only into the direct column of its table, with
+    // the primary the writer read as context (the matter here); the K1 refusals themselves are DocumentRefileK1BoundaryTests.
 
     [Fact]
     public async Task RefileAsync_NoCaller_UnderTheCommunicationsStoredFiling_IsWrittenWithoutACheck_AndHandsTheReparentNoCaller()
@@ -362,7 +362,7 @@ public sealed class DocumentRefileCoreTests
         var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(NewMatter)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.IsWritten.Should().BeTrue();
         rig.Writes.Should().Be(1);
@@ -381,7 +381,7 @@ public sealed class DocumentRefileCoreTests
         rig.Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
         rig.Writes.Should().Be(1);
@@ -395,7 +395,7 @@ public sealed class DocumentRefileCoreTests
         var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(OldMatter)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
         rig.Reparents.Should().BeEmpty();
@@ -416,7 +416,7 @@ public sealed class DocumentRefileCoreTests
             ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
         rig.Reparents.Should().BeEmpty();
@@ -432,7 +432,7 @@ public sealed class DocumentRefileCoreTests
         rig.Filing.FailingRowReadsOf("sprk_document", DocumentId);
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode, "fails closed");
         rig.Reparents.Should().BeEmpty();
@@ -448,7 +448,7 @@ public sealed class DocumentRefileCoreTests
         rig.Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
         rig.Reparents.Should().BeEmpty();
@@ -465,7 +465,7 @@ public sealed class DocumentRefileCoreTests
         rig.Filing.FailingRowReadsOf("sprk_document", EmlDocument);
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode, "fails closed");
         rig.Reparents.Should().BeEmpty();
@@ -488,7 +488,7 @@ public sealed class DocumentRefileCoreTests
         var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(NewMatter)));
 
         var outcome = await rig.Core(directory.Resolver()).RefileAsync(
-            rig.Request(Changes(("sprk_project", null), ("sprk_relatedmatter", Matter(NewMatter))), rig.NoCaller()),
+            rig.Request(Changes(("sprk_project", null), ("sprk_matter", Matter(NewMatter))), rig.NoCaller(Matter(NewMatter))),
             CancellationToken.None);
 
         outcome.IsWritten.Should().BeFalse();

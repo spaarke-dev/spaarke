@@ -4121,8 +4121,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ApplyContentOwner(document, archiveOwner); // task 146 — unchanged by the record link below
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
-        // Ontology task 177 A3 (D-218, uac-r2 Option A): an outbound archive is linked to the record its communication is
-        // filed to, in this same create, so it shows in that record's Documents. Inbound (on-demand re-archive) is not.
+        // Ontology task 177 A3 (D-218, uac-r2 Option A), widened by task 154 (option A): an outbound archive is linked to the
+        // records its communication is filed to, the primary in its direct column, in this same create, so it shows in that
+        // record's Documents. Inbound (on-demand re-archive) is not.
         var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
@@ -4160,9 +4161,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// task 154 supersedes ontology task 177 A3 (D-218) by name: D-218 wrote ONE link, the primary into its direct column; the
     /// archive now carries the communication's whole filing through THE shared mapping
     /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>), the
-    /// same one the re-file mirror and task 158 write: every record of a mapped table, the primary included, to its
-    /// <c>sprk_related{type}</c> column, and no direct column. A Suggested (unconfirmed) filing, and one with no mapped record,
-    /// write nothing.
+    /// same one the re-file mirror and task 158 write (option A, owner 2026-12-05): the primary — the record the communication's
+    /// regarding pair names, else its first in priority order, as D-218 chose it — to the direct column of its table (its
+    /// <c>sprk_related{type}</c> column when the table has none), every other record of a mapped table to its
+    /// <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing, and one with no mapped record, write nothing.
     /// </summary>
     /// <returns>Whether a link was written.</returns>
     internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)

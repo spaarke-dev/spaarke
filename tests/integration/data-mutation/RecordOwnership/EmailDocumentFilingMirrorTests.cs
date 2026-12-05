@@ -364,10 +364,12 @@ public sealed class EmailDocumentFilingMirrorTests
 
     private static Guid? Held(Entity row, string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
 
+    /// <summary>Option A (owner 2026-12-05): <paramref name="matter"/>, the communication's primary, is in the document's DIRECT
+    /// matter lookup, and the related twin holds nothing (a stale related value the mirror owns is cleared).</summary>
     private static void ShouldBeFiledOnlyTo(Entity row, Guid matter)
     {
-        Held(row, "sprk_relatedmatter").Should().Be(matter, "every record goes to its sprk_related{type} column");
-        row.Attributes.ContainsKey("sprk_matter").Should().BeFalse("a direct column an email document holds is cleared");
+        Held(row, "sprk_matter").Should().Be(matter, "the communication's primary goes to the direct lookup of its table");
+        row.Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse("a stale related value the mirror owns is cleared");
     }
 
     private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
@@ -377,7 +379,7 @@ public sealed class EmailDocumentFilingMirrorTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task ReFilingAnEmail_FilesEveryEmailDocumentToTheNewRecord_InItsRelatedColumn_AndLeavesAHandLinkedDocumentAlone()
+    public async Task ReFilingAnEmail_FilesEveryEmailDocumentToTheNewRecord_InItsDirectColumn_AndLeavesAHandLinkedDocumentAlone()
     {
         var rig = new Rig().StandardDocuments();
         var handLinkedVersion = rig.Directory.Version("sprk_document", HandLinked);
@@ -416,10 +418,91 @@ public sealed class EmailDocumentFilingMirrorTests
         foreach (var document in new[] { Eml, Attachment, SavedAttachment })
         {
             ShouldBeFiledOnlyTo(rig.Row(document), NewMatter);
-            Held(rig.Row(document), "sprk_relatedproject").Should().Be(Project);
+            Held(rig.Row(document), "sprk_relatedproject").Should().Be(Project, "a record that is not the primary goes to related");
+            rig.Row(document).Attributes.ContainsKey("sprk_project").Should().BeFalse("only the primary takes a direct column");
         }
 
         rig.RightsAsked.Should().BeEquivalentTo(new[] { ("sprk_matters", NewMatter), ("sprk_projects", Project) });
+    }
+
+    [Fact]
+    public async Task ThePrimaryIsTheRecordTheCommunicationsPairNames_NotTheFirstInPriorityOrder()
+    {
+        // The pair (sprk_regardingrecordid) names the project, so the project is the primary although the matter comes first in
+        // RegardingFieldMap order: the project takes its direct column, the matter its related one.
+        var rig = new Rig().StandardDocuments();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), ("sprk_regardingrecordid", Project.ToString()));
+
+        var answer = await rig.RefileAsync(RefileOf(
+            rig.Caller(ReadAndAppendTo), ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            Held(rig.Row(document), "sprk_project").Should().Be(Project);
+            Held(rig.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
+            rig.Row(document).Attributes.ContainsKey("sprk_matter").Should().BeFalse("the old direct value is cleared");
+            rig.Row(document).Attributes.ContainsKey("sprk_relatedproject").Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task AReFile_WritesTheNewDirect_TheOthersToRelated_AndClearsTheStaleValues_InOneUpdate()
+    {
+        // Uac-r2 condition 2: the new direct value, the other records moved to related and every stale value cleared go in ONE
+        // conditional update per document.
+        var rig = new Rig();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), ("sprk_regardingproject", ProjectRef(Project)));
+        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(OldMatter)));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        var write = rig.WritesTo(Eml).Should().ContainSingle("one update carries the whole change").Subject;
+        write.Applied.Should().BeTrue();
+        write.Fields.Keys.Should().BeEquivalentTo("sprk_matter", "sprk_relatedproject", "sprk_project", "sprk_relatedmatter");
+        ((EntityReference)write.Fields["sprk_matter"]).Id.Should().Be(NewMatter);
+        ((EntityReference)write.Fields["sprk_relatedproject"]).Id.Should().Be(Project);
+        write.Fields["sprk_project"].Should().Be(DBNull.Value);
+        write.Fields["sprk_relatedmatter"].Should().Be(DBNull.Value);
+        ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
+        Held(rig.Row(Eml), "sprk_relatedproject").Should().Be(Project);
+        rig.Row(Eml).Attributes.ContainsKey("sprk_project").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WhenThatOneUpdateFails_TheDocumentKeepsItsOldDirectAndRelatedValues_AndTheReFileIsUnfinished()
+    {
+        // Uac-r2 condition 2, the negative: the update fails every pass, so nothing of it lands — no new direct value alone, no
+        // related value moved alone, no stale value cleared alone.
+        var rig = new Rig();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), ("sprk_regardingproject", ProjectRef(Project)));
+        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(OldMatter)));
+        rig.BeforeDocumentWrite = id =>
+        {
+            if (id == Eml)
+                throw new InvalidOperationException("Test: Dataverse refused the update.");
+        };
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse("the communication's change stands");
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        rig.MarkerWrites.Should().ContainSingle();
+        Held(rig.Row(Eml), "sprk_project").Should().Be(Project, "the old direct value is kept");
+        Held(rig.Row(Eml), "sprk_relatedmatter").Should().Be(OldMatter, "the old related value is kept");
+        rig.Row(Eml).Attributes.ContainsKey("sprk_matter").Should().BeFalse("no new direct value lands alone");
+        rig.Row(Eml).Attributes.ContainsKey("sprk_relatedproject").Should().BeFalse("no record moves to related alone");
+        rig.AppOnly.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.UpdateAsync)
+                        && (string)i.Arguments[0] == "sprk_document" && (Guid)i.Arguments[1] == Eml)
+            .Should().BeEmpty("the document is only ever written by the one conditional update");
+        rig.AppOnly.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.UpdateIfRowVersionMatchesAsync)
+                        && (string)i.Arguments[0] == "sprk_document" && (Guid)i.Arguments[1] == Eml)
+            .Should().HaveCount(EmailDocumentFilingMirror.MaxAlignAttempts)
+            .And.OnlyContain(i => ((Dictionary<string, object>)i.Arguments[3]).Count == 4, "each attempt carries the whole change");
     }
 
     [Fact]
@@ -594,7 +677,7 @@ public sealed class EmailDocumentFilingMirrorTests
     public async Task ReFilingAnEmailWhoseDocumentsAlreadyHoldItsFiling_WritesNothing_IndexesNothing_AndAsksNothing()
     {
         var rig = new Rig();
-        rig.EmlArchive(("sprk_relatedmatter", MatterRef(NewMatter)));
+        rig.EmlArchive(("sprk_matter", MatterRef(NewMatter)));
         var version = rig.Directory.Version("sprk_document", Eml);
 
         var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
@@ -782,10 +865,12 @@ public sealed class EmailDocumentFilingMirrorTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task ADirectColumnSwappedForItsRelatedTwin_OnTheSameRecord_IsWrittenAsMovingNoParent()
+    public async Task ThePrimaryMovedFromItsRelatedColumnIntoItsDirectTwin_OnTheSameRecord_IsWrittenAsMovingNoParent()
     {
+        // The converse of a secondary's move (option A): the .eml holds the communication's primary in its related column only,
+        // so the mirror moves it into the direct twin. The same records, the same primary order: no parent moves.
         var rig = new Rig();
-        rig.EmlArchive(("sprk_matter", MatterRef(NewMatter)));
+        rig.EmlArchive(("sprk_relatedmatter", MatterRef(NewMatter)));
 
         var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
 
@@ -799,22 +884,82 @@ public sealed class EmailDocumentFilingMirrorTests
     }
 
     [Fact]
-    public async Task TheSameRecordsInAnotherPrimaryOrder_AreHeld_NothingIsWritten_AndTheReFileIsUnfinished()
+    public async Task ASecondaryMovedFromItsDirectColumnIntoItsRelatedTwin_BehindTheSamePrimary_IsWrittenAsMovingNoParent()
     {
-        // The .eml holds the project in its direct column (primary rank 1) and the matter in a related one; the communication's
-        // filing puts both in related columns, matter first. The same records, another primary order: held (R2-S5).
+        // R2-S5 for a secondary: the .eml holds the matter (the primary) and the project, both direct; the communication's
+        // filing keeps the matter direct and puts the project in its related column. The primary order is unchanged.
         var rig = new Rig();
         rig.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
-        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(NewMatter)));
+        rig.EmlArchive(("sprk_matter", MatterRef(NewMatter)), ("sprk_project", ProjectRef(Project)));
 
         var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
 
-        answer.DocumentFilingUnfinished.Should().BeTrue();
-        rig.DocumentWrites.Should().BeEmpty("a held change writes nothing");
-        rig.DocumentReparents.Should().HaveCount(EmailDocumentFilingMirror.MaxAlignAttempts)
-            .And.OnlyContain(r => r.Request.ExpectParentsUnchanged && r.Answer != null && r.Answer.IsRefused
-                                  && r.Answer.Reason == RecordOwnershipResolver.ExpectedParentsUnchangedHeldReason);
-        Held(rig.Row(Eml), "sprk_project").Should().Be(Project);
-        rig.MarkerWrites.Should().ContainSingle();
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
+        Held(rig.Row(Eml), "sprk_relatedproject").Should().Be(Project);
+        rig.Row(Eml).Attributes.ContainsKey("sprk_project").Should().BeFalse();
+        var (request, reparent) = rig.DocumentReparents.Should().ContainSingle().Subject;
+        request.ExpectParentsUnchanged.Should().BeTrue();
+        reparent!.ParentsUnchanged.Should().BeTrue("the matter still governs, the project still follows it");
+        rig.Directory.Assignments.Should().NotContain(a => a.Id == Eml);
+    }
+
+    [Fact]
+    public async Task TheSameRecordsInANewPrimaryOrder_AreAnOrdinaryReFile_AndTheOwnerFollowsTheNewPrimary()
+    {
+        // Option A, condition 4: the .eml holds the project direct (it governs) and the matter related; the communication's
+        // primary is the matter, which moves into its direct column ahead of the project. The same records, another governing
+        // parent: not stated as moving no parent, so the owner follows the matter's business unit.
+        var rig = new Rig();
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OtherUnitMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(OtherUnitMatter)));
+
+        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        ShouldBeFiledOnlyTo(rig.Row(Eml), OtherUnitMatter);
+        Held(rig.Row(Eml), "sprk_relatedproject").Should().Be(Project);
+        var (request, reparent) = rig.DocumentReparents.Should().ContainSingle().Subject;
+        request.ExpectParentsUnchanged.Should().BeFalse("the governing parent changes");
+        reparent!.ParentsUnchanged.Should().BeFalse();
+        rig.Directory.Assignments.Should().ContainSingle(a => a.Id == Eml)
+            .Which.TeamId.Should().Be(OwnershipDirectory.CustomerChildTeam, "the owner follows the new primary's business unit");
+    }
+
+    [Fact]
+    public async Task AChangeStatedToMoveNoParent_ThatChangesThePrimaryOrder_IsStillHeldByTheResolver()
+    {
+        // R2-S5's guard stays: a writer that states no parent moves while the primary order changes is held, nothing written.
+        var rig = new Rig();
+        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(NewMatter)));
+        var version = rig.Directory.Version("sprk_document", Eml);
+        var written = false;
+
+        var answer = await rig.Resolver.ReparentAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_document",
+                RecordId = Eml,
+                ParentChanges = new Dictionary<string, EntityReference?>
+                {
+                    ["sprk_matter"] = MatterRef(NewMatter),
+                    ["sprk_relatedmatter"] = null,
+                    ["sprk_project"] = null,
+                    ["sprk_relatedproject"] = ProjectRef(Project),
+                },
+                ExpectParentsUnchanged = true,
+            },
+            _ =>
+            {
+                written = true;
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeTrue();
+        answer.Reason.Should().Be(RecordOwnershipResolver.ExpectedParentsUnchangedHeldReason);
+        written.Should().BeFalse();
+        rig.Directory.Version("sprk_document", Eml).Should().Be(version);
     }
 }

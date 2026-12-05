@@ -1277,12 +1277,13 @@ public sealed record RecordReparent
     public Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller { get; init; }
 
     /// <summary>
-    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): the writer states that the change moves no parent — it clears a
-    /// direct lookup while setting the same record into its related twin (an email document's columns,
-    /// <c>EmailDocumentFilingMap</c>). Column by column such a change clears one parent and sets another, so without this it reads
-    /// as a re-file. With it, the change is compared by the parents the row is filed under in primary order before and after:
-    /// equal, it is written and answered <see cref="RecordOwnerResolution.ParentsUnchanged"/> (no owner decision, no step after a
-    /// re-file); any other result is refused (held, nothing written). Opt-in only; <c>false</c> leaves every writer as it was.
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): the writer states that the change moves no parent — it moves the
+    /// same record between a direct lookup and its related twin, in either direction, leaving the primary order as it was (an
+    /// email document's columns, <c>EmailDocumentFilingMap</c>). Column by column such a change clears one parent and sets
+    /// another, so without this it reads as a re-file. With it, the change is compared by the parents the row is filed under in
+    /// primary order before and after: equal, it is written and answered <see cref="RecordOwnerResolution.ParentsUnchanged"/> (no
+    /// owner decision, no step after a re-file); any other result is refused (held, nothing written). Opt-in only; <c>false</c>
+    /// leaves every writer as it was.
     /// </summary>
     public bool ExpectParentsUnchanged { get; init; }
 
@@ -2902,8 +2903,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // #2143 round 6: a change that moves the message to a thread filed under other parents changes what it is filed under.
         changesAParent |= !threadBefore.ToHashSet().SetEquals(threadAfter);
 
-        // spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): a writer that states its change moves no parent (a direct
-        // lookup cleared while the same record is set into its related twin) is compared by the parents the row is filed under,
+        // spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): a writer that states its change moves no parent (the same
+        // record moved between a direct lookup and its related twin) is compared by the parents the row is filed under,
         // in primary order, before and after. Equal: no parent moves, so it is written below as a change that sets none. Any
         // other result is held: refused, nothing written.
         if (request.ExpectParentsUnchanged && changesAParent)
