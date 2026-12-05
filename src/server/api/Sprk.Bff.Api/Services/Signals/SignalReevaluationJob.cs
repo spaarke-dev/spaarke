@@ -217,7 +217,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         await EvaluatePolicyAsync(ToPolicyRow(row), counts, cancellationToken).ConfigureAwait(false);
         // ISS-064: for ONE policy, "could not be evaluated here" is not a success the caller can rely on (the nightly run's tolerance of it
         // is about the OTHER policies), so a publish that re-evaluates its own policy reports it failed.
-        return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary());
+        return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary(), counts.Unevaluable);
     }
 
     /// <summary>The one subject a matter scope is allowed on (task 102b, D-165).</summary>
@@ -320,11 +320,14 @@ public sealed class SignalReevaluationJob : IScheduledJob
             {
                 evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && TryClassifyMissingSchema(ex, out var missing))
+            catch (SignalPolicyUnevaluableException unevaluable)
             {
-                // ISS-064: the policy's subject table or a column it names is not in THIS environment's schema (the stamp's solution is
-                // older or narrower than the policy), so it cannot be evaluated here. Only the evaluation's own read is classified, and
-                // only by the Dataverse "no such table/column" fault; every other fault still fails the run (the catch below).
+                // ISS-064: the policy's subject or related table, or a column its rule names, is not in THIS environment's schema (the
+                // stamp's solution is older or narrower than the policy), so it cannot be evaluated here. The evaluator throws this only
+                // from its rule reads (the subject query, the witness queries) and only for a fault naming a table or column in the
+                // rule's own read set; a fault about anything else (a catalog display column, the due-date column, a finance read, the
+                // owner derivation) is an ordinary exception and still fails the run (the catch below).
+                var missing = unevaluable.Reason;
                 counts.PoliciesEvaluated--;
                 if (lane == SignalWriter.LaneDo) counts.DoLanePolicies--;
                 else counts.DecideLanePolicies--;
@@ -499,46 +502,6 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 "Policy {PolicyCode} could not be re-evaluated this run ({ExceptionType}); its Signals were not changed.",
                 policy.Code, ex.GetType().Name);
         }
-    }
-
-    /// <summary>
-    /// Dataverse error <c>0x80041103</c> (QueryBuilderNoAttribute) as a signed 32-bit integer, which is how
-    /// <see cref="OrganizationServiceFault.ErrorCode"/> exposes it: a query named an attribute its table does not have (the house idiom,
-    /// <c>RecordOwnershipResolver.AttributeDoesNotExistErrorCode</c>).
-    /// </summary>
-    private const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
-
-    /// <summary>The most characters of the Dataverse fault message the log line and the result JSON carry for an unevaluable policy.</summary>
-    internal const int MaxUnevaluableReasonLength = 300;
-
-    /// <summary>
-    /// ISS-064: whether <paramref name="ex"/> (or an exception it wraps) is Dataverse answering that the query's table or one of its columns
-    /// does not exist in this environment. Precise by design: the typed fault with code <c>0x80041103</c> (locale-independent), or the
-    /// fault text Dataverse gives for a missing column or table ("doesn't contain attribute", "Could not find a property named", "was not
-    /// found in the MetadataCache", "Resource not found for the segment"). A timeout, a privilege refusal, a throttle, a transport fault, a
-    /// bad value or any other exception is NOT one and keeps failing the run. <paramref name="reason"/> is the matching fault's message,
-    /// capped (it names the table or column, never record data).
-    /// </summary>
-    internal static bool TryClassifyMissingSchema(Exception ex, out string reason)
-    {
-        for (var e = ex; e is not null; e = e.InnerException)
-        {
-            var message = e.Message ?? string.Empty;
-            if ((e is System.ServiceModel.FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == AttributeDoesNotExistErrorCode)
-                || message.Contains("doesn't contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain an attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("was not found in the MetadataCache", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Resource not found for the segment", StringComparison.OrdinalIgnoreCase))
-            {
-                reason = message.Length <= MaxUnevaluableReasonLength ? message : message[..MaxUnevaluableReasonLength] + "...";
-                return true;
-            }
-        }
-
-        reason = string.Empty;
-        return false;
     }
 
     /// <summary>Task 033 (FR-16, D-32): open Signals of a policy that is Off or Retired close PolicyRetired. A policy that is not
@@ -1960,7 +1923,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 /// Callers MUST check it: the publish is not "done" while Signals are unreconciled.</param>
 /// <param name="SupersededClosed">Open Signals of older versions closed Superseded.</param>
 /// <param name="Raised">New Signals raised (first episodes and re-raised episodes, including those citing the new version).</param>
-public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary);
+/// <param name="Unevaluable">ISS-064: 1 when the policy's subject or related table, or a column its rule names, is not in this
+/// environment's schema (also makes <paramref name="Success"/> false: nothing was evaluated); no retry fixes it.</param>
+public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary, int Unevaluable = 0);
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's
 /// secure-family partition, set by <see cref="SignalSuppressionService.ReconcileAsync"/> for every Signal of a record that carries a live
