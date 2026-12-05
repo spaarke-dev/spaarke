@@ -1756,6 +1756,37 @@ Review the 152 keys and the default-off features with the owner. Add the chosen 
 ---
 
 
+### ISS-073 — H7b S28 still treats the four message columns as optional after SpaarkeMaster 1.3.6.0 packaged them
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress |
+| **Urgency** | now |
+| **Filed** | 2026-12-05 |
+| **Source** | Review of the ISS-071a branch (#3755): its one ControlPlane test failure reproduced on origin/master 4a4da843f9 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3758 |
+
+**Description**
+
+SpaarkeMaster 1.3.6.0 (#3729) put four `sprk_communication` columns into the package with their BFF-managed lock: `sprk_directrecipient` and the three `sprk_privatecontext*` references. H7b S28 still lists them in `OptionalMessageAccessColumns` ("not in the package"), so the pin test `BffManagedLinkColumnLockListTests.MessageAccessColumns_AreSecuredAndGrantedInThePackage_AndTheOptionalColumnsAreNot` fails on master, as it was written to once the package carried them.
+
+**Failure:** the ControlPlane test project is red on master, so every PR that runs it fails (including the ISS-069/071 fixes); and S28 notes an absent column instead of refusing, although every stamp now gets all four from SpaarkeMaster.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs` (`MessageAccessColumns`, `OptionalMessageAccessColumns`, the S28 loop)
+- `dotnet test src/server/services/Sprk.Provisioning.ControlPlane.Tests --filter "FullyQualifiedName~BffManagedLinkColumnLockListTests"`
+
+**Suggested fix**
+
+Move the four into `MessageAccessColumns` (S28 requires them); update the remedy text, H7b tests and the fake. Branch `fix/h7b-s28-message-access-required` (opus implementer, 2026-12-05).
+
+**Estimated effort**: hours
+**Blockers**: none
+**Related**: #3729, #3753, #3755
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
