@@ -236,17 +236,21 @@ public sealed record FilingParentState(SecureFilingParent Parent, bool Effective
 
 /// <summary>
 /// Task 174 (owner round 84): an Access Permission a record inherits from a record it is filed under — the option value
-/// (<c>ExternalParticipationService.AccessPermissionLimited</c> or <c>AccessPermissionRestricted</c>) and that record.
+/// (<c>ExternalParticipationService.AccessPermissionLimited</c> or <c>AccessPermissionRestricted</c>, or since #3705 a value
+/// that is no known level, which ranks as Restricted) and that record.
 /// </summary>
 public sealed record FilingPermission(int Value, SecureFilingParent From)
 {
-    /// <summary>Restricted (2) over Limited (1); any other value is Standard (0), as the flag read maps it.</summary>
-    internal static int Rank(int? value) => value switch
-    {
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalParticipationService.AccessPermissionRestricted => 2,
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalParticipationService.AccessPermissionLimited => 1,
-        _ => 0,
-    };
+    /// <summary>
+    /// Restricted (2) over Limited (1) over Standard (0); null is Standard. #3705: a value that is no known level ranks as
+    /// Restricted (2), the most restrictive, as the flag read maps it (<see cref="InheritedAccessPermission.RanksAsRestricted"/>).
+    /// A writer that copies a carried value to a child does not write it on that rank: the cascade reports such a floor as
+    /// undetermined (<c>SecureRootInheritance.Decide</c>).
+    /// </summary>
+    internal static int Rank(int? value) =>
+        InheritedAccessPermission.RanksAsRestricted(value) ? 2
+        : value == InheritedAccessPermission.Limited ? 1
+        : 0;
 
     /// <summary>The stricter of two (the first on a tie); <c>null</c> stands for Standard.</summary>
     internal static FilingPermission? Stricter(FilingPermission? a, FilingPermission? b) =>
@@ -326,7 +330,9 @@ public sealed record AccessPermissionFloor(int? Value, bool Decided)
     /// <summary>A parent's value could not be read, or the plan was refused.</summary>
     public static AccessPermissionFloor Undecided { get; } = new(null, false);
 
-    /// <summary>Decided, and a parent filed in the create is Restricted.</summary>
+    /// <summary>Decided, and a parent filed in the create is Restricted. #3705: a parent value that is no known level is NOT
+    /// Restricted here on purpose: this answer lets values copied from a Restricted source into the new row
+    /// (<c>RecordCreationService.RootAccessPermission</c>), so the fail-closed reading of an unknown value is "not Restricted".</summary>
     public bool IsRestricted => Decided && Value == InheritedAccessPermission.Restricted;
 
     /// <summary>The floor <paramref name="answer"/> sets: its strictest value when every parent was read, else undecided.</summary>

@@ -344,6 +344,44 @@ public class SpeContainerMembershipSyncTests
         RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Once());
     }
 
+    [Theory(DisplayName = "#3705: a JIT grant on a record whose Access Permission is no known level, held by a user flagged external, is removed (it ranks as Restricted)")]
+    [InlineData(100000003)]
+    [InlineData(9)]
+    public async Task Jit_UnknownAccessPermission_ExternalHolder_IsRemoved(int unknown)
+    {
+        SecureContainerWithJitGrant(Alice);
+        _dataverse.Setup(d => d.RetrieveAsync("sprk_project", SecureProject, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_project", SecureProject) { ["sprk_accesspermission"] = new OptionSetValue(unknown) });
+        Holder(Alice, external: true);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Write);
+
+        await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Once());
+    }
+
+    [Theory(DisplayName = "#3705 must-not-fire: a JIT grant on a Standard, blank or Limited record held by a user flagged external with Write is kept")]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task Jit_KnownNonRestrictedAccessPermission_ExternalHolder_IsKept(int? permission)
+    {
+        SecureContainerWithJitGrant(Alice);
+        var row = new Entity("sprk_project", SecureProject);
+        if (permission is { } p)
+            row["sprk_accesspermission"] = new OptionSetValue(p);
+        _dataverse.Setup(d => d.RetrieveAsync("sprk_project", SecureProject, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+        Holder(Alice, external: true);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Write);
+
+        await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Never());
+    }
+
     [Fact(DisplayName = "Task 171: a Dataverse fault removes NOTHING and is counted unknown — never a revocation loop")]
     public async Task Jit_RightsLookupFault_RemovesNothing()
     {

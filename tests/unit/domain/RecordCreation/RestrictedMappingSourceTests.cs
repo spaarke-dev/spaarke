@@ -333,4 +333,54 @@ public class RestrictedMappingSourceTests
         decided.TargetPermission.Should().Be(InheritedAccessPermission.Restricted);
         decided.Tighten.Should().BeTrue();
     }
+
+    /// <summary>#3705: a parent value that is no known level ranks as Restricted for the readers, but the cascade never writes
+    /// a value because of one: the record is left as it is and reported (undetermined).</summary>
+    [Theory]
+    [InlineData(100000003)]
+    [InlineData(1)]
+    public void TheCascade_UnderAParentWithAnUnknownValue_IsUndetermined_AndWritesNothing(int unknown)
+    {
+        var ancestry = new SecureParentsAnswer([], null)
+        {
+            StrictestPermission = new FilingPermission(unknown, AMatter),
+            DirectParents = [new FilingParentState(AMatter, EffectiveSecure: false, EffectiveRank: FilingPermission.Rank(unknown))],
+        };
+
+        var decided = SecureRootInheritance.Decide(storedSecure: false, storedPermission: null, markerText: null, ancestry);
+
+        decided.Stop.Should().Be(FollowParentsOutcome.Undetermined);
+        decided.ReasonCode.Should().Be(SecureRootInheritance.ReasonPermissionUnknown);
+        decided.Tighten.Should().BeFalse("nothing is raised because of an unknown value");
+        decided.Loosen.Should().BeFalse();
+    }
+
+    /// <summary>#3705 must-not-fire: a known strictest value still decides the cascade as before.</summary>
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Restricted, InheritedAccessPermission.Restricted)]
+    public void TheCascade_UnderAKnownParentValue_FollowsIt(int parent, int target)
+    {
+        var ancestry = new SecureParentsAnswer([], null)
+        {
+            StrictestPermission = new FilingPermission(parent, AMatter),
+            DirectParents = [new FilingParentState(AMatter, EffectiveSecure: false, EffectiveRank: FilingPermission.Rank(parent))],
+        };
+
+        var decided = SecureRootInheritance.Decide(storedSecure: false, storedPermission: null, markerText: null, ancestry);
+
+        decided.Stop.Should().BeNull();
+        decided.TargetPermission.Should().Be(target);
+    }
+
+    /// <summary>#3705: the create's floor lets Restricted source values INTO the new row, so an unknown parent value is not
+    /// Restricted there (the fail-closed reading in that direction).</summary>
+    [Fact]
+    public void ThePlansFloor_WithAnUnknownValue_IsNotRestricted()
+    {
+        var unknown = new SecureParentsAnswer([], null) { StrictestPermission = new FilingPermission(100000003, AMatter) };
+
+        AccessPermissionFloor.Of(unknown).IsRestricted.Should().BeFalse();
+        RecordCreationService.RootAccessPermission(true, false, AccessPermissionFloor.Of(unknown)).EndsRestricted.Should().BeFalse();
+    }
 }

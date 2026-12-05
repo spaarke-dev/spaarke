@@ -496,6 +496,17 @@ internal static class InheritedAccessPermission
     internal const int Limited = 100000001;
     internal const int Restricted = 100000002;
 
+    /// <summary>
+    /// #3705: whether an ENFORCEMENT reader treats <paramref name="value"/> as Restricted — Restricted, or a value that is no
+    /// known level (fail closed: the most restrictive level). Null (Standard), Standard and Limited are not. A reader decides
+    /// access by it; a writer never copies or rewrites a stored value because of it (an unknown value stays undetermined and
+    /// reported there).
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): <see cref="MostRestrictive"/> returns null for an unknown value and
+    /// <c>FilingPermission.Rank</c> ranks a carried value; neither answers "is this own-row value Restricted for a reader",
+    /// which six readers across Api, Infrastructure and Services ask, so one predicate keeps their answer identical.</remarks>
+    internal static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
+
     /// <summary>The tables whose value is inherited (round 81). Work assignments and projects are tasks 174/175.</summary>
     internal static readonly IReadOnlySet<string> Tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
