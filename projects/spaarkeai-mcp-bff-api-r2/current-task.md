@@ -6,9 +6,9 @@
 > - Report: `notes/nfr-latency-size.md`.
 > - NFR-02 compose fix: **PR #3717** (branch `work/spaarkeai-mcp-bff-api-r2-042`, worktree **C:\wt042**; commits d360300c65, c513a5c2c7, 1bdc7eae8b). Zip +78 B; 918 MCP tests and 2,996 ArchTests pass. Adversarial review and ADR check: no F1–F3; fixes in 1bdc7eae8b. uac-r2 caller-path review requested.
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
-> **#3206: PR #3712 MERGED 2026-12-05** (uac-r2 PASS; zip +756 B); C:wt3206 removed. Not deployed to dev (next dev deploy from master carries it).
+> **#3206: PR #3712 MERGED 2026-12-05** (uac-r2 PASS; zip +756 B); C:\wt3206 removed. Not deployed to dev (next dev deploy from master carries it).
 > **Exact next action:**
-> - #3717: wait for the uac-r2 review, then ask the owner for the merge go. Remove C:\wt042 after it merges.
+> - #3717: uac-r2 PASS; owner "Yes merge" → auto-merge (merge commit) set, waiting on CI. Remove C:\wt042 with Remove-WorktreeSafe.ps1 after it merges.
 > - Run D results from the owner → score 041.
 > - Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
 
@@ -29,7 +29,7 @@
 - 042: DONE (PR #3717 open).
 - 043: dev E2E checklist (owner runs). 019/029/039 signed-in checks; 039 FR-13 restart (owner go).
 - 012: owner go for `scripts/dataverse/Set-MatterSummaryTopicRegistryKey.ps1`.
-- #3206: PR #3712 (owner merge go). 090 wrap-up last.
+- #3206: PR #3712 merged. 090 wrap-up last.
 
 ## Open owner questions
 1. Routing re-run: when, and with a non-admin test user and the Dataverse connector off (spike tools stay on dev; counted as a confound).
