@@ -113,6 +113,8 @@ All dated 2026-11-25; rationale in `design.md` §13/§10.1, `spec.md` "Owner Cla
 - **`spaarkeai-mcp-bff-api-r1`:** shares the MCP server under `Api/Mcp/` (FR-21). Follow its tool pattern; don't change the host.
 - **`customer-provisioning-orchestration-r1`:** owes the Container Apps environment, the Job and the registry per stamp (a provisioning step) and the mailbox RBAC.
 - **`specialist-legal-agents-r1`:** the origin project; it owns review AI and attorney profiles (out of scope here).
+  - Owner D-A7 (2026-12-04, relayed by consolidation-r1): the specialist NDA review runs server-side by **extending our `IAgreementAi`** (`Services/Ai/PublicContracts/IAgreementAi.cs`). It asks for: a server-issued review id as provenance; an outcome for every position, including clauses the document lacks; the ratchet as an escalate-only input to `RiskTierResolver`. Its `sprk_playbookrun` writes go through consolidation's `PlaybookRunRecordStore` (#3660).
+  - Agree any `IAgreementAi` change with specialist before either side codes it. The intake NDA harness is the existing consumer, so its tests must stay green. A change to the facade's contract goes to the owner (root §6, API contract).
 - **`spaarke-ai-platform-consolidation-r1`** (session local_eb6b8a72-956c-4807-9ba2-543f707c39e9; owner decision 2026-12-04, its design §5/§12):
   - it will extract the request-agnostic core of `IntakeRunJobHandler`/`IntakeRunStore` as the durable run mode for coded workflows;
   - no change to `Services/Intake/**` before this project's Phase 1 closes, and after that only with our agreement (our tests are the parity suite);
