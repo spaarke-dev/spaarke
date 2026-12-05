@@ -15,6 +15,8 @@ rework: none task 044
 
 `pwsh infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` exits 0: `338 change(s) to apply, 25 skipped` (after the follow-up: `338 change(s) to apply, 39 skipped`, the 14 move rows added below, each held for the same owner as its New button's relabel+icon row).
 
+**2026-12-04: the native-create New rows left the standard.** field-mapping-server-write-path-r1 (#3643) asked for them to be removed: its ribbon generator now emits the New label, icon and placement itself (form New at `MainTab.Save` seq 11, list New at `MainTab.Management` seq 5). The 20 rows (10 relabel+icon, 10 move) are gone; the dry run reads `338 change(s) to apply, 19 skipped`, and the mapping test lists the 10 review rows as handed off and checks no entry carries them.
+
 | Owner | Rows held (no `agreement` yet) |
 |---|---|
 | field-mapping-server-write-path-r1 (#3643): native-create New buttons | 10 (+10 move = 20) |
@@ -304,8 +306,8 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_communication/SubGrid/Mscrm.SubGrid.sprk_communication.ChangeLayout.LeftRight` | sprk_communication #9 hide Mscrm.SubGrid.sprk_communication.Charts (child, hidden with its parent) | applied now |
 | `sprk_communication/SubGrid/Mscrm.SubGrid.sprk_communication.Flows.RefreshCommandBar` | sprk_communication #10 hide Mscrm.SubGrid.sprk_communication.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_communication/Form/Mscrm.Form.sprk_communication.SendSelected` | sprk_communication #11 hide Mscrm.Form.sprk_communication.SendSelected | applied now |
-| `sprk_communication/HomepageGrid/sprk.NativeCreate.sprk_communication.Grid.New` | sprk_communication #12 set sprk.NativeCreate.sprk_communication.Grid.New + move (see the follow-up) | skipped, awaiting #3643 |
-| `sprk_communication/Form/sprk.NativeCreate.sprk_communication.Form.New` | sprk_communication #13 set sprk.NativeCreate.sprk_communication.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_communication/HomepageGrid/sprk.NativeCreate.sprk_communication.Grid.New` | sprk_communication #12 set sprk.NativeCreate.sprk_communication.Grid.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
+| `sprk_communication/Form/sprk.NativeCreate.sprk_communication.Form.New` | sprk_communication #13 set sprk.NativeCreate.sprk_communication.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Charts` | sprk_decisionrecord #1 hide Mscrm.HomepageGrid.sprk_decisionrecord.Charts | applied now |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Send` | sprk_decisionrecord #2 hide Mscrm.HomepageGrid.sprk_decisionrecord.Send | applied now |
 | `sprk_decisionrecord/HomepageGrid/Mscrm.HomepageGrid.sprk_decisionrecord.Send.Selected` | sprk_decisionrecord #2 hide Mscrm.HomepageGrid.sprk_decisionrecord.Send (child, hidden with its parent) | applied now |
@@ -341,7 +343,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_document/SubGrid/Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar` | sprk_document #10 hide Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_document/Form/Mscrm.Form.sprk_document.SendSelected` | sprk_document #11 hide Mscrm.Form.sprk_document.SendSelected | applied now |
 | `sprk_document/HomepageGrid/sprk.Document.NewUpload.Grid.Button` | sprk_document #12 set sprk.Document.NewUpload.Grid.Button + move (see the follow-up) | skipped, awaiting #3644 |
-| `sprk_document/Form/sprk.NativeCreate.sprk_document.Form.New` | sprk_document #13 set sprk.NativeCreate.sprk_document.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_document/Form/sprk.NativeCreate.sprk_document.Form.New` | sprk_document #13 set sprk.NativeCreate.sprk_document.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Charts` | sprk_event #1 hide Mscrm.HomepageGrid.sprk_event.Charts | applied now |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Send` | sprk_event #2 hide Mscrm.HomepageGrid.sprk_event.Send | applied now |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Send.Selected` | sprk_event #2 hide Mscrm.HomepageGrid.sprk_event.Send (child, hidden with its parent) | applied now |
@@ -360,7 +362,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_event/SubGrid/Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar` | sprk_event #10 hide Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_event/Form/Mscrm.Form.sprk_event.SendSelected` | sprk_event #11 hide Mscrm.Form.sprk_event.SendSelected | applied now |
 | `sprk_event/HomepageGrid/sprk.Event.NewWizard.Grid.Button` | sprk_event #12 set sprk.Event.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
-| `sprk_event/Form/sprk.NativeCreate.sprk_event.Form.New` | sprk_event #13 set sprk.NativeCreate.sprk_event.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_event/Form/sprk.NativeCreate.sprk_event.Form.New` | sprk_event #13 set sprk.NativeCreate.sprk_event.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button` | sprk_event #14 remove sprk.Wizard.Event.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Charts` | sprk_eventtodo #1 hide Mscrm.HomepageGrid.sprk_eventtodo.Charts | applied now |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Send` | sprk_eventtodo #2 hide Mscrm.HomepageGrid.sprk_eventtodo.Send | applied now |
@@ -498,7 +500,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_matter/SubGrid/Mscrm.SubGrid.sprk_matter.ChangeLayout.LeftRight` | sprk_matter #9 hide Mscrm.SubGrid.sprk_matter.Charts (child, hidden with its parent) | applied now |
 | `d2:sprk_matter/Form/Mscrm.Form.sprk_matter.SendSelected` | sprk_matter #10 hide Mscrm.Form.sprk_matter.SendSelected | applied now |
 | `sprk_matter/HomepageGrid/sprk.Matter.NewWizard.Grid.Button` | sprk_matter #11 set sprk.Matter.NewWizard.Grid.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.NativeCreate.sprk_matter.Form.New` | sprk_matter #12 set sprk.NativeCreate.sprk_matter.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_matter/Form/sprk.NativeCreate.sprk_matter.Form.New` | sprk_matter #12 set sprk.NativeCreate.sprk_matter.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
 | `sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
@@ -555,7 +557,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_project/SubGrid/Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar` | sprk_project #10 hide Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_project/Form/Mscrm.Form.sprk_project.SendSelected` | sprk_project #11 hide Mscrm.Form.sprk_project.SendSelected | applied now |
 | `sprk_project/HomepageGrid/sprk.Project.NewWizard.Grid.Button` | sprk_project #12 set sprk.Project.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
-| `sprk_project/Form/sprk.NativeCreate.sprk_project.Form.New` | sprk_project #13 set sprk.NativeCreate.sprk_project.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_project/Form/sprk.NativeCreate.sprk_project.Form.New` | sprk_project #13 set sprk.NativeCreate.sprk_project.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `d6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button` | sprk_project #14 remove sprk.Wizard.Project.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Charts` | sprk_registrationrequest #1 hide Mscrm.HomepageGrid.sprk_registrationrequest.Charts | applied now |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Send` | sprk_registrationrequest #2 hide Mscrm.HomepageGrid.sprk_registrationrequest.Send | applied now |
@@ -591,7 +593,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_reportcard/SubGrid/Mscrm.SubGrid.sprk_reportcard.ChangeLayout.LeftRight` | sprk_reportcard #9 hide Mscrm.SubGrid.sprk_reportcard.Charts (child, hidden with its parent) | applied now |
 | `sprk_reportcard/SubGrid/Mscrm.SubGrid.sprk_reportcard.Flows.RefreshCommandBar` | sprk_reportcard #10 hide Mscrm.SubGrid.sprk_reportcard.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_reportcard/Form/Mscrm.Form.sprk_reportcard.SendSelected` | sprk_reportcard #11 hide Mscrm.Form.sprk_reportcard.SendSelected | applied now |
-| `sprk_reportcard/Form/sprk.NativeCreate.sprk_reportcard.Form.New` | sprk_reportcard #12 set sprk.NativeCreate.sprk_reportcard.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_reportcard/Form/sprk.NativeCreate.sprk_reportcard.Form.New` | sprk_reportcard #12 set sprk.NativeCreate.sprk_reportcard.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Charts` | sprk_servicerequest #1 hide Mscrm.HomepageGrid.sprk_servicerequest.Charts | applied now |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Send` | sprk_servicerequest #2 hide Mscrm.HomepageGrid.sprk_servicerequest.Send | applied now |
 | `sprk_servicerequest/HomepageGrid/Mscrm.HomepageGrid.sprk_servicerequest.Send.Selected` | sprk_servicerequest #2 hide Mscrm.HomepageGrid.sprk_servicerequest.Send (child, hidden with its parent) | applied now |
@@ -643,8 +645,8 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_todo/SubGrid/Mscrm.SubGrid.sprk_todo.ChangeLayout.LeftRight` | sprk_todo #9 hide Mscrm.SubGrid.sprk_todo.Charts (child, hidden with its parent) | applied now |
 | `sprk_todo/SubGrid/Mscrm.SubGrid.sprk_todo.Flows.RefreshCommandBar` | sprk_todo #10 hide Mscrm.SubGrid.sprk_todo.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_todo/Form/Mscrm.Form.sprk_todo.SendSelected` | sprk_todo #11 hide Mscrm.Form.sprk_todo.SendSelected | applied now |
-| `sprk_todo/HomepageGrid/sprk.NativeCreate.sprk_todo.Grid.New` | sprk_todo #12 set sprk.NativeCreate.sprk_todo.Grid.New + move (see the follow-up) | skipped, awaiting #3643 |
-| `sprk_todo/Form/sprk.NativeCreate.sprk_todo.Form.New` | sprk_todo #13 set sprk.NativeCreate.sprk_todo.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_todo/HomepageGrid/sprk.NativeCreate.sprk_todo.Grid.New` | sprk_todo #12 set sprk.NativeCreate.sprk_todo.Grid.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
+| `sprk_todo/Form/sprk.NativeCreate.sprk_todo.Form.New` | sprk_todo #13 set sprk.NativeCreate.sprk_todo.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Charts` | sprk_workassignment #1 hide Mscrm.HomepageGrid.sprk_workassignment.Charts | applied now |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Send` | sprk_workassignment #2 hide Mscrm.HomepageGrid.sprk_workassignment.Send | applied now |
 | `sprk_workassignment/HomepageGrid/Mscrm.HomepageGrid.sprk_workassignment.Send.Selected` | sprk_workassignment #2 hide Mscrm.HomepageGrid.sprk_workassignment.Send (child, hidden with its parent) | applied now |
@@ -663,4 +665,4 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_workassignment/SubGrid/Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar` | sprk_workassignment #10 hide Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_workassignment/Form/Mscrm.Form.sprk_workassignment.SendSelected` | sprk_workassignment #11 hide Mscrm.Form.sprk_workassignment.SendSelected | applied now |
 | `sprk_workassignment/HomepageGrid/sprk.WorkAssignment.NewWizard.Grid.Button` | sprk_workassignment #12 set sprk.WorkAssignment.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
-| `sprk_workassignment/Form/sprk.NativeCreate.sprk_workassignment.Form.New` | sprk_workassignment #13 set sprk.NativeCreate.sprk_workassignment.Form.New + move (see the follow-up) | skipped, awaiting #3643 |
+| `sprk_workassignment/Form/sprk.NativeCreate.sprk_workassignment.Form.New` | sprk_workassignment #13 set sprk.NativeCreate.sprk_workassignment.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |

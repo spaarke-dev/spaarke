@@ -967,7 +967,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
 
     It 'covers the 32 customized tables, and its entries are hide (applied now) plus set, move, group and remove (waiting for their owner)' {
         @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
-        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,move=14,remove=3,set=21'
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,move=4,remove=3,set=11'
         foreach ($e in $script:Entries) { $e.Entry.kind -in 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
     }
 
@@ -982,7 +982,13 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
             }
         }
         $expected.Count | Should -Be 510
+        # the 10 native-create New review rows (relabel + icon + move) are handed to field-mapping-server-write-path-r1 (#3643), whose ribbon
+        # generator emits them; the standard must not carry them, or two writers would own one button
+        $handedOff = @($expected | Where-Object { $_ -match '/sprk\.NativeCreate\.[a-z_]+\.(Form|Grid)\.New$' })
+        $handedOff | Should -HaveCount 10
+        foreach ($h in $handedOff) { [void] $expected.Remove($h) }
         $rows = @($script:Entries | ForEach-Object { $_.Entry.row -split ' \+ ' })
+        @($rows | Where-Object { $handedOff -contains $_ }) | Should -HaveCount 0 -Because 'a handed-off row is written by its owner''s generator, not by this standard'
         $decision = @($rows | Where-Object { $_ -match '^d\d+:' })
         $plain = @($rows | Where-Object { $_ -notmatch '^d\d+:' })
         @($plain | Where-Object { -not $expected.Contains($_) }) | Should -HaveCount 0 -Because 'an entry with no review row behind it'
@@ -1058,10 +1064,11 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
         @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
         $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
-        $owned | Should -HaveCount 39
+        $owned | Should -HaveCount 19
         @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
-        $owners = $owned | Group-Object { if ($_.ownedBy -like '*#3643*') { '#3643' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
-        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=15,#3642+#3641=1,#3643=20,#3644=2'
+        # #3643 (native-create New label, icon and placement) left the standard 2026-12-04: field-mapping-server-write-path-r1's generator emits it
+        $owners = $owned | Group-Object { if ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=15,#3642+#3641=1,#3644=2'
         # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
         @($owned | Where-Object { $_.kind -eq 'group' -and $_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*' }) | Should -HaveCount 1
     }
