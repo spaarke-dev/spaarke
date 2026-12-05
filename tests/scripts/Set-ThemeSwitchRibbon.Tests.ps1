@@ -946,6 +946,251 @@ Describe 'command-bar move (a CustomAction changes group on the SAME bar and get
     }
 }
 
+Describe 'command-bar add (deploys a button that exists only in a checked-in source fragment; decision 8)' {
+    BeforeAll {
+        $script:CbDir = Join-Path $script:Fx 'command-bar'
+        $script:CbExport = Join-Path $script:CbDir 'ribbondiff-matter-form.xml'
+        $script:AddFragment = 'infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/add-fragment.xml'
+        $script:AddAgreement = 'https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1'
+        function New-AddRow([string[]] $CustomActions = @('sprk.Fx.Matter.AddTodo.CustomAction'), [string] $Fragment = $script:AddFragment, [string] $Bar = 'Form') {
+            [pscustomobject] @{ kind = 'add'; bar = $Bar; row = 'fx-add'; fragment = $Fragment; customActions = $CustomActions; ownedBy = 'smart-todo'; agreement = $script:AddAgreement }
+        }
+        function Get-AddStandard {
+            $standard = Read-CommandBarStandard (Join-Path $script:CbDir 'add.json') (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter')
+            Get-CommandBarChanges $standard 'sprk_matter'
+        }
+        # A rule element added to the target before the merge (to show a skip or a refusal).
+        function Add-TargetRule([xml] $Doc, [string] $Section, [string] $Xml) {
+            $container = $Doc.DocumentElement.SelectSingleNode("*[local-name()='RuleDefinitions']/*[local-name()='$Section']")
+            [void] $container.AppendChild($Doc.ImportNode(([xml] $Xml).DocumentElement, $true))
+        }
+        function Assert-OthersUnchangedAdd([xml] $After, [string[]] $Added) {
+            $before = Get-OwnedNodes (Read-Doc $script:CbExport)
+            $now = Get-OwnedNodes $After
+            foreach ($id in $before.Keys) { $now[$id] | Should -BeExactly $before[$id] -Because "$id must be unchanged" }
+            @($now.Keys | Where-Object { -not $before.ContainsKey($_) } | Sort-Object) | Should -Be @($Added | Sort-Object)
+        }
+        $script:AddedIds = @('sprk.Fx.Matter.AddTodo.CustomAction', 'sprk.Fx.Matter.AddTodo.Command', 'sprk.Fx.Matter.Form.DisplayRule', 'sprk.CreatePrivilege.sprk_todo.DisplayRule', 'sprk.Fx.Matter.Form.EnableRule', 'sprk.Fx.AddTodo.Label', 'sprk.Fx.AddTodo.ToolTipTitle')
+    }
+
+    It 'the fixture fragment holds the listed CustomAction, one that is never listed, and a platform rule reference' {
+        [xml] $f = Get-Content -Raw -LiteralPath (Join-Path $script:RepoRoot $script:AddFragment)
+        $f.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.CustomAction"]') | Should -Not -BeNullOrEmpty
+        $f.SelectSingleNode('//*[@Id="sprk.Fx.Matter.NotListed.CustomAction"]') | Should -Not -BeNullOrEmpty
+        $f.SelectSingleNode('//*[local-name()="EnableRule" and @Id="Mscrm.AvailableOnForm"]') | Should -Not -BeNullOrEmpty
+        (Read-Doc $script:CbExport).SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.CustomAction"]') | Should -BeNullOrEmpty
+    }
+
+    It 'must fire: adds the CustomAction, its command, the rules the command names and the labels the button names, once each; nothing else changes' {
+        $doc = Read-Doc $script:CbExport
+        $result = Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template @(New-AddRow)
+        foreach ($id in $script:AddedIds) { @($doc.SelectNodes("//*[@Id='$id'][not(ancestor::*[local-name()='CommandDefinition'])]")) | Should -HaveCount 1 -Because "$id is merged once" }
+        @($doc.SelectNodes('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]')) | Should -HaveCount 1
+        $doc.SelectSingleNode('//*[local-name()="CustomAction" and @Id="sprk.Fx.Matter.AddTodo.CustomAction"]').ParentNode.LocalName | Should -Be 'CustomActions'
+        $doc.SelectSingleNode('//*[local-name()="RuleDefinitions"]/*[local-name()="DisplayRules"]/*[@Id="sprk.CreatePrivilege.sprk_todo.DisplayRule"]') | Should -Not -BeNullOrEmpty
+        $doc.SelectSingleNode('//*[local-name()="RuleDefinitions"]/*[local-name()="EnableRules"]/*[@Id="sprk.Fx.Matter.Form.EnableRule"]') | Should -Not -BeNullOrEmpty
+        # the platform rule stays a reference; the CustomAction that is not listed, and what only it names, are not merged
+        $doc.SelectSingleNode('//*[local-name()="RuleDefinitions"]//*[@Id="Mscrm.AvailableOnForm"]') | Should -BeNullOrEmpty
+        $doc.SelectSingleNode('//*[local-name()="CommandDefinition" and @Id="sprk.Fx.Matter.AddTodo.Command"]//*[local-name()="EnableRule" and @Id="Mscrm.AvailableOnForm"]') | Should -Not -BeNullOrEmpty
+        foreach ($id in 'sprk.Fx.Matter.NotListed.CustomAction', 'sprk.Fx.Matter.NotListed.Command', 'sprk.Fx.Matter.NotListed.DisplayRule', 'sprk.Fx.NotListed.Label') { $doc.SelectSingleNode("//*[@Id='$id']") | Should -BeNullOrEmpty -Because "$id is not listed" }
+        # the fragment's comments are not carried into the export
+        @($doc.SelectNodes('//comment()') | Where-Object { $_.Value -match 'only on saved records|the button the tests add' }) | Should -HaveCount 0
+        $result.Touched | Should -Contain 'sprk.Fx.Matter.AddTodo.Button'
+        $result.Touched | Should -Not -Contain 'Mscrm.AvailableOnForm'
+        Assert-OthersUnchangedAdd $doc $script:AddedIds
+    }
+
+    It 'must fire: set and group rows act on the added button in the same pass, though the add row is listed after them' {
+        $changes = Get-AddStandard
+        $changes.Waiting | Should -HaveCount 0
+        @($changes.Apply)[-1].kind | Should -Be 'add'
+        $doc = Read-Doc $script:CbExport
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply)
+        $button = $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]')
+        foreach ($a in 'Image16by16', 'Image32by32', 'ModernImage') { $button.GetAttribute($a) | Should -Be '$webresource:sprk_/icons/apps/microsoft-to-do.svg' }
+        $menu = 'sprk.CommandBar.sprk_matter.Form.Create'
+        $action = $doc.SelectSingleNode('//*[local-name()="CustomAction" and @Id="sprk.Fx.Matter.AddTodo.CustomAction"]')
+        $action.GetAttribute('Location') | Should -Be "$menu.Controls._children"
+        $action.GetAttribute('Sequence') | Should -Be '10'
+        $button.HasAttribute('TemplateAlias') | Should -BeFalse
+        $doc.SelectSingleNode('//*[local-name()="CustomAction" and @Id="sprk.Wizard.Matter.CreateEvent.CustomAction"]').GetAttribute('Sequence') | Should -Be '20'
+        # the menu comes before its first member in the document
+        $ids = @($doc.DocumentElement.SelectNodes("*[local-name()='CustomActions']/*[local-name()='CustomAction']") | ForEach-Object { $_.GetAttribute('Id') })
+        [array]::IndexOf($ids, "$menu.CustomAction") | Should -BeLessThan ([array]::IndexOf($ids, 'sprk.Wizard.Matter.CreateEvent.CustomAction'))
+    }
+
+    It 'must fire: a repeat pass over the output is stable, and so is one over a re-export (labels renamed, Sequence reset): the deployed CustomAction is kept' {
+        $changes = Get-AddStandard
+        $doc = Read-Doc $script:CbExport
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply)
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply)
+        $second = $doc.OuterXml
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply)
+        $doc.OuterXml | Should -BeExactly $second
+        @($doc.SelectNodes('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]')) | Should -HaveCount 1
+        # what an export does to a deployed button: its labels get per-button ids and its Sequence is rewritten
+        $button = $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]')
+        $button.SetAttribute('LabelText', '$LocLabels:sprk.Fx.Matter.AddTodo.Button.LabelText')
+        $button.ParentNode.ParentNode.SetAttribute('Sequence', '0')
+        { Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply } | Should -Not -Throw
+        $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]').GetAttribute('LabelText') | Should -Be '$LocLabels:sprk.Fx.Matter.AddTodo.Button.LabelText' -Because 'a deployed CustomAction is never overwritten'
+    }
+
+    It 'must not fire: a rule, command or label already in the RibbonDiff with the same canonical content is skipped (attribute order and whitespace differ)' {
+        $doc = Read-Doc $script:CbExport
+        Add-TargetRule $doc 'DisplayRules' "<DisplayRule Id='sprk.CreatePrivilege.sprk_todo.DisplayRule'>`n   <EntityPrivilegeRule PrivilegeDepth='Basic' EntityName='sprk_todo' PrivilegeType='Create'></EntityPrivilegeRule>`n</DisplayRule>"
+        $before = $doc.SelectSingleNode('//*[@Id="sprk.CreatePrivilege.sprk_todo.DisplayRule"]').OuterXml
+        $result = Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template @(New-AddRow)
+        @($doc.SelectNodes('//*[local-name()="DisplayRule" and @Id="sprk.CreatePrivilege.sprk_todo.DisplayRule"][not(ancestor::*[local-name()="CommandDefinition"])]')) | Should -HaveCount 1
+        $doc.SelectSingleNode('//*[local-name()="RuleDefinitions"]//*[@Id="sprk.CreatePrivilege.sprk_todo.DisplayRule"]').OuterXml | Should -BeExactly $before
+        $result.Touched | Should -Not -Contain 'sprk.CreatePrivilege.sprk_todo.DisplayRule'
+        $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]') | Should -Not -BeNullOrEmpty
+    }
+
+    It 'must not fire: refuses, and changes nothing, when the RibbonDiff defines the same id differently: <Name>' -ForEach @(
+        @{ Name = 'an enable rule'; Section = 'EnableRules'; Xml = '<EnableRule Id="sprk.Fx.Matter.Form.EnableRule"><FormStateRule State="Create" Default="true" /></EnableRule>'; Expect = "*EnableRule 'sprk.Fx.Matter.Form.EnableRule' differently*" }
+        @{ Name = 'a create-privilege display rule with an InvertResult'; Section = 'DisplayRules'; Xml = '<DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule"><EntityPrivilegeRule EntityName="sprk_todo" PrivilegeType="Create" PrivilegeDepth="Basic" InvertResult="true" /></DisplayRule>'; Expect = "*DisplayRule 'sprk.CreatePrivilege.sprk_todo.DisplayRule' differently*" }
+    ) {
+        $doc = Read-Doc $script:CbExport
+        Add-TargetRule $doc $Section $Xml
+        $snapshot = $doc.OuterXml
+        { [void] (Invoke-CommandBarChange $doc.DocumentElement (New-AddRow) 'sprk_matter') } | Should -Throw $Expect
+        $doc.OuterXml | Should -BeExactly $snapshot
+    }
+
+    It 'must not fire: refuses a same-id command or label with different content, and a CustomAction already there with other controls or commands' {
+        $doc = Read-Doc $script:CbExport
+        $commands = $doc.DocumentElement.SelectSingleNode("*[local-name()='CommandDefinitions']")
+        [void] $commands.AppendChild($doc.ImportNode(([xml] '<CommandDefinition Id="sprk.Fx.Matter.AddTodo.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>').DocumentElement, $true))
+        { Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template @(New-AddRow) } | Should -Throw "*CommandDefinition 'sprk.Fx.Matter.AddTodo.Command' differently*"
+
+        $doc = Read-Doc $script:CbExport
+        $labels = $doc.DocumentElement.SelectSingleNode("*[local-name()='LocLabels']")
+        [void] $labels.AppendChild($doc.ImportNode(([xml] '<LocLabel Id="sprk.Fx.AddTodo.Label"><Titles><Title description="Something else" languagecode="1033" /></Titles></LocLabel>').DocumentElement, $true))
+        { Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template @(New-AddRow) } | Should -Throw "*LocLabel 'sprk.Fx.AddTodo.Label' differently*"
+
+        $doc = Read-Doc $script:CbExport
+        $actions = $doc.DocumentElement.SelectSingleNode("*[local-name()='CustomActions']")
+        [void] $actions.AppendChild($doc.ImportNode(([xml] '<CustomAction Id="sprk.Fx.Matter.AddTodo.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="1"><CommandUIDefinition><Button Id="sprk.Fx.Matter.AddTodo.Button" Command="sprk.Other.Command" /></CommandUIDefinition></CustomAction>').DocumentElement, $true))
+        $snapshot = $doc.OuterXml
+        { [void] (Invoke-CommandBarChange $doc.DocumentElement (New-AddRow) 'sprk_matter') } | Should -Throw "*already has a CustomAction 'sprk.Fx.Matter.AddTodo.CustomAction' whose controls or commands differ*"
+        $doc.OuterXml | Should -BeExactly $snapshot
+
+        # a control id of the new CustomAction that another node already holds
+        $doc = Read-Doc $script:CbExport
+        $other = $doc.SelectSingleNode('//*[@Id="sprk.Wizard.Matter.CreateEvent.Button"]')
+        $other.SetAttribute('Id', 'sprk.Fx.Matter.AddTodo.Button')
+        { [void] (Invoke-CommandBarChange $doc.DocumentElement (New-AddRow) 'sprk_matter') } | Should -Throw "*'sprk.Fx.Matter.AddTodo.Button' of CustomAction 'sprk.Fx.Matter.AddTodo.CustomAction' already belongs*"
+    }
+
+    It 'must not fire: refuses, naming it, a listed CustomAction missing from the fragment, a fragment with no Entity for the table, a missing file and a CustomAction on another bar' {
+        { Merge-TableRibbonDiff (Read-Doc $script:CbExport) 'sprk_matter' $script:Template @(New-AddRow -CustomActions 'sprk.Fx.Matter.Missing.CustomAction') } | Should -Throw "*CustomAction 'sprk.Fx.Matter.Missing.CustomAction' is not in the fragment*for sprk_matter*"
+        { Merge-TableRibbonDiff (New-EmptyRibbonDiff) 'sprk_budget' $script:Template @(New-AddRow) } | Should -Throw "*has no <Entity> with a RibbonDiffXml for sprk_budget*"
+        { Merge-TableRibbonDiff (Read-Doc $script:CbExport) 'sprk_matter' $script:Template @(New-AddRow -Fragment 'infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/no-such.xml') } | Should -Throw "*fragment*no-such.xml' does not exist*"
+        { Merge-TableRibbonDiff (Read-Doc $script:CbExport) 'sprk_matter' $script:Template @(New-AddRow -Bar 'HomepageGrid') } | Should -Throw "*is at 'Mscrm.Form.sprk_matter.*not on this table's HomepageGrid bar*"
+        # the Entity is chosen by the table: the sprk_project Entity's CustomAction with the same id is the one merged there
+        $doc = New-EmptyRibbonDiff
+        [void] (Merge-TableRibbonDiff $doc 'sprk_project' $script:Template @(New-AddRow))
+        $doc.SelectSingleNode('//*[@Id="sprk.Fx.Project.AddTodo.Button"]') | Should -Not -BeNullOrEmpty
+        $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.Button"]') | Should -BeNullOrEmpty
+    }
+
+    It 'the loader and the schema refuse an add row with no owner, a fragment outside the repository, no CustomAction, or a Theme switch id' -ForEach @(
+        @{ Row = '{"kind":"add","bar":"Form","row":"r","fragment":"infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/add-fragment.xml","customActions":["sprk.Fx.Matter.AddTodo.CustomAction"]}'; Expect = '*ownedBy*' }
+        @{ Row = '{"kind":"add","bar":"Form","row":"r","fragment":"infrastructure/../../outside.xml","customActions":["sprk.Fx.Matter.AddTodo.CustomAction"],"ownedBy":"x"}'; Expect = '*inside the repository*' }
+        @{ Row = '{"kind":"add","bar":"Form","row":"r","fragment":"C:/outside.xml","customActions":["sprk.Fx.Matter.AddTodo.CustomAction"],"ownedBy":"x"}'; Expect = '*does not match*' }
+        @{ Row = '{"kind":"add","bar":"Form","row":"r","fragment":"infrastructure/x.xml","customActions":[],"ownedBy":"x"}'; Expect = '*does not match*' }
+        @{ Row = '{"kind":"add","bar":"Form","row":"r","fragment":"infrastructure/x.xml","customActions":["sprk.ThemeSwitch.sprk_matter.Form.CustomAction"],"ownedBy":"x"}'; Expect = '*does not match*' }
+    ) {
+        $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
+        Set-Content -LiteralPath $path -Value "{`"version`":1,`"tables`":{`"sprk_matter`":[$Row]}}"
+        { Read-CommandBarStandard $path (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter') } | Should -Throw $Expect
+    }
+
+    It 'without an agreement the add row waits, is not merged, and the dry run lists it as SKIPPED' {
+        $standard = Read-CommandBarStandard (Join-Path $script:CbDir 'add-no-agreement.json') (Join-Path $script:Dir 'command-bar-standard.schema.json') @('sprk_matter')
+        $changes = Get-CommandBarChanges $standard 'sprk_matter'
+        $changes.Apply | Should -HaveCount 0
+        $changes.Waiting | Should -HaveCount 1
+        $doc = Read-Doc $script:CbExport
+        [void] (Merge-TableRibbonDiff $doc 'sprk_matter' $script:Template $changes.Apply)
+        $doc.SelectSingleNode('//*[@Id="sprk.Fx.Matter.AddTodo.CustomAction"]') | Should -BeNullOrEmpty
+        $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', (Join-Path $script:CbDir 'add-no-agreement.json'))
+        $r.ExitCode | Should -Be 0
+        $r.Output | Should -Match "SKIPPED sprk_matter: fx-add-waiting touches smart-todo's control; no recorded agreement"
+        $r.Output | Should -Match '0 change\(s\) to apply, 1 skipped'
+    }
+
+    It 'the dry run merges an agreed add row and fails, naming it, when its fragment lacks the CustomAction' {
+        $ok = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', (Join-Path $script:CbDir 'add.json'))
+        $ok.Output | Should -Match 'Add rows: 1;'
+        $ok.ExitCode | Should -Be 0 -Because $ok.Output
+        $bad = Join-Path $TestDrive 'add-missing.json'
+        (Get-Content -Raw -LiteralPath (Join-Path $script:CbDir 'add.json')).Replace('"customActions": ["sprk.Fx.Matter.AddTodo.CustomAction"]', '"customActions": ["sprk.Fx.Matter.Missing.CustomAction"]') | Set-Content -LiteralPath $bad
+        $r = Get-ChildProcessResult @('-TablesPath', (Join-Path $script:Fx 'tables-two.json'), '-StandardPath', $bad)
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match "an add row does not merge for sprk_matter: .*sprk.Fx.Matter.Missing.CustomAction"
+    }
+
+    It '-Verify: an add row is a gap until every control of its CustomActions is in the effective ribbon, and it explains those controls appearing' {
+        $row = New-AddRow
+        Test-StandardChange ([xml] '<R><Controls Id="x"></Controls></R>') $row | Should -Match 'the added control sprk.Fx.Matter.AddTodo.Button is not on the Form bar'
+        Test-StandardChange ([xml] '<R><Controls Id="x"><Button Id="sprk.Fx.Matter.AddTodo.Button" /></Controls></R>') $row | Should -BeNullOrEmpty
+        $live = Get-LiveControls ([xml] '<R><Controls Id="x"><Button Id="sprk.Fx.Matter.AddTodo.Button" /></Controls></R>')
+        (Get-ExplainedControlIds @($row) ([ordered] @{}) $live).Contains('sprk.Fx.Matter.AddTodo.Button') | Should -BeTrue
+        $failures = Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraFormXml '<Button Id="sprk.Fx.Matter.AddTodo.Button" />') @() @($row) ((Get-LiveControls (New-LiveRibbon 'sprk_matter')))
+        @($failures) | Should -HaveCount 0 -Because ($failures -join '; ')
+        $failures = Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraFormXml '<Button Id="sprk.Fx.Matter.AddTodo.Button" />') @() @() ((Get-LiveControls (New-LiveRibbon 'sprk_matter')))
+        ($failures -join '; ') | Should -Match 'sprk.Fx.Matter.AddTodo.Button' -Because 'without the add row the new control is unexplained'
+    }
+
+    It 'the real Project form: the added commands call the four wizard functions from sprk_wizard_commands with exactly these create-privilege rules (unified-access-control-r2 -Verify)' {
+        $config = Read-ThemeSwitchTables (Join-Path $script:Dir 'theme-switch.tables.json')
+        $standard = Read-CommandBarStandard (Join-Path $script:Dir 'command-bar-standard.json') (Join-Path $script:Dir 'command-bar-standard.schema.json') $config.Tables
+        $doc = New-Object xml; $doc.PreserveWhitespace = $true
+        $doc.Load((Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' 'sprk_Project' 'RibbonDiff.xml'))
+        $changes = Get-CommandBarChanges $standard 'sprk_project'
+        $changes.Waiting | Should -HaveCount 0
+        [void] (Merge-TableRibbonDiff $doc 'sprk_project' $script:Template $changes.Apply)
+        $expected = [ordered] @{
+            'sprk.Wizard.Project.CreateTodo.Command'      = @('Spaarke.Commands.Wizards.openCreateTodoWizard', 'sprk.CreatePrivilege.sprk_todo.DisplayRule')
+            'sprk.Wizard.Project.UploadDocuments.Command' = @('Spaarke.Commands.Wizards.openDocumentUploadWizard', 'sprk.CreatePrivilege.sprk_document.DisplayRule')
+            'sprk.Wizard.Project.SummarizeFiles.Command'  = @('Spaarke.Commands.Wizards.openSummarizeFilesWizard', $null)
+            'sprk.Wizard.Project.FindSimilar.Command'     = @('Spaarke.Commands.Wizards.openFindSimilarDialog', $null)
+        }
+        $root = $doc.DocumentElement
+        foreach ($id in $expected.Keys) {
+            $command = @($root.SelectNodes("*[local-name()='CommandDefinitions']/*[local-name()='CommandDefinition' and @Id='$id']"))
+            $command | Should -HaveCount 1 -Because $id
+            $functions = @($command[0].SelectNodes('.//*[local-name()="JavaScriptFunction"]'))
+            $functions | Should -HaveCount 1
+            $functions[0].GetAttribute('FunctionName') | Should -BeExactly $expected[$id][0]
+            $functions[0].GetAttribute('Library') | Should -BeExactly '$webresource:sprk_wizard_commands'
+            $privilege = @($command[0].SelectNodes('*[local-name()="DisplayRules"]/*[local-name()="DisplayRule"]') | ForEach-Object { $_.GetAttribute('Id') } | Where-Object { $_ -like 'sprk.CreatePrivilege.*' })
+            if ($expected[$id][1]) { $privilege | Should -Be @($expected[$id][1]) -Because $id } else { $privilege | Should -HaveCount 0 -Because "$id has no create-privilege rule" }
+        }
+        foreach ($entity in 'sprk_todo', 'sprk_document') {
+            $rules = @($root.SelectNodes("*[local-name()='RuleDefinitions']/*[local-name()='DisplayRules']/*[local-name()='DisplayRule' and @Id='sprk.CreatePrivilege.$entity.DisplayRule']"))
+            $rules | Should -HaveCount 1
+            ConvertTo-CanonicalXml $rules[0] | Should -BeExactly "<DisplayRule Id=`"sprk.CreatePrivilege.$entity.DisplayRule`"><EntityPrivilegeRule EntityName=`"$entity`" PrivilegeDepth=`"Basic`" PrivilegeType=`"Create`"></EntityPrivilegeRule></DisplayRule>"
+        }
+        # every command any add row of the real standard deploys calls one of the four wizard functions, from the extension-less library
+        $allowed = 'Spaarke.Commands.Wizards.openCreateTodoWizard', 'Spaarke.Commands.Wizards.openDocumentUploadWizard', 'Spaarke.Commands.Wizards.openSummarizeFilesWizard', 'Spaarke.Commands.Wizards.openFindSimilarDialog'
+        foreach ($p in $standard.tables.PSObject.Properties) {
+            foreach ($add in @($p.Value | Where-Object kind -eq 'add')) {
+                $fragment = Get-AddFragmentRibbon $add $p.Name
+                foreach ($ca in $add.customActions) {
+                    foreach ($commandId in @($fragment.SelectNodes("*[local-name()='CustomActions']/*[@Id='$ca']//*[@Command]") | ForEach-Object { $_.GetAttribute('Command') })) {
+                        $f = $fragment.SelectSingleNode("*[local-name()='CommandDefinitions']/*[@Id='$commandId']//*[local-name()='JavaScriptFunction']")
+                        $allowed | Should -Contain $f.GetAttribute('FunctionName') -Because "$($p.Name) $commandId"
+                        $f.GetAttribute('Library') | Should -BeExactly '$webresource:sprk_wizard_commands' -Because "$($p.Name) $commandId"
+                    }
+                }
+            }
+        }
+    }
+}
+
 Describe 'the checked-in command-bar standard (task 044: the owner-approved review page, source only)' {
     BeforeAll {
         $script:Schema = Join-Path $script:Dir 'command-bar-standard.schema.json'
@@ -965,10 +1210,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         function Get-NodeSet([xml] $Doc) { @($Doc.SelectNodes('//*[@Id or @HideActionId]') | ForEach-Object { $_.OuterXml } | Sort-Object) -join "`n" }
     }
 
-    It 'covers the 32 customized tables, and its entries are hide (applied now) plus set, move, group and remove (waiting for their owner)' {
+    It 'covers the 32 customized tables, and its entries are hide plus add, set, move, group and remove (each agreed by its owner)' {
         @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
-        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'group=1,hide=338,move=4,remove=3,set=11'
-        foreach ($e in $script:Entries) { $e.Entry.kind -in 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'add=16,group=3,hide=338,move=4,remove=3,set=27'
+        foreach ($e in $script:Entries) { $e.Entry.kind -in 'add', 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
     }
 
     It 'every approved review row maps to an entry, and every entry traces to a review row or a numbered owner decision' -Skip:(-not (Test-Path (Join-Path $PSScriptRoot '..' '..' 'projects' 'spaarke-mda-darkmode-theme-r3' 'notes' 'ribbon-review' 'command-bars.json'))) {
@@ -996,11 +1241,15 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         # the group row repeats its members' codes (they also have their own icon rows) and a move row repeats its set row's code (the review row is relabel + icon + move), so uniqueness is checked over the other kinds
         $single = @($script:Entries | Where-Object { $_.Entry.kind -notin 'group', 'move' } | ForEach-Object { $_.Entry.row -split ' \+ ' } | Where-Object { $_ -notmatch '^d\d+:' })
         ($single | Sort-Object -Unique).Count | Should -Be $single.Count -Because 'a review row is mapped once'
-        # the decision-numbered rows: d2 one per table form (Email a Link), d4 one (Create To Do icon), d6 two (Project and Event Playbook Library)
+        # the decision-numbered rows: d2 one per table form (Email a Link), d4 one (Create To Do icon), d6 two (Project and Event Playbook Library),
+        # d8 38 codes (decision 8: Create To Do add + icon on ten forms = 20; Upload, Summarize, Find Similar add + icon on Project and Event = 12;
+        # the Project and Event Create menus, three member codes each = 6)
         @($decision | Where-Object { $_ -like 'd2:*' }) | Should -HaveCount 32
         @($decision | Where-Object { $_ -like 'd4:*' }) | Should -HaveCount 1
         @($decision | Where-Object { $_ -like 'd6:*' } | Sort-Object) | Should -Be @('d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button', 'd6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button')
-        $decision.Count | Should -Be 35
+        @($decision | Where-Object { $_ -like 'd8:*' }) | Should -HaveCount 38
+        @($decision | Where-Object { $_ -like 'd8:*' } | ForEach-Object { ($_ -split '/')[0].Substring(3) } | Sort-Object -Unique) | Should -Be @('contact', 'sprk_analysis', 'sprk_budget', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_invoice', 'sprk_organization', 'sprk_project', 'sprk_workassignment')
+        $decision.Count | Should -Be 73
         # each entry is tied to its review row's target and approved change, not only to its code string
         $byCode = @{}
         foreach ($t in $tables) { foreach ($bar in 'HomepageGrid', 'Form', 'SubGrid') { foreach ($row in @($t.bars.$bar.proposed | Where-Object { $_ })) { $byCode["$($t.table)/$bar/$($row.id)"] = $row } } }
@@ -1041,7 +1290,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         }
     }
 
-    It 'the Matter form Create menu is a group after New Matter holding the five owner-named commands, and it waits for #3642 and #3641' {
+    It 'the Matter form Create menu is a group after New Matter holding the five owner-named commands, agreed for #3642 and #3641 in the #3642 comment' {
         $group = @($script:RealStandard.tables.sprk_matter | Where-Object kind -eq 'group')
         $group | Should -HaveCount 1
         $group[0].menu.label | Should -Be 'Create'
@@ -1049,10 +1298,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($group[0].members) | Should -Be @('CreateEvent', 'CreateProject', 'CreateTodo', 'SummarizeFiles', 'FindSimilar' | ForEach-Object { "sprk.Wizard.Matter.$_.Button" })
         $group[0].ownedBy | Should -BeLike '*#3642*'
         $group[0].ownedBy | Should -BeLike '*#3641*'
-        $group[0] | Get-Member -Name agreement | Should -BeNullOrEmpty
+        $group[0].agreement | Should -Be 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'
     }
 
-    It 'a platform hide applies without anyone''s agreement; every other row names its owner, applies only with an issue-comment agreement, and the held rows name the right issue' {
+    It 'a platform hide applies without anyone''s agreement; every other row names its owner, applies only with an issue-comment agreement, and each carries its owner''s agreement' {
         $apply = @(); $waiting = @()
         foreach ($p in $script:RealStandard.tables.PSObject.Properties) {
             $c = Get-CommandBarChanges $script:RealStandard $p.Name
@@ -1064,13 +1313,17 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
         @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
         $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
-        $owned | Should -HaveCount 19
+        $owned | Should -HaveCount 53
         @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
         # #3643 (native-create New label, icon and placement) left the standard 2026-12-04: field-mapping-server-write-path-r1's generator emits it
         $owners = $owned | Group-Object { if ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } else { 'unknown' } }
-        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=1,#3642=15,#3642+#3641=1,#3644=2'
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3641=21,#3642=27,#3642+#3641=3,#3644=2'
+        # 2026-12-05: every owner agreed in an issue comment; a row naming both #3642 and #3641 uses the #3642 comment
+        $urls = @{ '#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847'; '#3642' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3642+#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3644' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401' }
+        foreach ($g in $owners) { foreach ($row in $g.Group) { $row.agreement | Should -Be $urls[$g.Name] -Because $row.row } }
+        $waiting | Should -HaveCount 0
         # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
-        @($owned | Where-Object { $_.kind -eq 'group' -and $_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*' }) | Should -HaveCount 1
+        @($owned | Where-Object { $_.kind -eq 'group' -and $_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*' }) | Should -HaveCount 3
     }
 
     It 'native-create, wizard and Document New buttons are relabelled with the owner-approved label and the Add icon, with no leading "+"' {
@@ -1105,7 +1358,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
                 $source = Get-TableSourceDoc $table
                 [void] (Merge-TableRibbonDiff $now $table $script:Template @($c.Apply))
                 foreach ($w in @($c.Waiting)) {
-                    $ids = @($w.control, $w.customAction, $w.menu.id | Where-Object { $_ })
+                    $ids = @(@($w.control, $w.customAction, $w.menu.id) + @($w.customActions) | Where-Object { $_ })
                     foreach ($id in $ids) {
                         $a = $now.SelectSingleNode("//*[@Id='$id']"); $b = $source.SelectSingleNode("//*[@Id='$id']")
                         if (($null -eq $a) -ne ($null -eq $b) -or ($a -and $a.OuterXml -ne $b.OuterXml)) { $failures.Add("$table : waiting row changed '$id' before its agreement") }
@@ -1117,6 +1370,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
                 foreach ($row in $all) {
                     switch ($row.kind) {
                         'hide' { if (-not $doc.SelectSingleNode("//*[@HideActionId='sprk.$($row.location).Hide' and @Location='$($row.location)']")) { $failures.Add("$table : missing hide of $($row.location)") } }
+                        'add' {
+                            foreach ($ca in $row.customActions) { if (@($doc.SelectNodes("//*[local-name()='CustomAction' and @Id='$ca']")).Count -ne 1) { $failures.Add("$table : $ca is not added exactly once") } }
+                            foreach ($id in @(Get-AddedControlIds $row)) { if (@($doc.SelectNodes("//*[@Id='$id']")).Count -ne 1) { $failures.Add("$table : the added control $id is not there exactly once") } }
+                        }
                         'set' {
                             $node = $doc.SelectSingleNode("//*[@Id='$($row.control)']")
                             foreach ($a in $row.attributes.PSObject.Properties) {

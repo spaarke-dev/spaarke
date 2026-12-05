@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Command-bar standard (read by Set-ThemeSwitchRibbon.ps1)",
-  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId; the row names that hide's location, which -Verify must then find in the ribbon), set (relabel / icon / sequence of a control this table's RibbonDiff defines), move (change a top-level CustomAction's Location to another group's Controls._children on the same bar, and its Sequence), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: set / move / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed. agreement is checked for URL SHAPE only (a github.com/spaarke-dev/spaarke issue-comment URL): the script does not fetch it, so it cannot know the comment exists, who wrote it or what it says; and only issue comments are accepted (not pull-request comments, reviews or discussions). Someone must read the comment before the row's agreement is entered.",
+  "description": "Per table, the command-bar changes merged into that table's own entity ribbon in the same import as the Theme switch. Kinds: add (deploy buttons that exist only in a checked-in source fragment: the listed CustomActions with the commands, rules and LocLabels they name; applied before the table's other rows), hide (HideCustomAction for a control, platform or Spaarke), unhide (remove an existing HideCustomAction by its HideActionId; the row names that hide's location, which -Verify must then find in the ribbon), set (relabel / icon / sequence of a control this table's RibbonDiff defines), move (change a top-level CustomAction's Location to another group's Controls._children on the same bar, and its Sequence), group (a new FlyoutAnchor menu and existing buttons moved into it), remove (a CustomAction this table's RibbonDiff defines). Ownership is enforced by the loader, not the author's memory: add / set / move / remove / group / unhide on anything but a sprk.ThemeSwitch.* node, and a hide of a sprk.* control, must carry ownedBy; such a row is applied only when agreement is also set to a GitHub issue-comment URL, otherwise it is skipped and reported. A hide of a sprk.ThemeSwitch.* control is never allowed. agreement is checked for URL SHAPE only (a github.com/spaarke-dev/spaarke issue-comment URL): the script does not fetch it, so it cannot know the comment exists, who wrote it or what it says; and only issue comments are accepted (not pull-request comments, reviews or discussions). Someone must read the comment before the row's agreement is entered.",
   "type": "object",
   "required": ["version", "tables"],
   "additionalProperties": false,
@@ -15,6 +15,7 @@
         "type": "array",
         "items": {
           "oneOf": [
+            { "$ref": "#/definitions/add" },
             { "$ref": "#/definitions/hide" },
             { "$ref": "#/definitions/unhide" },
             { "$ref": "#/definitions/set" },
@@ -36,6 +37,26 @@
         "row": { "type": "string", "minLength": 1, "description": "The approved review row (notes/ribbon-review) this change implements." },
         "ownedBy": { "type": "string", "minLength": 1, "description": "The other project or family that owns the control. Required where the loader says so; without a valid agreement the change is skipped and reported." },
         "agreement": { "type": "string", "description": "Where that owner agreed: a GitHub issue-comment URL (https://github.com/spaarke-dev/spaarke/issues/<n>#issuecomment-<n>). Anything else leaves the row skipped. Only the URL shape is checked (the script does not fetch the comment), and only issue comments are accepted, not pull-request comments." }
+      }
+    },
+    "add": {
+      "type": "object",
+      "required": ["kind", "bar", "row", "fragment", "customActions"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "add" },
+        "bar": { "$ref": "#/definitions/bar" },
+        "row": { "$ref": "#/definitions/trace/properties/row" },
+        "ownedBy": { "$ref": "#/definitions/trace/properties/ownedBy" },
+        "agreement": { "$ref": "#/definitions/trace/properties/agreement" },
+        "fragment": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.xml$", "description": "Repo-relative path of an ImportExportXml file whose <Entity> named this table holds the RibbonDiffXml to take the CustomActions from (e.g. infrastructure/dataverse/ribbon/ProjectRibbons/createtodo-button.xml). No '..' segment." },
+        "customActions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "allOf": [{ "$ref": "#/definitions/id" }, { "$ref": "#/definitions/notThemeSwitch" }] },
+          "description": "Ids of CustomActions in the fragment, each on this table's row bar. Merged with the CommandDefinitions their controls name, the DisplayRule / EnableRule definitions those commands name (a Mscrm.* platform rule stays a reference) and the LocLabels their attributes name. A command, rule or label already in the RibbonDiff with the same canonical content is skipped; with different content the merge throws. A CustomAction already there (deployed by an earlier run) is kept; it must hold the same controls and commands, or the merge throws. A missing CustomAction, or a fragment with no Entity for the table, throws."
+        }
       }
     },
     "hide": {

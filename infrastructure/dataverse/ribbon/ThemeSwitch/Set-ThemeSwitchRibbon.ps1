@@ -10,8 +10,10 @@
 
       theme-switch.template.xml      the one definition ({table} placeholder)
       theme-switch.tables.json       the tables that get it (adding a table is one line)
-      command-bar-standard.json      per-table command-bar changes (hide / unhide / set / move / group / remove), merged in the SAME pass so
-                                     each table is imported once (content: task 044; schema: command-bar-standard.schema.json)
+      command-bar-standard.json      per-table command-bar changes (add / hide / unhide / set / move / group / remove), merged in the SAME
+                                     pass so each table is imported once (content: task 044; schema: command-bar-standard.schema.json);
+                                     add rows (buttons that exist only in a checked-in source fragment) are applied first, so the
+                                     table's other rows can re-icon or group the buttons they deploy
 
       DRY RUN (default; writes nothing, exit 0 = pass): validates the template, the table list and the command-bar standard
         (changes that touch another project's control without a recorded agreement are listed as SKIPPED); git-greps the
@@ -142,6 +144,7 @@ function Get-ChangeTargets($Change) {
         'remove' { return @($Change.customAction) }
         'group' { return @($Change.members) }
         'move' { return @($Change.control) }
+        'add' { return @($Change.customActions) }
         default { return @() }
     }
 }
@@ -169,6 +172,15 @@ function Assert-CommandBarRow($Change, [string] $Table = '') {
         if ($destinationBar -cne [string] $Change.bar) { throw "${where}: the destination '$destination' is on the $destinationBar bar but the row's bar is $($Change.bar); a move never leaves its bar." }
         if ($Table -and -not $destination.StartsWith("Mscrm.$($Change.bar).$Table.", [StringComparison]::Ordinal)) { throw "${where}: the destination '$destination' is not on this table's $($Change.bar) bar (expected it to start Mscrm.$($Change.bar).$Table.)." }
         if ("$($Change.sequence)" -cnotmatch '^[0-9]+$') { throw "${where}: a move row must carry a numeric sequence." }
+    }
+    if ($Change.kind -eq 'add') {
+        # The fragment is a checked-in source file, named repo-relative, never outside the repository; the CustomActions it adds are
+        # never Theme switch nodes (the merge removes and re-adds those itself).
+        $fragment = [string] $Change.fragment
+        if (-not $fragment) { throw "${where}: an add row must name the fragment (a repo-relative ImportExportXml / RibbonDiffXml file)." }
+        if ([IO.Path]::IsPathRooted($fragment) -or @($fragment -split '[\\/]') -contains '..' -or -not $fragment.EndsWith('.xml', [StringComparison]::Ordinal)) { throw "${where}: the fragment '$fragment' must be a repo-relative .xml path inside the repository." }
+        if (@($Change.customActions | Where-Object { $_ }).Count -eq 0) { throw "${where}: an add row must list at least one CustomAction id." }
+        if (@($Change.customActions | Where-Object { Test-ThemeId $_ }).Count -gt 0) { throw "${where}: an add row never adds a Theme switch node; the merge owns those." }
     }
     $targets = @(Get-ChangeTargets $Change)
     $needsOwner = if ($Change.kind -eq 'hide') { "$($Change.location)".StartsWith('sprk.', [StringComparison]::Ordinal) }
@@ -455,6 +467,144 @@ function Invoke-MoveChange([System.Xml.XmlElement] $Actions, $Change) {
     return @($owner.GetAttribute('Id'))
 }
 
+# A node as canonical text: element name, attributes sorted by name (namespace declarations dropped), child elements in order and
+# trimmed text; comments and whitespace are ignored. Two definitions with the same canonical text are the same however they were
+# written or exported (attribute order, indentation, self-closing or not).
+function ConvertTo-CanonicalXml([System.Xml.XmlNode] $Node) {
+    if ($Node -is [System.Xml.XmlElement]) {
+        $names = [string[]] @($Node.Attributes | Where-Object { $_.Name -cne 'xmlns' -and -not $_.Name.StartsWith('xmlns:', [StringComparison]::Ordinal) } | ForEach-Object { $_.Name })
+        [Array]::Sort($names, [StringComparer]::Ordinal)
+        $attributes = -join @($names | ForEach-Object { " $_=`"$(ConvertTo-XmlText $Node.GetAttribute($_))`"" })
+        $children = -join @($Node.ChildNodes | ForEach-Object { ConvertTo-CanonicalXml $_ })
+        return "<$($Node.LocalName)$attributes>$children</$($Node.LocalName)>"
+    }
+    if ($Node.NodeType -in 'Text', 'CDATA') { $text = $Node.Value.Trim(); if ($text) { return (ConvertTo-XmlText $text) } }
+    return ''
+}
+
+# The repository root (the fragments of add rows are named relative to it).
+$script:RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' '..' '..' '..'))
+
+# An add row's fragment: the RibbonDiffXml of the <Entity> whose <Name> is the table (an ImportExportXml with Entities, as the
+# per-family ribbon sources are written). Throws when the file or the table's Entity is missing.
+function Get-AddFragmentRibbon($Change, [string] $Table) {
+    $row = "command-bar change '$($Change.row)'"
+    $path = Join-Path $script:RepoRoot ([string] $Change.fragment)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "${row}: the fragment '$($Change.fragment)' does not exist." }
+    [xml] $doc = Get-Content -Raw -LiteralPath $path
+    foreach ($entity in @($doc.SelectNodes("//*[local-name()='Entity']"))) {
+        $name = $entity.SelectSingleNode("*[local-name()='Name']")
+        $ribbon = $entity.SelectSingleNode("*[local-name()='RibbonDiffXml']")
+        if ($name -and $ribbon -and $name.InnerText.Trim() -ieq $Table) { return $ribbon }
+    }
+    throw "${row}: the fragment '$($Change.fragment)' has no <Entity> with a RibbonDiffXml for $Table."
+}
+
+# The control ids (Button / FlyoutAnchor / SplitButton) an add row's CustomActions carry, read from its fragment (any Entity: a
+# CustomAction id is unique in a fragment). What -Verify looks for, and what an add explains when it appears.
+function Get-AddedControlIds($Change) {
+    $path = Join-Path $script:RepoRoot ([string] $Change.fragment)
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "command-bar change '$($Change.row)': the fragment '$($Change.fragment)' does not exist." }
+    [xml] $doc = Get-Content -Raw -LiteralPath $path
+    foreach ($id in @($Change.customActions)) {
+        $action = $doc.SelectSingleNode("//*[local-name()='CustomActions']/*[local-name()='CustomAction' and @Id='$id']")
+        if ($action) { @($action.SelectNodes(".//*[local-name()='Button' or local-name()='FlyoutAnchor' or local-name()='SplitButton'][@Id]") | ForEach-Object { $_.GetAttribute('Id') }) }
+    }
+}
+
+# add: deploys buttons that exist only in a checked-in source fragment. For each listed CustomAction it merges the CustomAction,
+# the CommandDefinition(s) its controls name, the DisplayRule / EnableRule definitions those commands name (only rules the fragment
+# defines; a Mscrm.* platform rule stays a reference) and the LocLabels its attributes name through $LocLabels:. A command, rule or
+# label already in the RibbonDiff with the same canonical content is skipped; with different content the change throws (nothing is
+# overwritten). A CustomAction already in the RibbonDiff is the button already deployed (an earlier run, re-exported): it is kept as
+# it is, because the export renames its LocLabels and the table's set / group rows re-icon and re-place it, so its content is not
+# compared; its identity is: it must hold the same controls with the same commands, or the change throws. Every check runs before
+# anything changes. Returns the ids it added.
+function Invoke-AddChange([System.Xml.XmlElement] $Root, $Change, [string] $Table) {
+    $row = "command-bar change '$($Change.row)'"
+    if (-not $Table) { throw "${row}: an add row needs the table it is merged into (to find that table's Entity in the fragment)." }
+    $source = Get-AddFragmentRibbon $Change $Table
+    $actions = Get-RibbonSection $Root 'CustomActions' $script:SectionOrder
+    $sections = @{
+        CommandDefinitions = @{ Source = "*[local-name()='CommandDefinitions']/*[local-name()='CommandDefinition']"; Target = "*[local-name()='CommandDefinitions']/*[local-name()='CommandDefinition']"; Kind = 'CommandDefinition' }
+        DisplayRules       = @{ Source = "*[local-name()='RuleDefinitions']/*[local-name()='DisplayRules']/*[local-name()='DisplayRule']"; Target = "*[local-name()='RuleDefinitions']/*[local-name()='DisplayRules']/*[local-name()='DisplayRule']"; Kind = 'DisplayRule' }
+        EnableRules        = @{ Source = "*[local-name()='RuleDefinitions']/*[local-name()='EnableRules']/*[local-name()='EnableRule']"; Target = "*[local-name()='RuleDefinitions']/*[local-name()='EnableRules']/*[local-name()='EnableRule']"; Kind = 'EnableRule' }
+        LocLabels          = @{ Source = "*[local-name()='LocLabels']/*[local-name()='LocLabel']"; Target = "*[local-name()='LocLabels']/*[local-name()='LocLabel']"; Kind = 'LocLabel' }
+    }
+    $plan = New-Object System.Collections.Generic.List[object]
+    $seen = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+    # A definition a merged node names: from the fragment (skipped when the RibbonDiff already holds it identically, refused when it
+    # holds it differently), or a platform Mscrm.* rule or one the RibbonDiff already defines (left as a reference). Returns the
+    # fragment's node, or $null when nothing is merged.
+    $resolve = {
+        param([string] $Section, [string] $Id, [string] $NamedBy)
+        if (-not $Id -or -not $seen.Add("$Section|$Id")) { return $null }
+        $s = $sections[$Section]
+        $mine = $source.SelectSingleNode("$($s.Source)[@Id='$Id']")
+        $theirs = $Root.SelectSingleNode("$($s.Target)[@Id='$Id']")
+        if (-not $mine) {
+            if ($Id.StartsWith('Mscrm.', [StringComparison]::Ordinal) -or $theirs) { return $null }
+            throw "${row}: $NamedBy names $($s.Kind) '$Id', which neither the fragment '$($Change.fragment)' nor this table's RibbonDiff defines."
+        }
+        if ($theirs) {
+            if ((ConvertTo-CanonicalXml $theirs) -cne (ConvertTo-CanonicalXml $mine)) { throw "${row}: this table's RibbonDiff already defines $($s.Kind) '$Id' differently from the fragment '$($Change.fragment)'; nothing is overwritten. Nothing was changed." }
+            return $null
+        }
+        $plan.Add([pscustomobject] @{ Section = $Section; Node = $mine })
+        return $mine
+    }
+    $signature = { param([System.Xml.XmlNode] $Node) (@($Node.SelectNodes('.//*[@Id]') | ForEach-Object { "$($_.GetAttribute('Id'))|$($_.GetAttribute('Command'))" } | Sort-Object) -join ';') }
+
+    foreach ($id in @($Change.customActions)) {
+        $action = $source.SelectSingleNode("*[local-name()='CustomActions']/*[local-name()='CustomAction' and @Id='$id']")
+        if (-not $action) { throw "${row}: CustomAction '$id' is not in the fragment '$($Change.fragment)' for $Table." }
+        $location = $action.GetAttribute('Location')
+        if (-not $location.StartsWith("Mscrm.$($Change.bar).$Table.", [StringComparison]::Ordinal)) { throw "${row}: CustomAction '$id' is at '$location', not on this table's $($Change.bar) bar (expected it to start Mscrm.$($Change.bar).$Table.)." }
+        $existing = $actions.SelectSingleNode("*[local-name()='CustomAction' and @Id='$id']")
+        if ($existing) {
+            if ((& $signature $existing) -cne (& $signature $action)) { throw "${row}: this table's RibbonDiff already has a CustomAction '$id' whose controls or commands differ from the fragment '$($Change.fragment)'; nothing is overwritten. Nothing was changed." }
+        }
+        else {
+            foreach ($control in @($action.SelectNodes('descendant-or-self::*[@Id]'))) {
+                $clash = $Root.SelectSingleNode("//*[@Id='$($control.GetAttribute('Id'))']")
+                if ($clash) { throw "${row}: the id '$($control.GetAttribute('Id'))' of CustomAction '$id' already belongs to an existing <$($clash.LocalName)> in this table's RibbonDiff. Nothing was changed." }
+            }
+            if (-not $seen.Add("CustomActions|$id")) { continue }
+            $plan.Add([pscustomobject] @{ Section = 'CustomActions'; Node = $action })
+            # Labels only for a CustomAction that is added: a deployed one names the labels its export gave it.
+            foreach ($a in @($action.SelectNodes('descendant-or-self::*/@*'))) {
+                if ($a.Value -cmatch '^\$LocLabels:(.+)$') { [void] (& $resolve 'LocLabels' $Matches[1] "CustomAction '$id'") }
+            }
+        }
+        foreach ($command in @($action.SelectNodes('.//*[@Command]') | ForEach-Object { $_.GetAttribute('Command') } | Select-Object -Unique)) {
+            $definition = & $resolve 'CommandDefinitions' $command "CustomAction '$id'"
+            if (-not $definition) { $definition = $source.SelectSingleNode("$($sections.CommandDefinitions.Source)[@Id='$command']") }
+            if (-not $definition) { continue }
+            foreach ($ref in @($definition.SelectNodes("*[local-name()='DisplayRules']/*[local-name()='DisplayRule']"))) { [void] (& $resolve 'DisplayRules' $ref.GetAttribute('Id') "command '$command'") }
+            foreach ($ref in @($definition.SelectNodes("*[local-name()='EnableRules']/*[local-name()='EnableRule']"))) { [void] (& $resolve 'EnableRules' $ref.GetAttribute('Id') "command '$command'") }
+        }
+    }
+
+    $added = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $plan) {
+        $target = switch ($item.Section) {
+            'CustomActions' { $actions }
+            'CommandDefinitions' { Get-RibbonSection $Root 'CommandDefinitions' $script:SectionOrder }
+            'DisplayRules' { Get-RuleSection $Root 'DisplayRules' }
+            'EnableRules' { Get-RuleSection $Root 'EnableRules' }
+            'LocLabels' { Get-RibbonSection $Root 'LocLabels' $script:SectionOrder }
+        }
+        $node = $Root.OwnerDocument.ImportNode($item.Node, $true)
+        # The fragment's comments are not carried into the export.
+        foreach ($comment in @($node.SelectNodes('.//comment()'))) { [void] $comment.ParentNode.RemoveChild($comment) }
+        [void] $target.AppendChild($node)
+        # What the change added: a CustomAction with every control in it; otherwise the definition itself (not the rule references a
+        # command holds).
+        foreach ($id in @(if ($item.Section -eq 'CustomActions') { Get-NodeIds $node } else { $node.GetAttribute('Id') })) { $added.Add($id) }
+    }
+    return $added.ToArray()
+}
+
 # One command-bar change. Returns the ids it deliberately touched (removed, replaced or modified): a merge never loses an id
 # outside that list. $Table (optional) lets a row's destination be checked against the table it is merged into.
 function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change, [string] $Table = '') {
@@ -502,6 +652,7 @@ function Invoke-CommandBarChange([System.Xml.XmlElement] $Root, $Change, [string
         }
         'group' { foreach ($id in @(Invoke-GroupChange $Root $actions $Change)) { $touched.Add($id) } }
         'move' { foreach ($id in @(Invoke-MoveChange $actions $Change)) { $touched.Add($id) } }
+        'add' { foreach ($id in @(Invoke-AddChange $Root $Change $Table)) { $touched.Add($id) } }
         default { throw "command-bar change '$($Change.row)': kind '$($Change.kind)' is not supported by this script." }
     }
     return $touched.ToArray()
@@ -538,7 +689,9 @@ function Merge-TableRibbonDiff([xml] $Doc, [string] $Table, [string] $TemplatePa
         }
     }
     $touched = New-Object System.Collections.Generic.List[string]
-    foreach ($change in $Changes) { foreach ($id in @(Invoke-CommandBarChange $root $change $Table)) { $touched.Add($id) } }
+    # add rows go first, so a set / move / group / remove row can act on a button an add row deployed in the same pass.
+    $ordered = @(@($Changes | Where-Object { $_ -and $_.kind -eq 'add' }) + @($Changes | Where-Object { $_ -and $_.kind -ne 'add' }))
+    foreach ($change in $ordered) { foreach ($id in @(Invoke-CommandBarChange $root $change $Table)) { $touched.Add($id) } }
 
     $afterCommands = Get-CommandIds $root
     $lost = @($beforeCommands | Where-Object { -not (Test-ThemeId $_) -and $afterCommands -notcontains $_ })
@@ -749,6 +902,12 @@ function Test-StandardChange([System.Xml.XmlNode] $Ribbon, $Change) {
             if (-not $Change.location) { return "command-bar standard ($($Change.row)): the unhide row names no location to look for" }
             if (-not $Ribbon.SelectSingleNode("//*[@Id='$($Change.location)']")) { return "command-bar standard ($($Change.row)): $($Change.location) (uncovered by removing $($Change.hideAction)) is not on the $($Change.bar) bar" }
         }
+        'add' {
+            # Every control the added CustomActions carry is in the effective ribbon (wherever a later group row placed it).
+            foreach ($id in @(Get-AddedControlIds $Change)) {
+                if (-not $Ribbon.SelectSingleNode("//*[@Id='$id']")) { return "command-bar standard ($($Change.row)): the added control $id is not on the $($Change.bar) bar" }
+            }
+        }
     }
     return $null
 }
@@ -774,6 +933,8 @@ function Get-ExplainedControlIds([object[]] $Changes, $BeforeControls, $Live, [s
                 }
             }
             'group' { [void] $set.Add($change.menu.id) }
+            # an add row deploys its controls: they appear
+            'add' { foreach ($id in @(Get-AddedControlIds $change)) { [void] $set.Add($id) } }
         }
     }
     return , $set
@@ -1112,13 +1273,20 @@ function Invoke-ThemeSwitchDryRun($Config, $Standard, [string] $TemplatePath) {
     }
     Write-Host "Template: $(if ($problems.Count -eq 0) { 'valid; expands and merges for every listed table' } else { 'INVALID' })"
 
-    $skipped = 0; $applied = 0
+    $skipped = 0; $applied = 0; $addRows = 0
     foreach ($table in $Config.Tables) {
         $changes = Get-CommandBarChanges $Standard $table
         $applied += $changes.Apply.Count
         foreach ($w in $changes.Waiting) { $skipped++; Write-Host "  $(Format-SkippedChange $table $w)" -ForegroundColor Yellow }
+        # An add row's fragment must hold its CustomActions and everything they name: merged into an empty RibbonDiff here.
+        $adds = @($changes.Apply | Where-Object { $_.kind -eq 'add' })
+        $addRows += $adds.Count
+        if ($adds.Count -gt 0) {
+            try { [void] (Merge-TableRibbonDiff (New-EmptyRibbonDiff) $table $TemplatePath $adds) } catch { $problems.Add("an add row does not merge for ${table}: $($_.Exception.Message)") }
+        }
     }
     Write-Host "Command-bar standard: $applied change(s) to apply, $skipped skipped (waiting for another project's agreement)."
+    if ($addRows -gt 0) { Write-Host "Add rows: $addRows; each fragment holds its CustomActions and the commands, rules and labels they name." }
 
     # Leftover theme nodes in the checked-in sources. SpaarkeMaster's exports are re-exported from dev by task 041.
     $repoRoot = (& git -C $script:Here rev-parse --show-toplevel).Trim()

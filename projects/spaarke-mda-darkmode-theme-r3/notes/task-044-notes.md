@@ -17,6 +17,8 @@ rework: none task 044
 
 **2026-12-04: the native-create New rows left the standard.** field-mapping-server-write-path-r1 (#3643) asked for them to be removed: its ribbon generator now emits the New label, icon and placement itself (form New at `MainTab.Save` seq 11, list New at `MainTab.Management` seq 5). The 20 rows (10 relabel+icon, 10 move) are gone; the dry run reads `338 change(s) to apply, 19 skipped`, and the mapping test lists the 10 review rows as handed off and checks no entry carries them.
 
+**2026-12-05: every held row is agreed, and decision 8 adds 34 rows** (see "Decision 8" below). The dry run now prints `391 change(s) to apply, 0 skipped`. The table below is the state before that.
+
 | Owner | Rows held (no `agreement` yet) |
 |---|---|
 | field-mapping-server-write-path-r1 (#3643): native-create New buttons | 10 (+10 move = 20) |
@@ -111,9 +113,56 @@ The six hides of decision 10 were called "dead"; they are not (task 044 escalati
 ### Not verified live
 
 That the effective ribbon puts a moved Button directly in the destination group's `Controls` element and keeps its `Sequence` (what `-Verify`'s move check reads). If it wraps differently, the first `-Verify` names the control and the parent it found. Task 041's first run should confirm on one table, the Document form (it already has controls in the Save group).
+## Decision 8: deploy the source-only wizard and Create To Do form buttons (owner, 2026-12-05)
+
+The owner decided to deploy the form buttons that exist only in the checked-in ribbon sources and were never imported, closing #3641 (smart-todo) and #3642 (wizard ribbon family). Both owners agreed in issue comments (#3641: https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847; #3642: https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121), and #3644 agreed for the Document grid New button (https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401). The 19 held review rows now carry those agreements (the Matter Create menu takes the #3642 comment), so the dry run applies every row and skips none.
+
+- **New kind `add`** in `Set-ThemeSwitchRibbon.ps1` and the schema: `{fragment, customActions}` merges the named CustomActions from a repo-relative source fragment with the commands, rules and labels they name, in the same pass and before the table's other rows (so the `set` and `group` rows below act on the buttons it deploys). A definition already in the RibbonDiff is skipped when canonically identical and stops the merge when different. A CustomAction already in the RibbonDiff (deployed by an earlier run, then re-exported with renamed labels, the icons and the menu placement) is kept and only its controls and commands are compared, so a re-run of `-Apply` stays idempotent.
+- **34 `d8:` rows.** Create To Do on ten forms (`add` from each family's `createtodo-button.xml` plus a `set` row with `sprk_/icons/apps/microsoft-to-do.svg`, as on Matter). On the Project and Event forms: `add` rows for Upload Documents, Summarize Files and Find Similar from `ProjectRibbons/customizations.xml` / `EventRibbons/customizations.xml` (Playbook Library is not added; decision 6 removes it), `set` rows with the Matter icons, and a Create menu (`group`, the Matter shape, Sequence 2 in `MainTab.Actions`) holding Create To Do, Summarize Files and Find Similar; Upload Documents stays on the bar.
+- **Library name.** The ten `createtodo-button.xml` files and the Project and Event `customizations.xml` called `$webresource:sprk_wizard_commands.js`; the web resource on the environment has no extension, so they now call `$webresource:sprk_wizard_commands` (#3641).
+- **Create-privilege rules carried across.** Create To Do references `sprk.CreatePrivilege.sprk_todo.DisplayRule` and Upload Documents `sprk.CreatePrivilege.sprk_document.DisplayRule`, each one `EntityPrivilegeRule` (Create, Basic) as unified-access-control-r2's create-privilege `-Verify` expects; Summarize Files and Find Similar have no create-privilege rule. An identical rule already in the target is skipped.
+- **`d6` remove rows kept.** Playbook Library on Project and Event is not deployed and no row adds it; a `remove` of an absent CustomAction changes nothing.
+
+| Decision code | Entry | State |
+|---|---|---|
+| `d8:contact/Form/sprk.Wizard.Contact.CreateTodo.Button` | contact #9 add sprk.Wizard.Contact.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/ContactRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:contact/Form/sprk.Wizard.Contact.CreateTodo.Button` | contact #10 set sprk.Wizard.Contact.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_analysis/Form/sprk.Wizard.Analysis.CreateTodo.Button` | sprk_analysis #7 add sprk.Wizard.Analysis.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/AnalysisRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_analysis/Form/sprk.Wizard.Analysis.CreateTodo.Button` | sprk_analysis #8 set sprk.Wizard.Analysis.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_budget/Form/sprk.Wizard.Budget.CreateTodo.Button` | sprk_budget #12 add sprk.Wizard.Budget.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/BudgetRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_budget/Form/sprk.Wizard.Budget.CreateTodo.Button` | sprk_budget #13 set sprk.Wizard.Budget.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_communication/Form/sprk.Wizard.Communication.CreateTodo.Button` | sprk_communication #12 add sprk.Wizard.Communication.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/CommunicationRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_communication/Form/sprk.Wizard.Communication.CreateTodo.Button` | sprk_communication #13 set sprk.Wizard.Communication.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_document/Form/sprk.Wizard.Document.CreateTodo.Button` | sprk_document #14 add sprk.Wizard.Document.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/DocumentRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_document/Form/sprk.Wizard.Document.CreateTodo.Button` | sprk_document #15 set sprk.Wizard.Document.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.CreateTodo.Button` | sprk_event #15 add sprk.Wizard.Event.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/EventRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.CreateTodo.Button` | sprk_event #16 set sprk.Wizard.Event.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.UploadDocuments.Button` | sprk_event #17 add sprk.Wizard.Event.UploadDocuments.CustomAction from `infrastructure/dataverse/ribbon/EventRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.SummarizeFiles.Button` | sprk_event #18 add sprk.Wizard.Event.SummarizeFiles.CustomAction from `infrastructure/dataverse/ribbon/EventRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.FindSimilar.Button` | sprk_event #19 add sprk.Wizard.Event.FindSimilar.CustomAction from `infrastructure/dataverse/ribbon/EventRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.UploadDocuments.Button` | sprk_event #20 set sprk.Wizard.Event.UploadDocuments.Button icon `sprk_/icons/cmd/arrow-upload.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.SummarizeFiles.Button` | sprk_event #21 set sprk.Wizard.Event.SummarizeFiles.Button icon `sprk_/icons/cmd/text-description.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.FindSimilar.Button` | sprk_event #22 set sprk.Wizard.Event.FindSimilar.Button icon `sprk_/icons/cmd/document-search.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_event/Form/sprk.Wizard.Event.CreateTodo.Button + d8:sprk_event/Form/sprk.Wizard.Event.SummarizeFiles.Button + d8:sprk_event/Form/sprk.Wizard.Event.FindSimilar.Button` | sprk_event #23 group sprk.CommandBar.sprk_event.Form.Create (sprk.Wizard.Event.CreateTodo.Button, sprk.Wizard.Event.SummarizeFiles.Button, sprk.Wizard.Event.FindSimilar.Button) | applied (agreement recorded, #3642) |
+| `d8:sprk_invoice/Form/sprk.Wizard.Invoice.CreateTodo.Button` | sprk_invoice #12 add sprk.Wizard.Invoice.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/InvoiceRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_invoice/Form/sprk.Wizard.Invoice.CreateTodo.Button` | sprk_invoice #13 set sprk.Wizard.Invoice.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_organization/Form/sprk.Wizard.Organization.CreateTodo.Button` | sprk_organization #7 add sprk.Wizard.Organization.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/OrganizationRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_organization/Form/sprk.Wizard.Organization.CreateTodo.Button` | sprk_organization #8 set sprk.Wizard.Organization.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.CreateTodo.Button` | sprk_project #15 add sprk.Wizard.Project.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/ProjectRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.CreateTodo.Button` | sprk_project #16 set sprk.Wizard.Project.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.UploadDocuments.Button` | sprk_project #17 add sprk.Wizard.Project.UploadDocuments.CustomAction from `infrastructure/dataverse/ribbon/ProjectRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.SummarizeFiles.Button` | sprk_project #18 add sprk.Wizard.Project.SummarizeFiles.CustomAction from `infrastructure/dataverse/ribbon/ProjectRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.FindSimilar.Button` | sprk_project #19 add sprk.Wizard.Project.FindSimilar.CustomAction from `infrastructure/dataverse/ribbon/ProjectRibbons/customizations.xml` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.UploadDocuments.Button` | sprk_project #20 set sprk.Wizard.Project.UploadDocuments.Button icon `sprk_/icons/cmd/arrow-upload.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.SummarizeFiles.Button` | sprk_project #21 set sprk.Wizard.Project.SummarizeFiles.Button icon `sprk_/icons/cmd/text-description.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.FindSimilar.Button` | sprk_project #22 set sprk.Wizard.Project.FindSimilar.Button icon `sprk_/icons/cmd/document-search.svg` | applied (agreement recorded, #3642) |
+| `d8:sprk_project/Form/sprk.Wizard.Project.CreateTodo.Button + d8:sprk_project/Form/sprk.Wizard.Project.SummarizeFiles.Button + d8:sprk_project/Form/sprk.Wizard.Project.FindSimilar.Button` | sprk_project #23 group sprk.CommandBar.sprk_project.Form.Create (sprk.Wizard.Project.CreateTodo.Button, sprk.Wizard.Project.SummarizeFiles.Button, sprk.Wizard.Project.FindSimilar.Button) | applied (agreement recorded, #3642) |
+| `d8:sprk_workassignment/Form/sprk.Wizard.WorkAssignment.CreateTodo.Button` | sprk_workassignment #14 add sprk.Wizard.WorkAssignment.CreateTodo.CustomAction from `infrastructure/dataverse/ribbon/WorkAssignmentRibbons/createtodo-button.xml` | applied (agreement recorded, #3641) |
+| `d8:sprk_workassignment/Form/sprk.Wizard.WorkAssignment.CreateTodo.Button` | sprk_workassignment #15 set sprk.Wizard.WorkAssignment.CreateTodo.Button icon `sprk_/icons/apps/microsoft-to-do.svg` | applied (agreement recorded, #3641) |
+
 ## Mapping: review code to entry to state
 
-`<table> #n` is the entry's position in that table's array in `command-bar-standard.json`. Rows marked `d2`, `d4`, `d6` come from owner decisions 2, 4 and 6. 510 review rows (328 top level, 182 children hidden with their parent) plus 35 decision rows (32 `d2`, 1 `d4`, 2 `d6`) and 4 repeats inside the Create menu group row.
+`<table> #n` is the entry's position in that table's array in `command-bar-standard.json`. Rows marked `d2`, `d4`, `d6` come from owner decisions 2, 4 and 6 (the `d8` rows of decision 8 are listed in the section above). 510 review rows (328 top level, 182 children hidden with their parent) plus 35 decision rows (32 `d2`, 1 `d4`, 2 `d6`) and 4 repeats inside the Create menu group row.
 
 | Review code | Entry | State |
 |---|---|---|
@@ -342,7 +391,7 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_document/SubGrid/Mscrm.SubGrid.sprk_document.ChangeLayout.LeftRight` | sprk_document #9 hide Mscrm.SubGrid.sprk_document.Charts (child, hidden with its parent) | applied now |
 | `sprk_document/SubGrid/Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar` | sprk_document #10 hide Mscrm.SubGrid.sprk_document.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_document/Form/Mscrm.Form.sprk_document.SendSelected` | sprk_document #11 hide Mscrm.Form.sprk_document.SendSelected | applied now |
-| `sprk_document/HomepageGrid/sprk.Document.NewUpload.Grid.Button` | sprk_document #12 set sprk.Document.NewUpload.Grid.Button + move (see the follow-up) | skipped, awaiting #3644 |
+| `sprk_document/HomepageGrid/sprk.Document.NewUpload.Grid.Button` | sprk_document #12 set sprk.Document.NewUpload.Grid.Button + move (see the follow-up) | applied (agreement recorded, #3644; 2026-12-05) |
 | `sprk_document/Form/sprk.NativeCreate.sprk_document.Form.New` | sprk_document #13 set sprk.NativeCreate.sprk_document.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Charts` | sprk_event #1 hide Mscrm.HomepageGrid.sprk_event.Charts | applied now |
 | `sprk_event/HomepageGrid/Mscrm.HomepageGrid.sprk_event.Send` | sprk_event #2 hide Mscrm.HomepageGrid.sprk_event.Send | applied now |
@@ -361,9 +410,9 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_event/SubGrid/Mscrm.SubGrid.sprk_event.ChangeLayout.LeftRight` | sprk_event #9 hide Mscrm.SubGrid.sprk_event.Charts (child, hidden with its parent) | applied now |
 | `sprk_event/SubGrid/Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar` | sprk_event #10 hide Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_event/Form/Mscrm.Form.sprk_event.SendSelected` | sprk_event #11 hide Mscrm.Form.sprk_event.SendSelected | applied now |
-| `sprk_event/HomepageGrid/sprk.Event.NewWizard.Grid.Button` | sprk_event #12 set sprk.Event.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_event/HomepageGrid/sprk.Event.NewWizard.Grid.Button` | sprk_event #12 set sprk.Event.NewWizard.Grid.Button + move (see the follow-up) | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_event/Form/sprk.NativeCreate.sprk_event.Form.New` | sprk_event #13 set sprk.NativeCreate.sprk_event.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
-| `d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button` | sprk_event #14 remove sprk.Wizard.Event.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
+| `d6:sprk_event/Form/sprk.Wizard.Event.PlaybookLibrary.Button` | sprk_event #14 remove sprk.Wizard.Event.PlaybookLibrary.CustomAction | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Charts` | sprk_eventtodo #1 hide Mscrm.HomepageGrid.sprk_eventtodo.Charts | applied now |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Send` | sprk_eventtodo #2 hide Mscrm.HomepageGrid.sprk_eventtodo.Send | applied now |
 | `sprk_eventtodo/HomepageGrid/Mscrm.HomepageGrid.sprk_eventtodo.Send.Selected` | sprk_eventtodo #2 hide Mscrm.HomepageGrid.sprk_eventtodo.Send (child, hidden with its parent) | applied now |
@@ -499,20 +548,20 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_matter/SubGrid/Mscrm.SubGrid.sprk_matter.Charts` | sprk_matter #9 hide Mscrm.SubGrid.sprk_matter.Charts | applied now |
 | `sprk_matter/SubGrid/Mscrm.SubGrid.sprk_matter.ChangeLayout.LeftRight` | sprk_matter #9 hide Mscrm.SubGrid.sprk_matter.Charts (child, hidden with its parent) | applied now |
 | `d2:sprk_matter/Form/Mscrm.Form.sprk_matter.SendSelected` | sprk_matter #10 hide Mscrm.Form.sprk_matter.SendSelected | applied now |
-| `sprk_matter/HomepageGrid/sprk.Matter.NewWizard.Grid.Button` | sprk_matter #11 set sprk.Matter.NewWizard.Grid.Button | skipped, awaiting #3642 |
+| `sprk_matter/HomepageGrid/sprk.Matter.NewWizard.Grid.Button` | sprk_matter #11 set sprk.Matter.NewWizard.Grid.Button | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_matter/Form/sprk.NativeCreate.sprk_matter.Form.New` | sprk_matter #12 set sprk.NativeCreate.sprk_matter.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
-| `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.SummarizeFiles.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.FindSimilar.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | skipped, awaiting #3642 + #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #14 set sprk.Wizard.Matter.CreateEvent.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #15 set sprk.Wizard.Matter.CreateProject.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.Wizard.Matter.FindSimilar.Button` | sprk_matter #16 set sprk.Wizard.Matter.FindSimilar.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.Wizard.Matter.SummarizeFiles.Button` | sprk_matter #17 set sprk.Wizard.Matter.SummarizeFiles.Button | skipped, awaiting #3642 |
-| `sprk_matter/Form/sprk.Wizard.Matter.UploadDocuments.Button` | sprk_matter #18 set sprk.Wizard.Matter.UploadDocuments.Button | skipped, awaiting #3642 |
-| `d4:sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #19 set sprk.Wizard.Matter.CreateTodo.Button | skipped, awaiting #3641 |
-| `sprk_matter/Form/sprk.Wizard.Matter.PlaybookLibrary.Button` | sprk_matter #20 remove sprk.Wizard.Matter.PlaybookLibrary.Button.CustomAction | skipped, awaiting #3642 |
+| `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | applied (agreement recorded, #3642 + #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | applied (agreement recorded, #3642 + #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | applied (agreement recorded, #3642 + #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.SummarizeFiles.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | applied (agreement recorded, #3642 + #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.FindSimilar.Button` | sprk_matter #13 group sprk.CommandBar.sprk_matter.Form.Create | applied (agreement recorded, #3642 + #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.CreateEvent.Button` | sprk_matter #14 set sprk.Wizard.Matter.CreateEvent.Button | applied (agreement recorded, #3642; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.CreateProject.Button` | sprk_matter #15 set sprk.Wizard.Matter.CreateProject.Button | applied (agreement recorded, #3642; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.FindSimilar.Button` | sprk_matter #16 set sprk.Wizard.Matter.FindSimilar.Button | applied (agreement recorded, #3642; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.SummarizeFiles.Button` | sprk_matter #17 set sprk.Wizard.Matter.SummarizeFiles.Button | applied (agreement recorded, #3642; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.UploadDocuments.Button` | sprk_matter #18 set sprk.Wizard.Matter.UploadDocuments.Button | applied (agreement recorded, #3642; 2026-12-05) |
+| `d4:sprk_matter/Form/sprk.Wizard.Matter.CreateTodo.Button` | sprk_matter #19 set sprk.Wizard.Matter.CreateTodo.Button | applied (agreement recorded, #3641; 2026-12-05) |
+| `sprk_matter/Form/sprk.Wizard.Matter.PlaybookLibrary.Button` | sprk_matter #20 remove sprk.Wizard.Matter.PlaybookLibrary.Button.CustomAction | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_memo/HomepageGrid/Mscrm.HomepageGrid.sprk_memo.Charts` | sprk_memo #1 hide Mscrm.HomepageGrid.sprk_memo.Charts | applied now |
 | `sprk_memo/HomepageGrid/Mscrm.HomepageGrid.sprk_memo.Send` | sprk_memo #2 hide Mscrm.HomepageGrid.sprk_memo.Send | applied now |
 | `sprk_memo/HomepageGrid/Mscrm.HomepageGrid.sprk_memo.Send.Selected` | sprk_memo #2 hide Mscrm.HomepageGrid.sprk_memo.Send (child, hidden with its parent) | applied now |
@@ -556,9 +605,9 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_project/SubGrid/Mscrm.SubGrid.sprk_project.ChangeLayout.LeftRight` | sprk_project #9 hide Mscrm.SubGrid.sprk_project.Charts (child, hidden with its parent) | applied now |
 | `sprk_project/SubGrid/Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar` | sprk_project #10 hide Mscrm.SubGrid.sprk_project.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_project/Form/Mscrm.Form.sprk_project.SendSelected` | sprk_project #11 hide Mscrm.Form.sprk_project.SendSelected | applied now |
-| `sprk_project/HomepageGrid/sprk.Project.NewWizard.Grid.Button` | sprk_project #12 set sprk.Project.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_project/HomepageGrid/sprk.Project.NewWizard.Grid.Button` | sprk_project #12 set sprk.Project.NewWizard.Grid.Button + move (see the follow-up) | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_project/Form/sprk.NativeCreate.sprk_project.Form.New` | sprk_project #13 set sprk.NativeCreate.sprk_project.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
-| `d6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button` | sprk_project #14 remove sprk.Wizard.Project.PlaybookLibrary.CustomAction | skipped, awaiting #3642 |
+| `d6:sprk_project/Form/sprk.Wizard.Project.PlaybookLibrary.Button` | sprk_project #14 remove sprk.Wizard.Project.PlaybookLibrary.CustomAction | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Charts` | sprk_registrationrequest #1 hide Mscrm.HomepageGrid.sprk_registrationrequest.Charts | applied now |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Send` | sprk_registrationrequest #2 hide Mscrm.HomepageGrid.sprk_registrationrequest.Send | applied now |
 | `sprk_registrationrequest/HomepageGrid/Mscrm.HomepageGrid.sprk_registrationrequest.Send.Selected` | sprk_registrationrequest #2 hide Mscrm.HomepageGrid.sprk_registrationrequest.Send (child, hidden with its parent) | applied now |
@@ -664,5 +713,5 @@ That the effective ribbon puts a moved Button directly in the destination group'
 | `sprk_workassignment/SubGrid/Mscrm.SubGrid.sprk_workassignment.ChangeLayout.LeftRight` | sprk_workassignment #9 hide Mscrm.SubGrid.sprk_workassignment.Charts (child, hidden with its parent) | applied now |
 | `sprk_workassignment/SubGrid/Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar` | sprk_workassignment #10 hide Mscrm.SubGrid.sprk_workassignment.Flows.RefreshCommandBar | applied now |
 | `d2:sprk_workassignment/Form/Mscrm.Form.sprk_workassignment.SendSelected` | sprk_workassignment #11 hide Mscrm.Form.sprk_workassignment.SendSelected | applied now |
-| `sprk_workassignment/HomepageGrid/sprk.WorkAssignment.NewWizard.Grid.Button` | sprk_workassignment #12 set sprk.WorkAssignment.NewWizard.Grid.Button + move (see the follow-up) | skipped, awaiting #3642 |
+| `sprk_workassignment/HomepageGrid/sprk.WorkAssignment.NewWizard.Grid.Button` | sprk_workassignment #12 set sprk.WorkAssignment.NewWizard.Grid.Button + move (see the follow-up) | applied (agreement recorded, #3642; 2026-12-05) |
 | `sprk_workassignment/Form/sprk.NativeCreate.sprk_workassignment.Form.New` | sprk_workassignment #13 set sprk.NativeCreate.sprk_workassignment.Form.New + move (see the follow-up) | removed 2026-12-04: #3643's generator writes it |
