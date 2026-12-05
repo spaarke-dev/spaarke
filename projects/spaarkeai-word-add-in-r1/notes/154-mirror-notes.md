@@ -55,3 +55,25 @@ Protection, copying the thread-flag pattern:
 - `CommunicationBffOwnedColumnRefusalTests` keeps the script and the list equal.
 
 Creating the column on dev needs the owner's go (`dataverse-create-schema`); uac-r2 reviews the schema first.
+
+## 4. Finding (2026-12-05): the related-only rule rests on a false premise
+
+The S13 rule ("the mirror writes only `sprk_related{type}`", settled 2026-12-04) assumed that readers follow both families through `DocumentLinkFields`. A read-only inventory of origin/master 846f383f63 (plus 154) shows many readers use only the direct lookup. Live dev confirms the relationships: `sprk_matter_document`, `sprk_Project_Document_1n`, `sprk_document_Invoice_n1` and `sprk_WorkAssignment_Document_1n` are the direct columns.
+
+A re-filed email document that holds only `sprk_related{type}` would disappear from:
+
+| Surface | Reads | Where |
+|---|---|---|
+| Project, Invoice, Work Assignment form Documents subgrids | direct | SpaarkeMaster form XML (relationships above) |
+| Matter form Documents tab, semantic search "associated only" (the default) | direct | `SemanticSearchService.cs:1030`, `DataverseServiceClientImpl.cs:1528-1600` |
+| External-access record document lists (scope dimensions) | direct; related twins used for refusal only | `ExternalDataService.cs:1020-1036`, `ExternalAccessModule.cs:549-562` |
+| MCP `spaarke_list_documents` (also the email composer's attachment picker) | direct (matter) | `ListDocumentsTool.cs:222` |
+| Related-document graph (matter, project, invoice) | direct | `VisualizationService.cs:454-542` |
+| MCP get document "regarding" | direct (matter) | `GetDocumentTool.cs:209` |
+| Add-in related-record card (`resolve-identity`) | direct, plus C's regarding | `DocumentUrlIdentityResolution.cs:102` |
+
+Readers of both families: the AI Search index parent (`DocumentIndexParentResolver`), the container and ancestor resolvers, and the external secure-root refusal.
+
+Today's create paths (Office save, inbound) write the direct family, so after a re-file an email document would also differ in shape from every email document that was never re-filed.
+
+Escalated to uac-r2 and the owner. 154 is not merged until this is decided.
