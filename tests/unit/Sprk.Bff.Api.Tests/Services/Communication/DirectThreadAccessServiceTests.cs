@@ -2166,8 +2166,8 @@ public class DirectThreadAccessServiceTests
         UserOwnedDirectMessageWorld();
         switch (shape)
         {
-            case "FiledUnderAMatter": _messageFiling["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()); break;
-            case "ThreadCarriesATypedLookup": SetupThread(ThreadId, ThreadTypeDirect, Caller, regardingLookup: "sprk_regardingmatter"); break;
+            case "FiledUnderAMatter": _messageFiling["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()); ServeStandardMatters(); break;
+            case "ThreadCarriesATypedLookup": SetupThread(ThreadId, ThreadTypeDirect, Caller, regardingLookup: "sprk_regardingmatter"); ServeStandardMatters(); break;
             case "ThreadIsTheMasterThread": SetupThread(ThreadId, ThreadTypeDirect, Caller, isDefault: true); break;
             case "ThreadNotDirect": SetupThread(ThreadId, ThreadTypeRecordAnchored, Caller); break;
             case "NoThreadLookup": _messageThread = null; break;
@@ -2181,6 +2181,9 @@ public class DirectThreadAccessServiceTests
 
         VerifyNeverGranted(Other);
         VerifyMessageGrant(Caller, Times.Once());
+        // 198 re-check F3: the Restricted bar clears these messages (their filing is Standard or none), so RECOGNITION is what
+        // refuses: the predicate is asked once, without the exemption.
+        stub.Calls.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "197b bound (iii) must-not-fire: a flagged thread participant outside the message's stamped pair gets no share on no root; the flagged pair member does")]
@@ -2241,10 +2244,13 @@ public class DirectThreadAccessServiceTests
     {
         DirectTeamMessageWorld();
         SetupThread(ThreadId, ThreadTypeDirect, Caller, regardingLookup: "sprk_regardingmatter");
+        ServeStandardMatters(); // 198 re-check F3: the bar clears the message, so recognition is what refuses
+        var stub = NoRootDirectMessage();
 
-        await DirectTeamSut(users: OtherFlagged(), probe: true, scopes: Scopes(NoRootDirectMessage().Seam))
+        await DirectTeamSut(users: OtherFlagged(), probe: true, scopes: Scopes(stub.Seam))
             .GrantMessageAccessAsync(CommunicationId, DirectJoin);
 
+        stub.Calls.Should().NotBeEmpty("the bar cleared the message; the predicate decided, without the exemption");
         VerifyNeverGranted(Other);
         VerifyGrant("sprk_communications", CommunicationId, Caller);
     }
@@ -2341,6 +2347,21 @@ public class DirectThreadAccessServiceTests
                 return new EntityCollection(new List<Entity> { projected });
             });
     }
+
+    /// <summary>198 re-check F3: every sprk_matter the bar's filing walk reads answers as a Standard record (the requested columns).</summary>
+    private void ServeStandardMatters() =>
+        _entityService
+            .Setup(s => s.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_matter"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+            {
+                var id = q.Criteria.Conditions.Concat(q.Criteria.Filters.SelectMany(f => f.Conditions))
+                    .SelectMany(c => c.Values.OfType<Guid>()).First();
+                var row = new Entity("sprk_matter", id);
+                if (q.ColumnSet.AllColumns || q.ColumnSet.Columns.Contains(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column))
+                    row[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] =
+                        new OptionSetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard);
+                return new EntityCollection(new List<Entity> { row });
+            });
 
     private static bool NamesId(QueryExpression query, Guid id) =>
         query.Criteria.Conditions.Concat(query.Criteria.Filters.SelectMany(f => f.Conditions))
