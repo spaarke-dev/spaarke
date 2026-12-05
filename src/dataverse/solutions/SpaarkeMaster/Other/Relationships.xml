@@ -808,6 +808,7 @@
   <EntityRelationship Name="sprk_matter_RegardingRecordType_recordtype_n1" />
   <EntityRelationship Name="sprk_matter_ruleset_matter" />
   <EntityRelationship Name="sprk_matter_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_matter_sprk_communication_privatecontext" />
   <EntityRelationship Name="sprk_Matter_sprk_Organization_Organization_nn" />
   <EntityRelationship Name="sprk_memo_RegardingAgreement_sprk_agreement" />
   <EntityRelationship Name="sprk_memo_RegardingAnalysis_n1" />
@@ -885,6 +886,7 @@
   <EntityRelationship Name="sprk_project_RegardingRecordType_sprk_recordtype_ref" />
   <EntityRelationship Name="sprk_project_ruleset_project" />
   <EntityRelationship Name="sprk_project_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_project_sprk_communication_privatecontext" />
   <EntityRelationship Name="sprk_Project_sprk_Organization_Organization_nn" />
   <EntityRelationship Name="sprk_ratecard_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_ratecard_ratecardrate_ratecard" />
@@ -1014,6 +1016,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_billingevent_sprk_reviewedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_budget_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communication_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_communication_directrecipient" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationattachment_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationparticipant_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationthread_createdbyperson" />
@@ -1087,6 +1090,7 @@
   <EntityRelationship Name="sprk_workassignment_RegardingRecordType_sprk_recordtype_ref_n1" />
   <EntityRelationship Name="sprk_workassignment_ruleset_workassignment" />
   <EntityRelationship Name="sprk_workassignment_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_workassignment_sprk_communication_privatecontext" />
   <EntityRelationship Name="team_sprk_agreement" />
   <EntityRelationship Name="team_sprk_aichatcontextmap" />
   <EntityRelationship Name="team_sprk_aichatmessage" />
