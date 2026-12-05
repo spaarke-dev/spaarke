@@ -124,16 +124,12 @@ public class RestrictedFilingShareBarTests
         }
     }
 
-    [Theory(DisplayName = "#3707 must-fire: the removal reads the message's OWN value first, as the grant does — Restricted or unknown bars under a Standard parent or none")]
-    [InlineData(InheritedAccessPermission.Restricted, true)]
-    [InlineData(100000003, true)]
-    [InlineData(InheritedAccessPermission.Restricted, false)]
-    [InlineData(100000003, false)]
-    public async Task AfterFiling_OwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(int own, bool filed)
+    [Theory(DisplayName = "#3707 must-fire: a message filed under nothing is decided on its OWN value — Restricted or unknown removes the external participant's shares")]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    [InlineData(100000003)]
+    public async Task AfterFiling_ParentlessOwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(int own)
     {
-        var (message, rows) = filed
-            ? Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)))
-            : Message();
+        var (message, rows) = Message();
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
         ShareWith(rows, External, Internal, BlankFlag);
 
@@ -147,11 +143,14 @@ public class RestrictedFilingShareBarTests
         }
     }
 
-    [Theory(DisplayName = "#3707 must-not-fire: an own Standard, Limited or blank value under a Standard parent (or none) removes nothing")]
+    [Theory(DisplayName = "#3707 must-not-fire: under a Standard parent any own value (a stale Restricted or unknown included) removes nothing; filed under nothing, Standard, Limited or blank removes nothing")]
     [InlineData(InheritedAccessPermission.Standard, true)]
     [InlineData(InheritedAccessPermission.Limited, true)]
     [InlineData(null, true)]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    [InlineData(100000003, true)]
     [InlineData(InheritedAccessPermission.Standard, false)]
+    [InlineData(InheritedAccessPermission.Limited, false)]
     [InlineData(null, false)]
     public async Task AfterFiling_OwnKnownNotRestricted_RemovesNothing(int? own, bool filed)
     {

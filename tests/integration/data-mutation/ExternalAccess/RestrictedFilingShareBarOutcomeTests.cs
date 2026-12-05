@@ -170,18 +170,18 @@ public class RestrictedFilingShareBarOutcomeTests
     }
 
     [Fact]
-    public async Task AfterFiling_WhenOwnValueIsRestrictedUnderAStandardFiling_IsRestricted_AsTheGrantDecides()
+    public async Task AfterFiling_WhenOwnValueIsRestrictedButTheLiveFilingIsStandard_DecidesFromTheFiling()
     {
-        // #3707 (owner decision): the removal decides as the grant does, its OWN value first, so a message set Restricted above
-        // its parent (round 87) loses the shares of users flagged external. (Before #3707 it decided from the filing alone.)
+        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing
+        // (#3707: a filed message's effective value is its inherited one).
         var (message, rows) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
         ShareWith(rows, External);
 
         var outcome = await Bar().AfterFilingAsync(message, CancellationToken.None);
 
-        outcome.TargetRestricted.Should().BeTrue();
-        Holds("sprk_communication", message, External).Should().BeFalse();
+        outcome.TargetRestricted.Should().BeFalse();
+        Holds("sprk_communication", message, External).Should().BeTrue();
     }
 
     [Fact]

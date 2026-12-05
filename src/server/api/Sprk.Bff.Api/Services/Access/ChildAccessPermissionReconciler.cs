@@ -253,7 +253,7 @@ internal sealed class ChildAccessPermissionReconciler
     /// user who can write an <c>.eml</c> but not its children could release the children. A fault throws.</param>
     /// <param name="restrictedCommunicationBar">uac-r2 task 198 Part D, fix round 1 (R3): for EVERY communication this run
     /// examines whose value is Restricted — inherited through its filing (written now or already stored), or its own stored value
-    /// (#3707: Restricted or no known level, filed or not, as the grant bar reads it) — removes the shares of users flagged external
+    /// when it is filed under nothing (#3707: Restricted or no known level) — removes the shares of users flagged external
     /// (<see cref="RestrictedFilingShareBar.RemoveBarredSharesAsync"/>); <c>true</c> when complete. A row it leaves incomplete is
     /// carried, so the next run tries again, and the sweep (which a restart starts again) finds it after a restart. Bounded per
     /// run by the write cap (see <see cref="RunAsync"/>). Never asked in a report-only run. <c>null</c>: not run.</param>
@@ -469,11 +469,6 @@ internal sealed class ChildAccessPermissionReconciler
                 continue;
             }
 
-            // #3707: the row's OWN stored value bars as the grant bar reads it (RestrictedFilingShareBar, own value first):
-            // Restricted, or no known level — including a filed message set stricter than its parent by hand (round 87).
-            var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-            var ownBarred = InheritedAccessPermission.RanksAsRestricted(stored);
-
             var answer = await InheritedAccessPermission.ResolveAsync(_walk, parents, ct, (table, id)).ConfigureAwait(false);
             if (answer.Status != ParentTopsStatus.Found || answer.Value is not { } inherited)
             {
@@ -484,11 +479,10 @@ internal sealed class ChildAccessPermissionReconciler
                 _logger.LogWarning(
                     "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                     "its stored value is left as it is.", table, id, answer.Reason);
-                if (ownBarred)
-                    DueForBar(table, id, written: false); // #3707: its own value bars, whatever the filing gives
                 continue;
             }
 
+            var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
             var inheritsRestricted = inherited == InheritedAccessPermission.Restricted;
             if (stored == inherited)
             {
@@ -496,7 +490,7 @@ internal sealed class ChildAccessPermissionReconciler
                 // R3 (findings 3 and 4): EVERY communication already Restricted is barred, not only a carried one — a re-file
                 // whose own bar did not finish, one created under an already-Restricted record, and (after a restart, which
                 // empties the carry) the sweep's rows.
-                if (inheritsRestricted || ownBarred)
+                if (inheritsRestricted)
                     DueForBar(table, id, written: false);
                 continue;
             }
@@ -504,8 +498,8 @@ internal sealed class ChildAccessPermissionReconciler
             if (writes && attempted >= maxWrites)
             {
                 deferred++; // F3: the window is kept, so the next run lists this row again and writes it
-                if (inheritsRestricted || ownBarred)
-                    DueForBar(table, id, written: false); // R3 / #3707: Restricted by inheritance or by its own value
+                if (inheritsRestricted)
+                    DueForBar(table, id, written: false); // R3: its value is Restricted by inheritance, written or not
                 continue;
             }
 
@@ -535,8 +529,6 @@ internal sealed class ChildAccessPermissionReconciler
                 // in this run's bar phase, below).
                 if (inheritsRestricted)
                     DueForBar(table, id, written: true);
-                else if (ownBarred)
-                    DueForBar(table, id, written: false); // #3707: its own value as read barred it (the grant bar's reading)
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -546,16 +538,17 @@ internal sealed class ChildAccessPermissionReconciler
                     problems.Add($"{table} {id:D}: the write failed ({ex.GetType().Name})");
                 _logger.LogError(ex, "[CHILD-ACCESS-PERMISSION] {Table} {Id}: writing its inherited Access Permission {To} failed; " +
                     "it is tried again next run.", table, id, inherited);
-                if (inheritsRestricted || ownBarred)
-                    DueForBar(table, id, written: false); // R3 / #3707: Restricted by inheritance or by its own value
+                if (inheritsRestricted)
+                    DueForBar(table, id, written: false); // R3: Restricted by inheritance, whether or not the copy was written
             }
         }
 
         // ── uac-r2 task 198 Part D, fix round 1 (R3): the Restricted bar, on every communication whose value is Restricted ──
         // Coordinator ruling 1: the bar (RestrictedFilingShareBar.RemoveBarredSharesAsync) runs on every communication this run
         // examined whose value is Restricted — inherited through its filing (InheritedAccessPermission, the rule the bar itself
-        // uses), or its own stored value (#3707: Restricted or no known level, filed or not, as the grant bar reads it) — not
-        // only on a value change or a carried id. A row due only because of its own value takes its kind's order. A row the bar does
+        // uses), or its own value when it is filed under nothing (#3707: Restricted or no known level) — not only on a value
+        // change or a carried id. A filed message's own stored value does not count: the reconcile overwrites it, and after a
+        // re-file it may still be the old target's. A row the bar does
         // not finish is carried, and the sweep (which every new job instance starts again) finds it after a restart, so the
         // sweep is the durable backstop. Only in a run that writes.
         //

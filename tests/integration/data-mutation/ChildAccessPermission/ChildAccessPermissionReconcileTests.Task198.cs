@@ -157,25 +157,27 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
     }
 
-    [Theory(DisplayName = "#3707 must-fire: a FILED message whose own value is Restricted or no known level is barred, under a Standard matter")]
+    [Theory(DisplayName = "#3707 must-not-fire: a FILED message whose stale own value is Restricted (or no known level) under a Standard matter is not due for the bar")]
     [InlineData(100000002)]
     [InlineData(100000099)]
-    public async Task Run_AFiledMessageWhoseOwnValueBars_UnderAStandardMatter_IsBarred(int own)
+    public async Task Run_AFiledMessageWhoseStaleOwnValueBars_UnderAStandardMatter_IsNotBarred(int own)
     {
+        // The effective value of a filed message is what it inherits: the reconcile overwrites its stored value, and after a
+        // re-file the stored value may still be the old target's.
         var job = new Harness();
         var (_, message, attachment) = SharedMessageUnderAStandardMatter(job);
         job.World.Set("sprk_communication", message, Column, new OptionSetValue(own));
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
-        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1);
-        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse($"its own value {own} bars, as the grant reads it");
-        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeFalse("content rows included");
-        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
+        job.World.AccessPermissionWrites.Should().Contain(("sprk_communication", message, Standard), "it follows its matter");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("its effective value is the matter's Standard");
+        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeTrue();
     }
 
-    [Fact(DisplayName = "#3707 must-fire: a FILED message whose own value is Restricted is barred when its parent's value cannot be decided")]
-    public async Task Run_AFiledOwnRestrictedMessage_UnderAnUndecidableMatter_IsBarred()
+    [Fact(DisplayName = "#3707 must-not-fire: a FILED message whose own value is Restricted under a matter whose value cannot be decided is not barred")]
+    public async Task Run_AFiledOwnRestrictedMessage_UnderAnUndecidableMatter_IsNotBarred()
     {
         var job = new Harness();
         var (matter, message, _) = SharedMessageUnderAStandardMatter(job);
@@ -186,7 +188,8 @@ public partial class ChildAccessPermissionReconcileTests
 
         report.GetProperty("undetermined").GetInt32().Should().BeGreaterThan(0, "the inherited value cannot be decided");
         job.World.AccessPermissionWrites.Should().BeEmpty("an undecided inherited value writes nothing");
-        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse("its own Restricted bars whatever the filing gives");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided effective value removes nothing");
     }
 
     [Theory(DisplayName = "#3707 must-not-fire: a FILED message whose own value is Standard, Limited or blank under a Standard matter is not barred")]
