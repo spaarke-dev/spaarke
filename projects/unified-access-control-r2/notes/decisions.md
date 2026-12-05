@@ -431,3 +431,9 @@ The owner was asked "Fix both #3705 and #3707 to fail closed?" and answered "Yes
 - **Correction to the #3700 review's K1:** the access-permission job already barred an UNFILED message whose own value is Restricted (R3 finding 9). The remaining gaps were an unknown own value (reported only) and a filed message's own hand-set Restricted value.
 
 **ADR check:** none in conflict. This narrows access only (ADR-003 / NFR-01 fail closed) and is consistent with round 76 ("Restricted wins").
+
+**Revision (main session, 2026-12-05, round 75 authority: narrower than the bullet above and consistent with the owner's fail-closed ruling).** Share removal decides on a communication's EFFECTIVE value, not its own value first:
+- filed: the value it inherits (an unknown value on what it is filed under ranks Restricted; a value that cannot be READ still removes nothing, logged);
+- filed under nothing: its own value (Restricted or unknown → remove).
+Why: the reconciler writes a filed communication's stored value from its parent in both directions, so a hand-set stricter value does not last (the round-87 gap, filed as #3721). The stored value can also be stale right after a re-file. Reading it first would revoke shares that should stay, and make access flap. Share GRANT stays stricter (own value first): it only withholds, and the backstop retries.
+Before any deploy of this rule, count rows whose value is unknown (2026-12-05 on dev: 0 in matters, projects, work assignments, communications, documents, To Dos and events). An unknown value on a root ends paired external grants within one job cycle, and those grants are not restored automatically.
