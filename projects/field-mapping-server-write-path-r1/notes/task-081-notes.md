@@ -42,3 +42,22 @@ There is no collision on `sprk_document`: this generator adds only the Form New 
 
 Owner, 2026-12-04: "Merge when green". GitHub auto-merge is on for #3704 (merge commit). Not applied on dev.
 Merged 2026-12-05 as a383ab6c36.
+
+## Dev apply (owner go 2026-12-05: "Yes, import 081")
+
+- **Order (agreed with theme r3):**
+  1. Theme r3's second pass (11 tables) is imported and published.
+  2. Then this import.
+  3. Then ONE owner Regenerate ribbon metadata, covering both.
+- **Slot check (theme r3, 2026-12-05):** none of theme r3's buttons sit at `MainTab.Save` sequence 11 on the 8 tables. Nothing of theme r3's is in `MainTab.Management` on sprk_todo or sprk_communication.
+- **Method (051's "merge into a fresh export" route):**
+  1. Export dev SpaarkeMaster unmanaged; the export is also the rollback.
+  2. Run `Merge-NativeCreateRibbon.ps1` (master a383ab6c36) on the `RibbonDiffXml` of the 8 redirected tables inside customizations.xml.
+  3. Check that nothing else changed.
+  4. Import async.
+  5. `PublishXml` for the 8 tables.
+  6. Run `Test-NativeCreateSurfaces.ps1 -Verify`.
+- **Offline dry run** (on the pre-051 dev export):
+  - all 8 tables merged, with 0 "+New" labels;
+  - only the 8 `RibbonDiffXml` changed;
+  - the zip has 683 entries, the same names as the export.
