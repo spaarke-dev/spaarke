@@ -566,6 +566,25 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         public Dictionary<string, HttpStatusCode> KeyReadFaults { get; } = new();
 
         /// <summary>
+        /// D-57 review F4: entity sets whose lookup-filtered reads (<c>_sprk_..._value eq {guid}</c>, e.g. the requested-by read of
+        /// <c>sprk_servicerequests</c>) answer this status, as Dataverse failing that one read. By-key reads are unaffected.
+        /// </summary>
+        public Dictionary<string, HttpStatusCode> LookupReadFaults { get; } = new();
+
+        /// <summary>
+        /// D-57 review F4: a copy of the seeded HTTP-side row of <paramref name="set"/> whose <paramref name="idColumn"/> is
+        /// <paramref name="id"/>, as stored (lookups as <c>_x_value</c> id text), so a test builds the module row from the SAME seed.
+        /// </summary>
+        public IReadOnlyDictionary<string, object?> StoredRow(string set, string idColumn, string id)
+        {
+            lock (_sets)
+            {
+                return new Dictionary<string, object?>(_sets[set]
+                    .Single(r => string.Equals(r[idColumn] as string, id, StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        /// <summary>
         /// ebilling-r1 task 130-0 F3b: when set, a by-key read whose <c>$select</c> names this text answers 503. Used to fail the invoice
         /// chain read (it alone selects an invoice link column of a parent document) while the document narrowing's own hop reads
         /// still answer.
@@ -661,6 +680,7 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             FlagFault = null;
             FlagReadThrows = false;
             KeyReadFaults.Clear();
+            LookupReadFaults.Clear();
             KeyReadFaultWhenSelecting = null;
             MaskedColumns.Clear();
             FilingReadThrows = false;
@@ -1191,6 +1211,8 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             }
 
             var filter = Regex.Match(url, @"(_sprk_\w+_value) eq ([0-9a-fA-F-]{36})");
+            if (filter.Success && LookupReadFaults.TryGetValue(set, out var lookupFault))
+                return Task.FromResult(new HttpResponseMessage(lookupFault));
             var select = Regex.Match(url, @"\$select=([^&]*)");
             var columns = select.Success ? select.Groups[1].Value.Split(',').ToHashSet(StringComparer.Ordinal) : null;
 

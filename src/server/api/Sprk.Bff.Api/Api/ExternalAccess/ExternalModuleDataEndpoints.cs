@@ -234,7 +234,9 @@ public static class ExternalModuleDataEndpoints
     /// <list type="number">
     ///   <item>its workforce ceiling (<see cref="WorkforceRoleCeilingGate.ReadServiceRequestDocuments"/>, the set its
     ///   <c>ReadCeiling(ServiceRequest)</c> declares), through <see cref="WorkforceRoleCeilingGate.AdmitsAsync"/> as
-    ///   <c>ListedDocumentIdsAsync</c> asks it; below the ceiling the set is empty, not a fault;</item>
+    ///   <c>ListedDocumentIdsAsync</c> asks it; below the ceiling the set is empty, not a fault; and its binding of a
+    ///   systemuser's linked-contact term (<see cref="WorkforceRoleCeilingGate.PrincipalForRouteAsync"/>): where that binding
+    ///   would drop anything, the set is empty, not a fault (review F1);</item>
     ///   <item>its requester gate: the Service Requests module's OWN predicate (<c>sprk_requestedby</c> = the caller's contact;
     ///   CIAM partners only with the partner switch on; no contact, nothing), applied to the rows read here through
     ///   <see cref="ExternalModuleDescriptor.ScopeRows"/>, as the notification feed applies it;</item>
@@ -244,7 +246,8 @@ public static class ExternalModuleDataEndpoints
     /// </list>
     /// The documents themselves then go through the module's own per-row steps (secure roots, related twins, live parents,
     /// narrowing, ancestor chain, invoice-linked hide), which are the route's. <c>Truncated</c> when the request read was cut
-    /// short or an invoice decision faulted. A read that fails throws; the pipeline answers it (fail closed).
+    /// short or failed (the production read answers a Dataverse fault empty and truncated) or an invoice decision faulted. A read
+    /// that throws is answered by the pipeline (fail closed); a cancelled request is rethrown.
     /// </summary>
     internal static async Task<PerRequestScopeIds> ResolveCallerServiceRequestIdsAsync(
         CallerPrincipal principal,
@@ -260,20 +263,77 @@ public static class ExternalModuleDataEndpoints
                 .ConfigureAwait(false))
             return none;
 
+        // D-57 review F1 (#3154 linked-contact parity): the route's filter binds ITS principal to ReadServiceRequestDocuments
+        // (WorkforceCeilingEndpointFilter), which drops what only a systemuser's A9-linked WorkforceHome contact gives when the
+        // role does not meet that set. This principal was bound to ReadModuleRecords(sprk_document) instead and may still hold
+        // it, so a document on the request that is also filed on a secure root readable only through the linked contact would
+        // be listed here and withheld by the route. When the route's binding would drop anything, this path admits NOTHING: a
+        // decision, not a fault (not truncated). The module may then list fewer of these rows than the route, never more.
+        var routeBound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+                principal, privileges, WorkforceRoleCeilingGate.ReadServiceRequestDocuments, ct)
+            .ConfigureAwait(false);
+        if (!ReferenceEquals(routeBound, principal))
+        {
+            logger.LogInformation(
+                "[EXT-MODULE] Documents fetch: the service-request path admits nothing for systemuser {SystemUserId} (its linked contact's term is not used on GET /servicerequests/{{id}}/documents).",
+                principal.SystemUserId);
+            return none;
+        }
+
         var serviceRequests = registry.FindByEntity(ServiceRequestEntity);
         if (serviceRequests is null)
             return none;
+
+        var own = await AdmittedOwnServiceRequestsAsync(
+                principal, serviceRequests, readRequestedBy, hideInvoices, logger, "module documents: caller service requests", ct)
+            .ConfigureAwait(false);
+
+        var ids = own.Visible.Select(r => r.Id).ToHashSet();
+        logger.LogInformation(
+            "[EXT-MODULE] Documents fetch: {Admitted} of {Read} own service request(s) admit their documents (read truncated={ReadTruncated}, invoice truncated={InvoiceTruncated}).",
+            ids.Count, own.Read, own.ReadTruncated, own.InvoiceTruncated);
+        // A request read that failed or was cut short (GetServiceRequestsRequestedByAsync answers a Dataverse fault empty and
+        // truncated, it does not throw) and an invoice decision that faulted both mark the list truncated. An invoice fault hides
+        // only the requests linked to an invoice, as GET /servicerequests/{id}/documents and the notification feed hide them.
+        return new PerRequestScopeIds(ids, own.Truncated);
+    }
+
+    /// <summary>
+    /// D-57 review F2: the caller's OWN service requests as the Service Requests module admits them, the one answer the module
+    /// documents fetch (<see cref="ResolveCallerServiceRequestIdsAsync"/>) and the notification feed share. Each caller keeps its
+    /// own gate before this (the feed its table ceiling, the documents path the route's ceiling and binding).
+    /// <list type="number">
+    ///   <item>the requester ids are the module's own dimensions over <paramref name="principal"/> (none: nothing is read);</item>
+    ///   <item>the rows read are put through the module's OWN predicate (<see cref="ExternalModuleDescriptor.ScopeRows"/>), not
+    ///   the query: <c>sprk_requestedby</c> = the caller's contact, CIAM partners only with the partner switch on;</item>
+    ///   <item>a request linked to an invoice the caller may not see is dropped
+    ///   (<see cref="ExternalDataService.HideInvoiceLinkedRowsAsync{T}"/>, an unreadable link hides).</item>
+    /// </list>
+    /// Logs carry counts only.
+    /// </summary>
+    internal static async Task<AdmittedOwnServiceRequests> AdmittedOwnServiceRequestsAsync(
+        CallerPrincipal principal,
+        ExternalModuleDescriptor serviceRequests,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<ExternalDataService.RequestedServiceRequestsRead>> readRequestedBy,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger,
+        string surface,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(serviceRequests);
+        ArgumentNullException.ThrowIfNull(readRequestedBy);
 
         var requesterIds = serviceRequests.EffectiveDimensions
             .SelectMany(d => d.AccessibleIds(principal))
             .Where(id => id != Guid.Empty)
             .ToHashSet();
         if (requesterIds.Count == 0)
-            return none; // the module grants this caller nothing: no read
+            return AdmittedOwnServiceRequests.None; // the module grants this caller nothing: no read
 
         var own = await readRequestedBy(requesterIds, ct).ConfigureAwait(false);
 
-        // The module's own predicate decides, not the query (as on the service-requests grid and the notification feed).
+        // The module's own predicate decides, not the query (as on the service-requests grid and the thread read).
         var rows = own.Requests.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(
             StringComparer.OrdinalIgnoreCase)
         {
@@ -286,17 +346,28 @@ public static class ExternalModuleDataEndpoints
             .Where(id => id != Guid.Empty)
             .ToHashSet();
 
+        // ebilling-r1 task 130-0b F3b fix round 1 (F2): a request follows the child rule. One linked to an invoice the caller may
+        // not see is dropped; a decision that could not be made drops every linked request and says truncated.
         var (visible, invoiceTruncated) = await ExternalDataService.HideInvoiceLinkedRowsAsync(
                 principal, own.Requests.Where(r => admitted.Contains(r.Id)).ToList(),
                 r => r.InvoiceLinks ?? new[] { ExternalDocumentNarrowing.UnreadableLink },
-                hideInvoices, logger, "module documents: caller service requests", ct)
+                hideInvoices, logger, surface, ct)
             .ConfigureAwait(false);
 
-        var ids = visible.Select(r => r.Id).ToHashSet();
-        logger.LogInformation(
-            "[EXT-MODULE] Documents fetch: {Admitted} of {Read} own service request(s) admit their documents (read truncated={ReadTruncated}, invoice truncated={InvoiceTruncated}).",
-            ids.Count, own.Requests.Count, own.Truncated, invoiceTruncated);
-        return new PerRequestScopeIds(ids, own.Truncated || invoiceTruncated);
+        return new AdmittedOwnServiceRequests(visible, own.Requests.Count, own.Truncated, invoiceTruncated);
+    }
+
+    /// <summary>D-57 review F2: <see cref="AdmittedOwnServiceRequestsAsync"/>'s answer. <c>Read</c>: the rows the request read
+    /// returned; <c>ReadTruncated</c>: that read failed or was cut short; <c>InvoiceTruncated</c>: an invoice decision faulted.</summary>
+    internal sealed record AdmittedOwnServiceRequests(
+        IReadOnlyList<ExternalDataService.RequestedServiceRequest> Visible, int Read, bool ReadTruncated, bool InvoiceTruncated)
+    {
+        /// <summary>Nothing read (the module grants the caller no requester id).</summary>
+        public static AdmittedOwnServiceRequests None { get; } =
+            new(Array.Empty<ExternalDataService.RequestedServiceRequest>(), 0, ReadTruncated: false, InvoiceTruncated: false);
+
+        /// <summary>The answer may be missing requests the caller is entitled to.</summary>
+        public bool Truncated => ReadTruncated || InvoiceTruncated;
     }
 
     /// <summary>The columns of <paramref name="module"/> a caller's FetchXML may read but not filter or sort on: the invoice review
@@ -534,10 +605,12 @@ public static class ExternalModuleDataEndpoints
         var scopeTruncated = principal.TruncatedRootEntityTypes.Count > 0 || perRequestTruncated;
         if (scopeTruncated)
         {
+            // D-57 review F2: the per-request dimensions' flag is logged on its own, so a request-path-only truncation does not read
+            // as a truncated root set with no root types.
             logger.LogWarning(
-                "[EXT-MODULE] Fetch module={Module} entity={Entity}: the caller's accessible set is truncated on {RootTypes}; " +
-                "the response is flagged truncated (NFR-03).",
-                module.Name, module.RecordEntity, string.Join(",", principal.TruncatedRootEntityTypes));
+                "[EXT-MODULE] Fetch module={Module} entity={Entity}: the caller's accessible set is truncated (root types: [{RootTypes}]; " +
+                "per-request dimensions truncated={PerRequestTruncated}); the response is flagged truncated (NFR-03).",
+                module.Name, module.RecordEntity, string.Join(",", principal.TruncatedRootEntityTypes), perRequestTruncated);
         }
 
         if (scopeDimensions.Count == 0)

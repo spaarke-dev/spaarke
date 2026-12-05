@@ -59,8 +59,18 @@ public sealed class ScopeDimension
     /// <summary>The accessible root ids for this dimension, read from the resolved (plane-agnostic)
     /// principal. A principal with no accessible roots of this type yields an empty set. For a dimension whose
     /// <see cref="Source"/> is not <see cref="ScopeDimensionSource.Principal"/> this is the answer every synchronous reader
-    /// gets (declare it empty): such a dimension admits rows only on the module fetch, through the ids resolved for it there.</summary>
-    public required Func<CallerPrincipal, IReadOnlySet<Guid>> AccessibleIds { get; init; }
+    /// gets, and it is EMPTY by construction (D-57 review K4: whatever function was given is not called), so such a dimension
+    /// admits rows only on the module fetch, through the ids resolved for it there.</summary>
+    public required Func<CallerPrincipal, IReadOnlySet<Guid>> AccessibleIds
+    {
+        get => Source == ScopeDimensionSource.Principal ? _accessibleIds : NoSynchronousIds;
+        init => _accessibleIds = value;
+    }
+
+    private readonly Func<CallerPrincipal, IReadOnlySet<Guid>> _accessibleIds = NoSynchronousIds;
+
+    private static readonly IReadOnlySet<Guid> NoIds = new HashSet<Guid>();
+    private static readonly Func<CallerPrincipal, IReadOnlySet<Guid>> NoSynchronousIds = _ => NoIds;
 
     /// <summary>
     /// D-57 (#3734): where the dimension's ids come from. <see cref="ScopeDimensionSource.Principal"/> (the default) is

@@ -404,4 +404,40 @@ public class ExternalModuleRegistryTests
         module.ScopeRows(caller, rows).Should().BeEmpty("nothing resolved admits nothing (fail closed)");
         module.ScopeRows(caller, rows, perRequestIds: new Dictionary<string, IReadOnlySet<Guid>>()).Should().BeEmpty();
     }
+
+    [Fact]
+    public void PerRequestDimension_GivenANonEmptySynchronousSet_IsEmptyToEverySynchronousReader_ByConstruction()
+    {
+        // D-57 review K4: a per-request dimension declared with a function that answers ids is never asked for them. Only the
+        // ids the module fetch resolves for the request admit rows through it; IsRecordAccessible and ScopeRows without them see none.
+        var request = Guid.NewGuid();
+        var caller = PolymorphicCiam();
+        var dimension = new ScopeDimension
+        {
+            Attribute = "sprk_relatedservicerequest",
+            AccessibleIds = _ => new HashSet<Guid> { request },
+            Source = ScopeDimensionSource.CallerServiceRequests,
+        };
+        var registry = new ExternalModuleRegistry();
+        registry.Register(new ExternalModuleDescriptor
+        {
+            Name = "documents",
+            RecordEntity = "sprk_document",
+            ScopeDimensions = new[]
+            {
+                new ScopeDimension { Attribute = "sprk_project", AccessibleIds = p => p.GetAccessibleProjectIds().ToHashSet() },
+                dimension,
+            },
+            PrimaryNameAttribute = "sprk_documentname",
+            ReadableColumns = new HashSet<string> { "sprk_documentid", "sprk_documentname", "sprk_project", "sprk_relatedservicerequest" },
+        });
+        var module = registry.FindByEntity("sprk_document")!;
+
+        dimension.AccessibleIds(caller).Should().BeEmpty();
+        module.IsRecordAccessible(caller, request).Should().BeFalse();
+        module.ScopeRows(caller, new[] { RequestDocRow(request) }).Should().BeEmpty();
+        module.ScopeRows(caller, new[] { RequestDocRow(request) },
+                perRequestIds: new Dictionary<string, IReadOnlySet<Guid>> { ["sprk_relatedservicerequest"] = new HashSet<Guid> { request } })
+            .Should().ContainSingle("the ids resolved for this request still admit the row");
+    }
 }
