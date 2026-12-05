@@ -111,7 +111,7 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
 
 ## Add-icon dev import (owner go 2026-12-05: "Yes, merge and import")
 
-- **#3736:** auto-merge is on (merge commit).
+- **#3736:** merged 2026-12-05 as 4dd3153167. Master's generator and config equal 5764757de0, the version imported.
 - **Generator:** the import used the #3736 generator at 5764757de0 (sha256 7B142FC279B17289…).
 - **Export:** dev SpaarkeMaster at 21:10Z. Theme r3 confirmed it had no import in the window. This export is the rollback copy: `C:\tmp\fm081\live2\SpaarkeMaster_dev_pre081b.zip`.
 - **Merge:** across the 8 tables, node by node, the only change is ModernImage CommandBarNewIcon → Add on the `sprk.NativeCreate.*` buttons.
