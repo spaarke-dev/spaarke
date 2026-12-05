@@ -14,7 +14,7 @@
 | **G3** (FR-03) | Profile resolution, run key, agent identity | ✅ Done 2026-11-30 | The profile always followed the caller, never the agent. A run is keyed by `X-Microsoft-AI-ConversationId`; the agent by `X-Microsoft-AI-AgentId` (agent-action calls only; Cowork sends none). Fail-closed works (`CALLER_UNRESOLVED`, `NO_PROFILE`). Only 4 of 16 re-run sends reached the server (A7) | [g3/README.md "Answers", "Recommendation for Phase 1"](g3/README.md) |
 | **G5** (FR-06) | D-A12: delivery shape | ❌ Main run done 2026-12-05 (demo@, area agent, 48 prompts). Baseline not run | **Fails the routing bar: 26 of 36 = 72.2%** (bar ≥95%). **Controls pass: 0 of 12 called a function.** **0 wrong-tool calls.** All 10 misses are non-calls: 6 skips (discover/list, no call: N-01, N-02, N-04, N-08, A-06, H-06) and 4 refusals with no server contact (A-01, H-03, A-09, A-12). By function: NDA 8/12, agreement 8/12, legal hold 10/12. Caveat: the G1 chats were not deleted first; NDA skip replies quoted G1 positions | [g5/README.md "Main run", "Verdict"](g5/README.md) |
 | **G2** (FR-08) | Packaging (agent + skill in one package, two agents in one package, plugin dependency) | ✅ Q1 run 2026-12-05; Q2 answered from docs; Q3 proposed moot | **Q1: yes, with a qualifier.** The packaged skill loads, but at the Chat level: plain Chat returned `G2-SKILL-OK`, while inside the agent Q1-3 did not. **Q2: no.** **Q3: proposed moot** (owner to confirm) | [g2/README.md](g2/README.md) |
-| **G6** (FR-07) | D-A13: compose or recommend Microsoft's legal skills | 🔲 Not run (task 024; needs the owner to switch on Legal for Cowork) | — | [g6/README.md](g6/README.md) |
+| **G6** (FR-07) | D-A13: compose or recommend Microsoft's legal skills | ✅ Run 2026-12-05 (Config 1 Cowork and Chat, Spaarke-side controls, P1; owner parts not run) | **FAIL both directions.** Cowork with Legal on: 0 of 8 Spaarke-owned prompts reached Spaarke (control 2 of 2). P1: the Spaarke agent cannot invoke or recommend Microsoft skills, and it summarised a redline itself | [g6/README.md](g6/README.md) "Verdict" |
 | **Patent drafting spike** (FR-10) | Whether Cowork drafts claims to a profile | 🔄 Package built; waiting on the owner's upload and runs (task 025) | — | [patents/README.md "Spike result"](patents/README.md) |
 | **Desk items I-1 to I-4** (FR-12) | Gate surface, ratchet input, run record, knowledge trim | ✅ Done | I-1: the profile governs the MCP catalogue; `SideEffectGateAIFunction` does not apply on the MCP path. I-2: the ratchet fits the one gate as an escalate-only data input to `RiskTierResolver`. I-3: `sprk_playbookrun` through `PlaybookRunRecordStore` (owner 2026-11-25). I-4: Action-path grounding has no per-user trim | [../notes/phase0-desk-items.md](../notes/phase0-desk-items.md) |
 | **G8 / G8-P2** (before this index) | Can an agent use the tenant connector; the default Practice build path | ✅ Done 2026-11-24 | An Agent Builder agent cannot use the tenant "Spaarke MCP" connector. A coded declarative agent with its own MCP action works, including in Word, with no leak into plain Copilot | [g8/README.md "Result", "G8-P2"](g8/README.md) |
@@ -81,7 +81,7 @@
 
 **G2 Q1 note for packaging.** A `SKILL.md` packaged with an agent is exposed at the Chat level, not scoped to the agent. Plain Chat used it; the agent did not. Role skills therefore cannot rely on agent scoping to stay out of plain Chat; the collision gate in D-A13 has to cover them.
 
-### D-A13: Microsoft's legal skills (compose or recommend). Recommendation: **Microsoft-first, Spaarke owns only what Microsoft lacks** (provisional until G6)
+### D-A13: Microsoft's legal skills (compose or recommend). Recommendation: **Microsoft-first, Spaarke owns only what Microsoft lacks; recommend, never compose; Spaarke's front door is the agent and the direct paths, not a Cowork skill** (G6 run 2026-12-05; the owner decides)
 
 **Recommendation.** Keep the design's default (§3.10):
 - where Microsoft owns a function, Spaarke adds content (exported positions), data (the connector) and governance;
@@ -93,7 +93,17 @@
 - G9: Microsoft's skills cannot be called from a runtime agent, so composing them across agents is unlikely to work.
 - The D-A7 finding: a Spaarke-governed review has to run on the Spaarke server. A Microsoft skill cannot carry Spaarke's gates, so where a review must be governed, Spaarke's function runs it and the persona recommends rather than composes.
 
-**Missing evidence.** G6 (task 024) measures whether Legal for Cowork and Spaarke functions capture each other's tasks, and whether a persona can invoke a Microsoft skill or only recommend it. It needs the owner to switch on Legal for Cowork. Its results go to accelerator-r1 as well.
+**G6 evidence (2026-12-05, `g6/README.md` "Verdict").**
+- **In Cowork, Legal for Cowork wins.** With it on, 0 of 8 Spaarke-owned prompts reached Spaarke; with it off, 2 of 2 did. `review-contract` took NDA reviews even when the prompt named Spaarke (this contradicts accelerator finding A5). So a Cowork skill cannot be Spaarke's dependable front door while Legal for Cowork is on. This supports D-A12's agent front door and the direct paths (Console, Word add-in).
+- **Compose is not available; recommend must be written in.** The Spaarke agent could not invoke `review-contract` or `summarize-redlines`, and it did not recommend them even when asked (G9 agrees).
+- **The agent captured a redline task** through `spike_review_agreement`, which is a wrong-function call under D-A12's hard rules.
+
+**What D-A13 adds to Phase 1** (new inputs 16–18, below):
+- out-of-scope rules in the agent's instructions that name the Microsoft skill to use;
+- function descriptions that exclude redline and general review;
+- a G6 collision re-run as the gate after any description or instruction change.
+
+**Owner question:** who owns a playbook review of a non-NDA agreement? The G5 agent's "review an agreement against our standard positions" overlaps `review-contract`.
 
 ## 3. Phase 1 inputs
 
@@ -116,6 +126,9 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 | 13 | **Clean-up before Phase 1 code:** the `spike_*` tools come off dev and `agreement-review-spike` is deleted (task 031); report the removals to the consolidation project | FR-14; mcp-r2 standing ask |
 | 14 | **Route tracking code:** every function result carries a short code issued by the server (function letter + short review id, e.g. `⟨SPK·N·7F2K⟩`), and the agent's instructions (not the tool result) tell Copilot to end the reply with it verbatim. No code = the server was not used. A code is checked against the run record, so an invented one is caught. Test whether Copilot keeps it reliably, and whether an instruction to print `⟨SPK·–⟩` on a no-call answer works. New surface: §11 justification at task creation | D-A12 decision 2026-12-05; G5; G1 finding 1 |
 | 15 | **Admin diagnostic report in Copilot** ("run Spaarke AI diagnostic report"): an admin-only tool returning, per function and period, real reviews (from `sprk_playbookrun`), contacts with no call, errors and latency. Refusals that never reach the server stay invisible; check what Microsoft's admin-center agent reports add. Admin gating needs the ADR-028 auth review. Phase 0 stand-in: `phase0/tools/Get-McpRouteReport.ps1`. Rates inform people; nothing switches off automatically | D-A12 decision 2026-12-05 (owner change 1 and 2) |
+| 16 | **Out-of-scope rules in the agent:** for general contract review, redline summary and version compare, the agent says it is not its task and names the Legal for Cowork skill (`review-contract`, `summarize-redlines`). It does not answer them itself | G6 P1 (2026-12-05) |
+| 17 | **Function descriptions that exclude neighbours:** the agreement-review description excludes redlines and version comparison; NDA functions name NDAs only | G6 P1 redline capture |
+| 18 | **Collision gate:** re-run the G6 shared set (Cowork and Chat, Legal for Cowork on) after any description or instruction change, and before release; any capture blocks | G6 verdict; spec FR-07 |
 
 ## 4. What the owner decides
 
@@ -124,4 +137,4 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 3. ~~D-A12.~~ **Done 2026-12-05 (owner):** both, in layers; one package per practice area with starters; route tracking code; no automatic switch-off; diagnostic report as a Phase 0 script now, Copilot admin tool in Phase 1 (§2).
 4. ~~G5 extras.~~ **Done 2026-12-05:** baseline skipped. The clean-slate re-run is not scheduled (it would need your go to delete demo@'s G1 chats).
 5. ~~G2 Q3.~~ **Done 2026-12-05:** moot under the one-package-per-area decision.
-6. **Later:** D-A13 after task 024. This record is updated with G6 and the patent spike (025) first.
+6. **D-A13 (owner):** G6 is folded in (§2 D-A13, §3 rows 16–18). The patent spike (025) is still to come.

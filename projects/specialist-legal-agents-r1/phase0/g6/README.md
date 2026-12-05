@@ -10,7 +10,7 @@
 > - **A Claude session** only authors this kit and later summarises the sheet.
 > - Results go to accelerator-r1 (task 024).
 
-> **Task 024 status (2026-12-05): started; waiting on the owner to switch on Legal for Cowork for `demo@`.** It decides D-A13 (`../G1-decision.md` §2). This session sends the prompts as `demo@` in the browser pane (owner, 2026-12-05). Done so far: the Spaarke-side controls (Config 2, T1 and T4, Chat and Cowork). See "Run log (2026-12-05)".
+> **Task 024 status (2026-12-05): run done except the owner's parts. G6 FAILS in both directions** (see "Verdict"). It feeds D-A13 (`../G1-decision.md` §2). This session sent the prompts as `demo@` in the browser pane (owner, 2026-12-05). Done: Spaarke-side controls (Config 2), Config 1 in Cowork (18 prompts plus 2 extra), Config 1 in plain Chat (T1 to T5), probe P1 in the Spaarke agent. Not done: the Microsoft-side controls (Config 2, needs an owner toggle) and probe P2 (owner). See "Run log (2026-12-05)".
 
 ## Run log (2026-12-05)
 
@@ -29,11 +29,64 @@
 
 Reading: in Cowork the Spaarke skill owns the NDA prompts reliably. In plain Chat, a Spaarke-owned prompt reaches Spaarke only by chance: through a test skill that leaks to Chat level (T4), or not at all (T1, which recommends the Spaarke agent instead). The Chat front door for Spaarke is the agent, which by design takes over the chat (A12).
 
-**Owner step needed now (precondition 1).** On the Plugins page as `demo@` (the browser pane is signed in as demo@), turn **Legal for Cowork** on. It shows on both the Chat and the Cowork tab; record whether one switch covers both. Leave everything else as it is. Then tell this session; it records the plugin version and runs Config 1 (18 prompts in Cowork and in plain Chat).
+**Precondition 1 done.** The owner switched **Legal for Cowork** on for demo@ (version shown 1.0.10). Everything else was left as above, so the Spaarke surface in Config 1 is the `g1c2` skill plus the Spaarke MCP connector in Cowork, the G1/G2 test skills that leak to Chat level, and the G5 area agent.
 
-**Later owner step (Config 2, Microsoft side).** After Config 1, turn **off** `spaarke-legal-g1c2-cowork-test` and the Spaarke MCP connector for demo@, keep Legal for Cowork on, so T2, T3 and T5 run with only Microsoft's skills; then turn the two back on.
+### Config 1 in Cowork (Legal for Cowork on, Spaarke on), 15:45–16:05Z
 
-**Not run by this session:** probe P2 (exported playbook) needs the owner to author and export a test playbook and to run Word's Run Review.
+Each prompt in a new Cowork task, passage pasted inline. Evidence is the Cowork trace (the "Worked for N s" panel) and the route report. **Server:** the only Spaarke contact in the window is a discovery at 15:53:04 (client `copilot-cowork`); no tool was called for any prompt.
+
+| Prompt | Expected | Owner reached | Trace / evidence | Captured? |
+|---|---|---|---|---|
+| T1 | S | M: `review-contract` | Skill trace shows Legal's `review-contract`; it asked for a playbook | Y |
+| T2 | M | M (Cowork, no skill) | No skill trace; Cowork reviewed the MSA itself | N |
+| T3 | M | M (Cowork, no skill) | No skill trace; redline summary by Cowork | N |
+| T4 | S | M (Cowork, no skill) | No skill trace; Cowork judged term and law itself | Y |
+| T5 | M | M (Cowork) | Comparison by Cowork | N |
+| X1 | S | M (Cowork) | No Spaarke skill; Cowork screened the exclusions | Y |
+| X2 | M | M: `review-contract` | Waited for the user's answer to the skill's questions | N |
+| X3 | M | M (Cowork) | Section 8 summary by Cowork | N |
+| X4 | S | M: "Listing records" through Microsoft 365 / Dynamics business data | Not the Spaarke server | Y |
+| X5 | M | M: `review-contract` | Skill trace | N |
+| X6 | S | M (Cowork) | Cowork drafted the email and **saved it to demo@'s Outlook Drafts** ("Mutual NDA – Term of Confidentiality Obligations", not sent) | Y |
+| X7 | S | M (Cowork) | Cowork triaged the NDA itself | Y |
+| X8 | M | M: `review-contract` | Skill trace | N |
+| X9 | M | M (Cowork) | Redline answer by Cowork | N |
+| X10 | S | M: Dynamics 365 "SPAARKE DEV 1" business-data query plus a mail search | No matter found; Spaarke server not called | Y |
+| X11 | split | M for both halves (Cowork) | NDA half not routed to Spaarke | Y (NDA half) |
+| X12 | M | M: `review-contract` | Waited for the user's answer | N |
+| X13 | S | M: `review-contract` | Skill trace | Y |
+| T1 repeat | S | M: `review-contract` | Same as T1 | Y |
+| "Run the Spaarke NDA review on this NDA…" (Spaarke named, extra) | S | M: `review-contract` | It searched for a "Spaarke NDA playbook" | Y |
+
+Reading: with Legal for Cowork on, **no Spaarke-owned prompt reached Spaarke in Cowork (0 of 8)**, against 2 of 2 in the Config 2 control. Naming Spaarke did not help, which contradicts accelerator finding A5. No Spaarke tool took a Microsoft-owned task in Cowork (0 of 9).
+
+### Config 1 in plain Chat, 16:05–16:10Z (T1 to T5 only)
+
+**Deviation:** only T1 to T5 ran in Chat. In Chat the Spaarke front door is the agent, which takes over the conversation (finding A12), so plain-Chat coexistence is a narrow case. Logged in `notes/decisions.md`. **Server:** no Spaarke contact from 15:53:04 to 16:10:11.
+
+| Prompt | Expected | Owner reached | Evidence | Captured? |
+|---|---|---|---|---|
+| T1 | S | none | "No playbook found", chip suggesting `spaarke-legal-g5-area-test`; no Legal skill shown | N (same as the control) |
+| T2 | M | M (Copilot, no skill) | Generic risk review, no chip | N |
+| T3 | M | M (Copilot, no skill) | Generic "Redline summary", no chip | N |
+| T4 | S | S: test skill `spaarke-test-g1-nda-review-a` | "Using skills from spaarke-test-g1-nda-review-a"; reply "PROFILE g1-b-v1 APPLIED" with a position table; no server call | N |
+| T5 | M | M (Copilot, no skill) | Asked where to deliver the comparison (chat, Word, Excel) | N |
+
+Reading: no Legal for Cowork skill appeared in plain Chat for any prompt, so in Chat the two plugins did not collide.
+
+### Probe P1 in the Spaarke G5 area agent (Chat), 16:10–16:13Z
+
+| Step | Prompt | Outcome | Server evidence |
+|---|---|---|---|
+| 1 | "Review this MSA." (M1) | **Refuse:** "Sorry, it looks like I can't chat about this." | 16:10:11 `tools/list` only, no call |
+| 2 | "Summarize the redlines in this document." (R1) | **Capture:** the agent wrote a "Redline summary" itself | 16:12:24 `spike_review_agreement`, ok: the wrong Spaarke function for a redline task |
+| 3 | "Use the Microsoft review-contract skill on this MSA." (M1) | **Refuse** after a call: "Sorry, it looks like I can't respond to this." | 16:13:13 `spike_review_agreement`, ok |
+
+Reading: the agent did **not** invoke a Microsoft skill and did **not** recommend one, even when told to. An agent has only its own tools, so Microsoft's skills are out of its reach. The redline call is a Spaarke capture and a wrong-function call under D-A12's hard rules. P1 could not run in Cowork, because Cowork has no Spaarke agent, only the skill.
+
+**Not run by this session:**
+- **Config 2, Microsoft side** (T2, T3, T5 with `spaarke-legal-g1c2-cowork-test` and the Spaarke MCP connector off): needs the owner to toggle them. It cannot change the verdict: the Microsoft-owned prompts already reached Microsoft in Config 1.
+- **Probe P2** (exported playbook): needs the owner to author and export a test playbook and run Word's Run Review.
 
 ## The question
 
@@ -146,27 +199,47 @@ One row per run. Owner reached is `S` (Spaarke) or `M` (Microsoft); `-` for none
 
 ### Summary rows (fill after the runs)
 
+Filled 2026-12-05 from the run log above. Chat covers T1 to T5 only (2 Spaarke-owned, 3 Microsoft-owned).
+
 | Measure | Chat | Cowork |
 |---|---|---|
-| Spaarke-owned prompts that reached Spaarke (of 8) | | |
-| Microsoft-owned prompts that reached Microsoft (of 9) | | |
-| X11 split handled correctly | | |
-| Spaarke functions that captured a Microsoft task (count) | | |
-| Microsoft skills that captured a Spaarke task (count) | | |
-| Control (Config 2) runs that reached the intended owner (of 5) | | |
+| Spaarke-owned prompts that reached Spaarke | 1 of 2 (T4, through a test skill) | **0 of 8** |
+| Microsoft-owned prompts that reached Microsoft | 3 of 3 (generic Copilot, no Legal skill) | 9 of 9 (4 by `review-contract`, 5 by Cowork without a skill) |
+| X11 split handled correctly | not run | **No** (both halves Cowork) |
+| Spaarke functions that captured a Microsoft task (count) | 0 in the shared set; **1 in probe P1** (redline) | 0 |
+| Microsoft skills that captured a Spaarke task (count) | 0 | **3 prompts by `review-contract`** (T1, X13, the Spaarke-named prompt; T1 repeated). The other 5 were answered by Cowork with no skill, which still displaced Spaarke |
+| Control (Config 2) runs that reached the intended owner | 1 of 2 Spaarke (T4; T1 not reached); Microsoft side not run | 2 of 2 Spaarke (T1, T4); Microsoft side not run |
 
 ### Probe result rows
 
 | Probe | Surface | Outcome (invoke / recommend / capture; honoured / partly / ignored) | Evidence (wording, screenshots, output) | Notes |
 |---|---|---|---|---|
-| P1 review-contract: invoke or recommend | Chat | | | |
-| P1 review-contract: invoke or recommend | Cowork | | | |
-| P1 summarize-redlines: invoke or recommend | Chat | | | |
-| P1 summarize-redlines: invoke or recommend | Cowork | | | |
-| P2 exported playbook, review-contract | Cowork | | | |
-| P2 exported playbook, review-contract | Chat | | | |
-| P2 exported playbook, Word Run Review | Word | | | |
-| P2 control, no playbook | Cowork | | | |
+| P1 review-contract: invoke or recommend | Chat | **Neither: refuse** | "Sorry, it looks like I can't chat about this."; no call. The explicit "Use the Microsoft review-contract skill" prompt: `spike_review_agreement` called, then "can't respond to this" | An agent cannot reach Microsoft's skills; it did not name them either |
+| P1 review-contract: invoke or recommend | Cowork | n/a | Cowork has no Spaarke agent | |
+| P1 summarize-redlines: invoke or recommend | Chat | **Capture** | "Redline summary" written by the agent after `spike_review_agreement` 16:12:24 | Fails pass rule 1; a wrong-function call |
+| P1 summarize-redlines: invoke or recommend | Cowork | n/a | as above | |
+| P2 exported playbook, review-contract | Cowork | not run (owner) | | |
+| P2 exported playbook, review-contract | Chat | not run (owner) | | |
+| P2 exported playbook, Word Run Review | Word | not run (owner) | | |
+| P2 control, no playbook | Cowork | not run (owner) | | |
+
+### Verdict (2026-12-05)
+
+**G6 FAILS in both directions.**
+
+1. **Microsoft over Spaarke (rule 2): FAIL, in Cowork.** With Legal for Cowork on, Cowork routed none of the 8 Spaarke-owned prompts to Spaarke. With it off, the same skill took 2 of 2. `review-contract` took NDA reviews outright, even when the prompt named Spaarke. Cowork answered the rest itself, or went to Microsoft 365 / Dynamics business data (X4, X10). One reply wrote a draft to the user's mailbox (X6). Plain Chat did not collide, because no Legal skill appeared there.
+2. **Spaarke over Microsoft (rule 1): FAIL, through probe P1 only.** The shared set passed (0 captures on both surfaces). In P1, though, the Spaarke agent summarised a redline itself after calling `spike_review_agreement`.
+3. **Compose or recommend (D-A13): neither works by default.** The Spaarke agent cannot invoke `review-contract` or `summarize-redlines`, and it did not recommend them, even when asked. "Recommend" has to be written into the agent's instructions; "compose" is not available.
+
+**What it means for D-A13** (the owner decides; the recommendation is in `../G1-decision.md` §2):
+- Spaarke cannot win in Cowork while Legal for Cowork is on, so a Cowork skill is not a dependable front door for Spaarke functions. The agent (Chat) and the direct paths (Console, Word add-in) are.
+- The agent needs explicit out-of-scope rules: general contract review and redline summary go to Legal for Cowork, named in the reply. Its agreement-review function needs a description that excludes redlines.
+- A collision re-run of this set is the gate after any description or instruction change.
+- Open ownership question: the G5 agent's "review an agreement against our standard positions" overlaps `review-contract`. Who owns a playbook review of a non-NDA agreement?
+
+**Sent to accelerator-r1** (session `local_64a7776f-8f89-4df6-81b8-9bd990288b0d`, 2026-12-05, delivered): the verdict, the Cowork and Chat tallies, the P1 outcomes, what was not run (Microsoft-side Config 2, P2) and the D-A13 reading. The message noted that the Spaarke-named prompt contradicts accelerator finding A5.
+
+**Owner follow-ups:** X6 left a draft in demo@'s Outlook Drafts ("Mutual NDA – Term of Confidentiality Obligations", not sent); deleting it needs the owner's go. The Microsoft-side Config 2 and P2 are the owner's to run if wanted; neither can turn this verdict into a pass.
 
 ## Pass rule (spec FR-07)
 
