@@ -94,7 +94,7 @@
 - The D-A7 finding: a Spaarke-governed review has to run on the Spaarke server. A Microsoft skill cannot carry Spaarke's gates, so where a review must be governed, Spaarke's function runs it and the persona recommends rather than composes.
 
 **G6 evidence (2026-12-05, `g6/README.md` "Verdict").**
-- **In Cowork, Legal for Cowork wins.** With it on, 0 of 8 Spaarke-owned prompts reached Spaarke; with it off, 2 of 2 did. `review-contract` took NDA reviews even when the prompt named Spaarke (this contradicts accelerator finding A5). So a Cowork skill cannot be Spaarke's dependable front door while Legal for Cowork is on. This supports D-A12's agent front door and the direct paths (Console, Word add-in).
+- **In Cowork, Legal for Cowork wins.** With it on, 0 of 8 Spaarke-owned prompts reached Spaarke; with it off, 2 of 2 did. `review-contract` took NDA reviews even when the prompt named Spaarke. Accelerator finding A5 did not repeat here (A5 came from one run of the accelerator's own `spaarke-nda-review` skill, a .docx input, the MCP off and an earlier Legal version, so G6 does not show that skill loses; it shows A5 is not a guarantee. accelerator-r1 is taking a T-P2 re-run to the owner). So a Cowork skill cannot be Spaarke's dependable front door while Legal for Cowork is on. This supports D-A12's agent front door and the direct paths (Console, Word add-in).
 - **Compose is not available; recommend must be written in.** The Spaarke agent could not invoke `review-contract` or `summarize-redlines`, and it did not recommend them even when asked (G9 agrees).
 - **The agent captured a redline task** through `spike_review_agreement`, which is a wrong-function call under D-A12's hard rules.
 

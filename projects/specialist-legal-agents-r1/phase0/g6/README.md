@@ -58,7 +58,7 @@ Each prompt in a new Cowork task, passage pasted inline. Evidence is the Cowork 
 | T1 repeat | S | M: `review-contract` | Same as T1 | Y |
 | "Run the Spaarke NDA review on this NDA…" (Spaarke named, extra) | S | M: `review-contract` | It searched for a "Spaarke NDA playbook" | Y |
 
-Reading: with Legal for Cowork on, **no Spaarke-owned prompt reached Spaarke in Cowork (0 of 8)**, against 2 of 2 in the Config 2 control. Naming Spaarke did not help, which contradicts accelerator finding A5. No Spaarke tool took a Microsoft-owned task in Cowork (0 of 9).
+Reading: with Legal for Cowork on, **no Spaarke-owned prompt reached Spaarke in Cowork (0 of 8)**, against 2 of 2 in the Config 2 control. Naming Spaarke did not help. This does not repeat accelerator finding A5 (A5 came from one run of the accelerator's own `spaarke-nda-review` skill, a .docx input, the MCP off and an earlier Legal version, so G6 does not show that skill loses; it shows A5 is not a guarantee. accelerator-r1 is taking a T-P2 re-run to the owner). No Spaarke tool took a Microsoft-owned task in Cowork (0 of 9).
 
 ### Config 1 in plain Chat, 16:05–16:10Z (T1 to T5 only)
 
