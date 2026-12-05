@@ -280,3 +280,10 @@ specialist-legal-agents-r1 messages mcp-r2 before changing any `spaarke_run_play
 - Point 2 is refined: intake keeps `sprk_processingjob` and also writes a `sprk_playbookrun` row (after #3615).
 - Platform rules (PR #3665, `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md`): one platform, several orchestrators. Copilot is the chat surface; the Console Assistant is mainly for Compose. The node engine is frozen legacy, and new work goes to Actions and coded workflows behind Bindings. #3663: `spaarke_run_playbook` moves to Binding runs once Bindings take arguments.
 - Issues touching r2's area: #3658, #3659, #3660, #3662, #3663, #3664. Owners are not yet assigned; nothing is asked of r2 now.
+
+## D-042-method: latency from dev logs, size in-process (owner 2026-12-04)
+
+Task 042's plan was 50 live calls per tool as the test user. The owner chose instead: "Logs + in-process size".
+- **Latency:** p50, p95 and max per tool from dev App Insights, for the real Copilot calls since 2026-12-02. These cover routing run C, the hand checks and the 2026-12-04 checks. Per-tool call counts are stated. Tools with few or no calls are listed as gaps. F4 (App Insights misses some calls) is noted.
+- **Size:** the largest result per tool at realistic maxima (50 search hits, 200 tasks), measured in-process on the production MCP host with module-boundary doubles. This is r1 task 025's `Mcp.Conformance.Host --measure` approach, extended to r2's tools.
+- **Why:** 50 live calls per tool would create 50 tasks, start 50 failing playbook runs (#3614) and 50 paid AI analyses, and need real email sends plus the test user's sign-in. Nothing is written on dev this way.
