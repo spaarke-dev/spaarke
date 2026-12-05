@@ -1175,8 +1175,9 @@ public static class CommunicationEndpoints
         // through the SAME caller-scoped helper as the Office suggestions route (task 161): a record the caller cannot
         // read is removed before the ladder decides, so neither its id nor a status computed with it is returned.
         var (message, context) = await communicationService.ReconstructEnvelopeAsync(id, ct);
+        // recordTypes: null — this route returns the projection only (no names or numbers), so no number column is read.
         var scoped = await SuggestionCandidateAccess.EvaluateForCallerAsync(
-            id, message, context, associationResolver, userClient, logger, ct);
+            id, message, context, associationResolver, userClient, recordTypes: null, logger, ct);
         return TypedResults.Ok(scoped.Suggestions);
     }
 

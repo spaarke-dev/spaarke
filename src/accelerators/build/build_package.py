@@ -39,7 +39,7 @@ import package_docs as docs  # noqa: E402
 import playbook_parse  # noqa: E402
 import render_word_playbook as rw  # noqa: E402
 
-VERSION = "0.2"  # 0.2: skills renamed to spaarke-* (Copilot rule R3)
+VERSION = "0.3"  # 0.3: house positions in the profile apply to NDA reviews. 0.2: skills renamed to spaarke-* (Copilot rule R3)
 PACKAGE_ZIP = f"Spaarke Legal Accelerator - Individual base v{VERSION}.zip"
 TEST_ZIP = f"Spaarke test documents v{VERSION}.zip"
 DEFAULT_KIT = os.path.join(REPO, "projects", "spaarke-legal-ai-accelerator-r1", "notes", "poc-e2e")

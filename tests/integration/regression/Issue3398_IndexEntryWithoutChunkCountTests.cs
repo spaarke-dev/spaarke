@@ -82,11 +82,13 @@ public sealed class Issue3398_IndexEntryWithoutChunkCountTests
             .Setup(p => p.ProcessAsync(It.IsAny<SemanticSearchResponse>(), It.IsAny<SemanticSearchRequest>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((SemanticSearchResponse response, SemanticSearchRequest _, string _, CancellationToken _) => new ResultPostprocessorResult(response, WasModified: false));
 
-        // Both documents exist in Dataverse (GitHub #3351 drops results whose document does not).
+        // Every document exists in Dataverse (GitHub #3351 drops results whose document does not). This index's document ids are
+        // not GUIDs, so since #3500 they are not read from Dataverse at all and the rows are kept as they are.
         var dataverse = new Mock<IDataverseService>();
         dataverse
-            .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string id, CancellationToken _) => new DocumentEntity { Id = id, Name = "Existing document" });
+            .Setup(d => d.GetDocumentSearchDetailsAsync(It.IsAny<IReadOnlyCollection<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<Guid> ids, CancellationToken _) =>
+                (IReadOnlyList<DocumentEntity>)ids.Select(id => new DocumentEntity { Id = id.ToString(), Name = "Existing document" }).ToList());
 
         return new SemanticSearchService(
             Deployment(),

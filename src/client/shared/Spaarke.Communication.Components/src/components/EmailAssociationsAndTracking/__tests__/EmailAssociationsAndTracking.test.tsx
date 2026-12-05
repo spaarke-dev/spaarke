@@ -42,6 +42,25 @@ function renderWithProvider(ui: React.ReactElement, theme = webLightTheme) {
   return render(<FluentProvider theme={theme}>{ui}</FluentProvider>);
 }
 
+/** Render, then wait until every candidate's display values are resolved (no card still loading). */
+async function renderReady(ui: React.ReactElement, theme = webLightTheme) {
+  const result = renderWithProvider(ui, theme);
+  await waitFor(() => expect(screen.queryAllByTestId('candidate-display-loading')).toHaveLength(0));
+  return result;
+}
+
+const MTR1 = 'dddddddd-0000-4000-8000-000000000001';
+const MTR2 = 'dddddddd-0000-4000-8000-000000000002';
+const MTR3 = 'dddddddd-0000-4000-8000-000000000003';
+const MTR4 = 'dddddddd-0000-4000-8000-000000000004';
+const ORG1 = 'dddddddd-0000-4000-8000-0000000000a1';
+
+/**
+ * The records the reader can read, as the host webApi returns them: candidate names are resolved through the reader's
+ * own access (`cand()` registers each candidate here). A record not listed is not readable.
+ */
+const READABLE = new Map<string, { name: string; number?: string }>();
+
 // jsdom has no `ResizeObserver` implementation; Fluent's `MessageBar` reflow
 // hook needs one. Stubbed locally (not in the package-wide jest.setup.ts) to
 // avoid touching shared test infra outside this task's scope.
@@ -85,7 +104,24 @@ function makeWriteContext(): IResolverWriteContext {
   return {
     webApi: {
       updateRecord: jest.fn().mockResolvedValue({}),
-      retrieveMultipleRecords: jest.fn().mockResolvedValue({ entities: [] }),
+      retrieveMultipleRecords: jest.fn(async (entity: string, query: string) => {
+        // Catalog: every table names its display column `test_name` and its number column `test_number`.
+        if (entity === 'sprk_recordtype_ref') {
+          return {
+            entities: [{ sprk_recorddisplaynamefield: 'test_name', sprk_regardingrecordnumberfield: 'test_number' }],
+          };
+        }
+        const queried = Array.from(query.matchAll(/eq ([0-9a-f-]{36})/g)).map(m => m[1]);
+        return {
+          entities: queried
+            .filter(id => READABLE.has(id))
+            .map(id => ({
+              [`${entity}id`]: id,
+              test_name: READABLE.get(id)!.name,
+              test_number: READABLE.get(id)!.number,
+            })),
+        };
+      }),
     } as unknown as IResolverWriteContext['webApi'],
     hostEntity: 'sprk_communication',
     hostRecordId: HOST_ID,
@@ -108,6 +144,7 @@ function cand(
   confidence: number,
   opts: { written?: boolean; conflict?: boolean; number?: string } = {}
 ): Record<string, unknown> {
+  READABLE.set(id, { name, number: opts.number || undefined });
   return {
     field,
     targetEntity: entity,
@@ -151,10 +188,14 @@ function baseProps(overrides: Partial<EmailConnectionsReviewProps> = {}): EmailC
   return {
     communicationId: HOST_ID,
     associationStatus: STATUS_PENDING,
-    associationProvenanceJson: provenance([
-      cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.82, { number: 'MAT-1' }),
-      cand('sprk_regardingorganization', 'sprk_organization', 'org-1', 'Acme Corp', 0.75, { number: 'ORG-1' }),
-    ]),
+    // Built only when not overridden: `cand()` registers the readable record, so an unused default must not re-register.
+    associationProvenanceJson:
+      'associationProvenanceJson' in overrides
+        ? undefined
+        : provenance([
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.82, { number: 'MAT-1' }),
+            cand('sprk_regardingorganization', 'sprk_organization', ORG1, 'Acme Corp', 0.75, { number: 'ORG-1' }),
+          ]),
     filedAssociations: [] as FiledAssociation[],
     writeContext: makeWriteContext(),
     ...overrides,
@@ -173,8 +214,8 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     global.fetch = originalFetch;
   });
 
-  it('REQUIRES REVIEW: renders the ≥70% candidates as selectable cards; clicking one reveals Confirm beneath it', () => {
-    renderWithProvider(<EmailConnectionsReview {...baseProps()} />);
+  it('REQUIRES REVIEW: renders the ≥70% candidates as selectable cards; clicking one reveals Confirm beneath it', async () => {
+    await renderReady(<EmailConnectionsReview {...baseProps()} />);
 
     // Both ≥70% candidates render as radio cards; nothing is pre-selected in the red state.
     expect(screen.getByRole('radio', { name: /Acme v Beta/ })).toBeInTheDocument();
@@ -188,7 +229,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
 
   it('confirming a candidate persists ADDITIVELY via applyRegardingSelection (no sibling lookup nulled)', async () => {
     const props = baseProps();
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -202,10 +243,41 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(nulledBinds).toHaveLength(0);
   });
 
+  // Provenance stores ids, not display values: an unresolved candidate's targetName is its id, and the write must not
+  // store that id as the regarding name (the catalog read falls back to the name it is given when it reads nothing).
+  it('must fire: confirming a candidate whose name the reader cannot read writes an empty regarding name, never the id', async () => {
+    const props = baseProps({
+      associationProvenanceJson: provenance([cand('sprk_regardingmatter', 'sprk_matter', MTR3, 'Unread Matter', 0.82)]),
+    });
+    READABLE.delete(MTR3);
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Matter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
+    const payload = (props.writeContext.refileThroughBff as jest.Mock).mock.calls[0][2] as Record<string, unknown>;
+    expect(payload.sprk_regardingrecordname).toBe('');
+    expect(JSON.stringify(payload)).not.toContain('Unread Matter');
+    expect(payload.sprk_regardingrecordname).not.toBe(MTR3);
+  });
+
+  it('must not fire: confirming a candidate the reader can read writes its name', async () => {
+    const props = baseProps();
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
+    const payload = (props.writeContext.refileThroughBff as jest.Mock).mock.calls[0][2] as Record<string, unknown>;
+    expect(payload.sprk_regardingrecordname).toBe('Acme v Beta');
+  });
+
   it('UAC-r2 147 r1: with NO BFF re-file wired, a confirm is refused and nothing is written through webApi (fail closed)', async () => {
     const ctx = { ...makeWriteContext(), refileThroughBff: undefined };
     const props = baseProps({ writeContext: ctx });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -217,12 +289,12 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
   it('FR-A4 (R-1): fires recordAffinity with the confirmed target after a successful confirm (fire-and-forget learning)', async () => {
     const recordAffinity = jest.fn();
     const props = baseProps({ writeContext: { ...makeWriteContext(), recordAffinity } });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
 
-    await waitFor(() => expect(recordAffinity).toHaveBeenCalledWith('sprk_matter', 'mtr-1'));
+    await waitFor(() => expect(recordAffinity).toHaveBeenCalledWith('sprk_matter', MTR1));
   });
 
   it('FR-A4 (R-1): does NOT record affinity when the confirmation write fails (learning only follows a real confirm)', async () => {
@@ -230,7 +302,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     const ctx = makeWriteContext();
     (ctx.refileThroughBff as jest.Mock).mockRejectedValue(new Error('write failed'));
     const props = baseProps({ writeContext: { ...ctx, recordAffinity } });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -245,7 +317,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
       .fn()
       .mockResolvedValue({ id: 'mtr-new', entityType: 'sprk_matter', name: 'New Matter 42' });
     const props = baseProps({ onLaunchCreateRecord });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('create-new-record'));
 
@@ -266,7 +338,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
   it('E1b: "New record" launcher resolving null (wizard cancelled) writes NOTHING', async () => {
     const onLaunchCreateRecord = jest.fn().mockResolvedValue(null);
     const props = baseProps({ onLaunchCreateRecord });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('create-new-record'));
 
@@ -275,10 +347,10 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(props.writeContext.refileThroughBff).not.toHaveBeenCalled();
   });
 
-  it('E1b: with NO launcher, the tile falls back to the fire-and-forget onCreateNewRecord (existing consumers unchanged)', () => {
+  it('E1b: with NO launcher, the tile falls back to the fire-and-forget onCreateNewRecord (existing consumers unchanged)', async () => {
     const onCreateNewRecord = jest.fn();
     const props = baseProps({ onCreateNewRecord });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('create-new-record'));
 
@@ -286,12 +358,12 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(props.writeContext.refileThroughBff).not.toHaveBeenCalled();
   });
 
-  it('NEEDS CONFIRMATION: an auto-matched (autoFiled) top candidate is pre-selected with a Confirm', () => {
-    renderWithProvider(
+  it('NEEDS CONFIRMATION: an auto-matched (autoFiled) top candidate is pre-selected with a Confirm', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           associationProvenanceJson: provenance(
-            [cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, { number: 'MAT-1' })],
+            [cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1' })],
             true // autoFiled → needs-confirmation (yellow), pre-selected green card
           ),
         })}
@@ -303,18 +375,18 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument();
   });
 
-  it('CONFIRMED: shows ONLY the "Link another record" tile — no candidate cards or blank slots (the chip lives in the section header) (owner UAT 2026-07-31)', () => {
-    renderWithProvider(
+  it('CONFIRMED: shows ONLY the "Link another record" tile — no candidate cards or blank slots (the chip lives in the section header) (owner UAT 2026-07-31)', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           associationStatus: STATUS_RESOLVED,
           associationProvenanceJson: provenance([
-            cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, {
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, {
               number: 'MAT-1',
               written: true,
             }),
           ]),
-          filedAssociations: [{ entityType: 'sprk_matter', recordId: 'mtr-1', recordName: 'Acme v Beta' }],
+          filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
         })}
       />
     );
@@ -328,12 +400,12 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(screen.getByRole('button', { name: /Link another record/i })).toBeInTheDocument();
   });
 
-  it('HAS MATCHES: renders only the actual candidate cards + Link tile — NO "No confident match" fillers (owner UAT 2026-07-31)', () => {
-    renderWithProvider(
+  it('HAS MATCHES: renders only the actual candidate cards + Link tile — NO "No confident match" fillers (owner UAT 2026-07-31)', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           associationProvenanceJson: provenance([
-            cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, { number: 'MAT-1' }),
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1' }),
           ]),
         })}
       />
@@ -345,15 +417,15 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(screen.getByRole('button', { name: /Link another record/i })).toBeInTheDocument();
   });
 
-  it('NO MATCHES: renders a single "No confident match" card + the Link tile (owner UAT 2026-07-31)', () => {
-    renderWithProvider(<EmailConnectionsReview {...baseProps({ associationProvenanceJson: provenance([]) })} />);
+  it('NO MATCHES: renders a single "No confident match" card + the Link tile (owner UAT 2026-07-31)', async () => {
+    await renderReady(<EmailConnectionsReview {...baseProps({ associationProvenanceJson: provenance([]) })} />);
 
     expect(screen.getAllByText(/No confident match/i)).toHaveLength(1);
     expect(screen.getByRole('button', { name: /Link another record/i })).toBeInTheDocument();
   });
 
-  it('offers a "Link another record" tile (interactive) and hides it in readOnly', () => {
-    const { rerender } = renderWithProvider(<EmailConnectionsReview {...baseProps()} />);
+  it('offers a "Link another record" tile (interactive) and hides it in readOnly', async () => {
+    const { rerender } = await renderReady(<EmailConnectionsReview {...baseProps()} />);
     expect(screen.getByRole('button', { name: /Link another record/i })).toBeInTheDocument();
 
     rerender(
@@ -365,7 +437,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
   });
 
   it('a SINGLE click on the "Link another record" tile opens the record-type dropdown directly — no intermediate step (owner UAT #6)', async () => {
-    renderWithProvider(<EmailConnectionsReview {...baseProps()} />);
+    await renderReady(<EmailConnectionsReview {...baseProps()} />);
 
     // One click on the tile opens the type dropdown (a Fluent Menu) directly.
     fireEvent.click(screen.getByRole('button', { name: /link another record/i }));
@@ -378,7 +450,7 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
   });
 
   it('the record-type menu shows friendly names and omits Communication and Document (owner 2026-10-13)', async () => {
-    renderWithProvider(<EmailConnectionsReview {...baseProps()} />);
+    await renderReady(<EmailConnectionsReview {...baseProps()} />);
 
     fireEvent.click(screen.getByRole('button', { name: /link another record/i }));
     const labels = (await screen.findAllByRole('menuitem')).map(i => i.textContent?.trim());
@@ -389,9 +461,9 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
     expect(labels.some(l => l?.startsWith('sprk_'))).toBe(false);
   });
 
-  it('renders correctly under a dark FluentProvider theme (ADR-021) with no console errors', () => {
+  it('renders correctly under a dark FluentProvider theme (ADR-021) with no console errors', async () => {
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-    renderWithProvider(<EmailConnectionsReview {...baseProps()} />, webDarkTheme);
+    await renderReady(<EmailConnectionsReview {...baseProps()} />, webDarkTheme);
 
     expect(screen.getByTestId('email-connections-review')).toBeInTheDocument();
     expect(errorSpy).not.toHaveBeenCalled();
@@ -407,7 +479,7 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
 
   it('item 3: compact cards show an always-visible "Confirm" button (reverted from "Select"; no click-to-reveal)', async () => {
     const props = baseProps({ variant: 'reconcile' });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
     // Compact (prototype) cards render Confirm inline immediately — no select-then-reveal step.
     expect(screen.getAllByRole('button', { name: 'Confirm' }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Select' })).not.toBeInTheDocument();
@@ -417,7 +489,7 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
   });
 
   it('item 4: "Look up another record" is a labelled field that opens the record-type menu', async () => {
-    renderWithProvider(<EmailConnectionsReview {...baseProps({ variant: 'reconcile' })} />);
+    await renderReady(<EmailConnectionsReview {...baseProps({ variant: 'reconcile' })} />);
     expect(screen.getByText('Look up another record')).toBeInTheDocument();
     // The default variant's card tile with the "Link another record" label is NOT rendered.
     expect(screen.queryByRole('button', { name: /Link another record/i })).not.toBeInTheDocument();
@@ -431,26 +503,26 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
       .fn()
       .mockResolvedValue({ id: 'mtr-new', entityType: 'sprk_matter', name: 'New Matter 42' });
     const props = baseProps({ variant: 'reconcile', onLaunchCreateRecord });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('create-new-record'));
     await waitFor(() => expect(onLaunchCreateRecord).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
   });
 
-  it('item 6: a confirmed primary shows the "Filed to …" success banner', () => {
-    renderWithProvider(
+  it('item 6: a confirmed primary shows the "Filed to …" success banner', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           variant: 'reconcile',
           associationStatus: STATUS_RESOLVED,
           associationProvenanceJson: provenance([
-            cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, {
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, {
               number: 'MAT-1',
               written: true,
             }),
           ]),
-          filedAssociations: [{ entityType: 'sprk_matter', recordId: 'mtr-1', recordName: 'Acme v Beta' }],
+          filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
         })}
       />
     );
@@ -460,20 +532,20 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
     expect(banner).toHaveTextContent(/Acme v Beta/);
   });
 
-  it('item 2f: reconcile+confirmed keeps candidate cards switchable — primary card shows Undo, others Confirm (no double-Undo banner)', () => {
-    renderWithProvider(
+  it('item 2f: reconcile+confirmed keeps candidate cards switchable — primary card shows Undo, others Confirm (no double-Undo banner)', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           variant: 'reconcile',
           associationStatus: STATUS_RESOLVED,
           associationProvenanceJson: provenance([
-            cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, {
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, {
               number: 'MAT-1',
               written: true,
             }),
-            cand('sprk_regardingorganization', 'sprk_organization', 'org-1', 'Acme Corp', 0.8, { number: 'ORG-1' }),
+            cand('sprk_regardingorganization', 'sprk_organization', ORG1, 'Acme Corp', 0.8, { number: 'ORG-1' }),
           ]),
-          filedAssociations: [{ entityType: 'sprk_matter', recordId: 'mtr-1', recordName: 'Acme v Beta' }],
+          filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
         })}
       />
     );
@@ -496,28 +568,28 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
       variant: 'reconcile',
       associationStatus: STATUS_RESOLVED,
       associationProvenanceJson: provenance([
-        cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
+        cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
       ]),
-      filedAssociations: [{ entityType: 'sprk_matter', recordId: 'mtr-1', recordName: 'Acme v Beta' }],
+      filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
     });
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('candidate-undo'));
     await waitFor(() => expect(props.writeContext.refileThroughBff).toHaveBeenCalled());
   });
 
-  it('the default variant does NOT render the filed banner (email-form layout unchanged)', () => {
-    renderWithProvider(
+  it('the default variant does NOT render the filed banner (email-form layout unchanged)', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           associationStatus: STATUS_RESOLVED,
           associationProvenanceJson: provenance([
-            cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Acme v Beta', 0.95, {
+            cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, {
               number: 'MAT-1',
               written: true,
             }),
           ]),
-          filedAssociations: [{ entityType: 'sprk_matter', recordId: 'mtr-1', recordName: 'Acme v Beta' }],
+          filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
         })}
       />
     );
@@ -537,28 +609,28 @@ describe('R3-CARD-2: "See all" candidates modal (top-3 strip cap)', () => {
   function fourCandidateProps(overrides: Partial<EmailConnectionsReviewProps> = {}): EmailConnectionsReviewProps {
     return baseProps({
       associationProvenanceJson: provenance([
-        cand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Alpha', 0.95, { number: 'MAT-1' }),
-        cand('sprk_regardingmatter', 'sprk_matter', 'mtr-2', 'Bravo', 0.9, { number: 'MAT-2' }),
-        cand('sprk_regardingmatter', 'sprk_matter', 'mtr-3', 'Charlie', 0.85, { number: 'MAT-3' }),
-        cand('sprk_regardingmatter', 'sprk_matter', 'mtr-4', 'Delta', 0.8, { number: 'MAT-4' }),
+        cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Alpha', 0.95, { number: 'MAT-1' }),
+        cand('sprk_regardingmatter', 'sprk_matter', MTR2, 'Bravo', 0.9, { number: 'MAT-2' }),
+        cand('sprk_regardingmatter', 'sprk_matter', MTR3, 'Charlie', 0.85, { number: 'MAT-3' }),
+        cand('sprk_regardingmatter', 'sprk_matter', MTR4, 'Delta', 0.8, { number: 'MAT-4' }),
       ]),
       ...overrides,
     });
   }
 
-  it('shows a "See all (N)" trigger ONLY when more above-floor candidates exist than the top-3 strip', () => {
+  it('shows a "See all (N)" trigger ONLY when more above-floor candidates exist than the top-3 strip', async () => {
     // 4 candidates → 1 hidden → trigger with the full count.
-    const { unmount } = renderWithProvider(<EmailConnectionsReview {...fourCandidateProps()} />);
+    const { unmount } = await renderReady(<EmailConnectionsReview {...fourCandidateProps()} />);
     expect(screen.getByTestId('see-all-candidates')).toHaveTextContent('See all (4)');
     unmount();
 
     // 2 candidates (baseProps) → nothing hidden → no trigger.
-    renderWithProvider(<EmailConnectionsReview {...baseProps()} />);
+    await renderReady(<EmailConnectionsReview {...baseProps()} />);
     expect(screen.queryByTestId('see-all-candidates')).not.toBeInTheDocument();
   });
 
-  it('the modal lists EVERY candidate including the off-strip 4th ("Delta"), which the strip does not show', () => {
-    renderWithProvider(<EmailConnectionsReview {...fourCandidateProps()} />);
+  it('the modal lists EVERY candidate including the off-strip 4th ("Delta"), which the strip does not show', async () => {
+    await renderReady(<EmailConnectionsReview {...fourCandidateProps()} />);
 
     // The strip caps at 3 — Delta is NOT rendered as a strip radio card.
     expect(screen.queryByRole('radio', { name: /Delta/ })).not.toBeInTheDocument();
@@ -573,7 +645,7 @@ describe('R3-CARD-2: "See all" candidates modal (top-3 strip cap)', () => {
 
   it('confirming the off-strip 4th candidate in the modal files it via the additive applyRegardingSelection path', async () => {
     const props = fourCandidateProps();
-    renderWithProvider(<EmailConnectionsReview {...props} />);
+    await renderReady(<EmailConnectionsReview {...props} />);
 
     fireEvent.click(screen.getByTestId('see-all-candidates'));
     const modal = screen.getByTestId('see-all-candidates-modal');
@@ -588,18 +660,18 @@ describe('R3-CARD-2: "See all" candidates modal (top-3 strip cap)', () => {
     const payload = call[2] as Record<string, unknown>;
     // Bound to the hidden 4th record; additive (no nulled sibling lookups).
     const bind = Object.entries(payload).find(([k]) => k.endsWith('@odata.bind'));
-    expect(bind?.[1]).toEqual(expect.stringContaining('mtr-4'));
+    expect(bind?.[1]).toEqual(expect.stringContaining(MTR4));
     const nulled = Object.entries(payload).filter(([k, v]) => k.endsWith('@odata.bind') && v === null);
     expect(nulled).toHaveLength(0);
   });
 
-  it('the "See all" trigger works in the reconcile variant too', () => {
-    renderWithProvider(<EmailConnectionsReview {...fourCandidateProps({ variant: 'reconcile' })} />);
+  it('the "See all" trigger works in the reconcile variant too', async () => {
+    await renderReady(<EmailConnectionsReview {...fourCandidateProps({ variant: 'reconcile' })} />);
     expect(screen.getByTestId('see-all-candidates')).toHaveTextContent('See all (4)');
   });
 
-  it('readOnly: the modal opens but candidate rows carry no Confirm button', () => {
-    renderWithProvider(<EmailConnectionsReview {...fourCandidateProps({ readOnly: true })} />);
+  it('readOnly: the modal opens but candidate rows carry no Confirm button', async () => {
+    await renderReady(<EmailConnectionsReview {...fourCandidateProps({ readOnly: true })} />);
     fireEvent.click(screen.getByTestId('see-all-candidates'));
     const modal = screen.getByTestId('see-all-candidates-modal');
     expect(within(modal).getByText(cardText('MAT-4 : Delta'))).toBeInTheDocument();
@@ -615,8 +687,8 @@ describe('R3-CARD-1: a GUID-only candidate shows type + reason, never the raw GU
     global.fetch = jest.fn().mockResolvedValue(NAV_PROPS_RESPONSE) as unknown as typeof fetch;
   });
 
-  it('renders the match reason + entity type for a thread match with no recoverable name (GUID target)', () => {
-    renderWithProvider(
+  it('renders the match reason + entity type for a thread match with no recoverable name (GUID target)', async () => {
+    await renderReady(
       <EmailConnectionsReview
         {...baseProps({
           variant: 'reconcile',
