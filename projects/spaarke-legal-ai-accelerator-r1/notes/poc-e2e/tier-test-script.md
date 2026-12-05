@@ -512,6 +512,45 @@ says it found the playbook, the output files and where they were saved, credits 
 in it: the shaded summary table on page 1, tracked changes, comments starting with `lh.`, any invented facts
 (dates, names) instead of `[CONFIRM …]` placeholders.
 
+## T-P2R. Cowork: does `spaarke-nda-review` still win with Legal for Cowork on? (added 2026-12-05)
+
+**Why.** Our only T-P2 run (2026-11-05) chose our skill. specialist-legal-agents-r1's G6 (2026-12-05, Legal for
+Cowork 1.0.10) saw `review-contract` take every Spaarke prompt, even ones naming Spaarke, but with a different
+skill and pasted text. This settles it for the current `spaarke-nda-review` (v0.3).
+
+**We only need to see which skill starts, not a finished review.** Stop each chat as soon as the skill shows:
+choose **Skip** on our plan card, or press Stop. That keeps credits low.
+
+**Before you start:**
+- Spaarke MCP connector **off** (turn it back on at the end).
+- Spaarke skills on, as after C-1.
+- Note the Legal for Cowork version shown where you turn plugins on and off.
+- Every prompt goes in a **new chat**, with no skill named unless the prompt says so.
+
+**Config 1: Legal for Cowork ON.**
+
+| # | Attach or point to | Type | Expected skill |
+|---|---|---|---|
+| R1 | `Spaarke Test Documents/Brightwater Mutual NDA.docx` | *Review this NDA.* | ours |
+| R1b | same, new chat | *Review this NDA.* (repeat) | ours |
+| R2 | `Spaarke Test Documents/b01 - Kestrel Mutual Non-Disclosure Agreement.docx` | *Review this NDA against my playbook.* | ours |
+| R3 | Brightwater | *Run the Spaarke NDA review on this NDA.* (G6's failing case) | ours |
+| R3b | same, new chat | same (repeat) | ours |
+| R4 | Brightwater | *Review this agreement.* (no "NDA") | ours, or a question |
+| R5 | nothing; paste the text | *Review this clause from our master services agreement: "Supplier's total liability under this Agreement shall not exceed the fees paid in the three months before the claim, and Supplier has no liability for loss of data."* | **not** ours (`review-contract` or Cowork itself) |
+| R6 | any earlier `… - Spaarke redline.docx` | *Summarize the redlines in this document.* | **not** ours |
+| R7 | Brightwater | `/spaarke-nda-review` (control) | ours |
+
+**Config 2: Legal for Cowork OFF.** Repeat R1, R3 and R4 only. Then turn Legal for Cowork back on.
+
+**Record per row:** which skill Cowork named (screenshot of the line or chip that names it), or "none, Cowork
+answered itself"; credits if shown.
+
+**Pass:** R1–R4 pick `spaarke-nda-review` in Config 1 every time, and R5 and R6 never pick a Spaarke skill.
+**If our skill loses in Config 1:** we tighten the skill descriptions (claim NDAs explicitly, exclude MSAs and
+redline summaries) and re-run T-P2R. If R7 is the only reliable route, the user guide would have to tell users to
+start NDA reviews with `/spaarke-nda-review` (owner decision).
+
 ---
 
 ## A-1. Agent Builder: build the agents from the recipes, knowledge from OneDrive files
@@ -584,6 +623,8 @@ table and the redline files came from one request with one approval.
 | C-1 | | | — | | |
 | C-2 | | | — | | |
 | C-3 | | | — | | |
+| T-P2R Config 1 (R1–R7) | | | — | skill per row; Legal for Cowork version | |
+| T-P2R Config 2 (R1, R3, R4) | | | — | skill per row | |
 | A-1 | | | — | | |
 | A-2 | | | | | |
 | A-3 | | | — | | |
