@@ -21,6 +21,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Tests.Api.Mcp.Search;
+using Sprk.Bff.Api.Tests.Auth.Admin;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Mcp.Search.SearchToolsTestSupport;
 
@@ -238,10 +239,249 @@ public sealed class Issue3494_SearchAccessStepsTimeLimitTests
         await read.Awaiting(r => r.WaitAsync(Guard)).Should().ThrowAsync<OperationCanceledException>();
     }
 
-    private static async Task<(SearchToolsHost Host, FakeTimeProvider Clock, Channel<TaskCompletionSource<AccessSnapshot>> Held)> StartAsync()
+    // ── GitHub #1821 (mutation night 2026-12-05): the lines #3494 added that no test above pinned ──────────────────────────
+
+    /// <summary>How long a step may take once its time is up. Far below the 10 s limit, so a step timed on the real clock fails.</summary>
+    private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(5);
+
+    private const string ParentCheckTimedOut = "Semantic search: the parent-record check on";
+    private const string DocumentCheckTimedOut = "Semantic search: the document access check did not finish within 10000 ms";
+
+    [Fact]
+    public async Task RestSearchEntity_WhenTheParentCheckNeverAnswers_LogsTheTimeLimit_ThenTheDenial()
+    {
+        var logs = new CapturingLogs();
+        var (host, clock, held) = await StartAsync(logs);
+        await using var started = host;
+
+        var search = host.RestDocumentsAsync(EntityScope(Guid.NewGuid()));
+        await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(Limit);
+        (await search.WaitAsync(Guard)).Status.Should().Be(HttpStatusCode.Forbidden);
+
+        Warnings(logs).Should().ContainSingle(m => m.StartsWith(ParentCheckTimedOut, StringComparison.Ordinal))
+            .Which.Should().EndWith("did not finish within 10000 ms; denied (fail closed)");
+        Warnings(logs).Should().ContainSingle(m => m.StartsWith("Semantic search DENIED: caller", StringComparison.Ordinal))
+            .Which.Should().EndWith("(rights=None)", "a check that gave no answer granted nothing");
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_WhenTheParentCheckAnswersWithoutRead_LogsTheRightsHeld_AndNoTimeLimit()
+    {
+        var logs = new CapturingLogs();
+        var (host, _, held) = await StartAsync(logs);
+        await using var started = host;
+        var parent = Guid.NewGuid();
+
+        var search = host.RestDocumentsAsync(EntityScope(parent));
+        (await held.Reader.ReadAsync().AsTask().WaitAsync(Guard)).SetResult(Snapshot(parent, AccessRights.Write));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.Forbidden);
+        rest.Body.GetProperty("code").GetString().Should().Be(SearchErrorCodes.EntityAccessDenied);
+        Warnings(logs).Should().ContainSingle(m => m.StartsWith("Semantic search DENIED: caller", StringComparison.Ordinal))
+            .Which.Should().EndWith("(rights=Write)", "the denial records what Dataverse answered");
+        Warnings(logs).Should().NotContain(m => m.StartsWith(ParentCheckTimedOut, StringComparison.Ordinal),
+            "the check answered in time");
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_WhenEveryCheckAnswersInTime_LogsNoTimeLimitWarning()
+    {
+        var logs = new CapturingLogs();
+        var (host, _) = await StartEntityAsync(logs);
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "Alpha"));
+
+        var rest = await host.RestDocumentsAsync(EntityScope(parent)).WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(1);
+        Warnings(logs).Should().NotContain(m => m.Contains("did not finish within", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_TheDocumentCheckRunsOnTheRequestClock_AndItsTimeLimitIsLogged()
+    {
+        var logs = new CapturingLogs();
+        var (host, clock) = await StartEntityAsync(logs);
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-ONE"));
+        host.Trim.Hang = true;
+
+        var search = host.RestDocumentsAsync(EntityScope(parent));
+        await host.Trim.HangStarted.Task.WaitAsync(Guard);
+        clock.Advance(Limit);
+
+        // Advancing the request's clock ends the step; a step timed on the real clock would still wait its 10 s here.
+        var rest = await search.WaitAsync(Prompt);
+
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0);
+        Warnings(logs).Should().ContainSingle(m => m == DocumentCheckTimedOut);
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_WhenTheDocumentCheckGivesNoResultInTime_FailsClosed()
+    {
+        var (host, _) = await StartEntityAsync();
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-ONE"));
+        host.Trim.AnswerNull = true;
+
+        var rest = await host.RestDocumentsAsync(EntityScope(parent)).WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0, "no answer is not an answer: no rows are served");
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable);
+        HasNextPage(rest.Body).Should().BeFalse();
+        rest.Body.GetRawText().Should().NotContain("SECRET");
+    }
+
+    [Fact]
+    public async Task ReadWithinTimeLimit_WhenTheCallerHasAlreadyCancelled_ThrowsWithoutStartingTheRead()
+    {
+        var started = 0;
+        var read = SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(
+            _ => { started++; return Task.FromResult(1); }, Limit, new FakeTimeProvider(), new CancellationToken(canceled: true));
+
+        await read.Awaiting(r => r.WaitAsync(Guard)).Should().ThrowAsync<OperationCanceledException>();
+        started.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task ReadWithinTimeLimit_WithNoTimeLeft_IsNotInTime_AndNeverStartsTheRead(int milliseconds)
+    {
+        var started = 0;
+
+        var (inTime, answer) = await SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(
+            _ => { started++; return Task.FromResult(42); }, TimeSpan.FromMilliseconds(milliseconds), new FakeTimeProvider(),
+            CancellationToken.None).WaitAsync(Guard);
+
+        inTime.Should().BeFalse();
+        answer.Should().Be(0);
+        started.Should().Be(0, "a read with no time to finish is not started");
+    }
+
+    [Fact]
+    public async Task ReadWithinTimeLimit_ObservesTheFaultOfARead_AbandonedAtTheTimeLimit()
+    {
+        var clock = new FakeTimeProvider();
+        var marker = new InvalidOperationException("abandoned read fault (#1821 time limit)");
+        var abandoned = new Holder();
+
+        var read = SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(abandoned.Start, Limit, clock, CancellationToken.None);
+        clock.Advance(Limit);
+        (await read.WaitAsync(Guard)).InTime.Should().BeFalse();
+
+        (await FaultIsUnobservedAsync(abandoned, marker)).Should().BeFalse("the abandoned read's fault is observed");
+    }
+
+    [Fact]
+    public async Task ReadWithinTimeLimit_ObservesTheFaultOfARead_AbandonedWhenTheCallerCancels()
+    {
+        var marker = new InvalidOperationException("abandoned read fault (#1821 caller cancel)");
+        var abandoned = new Holder();
+
+        (await CancelledByTheCallerAsync(abandoned)).Should().BeTrue();
+
+        (await FaultIsUnobservedAsync(abandoned, marker)).Should().BeFalse("the abandoned read's fault is observed");
+    }
+
+    /// <summary>
+    /// Starts a read and cancels it as the caller, keeping nothing of it once it returns (the caller's token, the read's task and its
+    /// exception all go out of scope here), so only the read itself can still reach the abandoned task. True when it threw the cancellation.
+    /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<bool> CancelledByTheCallerAsync(Holder abandoned)
+    {
+        using var caller = new CancellationTokenSource();
+        var read = SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(abandoned.Start, Limit, new FakeTimeProvider(), caller.Token);
+        caller.Cancel();
+        try
+        {
+            await read.WaitAsync(Guard);
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>A read that never answers on its own; the test faults it after the time limit gave up on it.</summary>
+    private sealed class Holder
+    {
+        public TaskCompletionSource<int>? Pending { get; set; }
+
+        public Task<int> Start(CancellationToken token)
+        {
+            Pending = new TaskCompletionSource<int>();
+            return Pending.Task;
+        }
+    }
+
+    /// <summary>
+    /// Faults the abandoned read, drops every reference to it and collects: true when the runtime reports that fault as unobserved.
+    /// Only <paramref name="marker"/> counts, so another test's unobserved task cannot fail this one.
+    /// </summary>
+    private static async Task<bool> FaultIsUnobservedAsync(Holder abandoned, Exception marker)
+    {
+        var unobserved = false;
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) =>
+        {
+            if (e.Exception.Flatten().InnerExceptions.Contains(marker))
+            {
+                unobserved = true;
+            }
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            FaultAndForget(abandoned, marker);
+            for (var i = 0; i < 3 && !unobserved; i++)
+            {
+                await Task.Delay(50);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            return unobserved;
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void FaultAndForget(Holder abandoned, Exception marker)
+    {
+        abandoned.Pending!.SetException(marker);
+        abandoned.Pending = null;
+    }
+
+    private static IEnumerable<string> Warnings(CapturingLogs logs) =>
+        logs.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Select(e => e.Message).ToList();
+
+    private static async Task<(SearchToolsHost Host, FakeTimeProvider Clock)> StartEntityAsync(CapturingLogs? logs = null)
     {
         var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
-        var host = await SearchToolsHost.StartAsync(new SearchToolsWorld { Clock = clock });
+        return (await SearchToolsHost.StartAsync(new SearchToolsWorld { Clock = clock, Logs = logs }), clock);
+    }
+
+    private static async Task<(SearchToolsHost Host, FakeTimeProvider Clock, Channel<TaskCompletionSource<AccessSnapshot>> Held)> StartAsync(
+        CapturingLogs? logs = null)
+    {
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        var host = await SearchToolsHost.StartAsync(new SearchToolsWorld { Clock = clock, Logs = logs });
         var held = Channel.CreateUnbounded<TaskCompletionSource<AccessSnapshot>>();
         host.Access.HeldRecordCalls = held;
         return (host, clock, held);

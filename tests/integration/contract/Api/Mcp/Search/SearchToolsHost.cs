@@ -41,6 +41,7 @@ using Sprk.Bff.Api.Services.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Ai.SemanticSearch;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Api.Mcp;
+using Sprk.Bff.Api.Tests.Auth.Admin;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using static Sprk.Bff.Api.Tests.Api.Ai.PlaybookRouteAuthorizationContractTests;
@@ -85,6 +86,11 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
+        if (world.Logs is { } logs)
+        {
+            builder.Logging.AddProvider(logs);
+        }
+
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Mcp:Enabled"] = "true",
@@ -220,6 +226,9 @@ internal sealed class SearchToolsWorld
 
     /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>When set, the host writes its log entries here (GitHub #1821: the #3494 warnings); otherwise it logs nothing.</summary>
+    public CapturingLogs? Logs { get; init; }
 }
 
 /// <summary>The document index at its module boundary: returns the seeded rows and records every request it is sent.</summary>
@@ -392,6 +401,9 @@ internal sealed class StubTrim : IRetrievalAccessTrim
 
     public TaskCompletionSource HangStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>When true, a trim finishes in time with no result at all (GitHub #1821): the search must still fail closed.</summary>
+    public bool AnswerNull { get; set; }
+
     public bool CanEvaluate(string? callerObjectId) => !string.IsNullOrEmpty(callerObjectId);
 
     public Task<RetrievalTrimResult<T>> TrimAsync<T>(
@@ -407,6 +419,11 @@ internal sealed class StubTrim : IRetrievalAccessTrim
         {
             HangStarted.TrySetResult();
             return new TaskCompletionSource<RetrievalTrimResult<T>>().Task;
+        }
+
+        if (AnswerNull)
+        {
+            return Task.FromResult<RetrievalTrimResult<T>>(null!);
         }
 
         if (Withhold)
