@@ -142,6 +142,35 @@ public class RestrictedFilingShareBarOutcomeTests
 
     // ════════════════════════ AfterFilingAsync: whether the target is Restricted ════════════════════════
 
+    /// <summary>#3707: a message whose own value is Restricted, on a thread with no regarding (filed under nothing for its
+    /// Access Permission), whose "filed under nothing" read faults on the message query or on the thread read.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterFiling_WhenWhetherItIsFiledUnderNothingCannotBeRead_IsUndecided_AndRemovesNothing(bool messageQueryFaults)
+    {
+        var thread = Guid.NewGuid();
+        _world.OrdinaryChild("sprk_communicationthread", thread);
+        var (message, rows) = Message(("sprk_communicationthread", "sprk_communicationthread", thread));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        ShareWith(rows, External);
+        if (messageQueryFaults)
+            _world.FailingRowReadsOf("sprk_communication", message); // the query by id; the walk's id-list read still answers
+        else
+            _world.FailingRowReadsOf("sprk_communicationthread", thread); // the thread's RetrieveAsync
+
+        var outcome = await Bar().AfterFilingAsync(message, CancellationToken.None);
+
+        outcome.TargetRestricted.Should().BeNull("a fault decides nothing");
+        outcome.Complete.Should().BeFalse();
+        outcome.Removed.Should().BeEmpty();
+        RevokeCount.Should().Be(0);
+        rows.Should().OnlyContain(r => Holds(r.Table, r.Id, External));
+        _log.At(LogLevel.Warning).Should().Contain(e => e.Message.Contains("filed under nothing could not be read") && e.Exception != null,
+            "the fault is the 'filed under nothing' read's, not another step's");
+        _log.At(LogLevel.Error).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AfterFiling_WhenFiledUnderNothing_ReportsNotRestrictedAndComplete_AndKeepsEveryShare()
     {

@@ -447,24 +447,25 @@ internal sealed class ChildAccessPermissionReconciler
 
             var parents = await _walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
 
-            // #3707: a Direct message whose only parent is its UNANCHORED thread is filed under nothing (the unfiled-Direct rule,
-            // DirectMessageParticipantShares), so its own value stands (round 81) and is never written over with the thread's
-            // blank. A recognition read that faults decides nothing: undetermined, carried.
-            var unfiledDirect = string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
-                ? await DirectMessageParticipantShares.IsUnfiledDirectMessageAsync(_dataverse, id, parents, _logger, ct).ConfigureAwait(false)
+            // #3707: a message whose only parent is a thread with no regarding (the per-user master thread, or an unanchored
+            // Direct thread) is filed under nothing (DirectMessageParticipantShares.IsUnfiledForAccessPermissionAsync), so its own
+            // value stands (round 81) and is never written over with the thread's blank. A read that faults decides nothing:
+            // undetermined, carried.
+            var unfiled = string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                ? await DirectMessageParticipantShares.IsUnfiledForAccessPermissionAsync(_dataverse, id, parents, _logger, ct).ConfigureAwait(false)
                 : false;
-            if (unfiledDirect is null)
+            if (unfiled is null)
             {
                 undetermined++;
                 CarryDecided(table, id);
                 if (problems.Count < MaxProblems)
-                    problems.Add($"{table} {id:D}: whether it is an unfiled Direct message could not be read");
-                _logger.LogWarning("[CHILD-ACCESS-PERMISSION] {Table} {Id}: whether it is an unfiled Direct message could not be read; " +
+                    problems.Add($"{table} {id:D}: whether it is filed under nothing could not be read");
+                _logger.LogWarning("[CHILD-ACCESS-PERMISSION] {Table} {Id}: whether it is filed under nothing could not be read; " +
                     "its stored value is left as it is.", table, id);
                 continue;
             }
 
-            if (parents.Count == 0 || unfiledDirect == true)
+            if (parents.Count == 0 || unfiled == true)
             {
                 parentless++; // round 81: its own value is the user's — never written, even after an un-file
                 // R3 (finding 9): a communication filed under nothing whose OWN value is Restricted is barred like a filed one.

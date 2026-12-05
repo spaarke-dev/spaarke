@@ -98,10 +98,13 @@ public class RestrictedFilingShareBarTests
     }
 
     /// <summary>
-    /// #3707: a message on a Direct thread (typed Direct, not a default thread) between two distinct stamped users. Unanchored
-    /// unless <paramref name="anchorMatter"/> files the THREAD under a matter.
+    /// #3707: a message on a Direct thread (typed Direct). Unanchored unless <paramref name="anchorMatter"/> files the THREAD
+    /// under a matter; <paramref name="master"/> makes it the per-user master thread (the default flag set, as ThreadResolver
+    /// creates it for a message with no regarding); <paramref name="pair"/> stamps two distinct users ("valid"), nobody
+    /// ("none"), or one user as both sender and recipient ("same").
     /// </summary>
-    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) ThreadedDirectMessage(Guid? anchorMatter = null)
+    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) ThreadedDirectMessage(
+        Guid? anchorMatter = null, bool master = false, string pair = "valid")
     {
         var thread = Guid.NewGuid();
         if (anchorMatter is { } anchor)
@@ -109,10 +112,15 @@ public class RestrictedFilingShareBarTests
         else
             _world.OrdinaryChild("sprk_communicationthread", thread);
         _world.Set("sprk_communicationthread", thread, "sprk_threadtype", new OptionSetValue(100000001));
-        _world.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", false);
+        _world.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", master);
         var (message, rows) = Message(("sprk_communicationthread", "sprk_communicationthread", thread));
-        _world.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", Internal));
-        _world.Set("sprk_communication", message, "sprk_directrecipient", new EntityReference("systemuser", External));
+        if (pair != "none")
+        {
+            _world.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", Internal));
+            _world.Set("sprk_communication", message, "sprk_directrecipient",
+                new EntityReference("systemuser", pair == "same" ? Internal : External));
+        }
+
         return (message, rows);
     }
 
@@ -216,12 +224,17 @@ public class RestrictedFilingShareBarTests
         }
     }
 
-    [Theory(DisplayName = "#3707 must-fire: a message on an UNANCHORED Direct thread counts as filed under nothing — its own Restricted or unknown value removes the external participant's shares")]
-    [InlineData(InheritedAccessPermission.Restricted)]
-    [InlineData(100000003)]
-    public async Task AfterFiling_OnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(int own)
+    [Theory(DisplayName = "#3707 must-fire: a message on a thread with no regarding (an unanchored Direct thread with any pair, or the per-user master thread) counts as filed under nothing — its own Restricted or unknown value removes the external participant's shares")]
+    [InlineData(InheritedAccessPermission.Restricted, false, "valid")]
+    [InlineData(100000003, false, "valid")]
+    [InlineData(InheritedAccessPermission.Restricted, true, "valid")]
+    [InlineData(100000003, true, "none")]
+    [InlineData(InheritedAccessPermission.Restricted, false, "none")]
+    [InlineData(100000003, false, "same")]
+    public async Task AfterFiling_OnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(
+        int own, bool master, string pair)
     {
-        var (message, rows) = ThreadedDirectMessage();
+        var (message, rows) = ThreadedDirectMessage(master: master, pair: pair);
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
         ShareWith(rows, External, Internal);
 

@@ -225,9 +225,11 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided effective value removes nothing");
     }
 
-    /// <summary>#3707: a shared message on a Direct thread (typed Direct, not default) between two stamped users; the thread is
-    /// filed under <paramref name="anchorMatter"/> when given.</summary>
-    private static Guid SharedThreadedDirectMessage(Harness job, int own, Guid? anchorMatter = null)
+    /// <summary>#3707: a shared message on a Direct thread (typed Direct); the thread is filed under <paramref name="anchorMatter"/>
+    /// when given, is the per-user master thread (default flag set) when <paramref name="master"/>, and the message stamps two
+    /// distinct users ("valid"), nobody ("none") or one user as both ("same") per <paramref name="pair"/>.</summary>
+    private static (Guid Message, Guid Thread) SharedThreadedDirectMessage(
+        Harness job, int own, Guid? anchorMatter = null, bool master = false, string pair = "valid")
     {
         job.LinkColumns.Users[ExternalUser] = true;
         job.LinkColumns.Users[InternalUser] = false;
@@ -237,22 +239,32 @@ public partial class ChildAccessPermissionReconcileTests
         else
             job.World.OrdinaryChild("sprk_communicationthread", thread);
         job.World.Set("sprk_communicationthread", thread, "sprk_threadtype", new OptionSetValue(100000001));
-        job.World.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", false);
+        job.World.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", master);
         var message = job.Child("sprk_communication", own, ("sprk_communicationthread", "sprk_communicationthread", thread));
-        job.World.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", InternalUser));
-        job.World.Set("sprk_communication", message, "sprk_directrecipient", new EntityReference("systemuser", ExternalUser));
+        if (pair != "none")
+        {
+            job.World.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", InternalUser));
+            job.World.Set("sprk_communication", message, "sprk_directrecipient",
+                new EntityReference("systemuser", pair == "same" ? InternalUser : ExternalUser));
+        }
+
         foreach (var user in new[] { ExternalUser, InternalUser })
             job.Shares.Seed("sprk_communication", message, DataversePrincipalRef.User(user), 1);
-        return message;
+        return (message, thread);
     }
 
-    [Theory(DisplayName = "#3707 must-fire: a message on an UNANCHORED Direct thread is parentless — its own Restricted or unknown value bars, and Standard is not written over it")]
-    [InlineData(Restricted)]
-    [InlineData(100000099)]
-    public async Task Run_AMessageOnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_IsBarred_AndItsValueIsKept(int own)
+    [Theory(DisplayName = "#3707 must-fire: a message on a thread with no regarding (an unanchored Direct thread with any pair, or the per-user master thread) is parentless — its own Restricted or unknown value bars, and Standard is not written over it")]
+    [InlineData(Restricted, false, "valid")]
+    [InlineData(100000099, false, "valid")]
+    [InlineData(Restricted, true, "valid")]
+    [InlineData(100000099, true, "none")]
+    [InlineData(Restricted, false, "none")]
+    [InlineData(100000099, false, "same")]
+    public async Task Run_AMessageOnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_IsBarred_AndItsValueIsKept(
+        int own, bool master, string pair)
     {
         var job = new Harness();
-        var message = SharedThreadedDirectMessage(job, own);
+        var (message, _) = SharedThreadedDirectMessage(job, own, master: master, pair: pair);
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
@@ -267,12 +279,37 @@ public partial class ChildAccessPermissionReconcileTests
     public async Task Run_AMessageOnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter()
     {
         var job = new Harness();
-        var message = SharedThreadedDirectMessage(job, Restricted, job.Root("sprk_matter", Standard));
+        var (message, _) = SharedThreadedDirectMessage(job, Restricted, job.Root("sprk_matter", Standard));
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
         report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
         job.World.AccessPermissionWrites.Should().Contain(("sprk_communication", message, Standard), "it follows the matter");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#3707 fail closed: when whether a message is filed under nothing cannot be read (the message query, or the thread read), nothing is written or removed, and the row is carried and counted undetermined")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Run_WhenWhetherAMessageIsFiledUnderNothingCannotBeRead_WritesAndRemovesNothing_AndCarriesIt(bool messageQueryFaults)
+    {
+        var job = new Harness();
+        var (message, thread) = SharedThreadedDirectMessage(job, Restricted, master: true);
+        if (messageQueryFaults)
+            job.World.FailingRowReadsOf("sprk_communication", message); // the query by id; the sweep's listing still answers
+        else
+            job.World.FailingRowReadsOf("sprk_communicationthread", thread); // the thread's RetrieveAsync
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("undetermined").GetInt32().Should().Be(1);
+        report.GetProperty("carriedRows").GetInt32().Should().Be(1, "a failed read is carried");
+        report.GetProperty("parentless").GetInt32().Should().Be(0);
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
+        report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should()
+            .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("filed under nothing could not be read"));
+        job.World.AccessPermissionWrites.Should().BeEmpty();
+        job.Shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
     }
 

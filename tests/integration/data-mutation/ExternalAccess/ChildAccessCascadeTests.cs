@@ -413,6 +413,29 @@ public class ChildAccessCascadeTests : IClassFixture<ProvisionProjectTestFixture
     }
 
     /// <summary>
+    /// #3705 round 2 (K4): a BFF write of the Access Permission alone (the filing unchanged) on a work assignment filed under a
+    /// matter whose value is no known level: a lower value is refused with the "not a known level" reason; Restricted passes.
+    /// </summary>
+    [Fact]
+    public async Task ABffWrite_FilingUnchanged_UnderAMatterWhoseValueIsNoKnownLevel_RefusesALowerValue_AndSaysWhy()
+    {
+        var (matter, workAssignment) = (Guid.NewGuid(), Guid.NewGuid());
+        OrdinaryMatter(matter, 100000003, name: "Kestrel");
+        FiledWorkAssignment(_fixture, workAssignment, "sprk_regardingmatter", "sprk_matter", matter);
+        static KeyValuePair<string, object?>[] Write(int value) =>
+            new[] { new KeyValuePair<string, object?>("sprk_accesspermission", new OptionSetValue(value)) };
+
+        using var scope = _fixture.Services.CreateScope();
+        var inheritance = scope.ServiceProvider.GetRequiredService<SecureRootInheritance>();
+
+        var refused = await inheritance.CheckRefileAsync("sprk_workassignment", workAssignment, Write(Standard), CancellationToken.None);
+        refused!.RefusalCode.Should().Be(AccessFollowsParent.ReasonCode);
+        refused.Reason.Should().Contain("Kestrel").And.Contain("not a known level").And.NotContain("cannot be lower than");
+        (await inheritance.CheckRefileAsync("sprk_workassignment", workAssignment, Write(Restricted), CancellationToken.None))
+            .Should().BeNull("Restricted is not below an unknown value");
+    }
+
+    /// <summary>
     /// Verifier K1: the floor lock's own fail-closed branch — a BFF write of the Access Permission on a work assignment whose
     /// matter cannot be read is refused (<c>parent_undetermined</c>), never let through as "no floor".
     /// </summary>

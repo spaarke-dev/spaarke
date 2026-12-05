@@ -332,21 +332,21 @@ internal sealed class RestrictedFilingShareBar
         if (parents.Count == 0)
             return Parentless();
 
-        // #3707: a Direct message whose only parent is its UNANCHORED thread is filed under nothing (the unfiled-Direct rule,
-        // DirectMessageParticipantShares): the removal decides on its own value, not the thread's blank. Asked only by the
-        // removal; a recognition read that faults removes nothing.
+        // #3707: a message whose only parent is a thread with no regarding (the per-user master thread, or an unanchored Direct
+        // thread) is filed under nothing (DirectMessageParticipantShares.IsUnfiledForAccessPermissionAsync): the removal decides
+        // on its own value, not the thread's blank. Asked only by the removal; a read that faults removes nothing.
         if (ownValueWhenParentless)
         {
-            var unfiledDirect = await DirectMessageParticipantShares
-                .IsUnfiledDirectMessageAsync(_dataverse, communicationId, parents, _logger, ct).ConfigureAwait(false);
-            if (unfiledDirect is null)
+            var unfiled = await DirectMessageParticipantShares
+                .IsUnfiledForAccessPermissionAsync(_dataverse, communicationId, parents, _logger, ct).ConfigureAwait(false);
+            if (unfiled is null)
             {
-                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: whether it is an unfiled Direct message could not be read; " +
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: whether it is filed under nothing could not be read; " +
                     "no share was removed.", CommunicationTable, communicationId);
                 return null;
             }
 
-            if (unfiledDirect == true)
+            if (unfiled == true)
                 return Parentless();
         }
 
