@@ -61,3 +61,19 @@ Merged 2026-12-05 as a383ab6c36.
   - all 8 tables merged, with 0 "+New" labels;
   - only the 8 `RibbonDiffXml` changed;
   - the zip has 683 entries, the same names as the export.
+
+## Follow-up fix: #3736 (task/fm-081b, 58d382ed65)
+
+A read-only baseline `-Verify` against dev, taken before the import, found two faults in the merged script.
+
+1. **Labels unreadable live.** `RetrieveEntityRibbon` keeps labels as `$LocLabels:` references and carries no LocLabels section, so no label could ever be read on an environment.
+   - Fix: read the label from `ribbondiffs` (entity = table, diffid starting `sprk.NativeCreate.`, `rdx` LocLabel, language 1033).
+   - On dev it reads "+New To Do".
+2. **15 tables never judged.** `Get-ButtonPlacement -Ids` was mandatory and rejected an empty list, so every table without an owned New button read as UNKNOWN.
+
+Tests:
+- Pester: 52/52 pass.
+- Negative control: the 5 new tests fail against the old script.
+- Live (read-only): all 23 tables are judged. Only the 8 redirected tables fail, as expected before the import.
+
+For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1 -Config C:\tmp\fm081\merge\native-create-surfaces.json`.
