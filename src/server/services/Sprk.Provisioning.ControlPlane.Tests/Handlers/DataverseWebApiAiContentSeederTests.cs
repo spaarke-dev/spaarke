@@ -35,7 +35,7 @@ public sealed partial class DataverseWebApiAiContentSeederTests
     private const string Node = "70000000-0000-f011-8406-000000000007";
     private const string Consumer = "80000000-0000-f011-8406-000000000008";
     private const string Other = "99999999-0000-f011-8406-000000000009";
-    private const string ActionType = "a0000000-0000-f011-8406-00000000000a";
+    private const string TopicRegistry = "a0000000-0000-f011-8406-00000000000a";
     private const string Persona = "b0000000-0000-f011-8406-00000000000b";
     private const string ContextMap = "c0000000-0000-f011-8406-00000000000c";
 
@@ -51,8 +51,6 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         outcome.Should().BeOfType<AiContentSeedOutcome.Success>();
         dataverse.Writes.Should().Equal(
             "POST sprk_aitooltypes",
-            "POST sprk_analysisactiontypes",
-            "POST sprk_aipersonas",
             "POST sprk_analysistools",
             "POST sprk_analysisskills",
             "POST sprk_analysisknowledges",
@@ -64,10 +62,13 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             "LINK sprk_playbooknode_tool",
             "PATCH sprk_analysisplaybooks canvas",
             "POST sprk_playbookconsumers",
-            "POST sprk_aichatcontextmaps");
+            "POST sprk_aichatcontextmaps",
+            "POST sprk_aipersonas",
+            "POST sprk_aitopicregistries");
 
         dataverse.Row("sprk_analysisplaybooks", Playbook).Should().NotBeNull("the playbook keeps its source id");
         dataverse.Row("sprk_aipersonas", Persona).Should().NotBeNull("the default chat persona keeps its source id");
+        dataverse.Body("sprk_aitopicregistries", TopicRegistry).GetProperty("sprk_topicname").GetString().Should().Be("matter-health");
         dataverse.Body("sprk_aichatcontextmaps", ContextMap).GetProperty("sprk_PlaybookId@odata.bind").GetString()
             .Should().Be($"/sprk_analysisplaybooks({Playbook})", "a chat context row is written after the playbook it selects");
         var node = dataverse.Body("sprk_playbooknodes", Node);
@@ -116,7 +117,7 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         second.Should().BeOfType<AiContentSeedOutcome.Success>();
         dataverse.Writes.Should().Equal(
             "POST sprk_playbooknodes", "LINK sprk_playbooknode_tool", "PATCH sprk_analysisplaybooks canvas", "POST sprk_playbookconsumers",
-            "POST sprk_aichatcontextmaps");
+            "POST sprk_aichatcontextmaps", "POST sprk_aipersonas", "POST sprk_aitopicregistries");
     }
 
     [Fact]
@@ -229,29 +230,34 @@ public sealed partial class DataverseWebApiAiContentSeederTests
     // ---- ISS-071: AI configuration rows --------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Iss071_AnActionTypeAlreadyThereByName_IsNotCreatedTwice_AndNotReported()
+    public void Iss071_TheSeedOrder_WritesTheChatContextMapAfterThePlaybooks_AndTheLeafTablesAfterTheRoutingRows()
     {
-        // A stamp seeded before ISS-071 has the five "01 - Extraction" .. "05 - Comparison" rows from type-lookups.json under its own ids.
-        var dataverse = new InMemoryDataverse();
-        dataverse.Seed("sprk_analysisactiontypes", "sprk_analysisactiontypeid", Other, new() { ["sprk_name"] = "60 - Agent Service" });
+        var order = AiContentSet.Phases.Select(p => p is AiContentPhase.Rows rows ? rows.Table : p.ToString()).ToList();
 
-        var outcome = await Seed(dataverse, Files());
-        var again = await Seed(dataverse, Files());
+        order.IndexOf("sprk_aichatcontextmap").Should().BeGreaterThan(order.IndexOf("sprk_analysisplaybook"),
+            "a chat context row looks up the playbook it selects");
+        foreach (var leaf in new[] { "sprk_aipersona", "sprk_aitopicregistry" })
+        {
+            order.IndexOf(leaf).Should().BeGreaterThan(order.IndexOf("sprk_playbookconsumer"),
+                $"{leaf} has no dependents, so a failure there must not block tools, actions, playbooks or routing rows");
+        }
 
-        dataverse.Writes.Should().NotContain("POST sprk_analysisactiontypes", "the catalog matches an action type by name");
-        dataverse.Row("sprk_analysisactiontypes", ActionType).Should().BeNull();
-        outcome.Should().BeOfType<AiContentSeedOutcome.Success>().Which.Summary.Should().NotContain("COLLISION");
-        again.Should().BeOfType<AiContentSeedOutcome.Success>().Which.Summary.Should().Contain("0 row(s) created");
+        order.Should().NotContain("sprk_analysisactiontype", "action types are seeded by name from type-lookups.json (manifest.yaml)");
+        AiContentSet.Embedded.Validate().Should().BeEmpty("the production order is valid for the embedded set");
     }
 
     [Fact]
-    public void Iss071_AChatContextMapWrittenBeforeThePlaybooks_IsRefused()
+    public void Iss071_NoSeedValueCarriesAReplacementCharacter_ExceptTheRatchetedDevRows()
     {
-        var phases = AiContentSet.Phases.Where(p => p is not AiContentPhase.Rows { Table: "sprk_aichatcontextmap" }).ToList();
-        phases.Insert(0, new AiContentPhase.Rows("sprk_aichatcontextmap"));
+        // U+FFFD is text that was mis-decoded on its way into dev (an arrow or a dash). A name with it is also a different match key from
+        // the correctly-spelt row an older deploy script created, so a stamp would get a duplicate.
+        var found = AiContentSet.Embedded.Tables.Values
+            .SelectMany(t => t.Rows
+                .Where(r => r.Values.Values.Any(v => v.ValueKind == JsonValueKind.String && v.GetString()!.Contains('\uFFFD')))
+                .Select(r => $"{t.Table} '{r.DisplayName}'"))
+            .ToList();
 
-        AiContentSet.FromFiles(Files(), phases).Validate().Should().Contain(p =>
-            p.Contains("sprk_aichatcontextmap.sprk_playbookid points at sprk_analysisplaybook, which is not written before"));
+        found.Should().BeEquivalentTo(KnownDevReplacementCharacterRows);
     }
 
     [Fact]
@@ -267,11 +273,13 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         // ChatEndpoints context mapping: three rows, all selecting PB-002 Document Profile.
         set.Tables["sprk_aichatcontextmap"].Rows.Should().HaveCount(3).And.OnlyContain(r =>
             r.Lookups["sprk_playbookid"] == Guid.Parse("18cf3cc8-02ec-f011-8406-7c1e520aa4df"));
-        // The full action-type catalog (dev: 21 active rows), matched by name.
-        var actionTypes = set.Tables["sprk_analysisactiontype"];
-        actionTypes.Match.Should().Be(AiContentMatch.NaturalKey);
-        actionTypes.Rows.Should().HaveCount(21);
-        actionTypes.Rows.Select(r => r.DisplayName).Should().Contain(["60 - Agent Service", "51 - Query Dataverse", "01 - Extraction"]);
+        // Names from data/chat-context-mappings.json (dev's names are mis-decoded), so a stamp that ran Deploy-ChatContextMappings.ps1 matches.
+        set.Tables["sprk_aichatcontextmap"].Rows.Select(r => r.DisplayName).Should().BeEquivalentTo(
+            "Matter Form \u2192 Document Profile", "Matter List \u2192 Document Profile", "Global Fallback \u2192 Document Profile");
+        // Only global SYS- personas ship (AnalysisPersonaService's SYS-/CUST- boundary); tenant overrides are customer rows.
+        set.Tables["sprk_aipersona"].Rows.Should().OnlyContain(r =>
+            r.Values["sprk_scopetype"].GetInt32() == 100000000 && r.DisplayName.StartsWith("SYS-", StringComparison.Ordinal));
+        set.Tables.Should().NotContainKey("sprk_analysisactiontype");
         set.Tables["sprk_aioutputtype"].Rows.Select(r => r.DisplayName).Should().Contain("Review Summary Memo");
         set.Tables["sprk_analysisplaybook"].Rows.Select(r => r.DisplayName).Should().Contain("predict-matter-cost@v1");
         set.Tables["sprk_analysisaction"].Rows.Select(r => r.DisplayName).Should().Contain(["Agreement Edit Plan", "Agreement Edit Replan"]);
@@ -355,6 +363,17 @@ public sealed partial class DataverseWebApiAiContentSeederTests
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Seed rows whose dev text carries U+FFFD and that have no repo source to correct them from (ISS-071 review F5). Fix the text on dev
+    /// (or add a repo source and a $RepoSourcedColumns entry), re-export, and remove the row here. Shrink this list, never grow it silently.
+    /// </summary>
+    private static readonly string[] KnownDevReplacementCharacterRows =
+    [
+        "sprk_analysisaction 'Insights \u2014 Update Record (Persist Envelope)'", // sprk_description: a dash before UpdateRecordNodeExecutor
+        "sprk_analysisaction 'Insights \u2014 KPI Assessment Fetch (QueryDataverse)'", // sprk_description: a dash before QueryDataverseNodeExecutor
+        "sprk_analysisaction 'File Summary'", // ACT-025 sprk_systemprompt: every dash in the JPS prompt
+    ];
+
     /// <summary>Dev's canvas/node drift on 2026-11-26 (filed for a dev-side fix; see the W2 PR). Shrink this list, never grow it silently.</summary>
     private static readonly string[] KnownDevCanvasGaps =
     [
@@ -429,14 +448,12 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             ["sprk_aiskilltype.json"] = Table("sprk_aiskilltype", "sprk_aiskilltypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aiknowledgetype.json"] = Table("sprk_aiknowledgetype", "sprk_aiknowledgetypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aioutputtype.json"] = Table("sprk_aioutputtype", "sprk_aioutputtypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
-            ["sprk_analysisactiontype.json"] = Table("sprk_analysisactiontype", "sprk_analysisactiontypes", "naturalKey", [["sprk_name"]],
-                ["sprk_executoractiontype", "sprk_name"], [],
-                (ActionType, new() { ["sprk_executoractiontype"] = 60, ["sprk_name"] = "60 - Agent Service" })),
             ["sprk_aipersona.json"] = Table("sprk_aipersona", "sprk_aipersonas", "fixedId", [["sprk_personacode"], ["sprk_name"]],
                 ["sprk_name", "sprk_personacode", "sprk_systemprompt"], [],
                 (Persona, new() { ["sprk_name"] = "SYS-DEFAULT", ["sprk_personacode"] = "SYS-DEF", ["sprk_systemprompt"] = new[] { "You are", "Spaarke AI." } })),
             ["sprk_aitopicregistry.json"] = Table("sprk_aitopicregistry", "sprk_aitopicregistries", "fixedId", [["sprk_topicname", "sprk_mode"]],
-                ["sprk_mode", "sprk_name", "sprk_topicname"], []),
+                ["sprk_mode", "sprk_name", "sprk_topicname"], [],
+                (TopicRegistry, new() { ["sprk_mode"] = "single", ["sprk_name"] = "matter-health/single", ["sprk_topicname"] = "matter-health" })),
             ["sprk_analysistool.json"] = Table("sprk_analysistool", "sprk_analysistools", "fixedId", [["sprk_toolcode"], ["sprk_name"]],
                 ["sprk_name", "sprk_toolcode"], [("sprk_tooltypeid", "sprk_ToolTypeId", "sprk_aitooltype")],
                 (Tool, new() { ["sprk_name"] = "Extractor", ["sprk_toolcode"] = "EXT@v1", ["sprk_tooltypeid"] = ToolType })),

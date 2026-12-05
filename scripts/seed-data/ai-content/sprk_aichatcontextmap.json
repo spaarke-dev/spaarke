@@ -24,7 +24,7 @@
       "sprk_entitytype": "sprk_matter",
       "sprk_isactive": true,
       "sprk_isdefault": true,
-      "sprk_name": "Matter Form �?' Document Profile",
+      "sprk_name": "Matter Form → Document Profile",
       "sprk_pagetype": 100000000,
       "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
       "sprk_sortorder": 1
@@ -35,7 +35,7 @@
       "sprk_entitytype": "sprk_matter",
       "sprk_isactive": true,
       "sprk_isdefault": true,
-      "sprk_name": "Matter List �?' Document Profile",
+      "sprk_name": "Matter List → Document Profile",
       "sprk_pagetype": 100000001,
       "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
       "sprk_sortorder": 1
@@ -46,7 +46,7 @@
       "sprk_entitytype": "*",
       "sprk_isactive": true,
       "sprk_isdefault": true,
-      "sprk_name": "Global Fallback �?' Document Profile",
+      "sprk_name": "Global Fallback → Document Profile",
       "sprk_pagetype": 100000004,
       "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
       "sprk_sortorder": 100
