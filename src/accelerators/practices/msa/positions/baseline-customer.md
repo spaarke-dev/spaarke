@@ -121,8 +121,8 @@ Rationale: Regulatory exposure stays with the customer as controller.
 Priority: High
 
 ## topic: msa.insurance
-Preferred: Supplier maintains commercial general liability, professional/errors and omissions and cyber cover of at least 2 million per claim, and provides certificates on request.
-Fallback: 1 million per claim for each line.
+Preferred: Supplier maintains commercial general liability, professional/errors and omissions and cyber cover of at least USD 2 million per claim, and provides certificates on request.
+Fallback: USD 1 million per claim for each line.
 Prohibited / escalate: No insurance obligation for a supplier handling customer data.
 Rationale: Indemnities are only as good as the means to pay them.
 Priority: Low

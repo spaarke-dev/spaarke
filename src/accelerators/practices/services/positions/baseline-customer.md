@@ -133,8 +133,8 @@ Rationale: The project must be able to continue without the provider.
 Priority: Medium
 
 ## topic: svc.insurance
-Preferred: Provider carries professional/errors and omissions, commercial general liability, workers' compensation and, where it handles data, cyber cover of at least 2 million per claim.
-Fallback: 1 million per claim.
+Preferred: Provider carries professional/errors and omissions, commercial general liability, workers' compensation and, where it handles data, cyber cover of at least USD 2 million per claim.
+Fallback: USD 1 million per claim.
 Prohibited / escalate: No professional liability cover for advisory work.
 Rationale: Backs the indemnities and the warranty.
 Priority: Low

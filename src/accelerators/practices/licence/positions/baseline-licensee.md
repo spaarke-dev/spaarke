@@ -35,7 +35,7 @@ Rationale: Corporate changes should not strand the licence.
 Priority: Medium
 
 ## topic: lic.term-duration
-Preferred: Perpetual, irrevocable licence once fees are paid, terminable only for uncured material breach of the licence terms.
+Preferred: Perpetual licence once fees are paid, terminable only for uncured material breach of the licence terms.
 Fallback: Term licence of at least 3 years with renewal at a capped price.
 Prohibited / escalate: Licensor may terminate the licence for convenience.
 Rationale: The licensee builds processes on the software.

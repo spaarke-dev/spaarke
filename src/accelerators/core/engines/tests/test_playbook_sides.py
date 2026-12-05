@@ -70,9 +70,20 @@ class TestSideFlag(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_catalogue_side_accepted(self):
-        code, out, _ = run_main(self.pb, "--topics", self.cat, "--side", "Supplier")
+        code, out, _ = run_main(self.pb, "--topics", self.cat, "--side", "Customer")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["meta"]["side"], "customer")
+
+    def test_one_sided_playbook_refused_for_the_other_side(self):
+        """A customer playbook holds customer positions; a supplier review must not use them silently."""
+        code, _, err = run_main(self.pb, "--topics", self.cat, "--side", "supplier")
+        self.assertEqual(code, 3)
+        self.assertIn("playbook is for side 'customer'; it cannot be used for side 'supplier'", err)
+
+    def test_nda_mutual_playbook_still_serves_one_side(self):
+        out = playbook_parse.parse(playbook("mutual", "nda.term"), NDA_CAT, "receiving")
+        self.assertEqual(out["meta"]["side"], "mutual")
+        self.assertEqual(out["silent_topics"], [])
 
     def test_unknown_side_is_bad_input(self):
         code, _, err = run_main(self.pb, "--topics", self.cat, "--side", "mutual")

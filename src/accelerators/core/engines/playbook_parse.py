@@ -150,6 +150,11 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
     sides = allowed_sides(catalogue_ids)
     if meta.get("side") and meta["side"].lower() not in sides:
         errors.append(f"side {meta['side']!r} is not one of {sorted(sides)}")
+    elif (side_filter and meta.get("side") and meta["side"].lower() not in SIDES
+          and side_filter.lower() != meta["side"].lower()):
+        # A one-sided contract playbook (customer, licensee, ...) holds that side's positions only; using it for the
+        # other side would apply the wrong positions silently. NDA sides keep their old behaviour (mutual playbooks).
+        errors.append(f"playbook is for side {meta['side'].lower()!r}; it cannot be used for side {side_filter!r}")
     seen = set()
     for t in topics:
         tid = t["id"]
