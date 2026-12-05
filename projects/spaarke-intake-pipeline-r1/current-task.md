@@ -1,6 +1,6 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
-> **Last Updated**: 2026-12-04 (task 022 started)
+> **Last Updated**: 2026-12-05 ~02:45Z (first real Front Door run at claim/approve; task 022 paused)
 > **Phase**: Phase 1. Done: 001–007, 009–017, 019, 020, 021, 023, 024, 025. 018 🔄 (claim/approve live check left). 008 🔄. **Active: task 022 (Console "Submit as a request", FR-14), rigor FULL, sonnet/high per POML (run by the Opus session).**
 
 ## Quick Recovery
@@ -41,7 +41,10 @@
 - **Approver:** the claim needs membership of the request's owning team. The owner's account is NOT a member (root BU). Candidate: `testuser1@spaarke.com` (BU1, Read-Write, linked contact used by one user only).
 - **Correction (2026-12-04, from the owner's attempt):** Spaarke-tenant accounts (testuser1@, the owner's spaarke.com) get "Your organization is not set up for Spaarke" in the BROWSER SPA. Its workforce link is the customer-HOME-directory sign-in only (`standalone-plane.ts` header; Spaarke's tenant is reserved in `backend-selection.ts`). Licensed Spaarke users reach the SPA only in the Teams tab. Browser requester = a WorkforceHome contact (Dewey Cheatham tenant: Tony Howe, Tracy Cheatham). Test User 1 approves in the model-driven app, not the SPA. The owner's spaarke.com contact is plane External (unusual; check if a submit from it is refused).
 
-## ACTIVE NOW (2026-12-04 ~16:30Z): quality alert #1821 test fix (owner go "Yes, fix it")
-- Uncommitted: `tests/unit/domain/Access/UntilReturnOwnNarrowingTests.cs` (new; tests only, no production change). It covers the 9 surviving or uncovered mutants on `SecureRootInheritance.Cascade.cs` lines 425-426, 575-576, 589, 592 and 601 (021b code).
-- Next: run it (`dotnet test tests/unit/Sprk.Bff.Api.Tests/ --filter FullyQualifiedName~UntilReturnOwnNarrowingTests`), prove each test by reverting, and if possible run Stryker locally on the file. Then commit by path, open a PR, tell uac-r2 (access code) and acclerator-r1.
-- Open owner question: the browser requester for the first Front Door test (Tony Howe or Tracy Cheatham). The first real run owes uac-r2 the ResolvedFallback result.
+## ACTIVE NOW (2026-12-05 ~02:45Z): first real Front Door run on dev, at the claim/approve step
+- **#1821:** PR #3671 open (tests only, 14 tests, mutants M1-M9 killed), uac-r2 access PASS; merge waits on the owner's go after Router + Client lint are green.
+- **Run:** RQST-0019 (synthetic NDA, requester Tony Howe), run 50bbaad2, Awaiting approval; 16/16 edits, 3 outputs + analysis. uac-r2 checks 1-3 all PASS (ResolvedFallback first-run item closed). Claim race on every continuation filed as #3688.
+- **Dev data done (owner go):** intake approval + triage policies applied and enabled; `signal-reevaluation` triggered (dev BFF host `spaarke-bff-dev.azurewebsites.net`; admin trigger with the az CLI login, scope api://1e40baad-…/.default). Signal SIG-1845 exists, team-owned.
+- **Now:** the owner opened Record Decisions on RQST-0019 in the MDA. The FOUND step shows "Someone in the request's legal team must claim this item before it is decided." and NO Claim button. Per `FoundStep.tsx:220-236` that text means the server's claim description has `canClaim` false AND `callerCanClaim` false for the signed-in user (not a host-wiring gap). Next: confirm which account is signed in (the owner's spaarke.com account is in the root BU; the claim needs the request's owning team + Read/Write + a single linked contact; see `IntakeWorkItemClaimHandler.DescribeAsync`). The expected approver is testuser1@spaarke.com.
+- **Open owner questions:** (1) acclerator-r1's fallback-rule change to `agreement-edit-plan` (+ replan) and re-running its evals (relayed approval not accepted; needs the owner's go here). (2) Merge #3671.
+- **Coordination recorded:** consolidation-r1 will extract the run core of IntakeRunJobHandler/IntakeRunStore after Phase 1 (with our agreement); FR-21 Copilot register rows go to it (`projects/spaarke-ai-platform-consolidation-r1/coordination/`).
