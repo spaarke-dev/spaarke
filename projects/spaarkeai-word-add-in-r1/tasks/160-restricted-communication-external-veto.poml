@@ -4,7 +4,7 @@
     <title>Task 144 prerequisite: a Restricted communication hides its documents from a record's external contacts (ExternalDocumentNarrowing leg)</title>
     <phase>Phase 7: email filing alignment (task 144, uac-r2 review 2026-12-04)</phase>
     <gate>startable after uac-r2 is told (ExternalAccess is parallel-safe false)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the external access narrowing (security); tags bff-api, auth.</rigor-reason>
     <model-tier>opus</model-tier>
