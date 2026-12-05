@@ -530,6 +530,93 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         Serialized(result).Should().NotContain(ForeignName).And.NotContain(OtherMattersDocument.ToString("D"));
     }
 
+    // ---- compose: the result stays under 64 KiB (NFR-02, task 042) --------------------------------------------------------------
+
+    [Theory]
+    [InlineData('語')]
+    [InlineData('"')]
+    public async Task ComposeEmail_ABodyWithinTheCharacterLimitThatEncodesPast64KiB_IsRefusedWithTheFix(char expensive)
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            body = new string(expensive, ComposeEmailTool.BodyMaxLength),
+        });
+
+        var (code, status, message) = ErrorOf(result);
+        (code, status, message).Should().Be((DocumentToolSupport.InvalidArgumentReasonCode, StatusCodes.Status400BadRequest, ComposeEmailTool.DraftTooLong));
+        ComposeEmailTool.WireBytes(result).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes);
+        _world.Host.EmailSender.Sent.Should().BeEmpty("compose never sends");
+    }
+
+    [Fact]
+    public async Task ComposeEmail_APlainBodyAtTheCharacterLimit_OpensUnder64KiB()
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        var paragraph = "Please review the indemnity clause and the limitation of liability, and confirm the wording.\n\n";
+        var body = string.Concat(Enumerable.Repeat(paragraph, ComposeEmailTool.BodyMaxLength / paragraph.Length + 1))[..ComposeEmailTool.BodyMaxLength];
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            to = Enumerable.Range(0, 20).Select(i => $"person{i}@example.test").ToArray(),
+            subject = "Master services agreement: next steps",
+            body,
+            suggestedDocumentIds = new[] { MatterDocument.ToString("D") },
+        });
+
+        result.IsError.Should().NotBe(true, Serialized(result));
+        ComposeEmailTool.WireBytes(result).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes);
+    }
+
+    [Fact]
+    public async Task ComposeEmail_AtThe64KiBBoundary_OpensJustUnderAndRefusesAtTheLimit()
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        Task<CallToolResult> ComposeQuotes(int count) =>
+            _world.ComposeAsync(_world.CallerContext(), new { matterId = Matter.ToString("D"), body = new string('"', count) });
+
+        // The smallest body of quote marks (each about a dozen wire bytes) that is refused.
+        int low = 1, high = ComposeEmailTool.BodyMaxLength;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if ((await ComposeQuotes(middle)).IsError == true) { high = middle; } else { low = middle + 1; }
+        }
+
+        var refused = await ComposeQuotes(low);
+        var opened = await ComposeQuotes(low - 1);
+
+        ErrorOf(refused).Should().Be((DocumentToolSupport.InvalidArgumentReasonCode, StatusCodes.Status400BadRequest, ComposeEmailTool.DraftTooLong));
+        ComposeEmailTool.DraftTooLong.Should().Contain(
+            ComposeEmailTool.BodyMaxLength.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), "the refusal states the real character limit");
+        opened.IsError.Should().NotBe(true, "one quote mark fewer fits");
+        var openedBytes = Encoding.UTF8.GetByteCount(Serialized(opened));
+        openedBytes.Should().BeLessThan(DocumentToolSupport.ResultLimitBytes)
+            .And.BeGreaterThan(DocumentToolSupport.ResultLimitBytes - 16, "the guard refuses only at the 64 KiB limit, not well below it");
+    }
+
+    [Fact]
+    public async Task ComposeEmail_ARecipientLongerThanAnEmailAddressCanBe_IsRefusedAsAWrongArgument()
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            to = new[] { new string('a', ComposeEmailTool.ItemMaxLength - 7) + "@x.test", new string('b', ComposeEmailTool.ItemMaxLength) + "@x.test" },
+        });
+
+        var (code, status, _) = ErrorOf(result);
+        (code, status).Should().Be((DocumentToolSupport.InvalidArgumentReasonCode, StatusCodes.Status400BadRequest));
+        _world.Host.EmailSender.Sent.Should().BeEmpty("compose never sends");
+    }
+
     // ---- logs (NFR-05) ---------------------------------------------------------------------------------------------------------
 
     [Fact]

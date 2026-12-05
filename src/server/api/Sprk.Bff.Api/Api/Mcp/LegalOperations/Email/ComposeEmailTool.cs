@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Spaarke.Dataverse;
@@ -65,11 +66,18 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     /// <summary>The longest subject accepted, in characters.</summary>
     internal const int SubjectMaxLength = 400;
 
-    /// <summary>The longest body accepted, in characters (the draft must stay under the 64 KiB result limit, NFR-02).</summary>
+    /// <summary>
+    /// The longest body accepted, in characters. The character limit alone does not keep the draft under the 64 KiB result limit
+    /// (NFR-02): the wire escapes a non-ASCII character as six bytes and a quote mark as twelve, so <see cref="RunAsync"/> also refuses a
+    /// draft whose result would reach the limit (task 042).
+    /// </summary>
     internal const int BodyMaxLength = 20_000;
 
     /// <summary>The most recipients (To and Cc each) and suggested documents accepted.</summary>
     internal const int ListMaxItems = 50;
+
+    /// <summary>The longest single list item accepted, in characters: an email address is at most 320 (RFC 3696); a document id is 36.</summary>
+    internal const int ItemMaxLength = 320;
 
     private static readonly string[] Arguments =
         [MatterIdArgument, ToArgument, CcArgument, SubjectArgument, BodyArgument, SuggestedDocumentIdsArgument];
@@ -207,8 +215,23 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             new Regarding(MatterEntityType, input.MatterId.ToString("D"), null),
             suggested);
 
-        return DecisionToolCall.Success(TextOf(input, suggested), new ComposeBody(draft));
+        // NFR-02: the whole result stays under 64 KiB as the wire writes it. A body within BodyMaxLength can still pass it when it is
+        // mostly non-ASCII text or quote marks; such a draft is refused with the fix, never cut (a cut body would change what the user sends).
+        var result = DecisionToolCall.Success(TextOf(input, suggested), new ComposeBody(draft));
+        return WireBytes(result) < DocumentToolSupport.ResultLimitBytes
+            ? result
+            : DocumentToolSupport.InvalidArgument(DraftTooLong, http);
     }
+
+    /// <summary>The fix for a draft whose result would reach the 64 KiB limit (names arguments only, never their values).</summary>
+    internal const string DraftTooLong =
+        $"The draft is too long to open in one call. A {BodyArgument} of plain English letters may be up to 20,000 characters, but "
+        + "text in other alphabets, accented letters and quote marks take several times more room: keep such a body to about 5,000 "
+        + $"characters, or send fewer {ToArgument}/{CcArgument} addresses, then call {ToolName} again.";
+
+    /// <summary>The size of <paramref name="result"/> as the MCP wire writes it, in UTF-8 bytes.</summary>
+    internal static int WireBytes(CallToolResult result) =>
+        Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions));
 
     /// <summary>
     /// The model-visible text: the fields the model supplied, the kept document names (each on one line), and that the user reviews and
@@ -279,7 +302,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     {
         ["type"] = "array",
         ["maxItems"] = ListMaxItems,
-        ["items"] = new JsonObject { ["type"] = "string" },
+        ["items"] = new JsonObject { ["type"] = "string", ["maxLength"] = ItemMaxLength },
         ["description"] = description,
     };
 
@@ -317,7 +340,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
         input = null!;
         error = null;
         var fix = $"{ToolName} takes {MatterIdArgument} (required) and optionally {ToArgument}, {CcArgument} and {SuggestedDocumentIdsArgument} "
-                  + $"(lists of text, at most {ListMaxItems} each), {SubjectArgument} (at most {SubjectMaxLength} characters) and {BodyArgument} "
+                  + $"(lists of text, at most {ListMaxItems} items of at most {ItemMaxLength} characters each), {SubjectArgument} (at most {SubjectMaxLength} characters) and {BodyArgument} "
                   + $"(plain text, at most {BodyMaxLength} characters). Send the call again with just those.";
         if (arguments is null || arguments.Keys.Any(k => !Arguments.Contains(k, StringComparer.Ordinal)))
         {
@@ -384,7 +407,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
         var read = new List<string>();
         foreach (var item in element.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()) || item.GetString()!.Length > ItemMaxLength)
             {
                 return false;
             }
