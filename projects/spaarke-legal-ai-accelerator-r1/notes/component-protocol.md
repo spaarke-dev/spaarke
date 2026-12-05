@@ -101,6 +101,7 @@ This is the "skills-only plugin plus code-only plugin" idea in a form the platfo
 
 - **Copilot chooses the skill**, not us. It matches the user's request against the descriptions of the enabled skills (✅ "Review this NDA" picked `nda-review`; an MSA went to `review-contract`, T-09). Users can force a choice with the `/` menu or a skill chip (✅ Cowork; ✗ Word for our package).
 - **Toggles are per user and per app** (✅ ours was on in Cowork and off in Word). An admin can deploy plugins to people or groups (📄) but cannot force per-app toggles (❓).
+  - *Added 2026-12-05 (reported by specialist-legal-agents-r1, not checked here):* an admin can also **Block** a Cowork plugin for the whole tenant, or scope it to groups, in Agents › Tools (Learn "Manage plugins for Cowork", 2026-11-25). Message-center post MC1509799 names an admin toggle for the Legal plugin. So an org can turn Legal for Cowork off centrally. Users can still switch deployed plugins on or off per device.
 - **Protocol:**
   - Toggles are set once per role, not per task. Onboarding gives a recommended set per role; e.g. NDA attorney: Legal for Cowork on, Spaarke Knowledge on, Spaarke Engines on in Cowork.
   - Users should not need to switch plugins while working.

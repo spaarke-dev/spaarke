@@ -2,6 +2,12 @@
 
 Plugin **Legal for Cowork** by Microsoft Corporation, version 1.0.10, extracted 2026-11-05.
 
+**Licence: MIT, "Copyright (c) Microsoft Corporation"** (checked 2026-12-05): `microsoft/cat-agent-skills`,
+`submissions/legal-for-cowork/LICENSE.txt` (identical to the repo's root `LICENSE`). Microsoft's skills page,
+https://microsoft.github.io/cat-agent-skills/skills/legal-for-cowork, calls it "an example implementation provided
+as-is". The notice is kept with these copies in `LICENSE-microsoft.txt`. Adapting a text is allowed, but the copy must
+carry that notice. Neither page says the skills derive from Anthropic's `claude-for-legal` (Apache 2.0).
+
 | Skill | Description |
 |---|---|
 | [analyze-related-contracts](analyze-related-contracts.md) | Analyzes how a set of contracts relate and produces a Related Contracts Report: which document amends, restates, replaces or terminates which, the effective sequence, and the currently operative version of each key term with its governing clause. Read-only on sources. Use when the user asks "how do these contracts relate", "which amendment is currently operative", "build a related contracts report", "map this contract family", "which version of this term applies now", or supplies amendments, restatements, SOWs, variations or novations and asks what is still in force. Do NOT use for one agreement family answered inline in chat — use legal-reasoning instead; for the same fields compared across documents use compare-key-terms, and for duties and dates use extract-obligations-and-deadlines. |
