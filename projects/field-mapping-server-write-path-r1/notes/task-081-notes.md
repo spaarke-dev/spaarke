@@ -95,3 +95,16 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
   1. The owner runs ONE Regenerate ribbon metadata, covering theme r3 and 081.
   2. Then check the app feed and the forms in the UI.
   3. Commit the re-exported SpaarkeMaster RibbonDiff copies of the 8 tables.
+
+## After Regenerate (20:51Z): puzzle icon, so #3736 extended
+
+- **What the owner saw:** the Matter form New is in the right place, but shows the fallback puzzle icon. `ModernImage="CommandBarNewIcon"` is not a modern icon name; theme r3 saw the same on the wizard grid buttons.
+- **Fix** (#3736, commit 5764757de0):
+  - the generator writes `ModernImage="Add"` (the Create menu's +);
+  - `-Verify` fails on any other icon name, or on an icon it could not read;
+  - the ArchTest fails on `CommandBarNewIcon`.
+- **Gates:** Pester 54/54; the 4 icon tests fail against the previous scripts. ArchTests 19/19.
+- **To apply on dev:** after #3736 merges, re-import the 8 tables (same method), publish them, run `-Verify`, then Regenerate. This needs the owner's go.
+- **uac-r2's SecureChild check failure** (sprk_billingevent, secure_child_ribbon.js), facts sent to uac-r2:
+  - On dev, `secure_child_ribbon.js` is byte-identical to the 16:31Z export and to master. Our import rewrote it with the same content at 16:50:57Z.
+  - sprk_billingevent's RibbonDiff in the 16:31Z export held only theme r3's ThemeSwitch ids. Our import wrote that back unchanged and did not publish the table.
