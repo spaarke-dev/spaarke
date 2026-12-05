@@ -1011,6 +1011,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
         static void ObserveFault(Task task) =>
             _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                // Stryker disable once Bitwise : `&` gives None, and a continuation that runs on every outcome observes the fault all the same (#1821).
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
@@ -1164,9 +1165,9 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 (long)AccessStepTimeLimit.TotalMilliseconds);
         }
 
-        var trim = inTime && answer is not null
-            ? answer
-            : new RetrievalTrimResult<SearchResult>(Array.Empty<SearchResult>(), RetrievalTrimOutcome.CheckFailed, response.Results.Count);
+        // A trim that ran out of time has no answer, so it withholds every row.
+        var trim = answer
+            ?? new RetrievalTrimResult<SearchResult>(Array.Empty<SearchResult>(), RetrievalTrimOutcome.CheckFailed, response.Results.Count);
         if (trim.Withheld)
         {
             logger.LogWarning(
