@@ -46,7 +46,7 @@ accelerator-r1 ranks what a Spaarke legal user would miss, most to least.
 | — | drafting, memo, chronology, minutes, matters, jurisdictions, regulatory gaps, explain, improve-prompt | No | Leave to general Copilot; revisit on user feedback |
 
 **Source texts:**
-- **Microsoft's** texts are MIT per Microsoft's page. Confirm the licence file in the repo before adapting them; the accelerator recorded no licence.
+- **Microsoft's** texts are MIT, **confirmed** by accelerator-r1 in the repo: `microsoft/cat-agent-skills` `submissions/legal-for-cowork/LICENSE.txt`, "Copyright (c) Microsoft Corporation". There is no mention of Anthropic. Its copies carry the notice (accelerator commit 4b7f75e7d5). Any adaptation must keep the notice.
 - **Anthropic's** `claude-for-legal` is Apache 2.0. Keep its notices.
 
 Either source gives a starting point. Our versions add what Microsoft's lack: the attorney's profile and positions, server-side gates, Spaarke data and the route tracking code.
@@ -81,7 +81,7 @@ Either source gives a starting point. Our versions add what Microsoft's lack: th
 1. **Keep the Word legal plugin on.** It is the piggy-back that works.
 2. **Make "Legal for Cowork off for Spaarke users" the target setup**, and treat it as an admin setting, not a user toggle:
    - Admins can **Block** a plugin for the tenant or scope it to groups (Learn "Manage plugins for Cowork"; MC1509799 names an admin toggle).
-   - It can be enforced per customer through the deployment guide, so it is not "a per-user toggle we can't enforce".
+   - It can be enforced per customer through the deployment guide. accelerator-r1 withdrew its "can't enforce" point (2026-12-05).
 3. **Switch it off only once ranks 1–2 exist in the Spaarke plugin**, so a user loses nothing they use. Until then, keep the G6 mitigations:
    - the agent front door;
    - descriptions that name their neighbours;
