@@ -1,0 +1,123 @@
+# Data processing agreement (DPA) topic catalogue (controller-to-processor, built around GDPR Article 28 with US
+# state-law service-provider terms): the join key between playbooks, house positions, review results, evals and
+# Word playbooks.
+# IDs are stable: never rename or reuse one. Retire a topic by setting `status: retired`.
+# Status: TEST catalogue, not attorney-approved (design §8.4). Written for Phase 1 row 23 (D-A13, 2026-12-05).
+#
+# Fields: as in practices/msa/topics.yaml (id dpa.<kebab>). No cuad field: CUAD has no DPA categories.
+# party_sides: the review sides for this practice. playbook_parse.py accepts only the NDA sides today; playbooks
+# for this practice need the per-practice sides change (task 2) before they parse.
+practice: dpa
+version: '0.1.0'
+status: mvp-test
+party_sides: [controller, processor]
+topics:
+  - id: dpa.processing-description
+    title: Description of processing
+    question: Are the subject matter, duration, nature, purpose, data types and data subjects described (Art. 28(3))?
+    look_for: ['subject matter', 'nature and purpose', 'categories of personal data', 'categories of data subjects', 'Annex']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.instructions
+    title: Documented instructions
+    question: Does the processor act only on documented instructions and say when an instruction breaks the law?
+    look_for: ['documented instructions', 'only on', 'infringes', 'inform the controller']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.processor-own-use
+    title: Processor's own use of data
+    question: Is the processor barred from using the data for its own purposes, such as analytics, product improvement or AI training?
+    look_for: ['own purposes', 'aggregated', 'anonymised', 'improve', 'train']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.personnel-confidentiality
+    title: Confidentiality of personnel
+    question: Are people authorised to process the data bound by confidentiality?
+    look_for: ['confidentiality', 'authorised to process', 'statutory obligation']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.security
+    title: Security measures
+    question: Are appropriate technical and organisational measures (Art. 32) specified, and can they be reduced?
+    look_for: ['technical and organisational measures', 'Article 32', 'security measures', 'encryption', 'Annex II']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.sub-processors
+    title: Sub-processors
+    question: How are sub-processors authorised, notified and objected to, and do the same obligations flow down?
+    look_for: ['sub-processor', 'subprocessor', 'general written authorisation', 'object', 'flow down']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.international-transfers
+    title: International transfers
+    question: Are transfers outside the EEA/UK covered by a valid mechanism (SCCs, adequacy, IDTA) with transfer assessments?
+    look_for: ['Standard Contractual Clauses', 'third country', 'transfer', 'adequacy', 'IDTA']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.data-subject-rights
+    title: Data subject requests
+    question: Must the processor help answer data subject requests, promptly and at whose cost?
+    look_for: ['data subject', 'requests', 'exercise of rights', 'assist the controller']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.breach-notification
+    title: Personal data breach notice
+    question: How fast must the processor report a breach, and with what information and cooperation?
+    look_for: ['personal data breach', 'without undue delay', 'hours', 'notify', 'becoming aware']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.dpia-assistance
+    title: DPIA and consultation assistance
+    question: Must the processor help with impact assessments and prior consultation with regulators?
+    look_for: ['data protection impact assessment', 'DPIA', 'prior consultation', 'supervisory authority']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.deletion-return
+    title: Deletion or return at end
+    question: Must the processor delete or return the data at the end of the services, by when, and with certification?
+    look_for: ['delete or return', 'end of the provision', 'certify', 'days after termination', 'backups']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.audit
+    title: Audits and information
+    question: Can the controller audit or rely on certifications, how often, on what notice and at whose cost?
+    look_for: ['audit', 'inspection', 'SOC 2', 'ISO 27001', 'make available all information']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.government-access
+    title: Government access requests
+    question: Must the processor challenge and notify the controller of public-authority requests where lawful?
+    look_for: ['public authority', 'government', 'law enforcement', 'legally binding request', 'challenge']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.liability
+    title: Liability under the DPA
+    question: Does the main agreement's cap apply to DPA breaches, and are regulatory fines or data claims carved out?
+    look_for: ['liability', 'limitation', 'subject to the', 'fines', 'indemnify']
+    sides: [controller, processor]
+    default_priority: High
+  - id: dpa.us-service-provider
+    title: US state-law service-provider terms
+    question: Are the CCPA/CPRA and similar service-provider restrictions included (no selling, sharing or combining)?
+    look_for: ['CCPA', 'CPRA', 'service provider', 'sell', 'share', 'business purpose']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.precedence
+    title: Order of precedence
+    question: Does the DPA, and the SCCs where used, prevail over the main agreement on data protection?
+    look_for: ['precedence', 'in the event of a conflict', 'prevail', 'Standard Contractual Clauses']
+    sides: [controller, processor]
+    default_priority: Medium
+  - id: dpa.records-compliance
+    title: Records and compliance notice
+    question: Does the processor keep processing records and tell the controller if it can no longer comply?
+    look_for: ['records of processing', 'Article 30', 'no longer able', 'notify']
+    sides: [controller, processor]
+    default_priority: Low
+  - id: dpa.housekeeping
+    title: Housekeeping
+    question: Are the parties, roles, linked agreement, annexes and signature blocks complete and consistent?
+    look_for: ['Annex', 'Effective Date', 'IN WITNESS WHEREOF', 'By:', 'Name:', 'Title:']
+    aliases: ['Execution', 'Signature block', 'Signing']
+    sides: [controller, processor]
+    default_priority: Low
