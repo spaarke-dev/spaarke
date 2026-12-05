@@ -244,11 +244,19 @@ public class PlaybookService : IPlaybookService
         var entity = await response.Content.ReadFromJsonAsync<PlaybookEntity>(JsonOptions, cancellationToken);
         if (entity == null) return null;
 
-        // Load N:N relationships
-        var actionIds = await GetRelatedIdsAsync(playbookId, ActionRelationship, "sprk_analysisactions", "sprk_analysisactionid", cancellationToken);
-        var skillIds = await GetRelatedIdsAsync(playbookId, SkillRelationship, "sprk_analysisskills", "sprk_analysisskillid", cancellationToken);
-        var knowledgeIds = await GetRelatedIdsAsync(playbookId, KnowledgeRelationship, "sprk_analysisknowledges", "sprk_analysisknowledgeid", cancellationToken);
-        var toolIds = await GetRelatedIdsAsync(playbookId, ToolRelationship, "sprk_analysistools", "sprk_analysistoolid", cancellationToken);
+        // Load N:N relationships. #3731: the four reads are independent, so they are asked together (four at most, on the
+        // one HttpClient, which supports concurrent sends) and every one is awaited before the response is built. Each read
+        // keeps its own answer exactly as before (GetRelatedIdsAsync answers an empty list on a failure; anything it throws
+        // still fails the whole load).
+        var actionTask = GetRelatedIdsAsync(playbookId, ActionRelationship, "sprk_analysisactions", "sprk_analysisactionid", cancellationToken);
+        var skillTask = GetRelatedIdsAsync(playbookId, SkillRelationship, "sprk_analysisskills", "sprk_analysisskillid", cancellationToken);
+        var knowledgeTask = GetRelatedIdsAsync(playbookId, KnowledgeRelationship, "sprk_analysisknowledges", "sprk_analysisknowledgeid", cancellationToken);
+        var toolTask = GetRelatedIdsAsync(playbookId, ToolRelationship, "sprk_analysistools", "sprk_analysistoolid", cancellationToken);
+        await Task.WhenAll(actionTask, skillTask, knowledgeTask, toolTask);
+        var actionIds = await actionTask;
+        var skillIds = await skillTask;
+        var knowledgeIds = await knowledgeTask;
+        var toolIds = await toolTask;
 
         return new PlaybookResponse
         {
