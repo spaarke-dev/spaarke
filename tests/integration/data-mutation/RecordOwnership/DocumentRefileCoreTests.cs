@@ -41,6 +41,11 @@ public sealed class DocumentRefileCoreTests
     private static readonly Guid CallerOid = Guid.Parse("15915915-0000-4000-8000-000000000006");
     private static readonly Guid SecureProject = Guid.Parse("15915915-0000-4000-8000-000000000007");
     private static readonly Guid SomeoneElse = Guid.Parse("15915915-0000-4000-8000-000000000008");
+    private static readonly Guid Communication = Guid.Parse("15915915-0000-4000-8000-000000000009");
+    private static readonly Guid OtherCommunication = Guid.Parse("15915915-0000-4000-8000-00000000000a");
+    private static readonly Guid EmlDocument = Guid.Parse("15915915-0000-4000-8000-00000000000b");
+
+    private static EntityReference CommunicationRef(Guid id) => new("sprk_communication", id);
 
     private static IReadOnlyDictionary<string, EntityReference?> Changes(params (string Column, EntityReference? Target)[] changes) =>
         changes.ToDictionary(c => c.Column, c => c.Target);
@@ -69,6 +74,28 @@ public sealed class DocumentRefileCoreTests
                 ("owningteam", new EntityReference("team", SecureChildShareWorld.GeneralTeam)),
                 ("sprk_matter", Matter(OldMatter)));
             Stamps.Add("sprk_document", DocumentId, ("sprk_matter", Matter(NewMatter)));
+        }
+
+        /// <summary>The rows the NO-caller kind reads app-only (the document, its parent .eml, the communication) — a world of
+        /// its own, so those reads never count as the reconciler's.</summary>
+        public SecureChildShareWorld Filing { get; } = SecureChildShareWorld.Standard();
+
+        /// <summary>No caller, re-filing an email document of <see cref="Communication"/>.</summary>
+        public DocumentRefileCaller NoCaller() =>
+            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object);
+
+        /// <summary>The document is <see cref="Communication"/>'s own (its sprk_relatedcommunication), and the
+        /// communication is filed to <paramref name="regarding"/> (typed regarding lookups).</summary>
+        public Rig DocumentOfTheCommunication(params (string Column, EntityReference Record)[] regarding)
+        {
+            Filing.Add("sprk_document", DocumentId, ("sprk_relatedcommunication", CommunicationRef(Communication)));
+            return FiledTo(regarding);
+        }
+
+        public Rig FiledTo(params (string Column, EntityReference Record)[] regarding)
+        {
+            Filing.Add("sprk_communication", Communication, regarding.Select(r => (r.Column, (object)r.Record)).ToArray());
+            return this;
         }
 
         public int ReconcilerReads => Shares.Queries.Count + Shares.RowReads;
@@ -208,7 +235,7 @@ public sealed class DocumentRefileCoreTests
             CancellationToken.None);
 
         outcome.IsWritten.Should().BeTrue();
-        rig.Access.Invocations.Should().BeEmpty("a clear files the document under nothing new");
+        rig.Access.Invocations.Should().BeEmpty("a cleared lookup names no record, so no AppendTo is asked");
         rig.Writes.Should().Be(1);
         rig.Reparents.Should().ContainSingle().Which.ParentChanges.Should().ContainKey("sprk_matter").WhoseValue.Should().BeNull();
         var afterRestamp = rig.Steps.Last().ReconcilerReads;
@@ -229,7 +256,7 @@ public sealed class DocumentRefileCoreTests
         rig.Reparents.Should().BeEmpty();
         rig.Access.Invocations.Should().BeEmpty();
         rig.Writes.Should().Be(1);
-        rig.ReconcilerReads.Should().Be(0, "no isolation read and no after-refile step for a write that files nothing new");
+        rig.ReconcilerReads.Should().Be(0, "no isolation read and no after-refile step for a change with no parent lookup");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -316,7 +343,8 @@ public sealed class DocumentRefileCoreTests
             CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode,
-            "the external document narrowing needs the request, so the question cannot be answered: denied");
+            "an impersonated user can be an external B2B guest, whose filing under a document needs the external document " +
+            "narrowing, which this caller cannot run: denied (fails closed)");
         rig.Access.Invocations.Should().BeEmpty();
         rig.Reparents.Should().BeEmpty();
         rig.Writes.Should().Be(0);
@@ -327,13 +355,12 @@ public sealed class DocumentRefileCoreTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task RefileAsync_NoCaller_UnderItsStoredFiling_IsWrittenWithoutACheck_AndHandsTheReparentNoCaller()
+    public async Task RefileAsync_NoCaller_UnderTheCommunicationsStoredFiling_IsWrittenWithoutACheck_AndHandsTheReparentNoCaller()
     {
-        var rig = new Rig();
+        var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(NewMatter)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), DocumentRefileCaller.None([Matter(NewMatter)])),
-            CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
 
         outcome.IsWritten.Should().BeTrue();
         rig.Writes.Should().Be(1);
@@ -344,13 +371,29 @@ public sealed class DocumentRefileCoreTests
     }
 
     [Fact]
-    public async Task RefileAsync_NoCaller_UnderARecordOutsideItsStoredFiling_IsDenied_AndNothingIsWritten()
+    public async Task RefileAsync_NoCaller_AnAttachmentOfTheCommunicationsEml_IsTheCommunicationsDocument_AndIsWritten()
     {
-        var rig = new Rig();
+        var rig = new Rig().FiledTo(("sprk_regardingmatter", Matter(NewMatter)));
+        rig.Filing.Add("sprk_document", EmlDocument,
+            ("sprk_relatedcommunication", CommunicationRef(Communication)), ("sprk_isemailarchive", true));
+        rig.Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
 
         var outcome = await rig.Core().RefileAsync(
-            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), DocumentRefileCaller.None([Matter(OldMatter)])),
-            CancellationToken.None);
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Writes.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task RefileAsync_NoCaller_UnderARecordOutsideTheCommunicationsStoredFiling_IsDenied_AndNothingIsWritten()
+    {
+        // The communication is filed to OldMatter; the writer asks for NewMatter. Only the communication's own stored
+        // regarding records may be written without a check — whatever the writer believes the filing is.
+        var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(OldMatter)));
+
+        var outcome = await rig.Core().RefileAsync(
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
 
         outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
         rig.Reparents.Should().BeEmpty();
@@ -359,9 +402,45 @@ public sealed class DocumentRefileCoreTests
     }
 
     [Fact]
+    public async Task RefileAsync_NoCaller_ADocumentThatIsNotTheCommunications_IsRefused_EvenUnderItsFiling_AndNothingIsWritten()
+    {
+        // The document belongs to ANOTHER communication; its parent is the communication's own record but not an .eml.
+        // Neither makes it an email document of the communication (review R2-S4), so nothing is written, even to a target
+        // that IS the communication's filing.
+        var rig = new Rig().FiledTo(("sprk_regardingmatter", Matter(NewMatter)));
+        rig.Filing.Add("sprk_document", EmlDocument, ("sprk_relatedcommunication", CommunicationRef(Communication)));
+        rig.Filing.Add("sprk_document", DocumentId,
+            ("sprk_relatedcommunication", CommunicationRef(OtherCommunication)),
+            ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
+
+        var outcome = await rig.Core().RefileAsync(
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+        rig.Steps.Should().BeEmpty("no restamp");
+        rig.ReconcilerReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RefileAsync_NoCaller_WhenTheMembershipReadFaults_IsDenied_AndNothingIsWritten()
+    {
+        var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(NewMatter)));
+        rig.Filing.FailingRowReadsOf("sprk_document", DocumentId);
+
+        var outcome = await rig.Core().RefileAsync(
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode, "fails closed");
+        rig.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
+    [Fact]
     public async Task RefileAsync_NoCaller_MovingASecureDocumentOutOfItsSecureRecord_IsHeld_AndNothingIsWritten()
     {
-        // The REAL resolver: a secure document, filed under the secure project, moved to its stored filing's ordinary matter.
+        // The REAL resolver: a secure document, filed under the secure project, moved to its communication's ordinary matter.
         var directory = OwnershipDirectory.Standard()
             .WithSecureRoot("sprk_project", SecureProject)
             .WithOrdinaryRoot("sprk_matter", NewMatter)
@@ -371,10 +450,10 @@ public sealed class DocumentRefileCoreTests
                     ["sprk_project"] = new EntityReference("sprk_project", SecureProject),
                     ["createdby"] = new EntityReference("systemuser", SomeoneElse),
                 });
-        var rig = new Rig();
+        var rig = new Rig().DocumentOfTheCommunication(("sprk_regardingmatter", Matter(NewMatter)));
 
         var outcome = await rig.Core(directory.Resolver()).RefileAsync(
-            rig.Request(Changes(("sprk_project", null), ("sprk_matter", Matter(NewMatter))), DocumentRefileCaller.None([Matter(NewMatter)])),
+            rig.Request(Changes(("sprk_project", null), ("sprk_matter", Matter(NewMatter))), rig.NoCaller()),
             CancellationToken.None);
 
         outcome.IsWritten.Should().BeFalse();

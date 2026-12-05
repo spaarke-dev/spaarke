@@ -177,10 +177,11 @@ public static class DataverseDocumentsEndpoints
                 }
 
                 // Task 146 / task 159 (word-add-in-r1; uac-r2 review M2): the update runs through THE document re-file core.
-                // An update that FILES the document under a record (a matter, project, parent document, …) is a reparent —
-                // AppendTo on every new parent asked as this caller, the isolation read, the owner re-derived over every
-                // parent it will have (secure-if-any) BEFORE the lookup is written with this caller's F3 rights, then the
-                // re-stamp and the step after a re-file. Any other update is a plain write, then the re-stamp. A denial or
+                // An update that sets or clears a parent lookup (a matter, project, parent document, …) is a reparent —
+                // AppendTo on every new parent asked as this caller (a clear names none), the isolation read, the owner
+                // re-derived over every parent it will have (secure-if-any) BEFORE the lookup is written with this caller's
+                // F3 rights, then the re-stamp and the step after a re-file. Only an update with no parent lookup is a plain
+                // write, then the re-stamp. A denial or
                 // refusal writes nothing (403 / 409 + reason code); a Dataverse fault propagates to the 500 below.
                 var refile = await new Sprk.Bff.Api.Services.Documents.DocumentRefileCore(ownershipResolver, restamper, children, logger)
                     .RefileAsync(
