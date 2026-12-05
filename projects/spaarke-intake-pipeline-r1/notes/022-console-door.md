@@ -132,3 +132,15 @@ A per-item action (ASSISTANT-UI-ELEMENT-CRITERIA §2, Q3), rendered locally besi
   - ADR010 + RouteAuthorizationGuard: 122.
   - jest `src/components/conversation`: 781 (25 new action, 3 new mount).
   - The full BFF suite hit its 50-min timeout and the host crashed under machine load. All 17 tests it reported failing pass on their own (252 + 226). The remainder of the suite runs in CI on the PR.
+
+## uac-r2 ruling (2026-12-05, on 0635145c92)
+
+- **Result:** all four points accepted as built, with no F-class finding.
+  - Owner question before create: accepted. A caller flagged external resolves through the resolver to the customer business unit's team, so keep asking the resolver; never read the business unit directly.
+  - Census Waived/Permanent: correct, not Routed. Revisit only if a Console request is ever filed under a secure record.
+  - ConsoleReturn: the same release as 021b.
+  - The FindOwnedSessionAsync and PostUploadFollowUp refactors: accepted.
+- **Conditions:**
+  - The upload stays allow-listed to ResolvedFallback with a non-empty container.
+  - The Console door stays off. Turning it on is an owner decision, and the dev deploy goes through uac-r2 for an exact SHA.
+- **Next pass:** no further uac-r2 pass unless the owner, container or release code changes.

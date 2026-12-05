@@ -29,7 +29,7 @@
 | 019 | Console decides intake items in the shared Decision wizard: no-dismissal path, triage left-open note, Claim in the wizard AND on the Worklist row, intake work type (FR-11; revised 2026-11-30, no separate card; must land before either intake policy is enabled) | 1 | ✅ [done] | 017, 016 | P1-D | sonnet / high |
 | 020 | Stage status on every step + opt-in status emails (FR-12) | 1 | ✅ [done] (merged 0f5fe458a7; notes/020-status-emails.md) | 013, 010, 006 | P1-E | sonnet / high |
 | 021 | Front Door door: request + run on submit, Front Door return (FR-13) | 1 | ✅ [done] (PR #3610 merged 2e39d49cab 2026-12-03; uac-r2 PASS; not yet on dev; notes/021-front-door-door.md) | 013, 010 | P1-F | opus / high |
-| 022 | Console "Submit as a request" + POST /api/intake/requests (FR-14) | 1 | 🔲 [open] | 013, 010 | P1-G | sonnet / high |
+| 022 | Console "Submit as a request" + POST /api/intake/requests (FR-14) | 1 | ✅ [done] 0635145c92 (Console door ships off; uac-r2 accepted) | 013, 010 | P1-G | sonnet / high |
 | 023 | Run admin endpoints + DLQ re-drive (FR-15, §10.1 item 3; 2 review passes, notes `notes/023-run-admin.md`) | 1 | ✅ [done] | 013, 011 | P1-D | sonnet / high |
 | 024 | Run status API, internal + external (FR-16) | 1 | ✅ [done] (merged; notes/024-run-status-api.md; PR needs uac-r2 access read + #2393) | 013 | P1-E | opus / high |
 | 025 | Claim as a server-described capability of Decide-lane Work Items: row `claim`, plan `prerequisites`, `POST /api/v1/signals/{signalId}/claim` with a per-core-table handler; retires the intake claim route and 019's client Claim seams (FR-11; owner 2026-11-30; uac-r2 pins + ontology-r1 conditions in `notes/claim-capability-design.md`) | 1 | ✅ [done] | 017, 019 | P1-D (after 019) | opus / high |
