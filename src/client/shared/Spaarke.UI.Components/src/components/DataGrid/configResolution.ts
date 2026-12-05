@@ -234,7 +234,10 @@ export function collectRequestedAttributeNames(
   for (const name of Object.keys(configRecord?.columns ?? {})) add(name);
   const chips = configRecord?.filterChips;
   for (const name of chips?.allowlist ?? []) add(name);
-  for (const chip of chips?.explicit ?? []) add(chip?.field);
+  for (const chip of chips?.explicit ?? []) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- configjson is parsed record JSON: a null entry must be skipped, not throw
+    add(chip?.field);
+  }
 
   return names.size > 0 ? [...names] : undefined;
 }
