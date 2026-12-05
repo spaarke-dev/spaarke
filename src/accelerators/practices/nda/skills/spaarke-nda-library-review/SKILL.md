@@ -1,12 +1,12 @@
 ---
 name: spaarke-nda-library-review
-description: Review a folder or set of NDAs (nondisclosure or confidentiality agreements) against one NDA playbook and deliver a library grid - one row per agreement, one column per playbook topic, each cell rated GREEN, YELLOW or RED with the clause and a quote checked by script - as an Excel workbook and an HTML heatmap. Use for "review all the NDAs in this folder", "run our NDA playbook across these agreements", "NDA library review", "which of these NDAs have red flags", "tabular review of these NDAs". Do NOT use for a single NDA that needs a redline (use spaarke-nda-review), for key-term extraction without a playbook (use compare-key-terms), for non-NDA contracts (use review-contract), or for summarizing redlines (use summarize-redlines).
+description: Review a folder or set of NDAs (nondisclosure or confidentiality agreements) against one NDA playbook and deliver a library grid - one row per agreement, one column per playbook topic, each cell rated GREEN, YELLOW or RED with the clause and a quote checked by script - as an Excel workbook and an HTML heatmap. Use for "review all the NDAs in this folder", "run our NDA playbook across these agreements", "NDA library review", "which of these NDAs have red flags", "tabular review of these NDAs". Do NOT use for a single NDA that needs a redline (use spaarke-nda-review), or for key-term extraction without a playbook, non-NDA contracts or summarizing redlines (all outside this skill).
 license: Proprietary
 metadata:
   category: analysis
   icon: TableSearch
   publisher: Spaarke
-  version: 0.1.3-poc
+  version: 0.1.4-poc
   homepage: https://spaarke.com
 ---
 
@@ -53,7 +53,7 @@ next, and do not carry its text forward.
    of it is `deviation`, basis `House position: <their words>` (protocol, "House positions").
 4. Write `work/<document stem>.review.json` in the shape of `references/review-result.schema.json`:
    `document.file_name` (exact file name with extension), `document.url` if known, `review_basis`,
-   `provenance` (skill `spaarke-nda-library-review`, version `0.1.3-poc`, the standards line), and one
+   `provenance` (skill `spaarke-nda-library-review`, version `0.1.4-poc`, the standards line), and one
    `topics` entry per checklist topic with `rating`, `status`, `clause` (section number), a short
    verbatim `quote` (the words that decide the rating; omit when the protection is missing), `basis`,
    a one-sentence `note` and `action`.

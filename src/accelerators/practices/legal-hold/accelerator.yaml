@@ -2,7 +2,7 @@
 # src/accelerators/. Unlike practices/nda this practice has no plugin of its own yet: its skill ships as a Cowork
 # skill folder (Documents/Cowork/Skills/spaarke-legal-hold-review).
 id: legal-hold
-version: 0.1.0
+version: 0.1.1
 status: mvp-test # positions are test positions, not attorney-approved
 
 skills:
