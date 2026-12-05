@@ -104,11 +104,44 @@ class ReadMeTests(unittest.TestCase):
     def test_update_step_names_every_renamed_old_skill_folder(self):
         """0.1 installed the skills under their old names; an updating user must move them out (R3 rename)."""
         with tempfile.TemporaryDirectory() as tmp:
-            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.2")))
-        self.assertIn("Updating from version 0.1", text)
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.3")))
+        self.assertIn("Updating from an earlier version", text)
+        self.assertIn("From version 0.1", text)
         for old in ("nda-review", "nda-library-review", "legal-hold-review", "accelerator-setup"):
             self.assertIn(old, pd.RENAMED_IN_0_2)
             self.assertRegex(text, rf"(?<![a-z-]){old}(?![a-z])", old)
+
+    def test_update_step_from_0_2_names_the_house_positions_command(self):
+        """0.3 adds house positions; an updating user records them with setup's positions section."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "0.3")))
+        self.assertIn("From version 0.2", text)
+        self.assertIn("/spaarke-accelerator-setup --section positions", text)
+
+
+class HousePositionsWiringTests(unittest.TestCase):
+    """The defect this guards: onboarding asked for house positions and recorded them nowhere a review read them."""
+    ACC = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+    def read(self, rel):
+        with open(os.path.join(self.ACC, *rel.split("/")), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_profile_template_has_the_section_onboarding_writes_to(self):
+        self.assertIn('"## House positions"', self.read("practices/nda/onboarding.md"))
+        self.assertRegex(self.read("core/skills/spaarke-accelerator-setup/references/profile-template.md"),
+                         r"(?m)^## House positions\s*$")
+
+    def test_both_nda_review_skills_pass_the_profile_to_the_playbook_parse(self):
+        for skill in ("spaarke-nda-review", "spaarke-nda-library-review"):
+            text = self.read(f"practices/nda/skills/{skill}/SKILL.md")
+            self.assertRegex(text, r"playbook_parse\.py [^\n`]*--profile", skill)
+            self.assertIn("house positions", text.lower(), skill)
+
+    def test_the_protocol_says_how_house_positions_apply(self):
+        text = self.read("core/shared-references/standards-protocol.md")
+        for needle in ("## House positions", "house_positions", "unmapped_house_positions", "house_suffix"):
+            self.assertIn(needle, text)
 
     def test_word_steps_cover_the_four_use_cases_and_name_real_package_files(self):
         with tempfile.TemporaryDirectory() as tmp:
