@@ -125,6 +125,10 @@ Rationale: `notes/decisions.md`. The owner's D1–D29 are in plan §2.
 
 ## 4. Coordination
 
+- **ACME demo tracks dev (owner, 2026-12-05).**
+  - The owner wants ACME kept current with dev, in parallel. This session coordinates those builds and deploys with uac-r2 and the other project sessions.
+  - When dev moves (an L2 deploy, a gated BFF, a SpaarkeMaster release), line up the matching ACME step and bring it to the owner. Each live ACME change still needs the owner's OK per action.
+  - The BFF goes to ACME only on a SHA uac-r2 has passed on both access and the live gate.
 - **unified-access-control-r2.** Shares the BFF SPE/access code (`SpeContainerMembershipService`, `DriveItemOperations`, `UploadSessionManager`, `DemoProvisioningService`) and H8.
   - It owns the INCOMING doc §8 items (Secure Record rename, Redis subject keys); leave them alone.
   - Owed to us: the `sprk_noaccessentry` hand-off; T256 and T218 depend on it.
