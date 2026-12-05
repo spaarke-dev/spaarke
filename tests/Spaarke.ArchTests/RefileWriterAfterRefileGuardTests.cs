@@ -81,7 +81,9 @@ public class RefileWriterAfterRefileGuardTests
         // Non-vacuity: the writers that run the step are seen as re-file writers that call it.
         foreach (var compliant in new[]
                  {
-                     "Sprk.Bff.Api.Api.ChildRecordEndpoints", "Sprk.Bff.Api.Api.DataverseDocumentsEndpoints",
+                     "Sprk.Bff.Api.Api.ChildRecordEndpoints",
+                     // Task 159 (word-add-in-r1): the document re-file route's seam and step moved into the one document re-file core.
+                     "Sprk.Bff.Api.Services.Documents.DocumentRefileCore",
                      "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler", "Sprk.Bff.Api.Services.Office.ReconciledEmailFiling",
                      // #2091: the thread JOIN (ThreadResolver.JoinThreadAsync, which CommunicationService's respond-into-thread
                      // also calls) re-files through ReparentAsync and runs the step with RefileThreadStep.PlacedByWriter.
@@ -144,7 +146,7 @@ public class RefileWriterAfterRefileGuardTests
         // Non-vacuity: the document re-file writers are seen passing it.
         foreach (var compliant in new[]
                  {
-                     "Sprk.Bff.Api.Api.DataverseDocumentsEndpoints", "Sprk.Bff.Api.Api.ChildRecordEndpoints",
+                     "Sprk.Bff.Api.Services.Documents.DocumentRefileCore", "Sprk.Bff.Api.Api.ChildRecordEndpoints",
                      "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler",
                  })
         {

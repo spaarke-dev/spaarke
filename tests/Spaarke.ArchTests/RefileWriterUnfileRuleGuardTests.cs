@@ -1,8 +1,8 @@
 using System.Reflection;
-using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Documents;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -48,8 +48,9 @@ public class RefileWriterUnfileRuleGuardTests
             "join is owned by the join path's own step (DirectMessageOwnerStep.GrantThenOwnDirectAsync)."),
         new NeverUnfilesEntry(typeof(IncomingAssociationResolver), "ApplyDecisionAsync",
             "Inbound association: additive filings only, the engine never clears a sibling regarding (KeepCreator)."),
-        new NeverUnfilesEntry(typeof(DataverseDocumentsEndpoints), nameof(DataverseDocumentsEndpoints.MapDataverseDocumentsEndpoints),
-            "The document re-file route: re-files a sprk_document only (EntityLogicalName is the literal sprk_document), never a " +
+        // Task 159 (word-add-in-r1): the document re-file route's ReparentAsync moved into the one document re-file core.
+        new NeverUnfilesEntry(typeof(DocumentRefileCore), nameof(DocumentRefileCore.RefileAsync),
+            "The document re-file core: re-files a sprk_document only (EntityLogicalName is the literal sprk_document), never a " +
             "communication."),
     };
 
