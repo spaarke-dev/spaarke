@@ -206,14 +206,22 @@ describe("a service request's document opens from the request's Documents list (
     "Download and Preview ask only the request's own documents route",
     async () => {
       const child = await openDocumentFrom('sprk_servicerequest', REQUEST);
+      // Preview: read on its own when the document opens (a read with options: the abort signal and the size cap), and drawn.
+      expect(await within(child).findByTestId('record-preview-pdf', undefined, WAIT)).toBeTruthy();
+      const previewReads = (): string[] =>
+        h.bffApiBlob.mock.calls.filter(c => c[1] !== undefined).map(c => String(c[0]));
+      const downloadReads = (): string[] =>
+        h.bffApiBlob.mock.calls.filter(c => c[1] === undefined).map(c => String(c[0]));
+      expect(previewReads()).toEqual([requestContent]);
+      expect(downloadReads()).toEqual([]);
+
+      // Download: the click's own read (no options), on the same route; the browser is handed the file.
       const bar = within(child).getByTestId('record-command-bar');
-      const download = await within(bar).findByRole('button', { name: 'Download' }, WAIT);
-      fireEvent.click(download);
-      await waitFor(() => expect(h.bffApiBlob.mock.calls.length).toBeGreaterThanOrEqual(1), WAIT);
+      fireEvent.click(await within(bar).findByRole('button', { name: 'Download' }, WAIT));
+      await waitFor(() => expect(downloadReads()).toEqual([requestContent]), WAIT);
       await settle(200);
-      const paths = h.bffApiBlob.mock.calls.map(c => String(c[0]));
-      expect(paths.length).toBeGreaterThanOrEqual(1);
-      expect(paths.every(p => p === requestContent)).toBe(true);
+      expect(within(child).queryByTestId('record-detail-download-error')).toBeNull();
+      expect(h.bffApiBlob.mock.calls.every(c => String(c[0]) === requestContent)).toBe(true);
     },
     SLOW
   );
@@ -271,6 +279,19 @@ describe('readDocumentFromList', () => {
     await expect(readDocumentFromList('servicerequests', REQUEST)(guid(999))).rejects.toBeInstanceOf(
       RecordNotFoundError
     );
+  });
+
+  it('a truncated list without the row is a retryable failure, not "not found" (the document may still exist)', async () => {
+    h.bffApiCall.mockResolvedValue({ value: [], truncated: true, canCreate: true });
+    const read = readDocumentFromList('servicerequests', REQUEST)(DOC);
+    await expect(read).rejects.toBeInstanceOf(Error);
+    await expect(readDocumentFromList('servicerequests', REQUEST)(DOC)).rejects.not.toBeInstanceOf(RecordNotFoundError);
+  });
+
+  it('control: a truncated list that has the row still returns it', async () => {
+    h.bffApiCall.mockResolvedValue({ value: DOCS, truncated: true, canCreate: true });
+    const record = await readDocumentFromList('servicerequests', REQUEST)(DOC);
+    expect(record.sprk_documentname).toBe('Contract.pdf');
   });
 
   it('a refused list is passed on (the record view shows "no access")', async () => {

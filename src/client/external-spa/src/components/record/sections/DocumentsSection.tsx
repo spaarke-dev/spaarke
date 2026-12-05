@@ -129,12 +129,15 @@ export function documentRecordFromListRow(row: ODataDocument, root: DocumentRoot
 
 /**
  * Reads one document again through the record's document list (Refresh, and the first opening): the row with that id, or
- * "not found" when the list no longer has it. A refused list (403) is "no access", as any record read.
+ * "not found" when the list no longer has it. A refused list (403) is "no access", as any record read. A list cut at the
+ * BFF's row cap (`truncated`) that lacks the row says nothing about whether the document still exists, so that is a
+ * retryable "could not be loaded", never "not found".
  */
 export function readDocumentFromList(root: DocumentRoot, recordId: string): RecordReader {
   return async (documentId: string) => {
     const list = await getRecordDocuments(root, recordId);
     const row = list.items.find(d => d.sprk_documentid.toLowerCase() === documentId.toLowerCase());
+    if (!row && list.truncated) throw new Error('document not in a truncated list');
     if (!row) throw new RecordNotFoundError('document not in the list');
     return documentRecordFromListRow(row, root, recordId);
   };
