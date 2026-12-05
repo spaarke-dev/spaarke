@@ -435,6 +435,10 @@ skills or names, and apply rules 4–5 to skills shared with the Copilot edition
   are Apache-2.0 (LICENSE copy plus change notices); Legal for Cowork is MIT, Copyright (c) Microsoft Corporation.
   Anthropic's generalist `legal` plugin uses `review-contract` too, the same name as Microsoft's skill, so that name is
   doubly off-limits.
+- **Enforcement:** accelerator-r1's build lint `description-handoff` in `src/accelerators/build/gates.py` (PR #3741)
+  enforces the names rule. r2's Claude build target reuses that build and its gates (D7), so it runs there too. When
+  r2 adds the Claude target, extend the lint's name list with Anthropic's legal skill names so rule 4 is enforced for
+  both vendors (proposal to r1, which owns `src/accelerators/`).
 
 **Claude-side risk the protocol suggests (not decided):** G6 found Cowork sent 0 of 8 Spaarke tasks to Spaarke while
 Legal for Cowork was on, because nothing ranks one plugin above another. Claude has the same shape: Anthropic's
