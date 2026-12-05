@@ -482,7 +482,8 @@ public class RestrictedFilingShareBarOutcomeTests
         var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
 
         restricted.Should().BeNull("an own value that is no known level is never read as 'not Restricted'");
-        _log.Single(LogLevel.Warning, message, ("Value", 100000099));
+        _log.Single(LogLevel.Warning, message, ("Value", 100000099)).Message
+            .Should().Contain("no user flagged external is granted", "the warning says what the undecided answer does (#1821)");
     }
 
     [Fact]
