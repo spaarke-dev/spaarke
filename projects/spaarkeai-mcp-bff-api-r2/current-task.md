@@ -1,8 +1,10 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-04 ~18:10Z
-> **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: run C tabulated; D1 (#3616) and footer (#3595) live on dev, footer check PASS; waiting on the owner's routing re-run. **Side work DONE:** search widget "Open in browser" (#3636 + #3649) live on dev and checked in Copilot.
-> **Exact next action:** ask the owner to run the routing re-run (setup and rows below). specialist-legal-agents-r1 alignment: D-SLA-1 (+ 2026-12-04 update) in notes/decisions.md. Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
+> **Last Updated**: 2026-12-04 ~22:30Z (checkpoint at 86% context)
+> **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it. **Owner "Yes, start both" (2026-12-04 ~22:20Z): task 042 + the #3206 PR.**
+> **Active task: 042** (latency + size, `tasks/042-latency-and-size-run.poml`, STANDARD + 9.5 because tagged testing). Step 1 not started. Plan to settle first: the POML says 50 calls per tool as the test user with a probe script (reuse r1 task 025's if present). Write tools (create_task, run_playbook, start_analysis, send_email) need the owner's agreement on counts, and send needs approved recipients. The token stays in memory only. The earlier note said "from App Insights (F4 undercounts)". Check r1's script, then propose the method to the owner.
+> **#3206 in flight:** worktree **C:\wt3206** on `work/spaarkeai-mcp-bff-api-r2-3206` (one commit a828a2e8df: a matter's documents newest first, explicit limit), being rebased onto origin/master (background task bnoln8xwb). Next: resolve any conflicts, build, run the #3206 tests plus the MCP document tests, measure publish size, then open the PR (Placement Justification; Spaarke.Dataverse is a hot path) and send it to uac-r2 for its caller-path review. An agent worktree `C:/code_files/spaarke/.claude/worktrees/agent-ad2f778a0f51b91fb` holds the same commit; leave it alone.
+> **Exact next action:** read the rebase result; then 042 step 1. Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
 
 ## Quick Recovery
 | Field | Value |
