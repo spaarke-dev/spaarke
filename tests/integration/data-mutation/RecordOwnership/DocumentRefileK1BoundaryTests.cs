@@ -266,6 +266,154 @@ public sealed class DocumentRefileK1BoundaryTests
         rig.Writes.Should().Be(1);
     }
 
+    private static readonly Guid Event = Guid.Parse("15415415-0000-4000-8000-0000000000bb");
+    private static readonly Guid Person = Guid.Parse("15415415-0000-4000-8000-0000000000bc");
+
+    private static EntityReference EventRef(Guid id) => new("sprk_event", id);
+
+    private static EntityReference ContactRef(Guid id) => new("contact", id);
+
+    /// <summary>Review F4: the communication's pair names its EVENT, and it is also filed to <see cref="NewMatter"/>. D-218 links
+    /// the event (DocumentAssociationMap maps it, to sprk_relatedevent) and stops: the event governs, and nothing goes direct.</summary>
+    private static Rig EventPrimaryRig()
+    {
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication,
+            ("sprk_regardingmatter", Matter(NewMatter)),
+            ("sprk_regardingevent", EventRef(Event)),
+            ("sprk_regardingrecordid", Event.ToString()));
+        return rig;
+    }
+
+    /// <summary>Review F4: the pair names a CONTACT (sprk_regardingperson), and the communication is also filed to
+    /// <see cref="Project"/>. The contact governs (mapped to sprk_relatedcontact): nothing goes direct.</summary>
+    private static Rig ContactPrimaryRig()
+    {
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication,
+            ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingperson", ContactRef(Person)),
+            ("sprk_regardingrecordid", Person.ToString()));
+        return rig;
+    }
+
+    [Fact]
+    public async Task NoCaller_AnEventPrimary_ADirectWriteOfTheMatter_IsDenied_OnTheCoresOwnRead()
+    {
+        // Must fire (review F4): a writer that took the matter as governing (the first record with a direct column) writes it
+        // into sprk_matter. K1's first check passes (the change matches the context it gave), but the core's own read chooses
+        // the event, as D-218 does — its mapped column is related, so no record may take a direct column.
+        var rig = EventPrimaryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(Matter(NewMatter)),
+            ("sprk_matter", Matter(NewMatter)), ("sprk_relatedevent", EventRef(Event)), ("sprk_relatedmatter", null));
+
+        outcome.IsWritten.Should().BeFalse();
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Ownership.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task NoCaller_WithAnEventAsTheGoverningContext_ADirectWriteOfTheMatter_IsRefused_BeforeAnythingIsRead()
+    {
+        // Must fire: with the event as context, no direct column may be set at all (an event's mapped column is related).
+        var rig = EventPrimaryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(EventRef(Event)), ("sprk_relatedevent", EventRef(Event)), ("sprk_matter", Matter(NewMatter)));
+
+        rig.ShouldHaveDoneNothing(outcome);
+    }
+
+    [Fact]
+    public async Task NoCaller_AnEventPrimary_TheEventAndTheMatterInTheirRelatedColumns_NothingDirect_IsWritten()
+    {
+        // Must not fire: the event-primary shape as the mirror writes it.
+        var rig = EventPrimaryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(EventRef(Event)),
+            ("sprk_relatedevent", EventRef(Event)), ("sprk_relatedmatter", Matter(NewMatter)), ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Writes.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task NoCaller_AContactPrimary_ADirectWriteOfTheProject_IsDenied_OnTheCoresOwnRead()
+    {
+        // Must fire (review F4): the contact governs (mapped to sprk_relatedcontact), so the project may not take sprk_project.
+        var rig = ContactPrimaryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(ProjectRef(Project)),
+            ("sprk_project", ProjectRef(Project)), ("sprk_relatedcontact", ContactRef(Person)), ("sprk_relatedproject", null));
+
+        outcome.IsWritten.Should().BeFalse();
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Writes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task NoCaller_AContactPrimary_TheContactAndTheProjectInTheirRelatedColumns_NothingDirect_IsWritten()
+    {
+        // Must not fire: the contact-primary shape as the mirror writes it.
+        var rig = ContactPrimaryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(ContactRef(Person)),
+            ("sprk_relatedcontact", ContactRef(Person)), ("sprk_relatedproject", ProjectRef(Project)), ("sprk_project", null),
+            ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Writes.Should().Be(1);
+    }
+
+    private static readonly Guid Organization = Guid.Parse("15415415-0000-4000-8000-0000000000bd");
+    private static readonly Guid Invoice = Guid.Parse("15415415-0000-4000-8000-0000000000be");
+
+    /// <summary>Communication shapes (its regarding lookups and pair) the mirror and the core must read alike.</summary>
+    public static TheoryData<string, (string Column, EntityReference Record)[], Guid?> FilingShapes => new()
+    {
+        { "no pair, a matter and a project", [("sprk_regardingproject", ProjectRef(Project)), ("sprk_regardingmatter", Matter(NewMatter))], null },
+        { "the pair names the project", [("sprk_regardingmatter", Matter(NewMatter)), ("sprk_regardingproject", ProjectRef(Project))], Project },
+        { "a service request primary", [("sprk_regardingservicerequest", ServiceRequestRef(ServiceRequest)), ("sprk_regardingproject", ProjectRef(Project)), ("sprk_regardingmatter", Matter(NewMatter))], ServiceRequest },
+        { "an event primary", [("sprk_regardingevent", EventRef(Event)), ("sprk_regardingmatter", Matter(NewMatter))], Event },
+        { "a contact primary", [("sprk_regardingperson", ContactRef(Person)), ("sprk_regardingproject", ProjectRef(Project))], Person },
+        { "an organization primary", [("sprk_regardingorganization", new EntityReference("sprk_organization", Organization)), ("sprk_regardinginvoice", new EntityReference("sprk_invoice", Invoice))], Organization },
+        { "a pair naming no record of the filing", [("sprk_regardingevent", EventRef(Event)), ("sprk_regardinginvoice", new EntityReference("sprk_invoice", Invoice))], Guid.Parse("15415415-0000-4000-8000-0000000000bf") },
+    };
+
+    [Theory]
+    [MemberData(nameof(FilingShapes))]
+    public async Task NoCaller_TheMirrorsTargetsForAnyFiling_AreWritten_BecauseTheCoreReadsTheFilingAsTheMirrorDoes(
+        string shape, (string Column, EntityReference Record)[] regarding, Guid? pair)
+    {
+        // Review adr warning (one shared filing builder): the mirror computes its targets and governing record from its own read
+        // of C (EmailDocumentFilingMirror.TargetsOf, EmailDocumentFilingMap.GoverningOf); the core reads C again and must reach
+        // the same filing in the same order, or a direct write is denied. Every owned column is sent, cleared ones included.
+        var rig = new Rig();
+        var columns = regarding.Select(r => (r.Column, (object)r.Record)).ToList();
+        if (pair is { } pairId)
+            columns.Add(("sprk_regardingrecordid", pairId.ToString()));
+        rig.Filing.Add("sprk_communication", Communication, columns.ToArray());
+        var asTheMirrorReadsIt = new Entity("sprk_communication", Communication);
+        foreach (var (column, value) in columns)
+            asTheMirrorReadsIt[column] = value;
+
+        var targets = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.TargetsOf(asTheMirrorReadsIt)!;
+        var governing = EmailDocumentFilingMap.GoverningOf(
+            asTheMirrorReadsIt, Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All);
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(governing), targets.Select(t => (t.Key, t.Value)).ToArray());
+
+        outcome.IsWritten.Should().BeTrue($"{shape}: {outcome.DeniedReasonCode}");
+        rig.Writes.Should().Be(1);
+    }
+
     [Fact]
     public async Task NoCaller_AChangeThatLeavesTheDocumentFiledUnderNothing_KeepsItsOwner()
     {

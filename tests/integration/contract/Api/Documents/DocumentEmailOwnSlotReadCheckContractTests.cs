@@ -67,6 +67,40 @@ public class DocumentEmailOwnSlotReadCheckContractTests
     }
 
     [Fact]
+    public async Task ADocumentSavedUnderAnArchive_WithOnlyAParentLink_WhenTheCallerMayNotReadTheRecord_IsWithheld()
+    {
+        // Review F1: an attachment saved under its .eml carries sprk_parentdocument and no sprk_relatedcommunication. The mirror
+        // files it with its communication, so its own slot is Read-checked too. The document read answers ONLY the columns the
+        // route asks for, so the route must ask for sprk_parentdocument.
+        var documentId = Guid.NewGuid();
+        var matterId = Guid.NewGuid();
+        var stored = new Entity("sprk_document", documentId)
+        {
+            ["sprk_documentname"] = "Schedule.pdf",
+            ["sprk_filename"] = "Schedule.pdf",
+            ["sprk_parentdocument"] = new EntityReference("sprk_document", Guid.NewGuid()),
+            ["sprk_matter"] = Matter(matterId),
+        };
+        var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entityService
+            .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid _, string[] columns, CancellationToken _) =>
+            {
+                var answered = new Entity("sprk_document", documentId);
+                foreach (var column in columns.Where(stored.Attributes.ContainsKey))
+                    answered[column] = stored[column];
+                return answered;
+            });
+        var probe = Probe();
+        probe.Setup(p => p.GetCallerRightsAsync("test-token", "sprk_matters", matterId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.None);
+
+        var response = await GetIdentity(documentId, entityService, probe);
+
+        await ShouldBeWithheld(response, documentId, matterId);
+    }
+
+    [Fact]
     public async Task NonEmailDocumentOwnSlot_IsShown_WithoutAskingTheProbe()
     {
         var documentId = Guid.NewGuid();

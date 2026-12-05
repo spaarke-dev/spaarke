@@ -24,9 +24,11 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// communication of another type (a chat or ACS message) and an invoice-submission email (a document of it carries
 /// <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
 /// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping; owner 2026-12-05, option A): C's
-/// governing record (<see cref="GoverningOf"/>: its primary when the primary's table has a direct column, else its first record
-/// whose table has one, as D-218 chose the archive's link) in the direct lookup of its table, every other record in its
-/// <c>sprk_related{type}</c> column, and every stale direct or related value the mapping owns cleared — all in ONE conditional update per document, so a
+/// governing record (<c>EmailDocumentFilingMap.GoverningOf</c>: the record D-218's archive link links — the first of C's
+/// records, primary first, that <see cref="DocumentAssociationMap"/> maps) in the column that map gives it (the direct lookup of
+/// a matter, project, invoice or work assignment; a related column for an event or a contact, and then nothing goes direct),
+/// every other record in its <c>sprk_related{type}</c> column, and every stale direct or related value the mapping owns
+/// cleared — all in ONE conditional update per document, so a
 /// failure leaves the old filing whole (uac-r2 condition 2). Nothing else.</para>
 /// <para><b>Order without a lock</b> (review M1 / P-A): C's owner settles at its version (#2143); then each document re-files at
 /// ITS version (a conditional write, so a concurrent writer's change is never overwritten — the next pass re-reads it); then C
@@ -70,6 +72,12 @@ public sealed class EmailDocumentFilingMirror
     public const string UnfinishedMessage =
         "The communication was re-filed, but some of its email documents could not be moved with it ("
         + UnfinishedReasonCode + ").";
+
+    /// <summary>
+    /// The ProblemDetails title of every 409 <see cref="UnfinishedReasonCode"/> (ADR-019): the communication's change WAS saved,
+    /// so the answer never says "Record not saved".
+    /// </summary>
+    public const string UnfinishedTitle = "Documents not moved";
 
     /// <summary>How many passes re-file the documents before the result is unfinished (uac-r2 review R2-S6).</summary>
     internal const int MaxAlignAttempts = 3;
@@ -146,38 +154,11 @@ public sealed class EmailDocumentFilingMirror
         string.Equals(table?.Trim(), CommunicationTable, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The records <paramref name="communication"/>'s OWN typed regarding lookups name (R6: never the thread's filing), each as a
-    /// reference to its table (<see cref="RegardingFieldMap.All"/>).
-    /// </summary>
-    public static IReadOnlyList<EntityReference> FilingOf(Entity communication)
-    {
-        ArgumentNullException.ThrowIfNull(communication);
-        return RegardingFieldMap.All
-            .Select(m => (m.EntityLogicalName, Id: communication.GetAttributeValue<EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
-            .Where(r => r.Id != Guid.Empty)
-            .Select(r => new EntityReference(r.EntityLogicalName, r.Id))
-            .ToArray();
-    }
-
-    /// <summary>
-    /// <paramref name="communication"/>'s GOVERNING record as its row stores it (<see cref="EmailDocumentFilingMap.GoverningOf"/>):
-    /// the record its regarding pair (<c>sprk_regardingrecordid</c>) names when that record's table has a direct column, else the
-    /// first of its own typed regarding lookups, in <see cref="RegardingFieldMap.All"/> order, whose table has one. Read from the
-    /// row as the server read it, never from a request (uac-r2 condition 1). <see langword="null"/> when no record of its filing
-    /// has a direct column.
-    /// </summary>
-    public static EntityReference? GoverningOf(Entity communication)
-    {
-        ArgumentNullException.ThrowIfNull(communication);
-        return EmailDocumentFilingMap.GoverningOf(
-            FilingOf(communication), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
-    }
-
-    /// <summary>
     /// What every email document of <paramref name="communication"/> holds in each column the mapping owns
-    /// (<see cref="EmailDocumentFilingMap.TargetsFor"/>: its governing record in the direct column of its table, the others in
-    /// their related columns), or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is
-    /// written). THE one entry point for the archive create, this mirror and task 158's pass.
+    /// (<c>EmailDocumentFilingMap.TargetsFor</c> over THE shared reading of its filing, <see cref="EmailDocumentFilingMap.FilingOf"/>:
+    /// its governing record in the column <see cref="DocumentAssociationMap"/> gives it, the others in their related columns),
+    /// or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is written). THE one entry point for
+    /// the archive create, this mirror and task 158's pass.
     /// </summary>
     public static IReadOnlyDictionary<string, EntityReference?>? TargetsOf(Entity communication)
     {
@@ -185,8 +166,7 @@ public sealed class EmailDocumentFilingMirror
         if (communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Suggested)
             return null;
 
-        return EmailDocumentFilingMap.TargetsFor(
-            FilingOf(communication), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+        return EmailDocumentFilingMap.TargetsFor(communication, RegardingFieldMap.All);
     }
 
     /// <summary>One re-file of a communication, as the resolver runs it (<see cref="Session"/>).</summary>
@@ -257,8 +237,8 @@ public sealed class EmailDocumentFilingMirror
                 : null;
 
     /// <summary>
-    /// Every email document of <paramref name="communicationId"/> (see the class remarks), read app-only. More than
-    /// <see cref="MaxEmailDocuments"/> in one listing throws (the caller answers unfinished): never a silent prefix.
+    /// Every email document of <paramref name="communicationId"/> (see the class remarks), read app-only, its .eml archives first.
+    /// More than <see cref="MaxEmailDocuments"/> in one listing throws (the caller answers unfinished): never a silent prefix.
     /// </summary>
     private async Task<IReadOnlyList<Entity>> ReadEmailDocumentsAsync(Guid communicationId, CancellationToken ct)
     {
@@ -293,7 +273,12 @@ public sealed class EmailDocumentFilingMirror
                 documents.TryAdd(child.Id, child);
         }
 
-        return documents.Values.OrderBy(d => d.Id).ToArray();
+        // Review K6: C's .eml archives first, then the documents saved under them or linked to C, so a pass re-files an archive
+        // before any child whose membership in C is read through it.
+        return documents.Values
+            .OrderByDescending(d => d.GetAttributeValue<bool?>(EmailArchiveColumn) == true)
+            .ThenBy(d => d.Id)
+            .ToArray();
     }
 
     /// <summary>
@@ -326,8 +311,9 @@ public sealed class EmailDocumentFilingMirror
             if (attempt >= MaxAlignAttempts)
                 return false;
 
-            // Uac-r2 condition 1: the governing record the core may write into a direct column is the one THIS read of C names.
-            var governing = GoverningOf(communication);
+            // Uac-r2 condition 1: the governing record the core may write into a direct column is the one THIS read of C names,
+            // through THE same reading and choice the core makes on its own read.
+            var governing = EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All);
             foreach (var document in misaligned)
             {
                 if (await RefileDocumentAsync(communicationId, document, targets, governing, refiler).ConfigureAwait(false))
@@ -502,6 +488,13 @@ public sealed class EmailDocumentFilingMirror
 
         /// <summary>Set by the resolver once C's change that moves one of its own ownership-parent lookups is written.</summary>
         public bool ParentMoveWritten { get; internal set; }
+
+        /// <summary>
+        /// Review F2: set by the resolver just BEFORE C's change that moves one of its own ownership-parent lookups is sent. A write
+        /// that commits and then throws (a lost response) leaves <see cref="ParentMoveWritten"/> unset; the resolver aligns on
+        /// this one then too (<see cref="AlignAsync"/> re-reads C, so it changes nothing when the change did not land).
+        /// </summary>
+        public bool ParentMoveAttempted { get; internal set; }
 
         /// <summary>
         /// Review M5, asked by the resolver as its last step before C's change is written: the caller's Read and AppendTo on every

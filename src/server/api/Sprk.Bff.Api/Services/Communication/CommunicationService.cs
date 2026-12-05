@@ -4122,8 +4122,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
         // Ontology task 177 A3 (D-218, uac-r2 Option A), widened by task 154 (option A): an outbound archive is linked to the
-        // records its communication is filed to, its governing record in the direct column, in this same create, so it shows in
-        // that record's Documents. Inbound (on-demand re-archive) is not.
+        // records its communication is filed to, its governing record in the column D-218's map gives it, in this same create, so
+        // it shows in that record's Documents. Inbound (on-demand re-archive) is not.
         var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
@@ -4161,11 +4161,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// links onto its create row from the communication as written, through THE shared mapping
     /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>) the
     /// re-file mirror and task 158 write. D-218's link is unchanged: the communication's governing record
-    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap.GoverningOf"/> — the primary regarding when its table has a direct
-    /// column, otherwise the first typed regarding, in <see cref="Engine.RegardingFieldMap.All"/> order, whose table has one, so a
-    /// budget inquiry filed to a service request and its matter links to the matter) in the direct column of its table. Task 154
-    /// adds every other record of a mapped table in its <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing writes
-    /// nothing.
+    /// (<c>EmailDocumentFilingMap.GoverningOf</c> — the first typed regarding, primary first and then in
+    /// <see cref="Engine.RegardingFieldMap.All"/> order, that <see cref="Spaarke.Dataverse.DocumentAssociationMap"/> maps, so a
+    /// budget inquiry filed to a service request and its matter links to the matter) in the column that map gives it: the
+    /// direct column of a matter, project, invoice or work assignment; <c>sprk_relatedevent</c> or <c>sprk_relatedcontact</c>
+    /// for an event or a contact, and then nothing direct. Task 154 adds every other record of a mapped table in its
+    /// <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing writes nothing.
     /// </summary>
     /// <returns>Whether the archive's inherited Access Permission is refreshed at once: when it is linked to a record of a table
     /// D-218's link could name (<see cref="Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName"/>), as D-218 refreshed it. An

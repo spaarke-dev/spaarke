@@ -2724,12 +2724,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         }
 
         // R2-S8 N1: the mirror is resolved here, from a scope of its own, never through a constructor (see _scopes). Every host
-        // registers it (CommunicationModule); a composition without it (a test host of another feature) runs no mirror.
+        // registers it (CommunicationModule), so a composition with a scope factory and no mirror is a defect: it throws here
+        // rather than re-file a communication without its email documents. Only a construction with no scope factory (a unit
+        // test of the resolver alone) runs no mirror.
         await using var scope = _scopes.CreateAsyncScope();
-        if (scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is not { } mirror)
-        {
-            return await ReparentCoreAsync(request, applyChange, mirror: null, ct).ConfigureAwait(false);
-        }
+        var mirror = scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
 
         var session = mirror.Begin(request);
 
@@ -2738,13 +2737,14 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             answer = await ReparentCoreAsync(request, applyChange, session, ct).ConfigureAwait(false);
         }
-        catch (Exception) when (session.ParentMoveWritten)
+        catch (Exception) when (session.ParentMoveWritten || session.ParentMoveAttempted)
         {
             // Review M3, review R1-1: the communication's change was written and something after it failed — its owner did not
             // settle (RecordOwnerUnsettledException), the owner write faulted and its filing was put back or kept, or the put-back
-            // itself failed. Whatever failed, the documents follow the communication's filing as re-read now (no write when they
-            // already do), or the communication is marked for the alignment pass. The mirror never throws and runs with no
-            // cancellation, so the original failure is what the writer sees.
+            // itself failed. Review F2: or the write itself threw after it may have committed (a lost response). Whatever failed,
+            // the documents follow the communication's filing as re-read now (no write when they already do, nothing when the
+            // change did not land), or the communication is marked for the alignment pass. The mirror never throws and runs with
+            // no cancellation, so the original failure is what the writer sees.
             await session.AlignAsync().ConfigureAwait(false);
             throw;
         }
@@ -3189,6 +3189,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 "Refusing to re-file {Entity} {RecordId}: {Reason} ({Code}). The change was NOT written.",
                 request.EntityLogicalName, request.RecordId, mirrorRefusal.Reason, mirrorRefusal.RefusalCode);
             return mirrorRefusal;
+        }
+
+        // Review F2 (task 154): attempted is set BEFORE the write, so a write that commits and then throws still aligns C's email
+        // documents (ReparentAsync's catch); written is set after it returns.
+        if (mirrors)
+        {
+            mirror!.ParentMoveAttempted = true;
         }
 
         await applyChange(ct).ConfigureAwait(false);

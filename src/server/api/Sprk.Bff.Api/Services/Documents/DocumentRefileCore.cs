@@ -210,7 +210,7 @@ public sealed class DocumentRefileCore
     /// <para><b>No caller.</b> Only a target that is one of the communication's stored regarding records
     /// (<paramref name="storedFiling"/>, read by <see cref="ReadCommunicationFilingAsync"/>) is written without a check, and a
     /// direct column only when its target is the communication's governing record as that read names it
-    /// (<paramref name="storedGoverning"/>, <see cref="EmailDocumentFilingMap.GoverningOf"/>; option A, uac-r2 condition 1); any other
+    /// (<paramref name="storedGoverning"/>, <c>EmailDocumentFilingMap.GoverningOf</c>; option A, uac-r2 condition 1); any other
     /// target is denied.</para>
     /// </remarks>
     private async Task<string?> AuthorizeRefileTargetsAsync(
@@ -323,11 +323,11 @@ public sealed class DocumentRefileCore
     /// No caller (task 159 fix round, review F2): reads, app-only, whether the document is an email document of the caller's
     /// communication C, and C's stored regarding records. The document belongs to C when its own
     /// <c>sprk_relatedcommunication</c> is C, or when its <c>sprk_parentdocument</c> is an .eml (<c>sprk_isemailarchive</c>)
-    /// whose <c>sprk_relatedcommunication</c> is C (review R2-S4). C's filing is every typed regarding lookup it holds
-    /// (<see cref="RegardingFieldMap.AllRegardingFields"/>), as entity references; which document column each maps to is
-    /// task 154's. C's governing record is THE shared choice (<see cref="EmailDocumentFilingMap.GoverningOf"/>: its primary when
-    /// the primary's table has a direct column, else its first record in that order whose table has one). Returns the filing
-    /// and its governing record, or a deny reason: not C's document
+    /// whose <c>sprk_relatedcommunication</c> is C (review R2-S4). C's filing is THE shared reading of its typed regarding
+    /// lookups (<see cref="EmailDocumentFilingMap.FilingOf"/> over <see cref="RegardingFieldMap.All"/>, the one the mirror reads
+    /// too); which document column each maps to is task 154's. C's governing record is THE shared choice
+    /// (<c>EmailDocumentFilingMap.GoverningOf</c>: the first record, primary first, that <c>DocumentAssociationMap</c> maps).
+    /// Returns the filing and its governing record, or a deny reason: not C's document
     /// (<c>NoTarget</c>), or a read that faulted (<c>SystemFailure</c>). Fails closed.
     /// </summary>
     private async Task<(IReadOnlyCollection<EntityReference> Filing, EntityReference? Governing, string? Refusal)> ReadCommunicationFilingAsync(
@@ -357,15 +357,9 @@ public sealed class DocumentRefileCore
 
             var communication = await dataverse.RetrieveAsync(
                 CommunicationTable, communicationId,
-                RegardingFieldMap.AllRegardingFields.Append(CoreAncestorResolver.RegardingRecordIdColumn).ToArray(), ct);
-            var filing = RegardingFieldMap.AllRegardingFields
-                .Select(column => communication.GetAttributeValue<EntityReference>(column))
-                .Where(reference => reference is not null && reference.Id != Guid.Empty)
-                .Select(reference => reference!)
-                .ToArray();
-            return (filing,
-                EmailDocumentFilingMap.GoverningOf(
-                    filing, communication.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)),
+                RegardingFieldMap.AllRegardingFields.Append(EmailDocumentFilingMap.RegardingRecordIdColumn).ToArray(), ct);
+            return (EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All),
+                EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All),
                 null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -387,7 +381,7 @@ public sealed class DocumentRefileCore
     /// uac-r2 condition 1) a direct column set only to the communication's governing record as the writer read it
     /// (<see cref="DocumentRefileCaller.FilingGoverning"/>) — the direct column of that record's table, that record's table and
     /// id; with no governing record given, a direct column is only cleared. That each record is in the communication's stored
-    /// filing, and a direct one its stored governing record (THE same <see cref="EmailDocumentFilingMap.GoverningOf"/>), is asked
+    /// filing, and a direct one its stored governing record (THE same <c>EmailDocumentFilingMap.GoverningOf</c>), is asked
     /// later, on the core's own read (<see cref="AuthorizeRefileTargetsAsync"/>). With no
     /// caller and with an impersonated user, <c>sprk_parentdocument</c> is never cleared. Keys are compared as columns
     /// (<c>@odata.bind</c> and <c>_x_value</c> spellings normalized). A request caller is not bounded here: the route's Write
@@ -428,13 +422,13 @@ public sealed class DocumentRefileCore
 
     /// <summary>
     /// Option A (uac-r2 condition 1): whether setting the direct <paramref name="column"/> to <paramref name="target"/> writes the
-    /// communication's governing record <paramref name="governing"/> into the direct column of its own table — the column
-    /// <see cref="EmailDocumentFilingMap.DirectFieldFor"/> names for it, a target of that record's table and its id. No governing
-    /// record: never.
+    /// communication's governing record <paramref name="governing"/> into the direct column the mapping gives it — the column
+    /// <see cref="EmailDocumentFilingMap.DirectFieldOfGoverning"/> names, a target of that record's table and its id. No governing
+    /// record, or a governing event or contact (its mapped column is related, so nothing goes direct): never.
     /// </summary>
     private static bool IsGoverningDirectColumn(EntityReference? governing, string column, EntityReference target) =>
         governing is not null && governing.Id != Guid.Empty
-        && EmailDocumentFilingMap.DirectFieldFor(governing.LogicalName) is { } direct
+        && EmailDocumentFilingMap.DirectFieldOfGoverning(governing) is { } direct
         && string.Equals(direct.LogicalName, column, StringComparison.OrdinalIgnoreCase)
         && string.Equals(target.LogicalName, governing.LogicalName, StringComparison.OrdinalIgnoreCase)
         && target.Id == governing.Id;
@@ -541,10 +535,10 @@ public sealed class DocumentRefileCaller
 
     /// <summary>
     /// No caller (option A, uac-r2 condition 1): the communication's GOVERNING record as the writer read it from the server
-    /// (task 154's mirror: <c>EmailDocumentFilingMirror.GoverningOf</c> on its own app-only read of the communication), never
+    /// (task 154's mirror: <c>EmailDocumentFilingMap.GoverningOf</c> on its own app-only read of the communication), never
     /// request input. The only record a direct column may be set to (<see cref="DocumentRefileCore.RefuseUnmappedChange"/>), and
-    /// only when the core's own read of the communication names the same governing record through THE same choice
-    /// (<see cref="EmailDocumentFilingMap.GoverningOf"/>). <c>null</c>: a direct column is only cleared.
+    /// only when the mapping gives it a direct column (an event or a contact never takes one) and the core's own read of the
+    /// communication names the same governing record through THE same choice. <c>null</c>: a direct column is only cleared.
     /// </summary>
     internal EntityReference? FilingGoverning { get; }
 

@@ -102,8 +102,14 @@ public static class DocumentUrlIdentityResolution
     private static readonly string[] RelatedRecordAttributes =
         { "sprk_matter", "sprk_project", "sprk_invoice", "sprk_workassignment" };
 
+    // Task 154 (review F1): sprk_parentdocument too, so a document saved under an .eml archive (an email document that carries
+    // no communication link of its own) is recognised as one (ToResolution).
     private static readonly string[] LookupColumns =
-        new[] { "sprk_documentid", GraphDriveIdAttribute, DocumentNameAttribute, FileNameAttribute, RelatedCommunicationAttribute }
+        new[]
+            {
+                "sprk_documentid", GraphDriveIdAttribute, DocumentNameAttribute, FileNameAttribute, RelatedCommunicationAttribute,
+                ParentDocumentAttribute,
+            }
             .Concat(RelatedRecordAttributes)
             .ToArray();
 
@@ -202,7 +208,8 @@ public static class DocumentUrlIdentityResolution
     /// </param>
     /// <param name="RelatedRecordIsDerived">
     /// spaarkeai-word-add-in-r1 task 154 (R1): <see langword="true"/> when <see cref="RelatedRecord"/> is set on an email
-    /// document (one that carries <see cref="RelatedCommunication"/>). Such a document's filing follows its communication's
+    /// document — one that carries <see cref="RelatedCommunication"/>, or (review F1) one saved under another document
+    /// (<c>sprk_parentdocument</c>, an attachment saved under its .eml). Such a document's filing follows its communication's
     /// (the email filing mirror; earlier, the archive link), and its access follows the communication, not the record, so
     /// the document's authorization does not cover the record: the caller must confirm its own Read on it before showing it,
     /// exactly as for a record derived through the communication.
@@ -546,6 +553,11 @@ public static class DocumentUrlIdentityResolution
                 ? linked
                 : null;
 
+        // Review F1 (task 154): a document saved under an .eml archive carries only sprk_parentdocument, and the mirror files it
+        // with its communication too.
+        var savedUnderAnotherDocument = row.GetAttributeValue<EntityReference>(ParentDocumentAttribute) is { } parent
+            && parent.Id != Guid.Empty;
+
         // R1 (task 154): an email document's own slot is its communication's filing, so it is shown only after a Read check.
         return new(
             row.Id,
@@ -553,7 +565,7 @@ public static class DocumentUrlIdentityResolution
             row.GetAttributeValue<string>(FileNameAttribute),
             related,
             communication,
-            RelatedRecordIsDerived: related is not null && communication is not null);
+            RelatedRecordIsDerived: related is not null && (communication is not null || savedUnderAnotherDocument));
     }
 
     /// <summary>

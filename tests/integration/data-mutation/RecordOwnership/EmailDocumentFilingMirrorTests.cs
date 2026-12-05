@@ -478,6 +478,167 @@ public sealed class EmailDocumentFilingMirrorTests
         rig.MarkerWrites.Should().BeEmpty();
     }
 
+    private static readonly Guid Event = Guid.Parse("15415415-0000-4000-8000-000000000032");
+    private static readonly Guid Person = Guid.Parse("15415415-0000-4000-8000-000000000033");
+
+    /// <summary>Review F4: D-218 walks the filing primary first and stops at the first record DocumentAssociationMap maps. An
+    /// event maps to sprk_relatedevent and a contact to sprk_relatedcontact, so an event- or contact-primary communication puts
+    /// that record in its related column and NOTHING direct; the matter goes to its related column.</summary>
+    public static TheoryData<string, string, Guid, string> RelatedOnlyPrimaries => new()
+    {
+        { "sprk_regardingevent", "sprk_event", Event, "sprk_relatedevent" },
+        { "sprk_regardingperson", "contact", Person, "sprk_relatedcontact" },
+    };
+
+    [Theory]
+    [MemberData(nameof(RelatedOnlyPrimaries))]
+    public async Task AnEventOrContactPrimary_AReFileOfTheMatter_FilesThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
+        string regardingColumn, string table, Guid primary, string relatedColumn)
+    {
+        var rig = new Rig();
+        rig.Directory.WithRecord(table, primary, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam);
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)), (regardingColumn, new EntityReference(table, primary)),
+            ("sprk_regardingrecordid", primary.ToString()));
+        rig.StandardDocuments();
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            Held(rig.Row(document), relatedColumn).Should().Be(primary, "the primary is the record D-218 links, in the column it maps");
+            Held(rig.Row(document), "sprk_relatedmatter").Should().Be(NewMatter, "the matter is not governing, so it is related");
+            foreach (var direct in EmailDocumentFilingMap.DirectFields)
+                rig.Row(document).Attributes.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
+        }
+
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(RelatedOnlyPrimaries))]
+    public void ArchiveCreate_AnEventOrContactPrimary_LinksThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
+        string regardingColumn, string table, Guid primary, string relatedColumn)
+    {
+        // Review F4: the archive create reads THE same mapping. D-218 linked the event or contact only, in its related column;
+        // the matter is added in its related column, never in sprk_matter. Refreshed at once, as D-218 refreshed it.
+        var communication = new Entity("sprk_communication", Communication)
+        {
+            ["sprk_regardingmatter"] = MatterRef(NewMatter),
+            [regardingColumn] = new EntityReference(table, primary),
+            ["sprk_regardingrecordid"] = primary.ToString(),
+        };
+        var document = new Entity("sprk_document");
+
+        CommunicationService.StageArchiveRecordLink(document, communication).Should().BeTrue();
+
+        Held(document, relatedColumn).Should().Be(primary);
+        Held(document, "sprk_relatedmatter").Should().Be(NewMatter);
+        foreach (var direct in EmailDocumentFilingMap.DirectFields)
+            document.Attributes.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
+    }
+
+    private static readonly Guid LateEml = Guid.Parse("15415415-0000-4000-8000-0000000000f2");
+    private static readonly Guid EarlyChild = Guid.Parse("15415415-0000-4000-8000-0000000000f1");
+
+    [Fact]
+    public async Task APass_ReFilesAnArchiveBeforeTheDocumentsSavedUnderIt_WhateverTheirIds()
+    {
+        // Review K6: the child's id sorts before its archive's; the archive is still written first.
+        var rig = new Rig();
+        rig.Document(LateEml,
+            ("sprk_matter", MatterRef(OldMatter)),
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
+            ("sprk_isemailarchive", true));
+        rig.Document(EarlyChild,
+            ("sprk_parentdocument", new EntityReference("sprk_document", LateEml)),
+            ("sprk_relatedmatter", MatterRef(OldMatter)));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        rig.DocumentWrites.Where(w => w.Applied).Select(w => w.Id).Should().Equal(LateEml, EarlyChild);
+        ShouldBeFiledOnlyTo(rig.Row(LateEml), NewMatter);
+        ShouldBeFiledOnlyTo(rig.Row(EarlyChild), NewMatter);
+    }
+
+    [Fact]
+    public async Task AWriteThatCommitsAndThenThrows_StillAlignsTheDocuments_AndTheFailureIsRethrown()
+    {
+        // Review F2: the change lands, then the write call throws (a lost response). The documents follow the communication as
+        // re-read, or it is marked; the writer still sees the failure.
+        var rig = new Rig().StandardDocuments();
+        var request = MoveTo(NewMatter, rig.Caller(ReadAndAppendTo));
+        var lost = new HttpRequestException("the response was lost after the change committed");
+
+        var act = () => rig.Resolver.ReparentAsync(
+            request,
+            _ =>
+            {
+                rig.Directory.Write("sprk_communication", Communication,
+                    request.ParentChanges.ToDictionary(c => c.Key, c => (object?)c.Value));
+                throw lost;
+            },
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.Should().BeSameAs(lost);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the change committed");
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+            ShouldBeFiledOnlyTo(rig.Row(document), NewMatter);
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AHostWithAScopeFactoryButNoMirror_FailsTheCommunicationsReFile_BeforeAnythingIsWritten()
+    {
+        // Review adr warning: production composition resolves the mirror with GetRequiredService. A host that composes the
+        // resolver with a scope factory and forgets the mirror is a defect; it must not re-file a communication without its
+        // email documents.
+        var rig = new Rig().StandardDocuments();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName,
+            ["SecureRecord:OwnerTeamName"] = OwnershipDirectory.SecureOwnerTeamName,
+        }).Build();
+        var withoutMirror = new RecordOwnershipResolver(
+            rig.AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
+            scopes: new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>());
+        var written = false;
+
+        var act = () => withoutMirror.ReparentAsync(
+            MoveTo(NewMatter),
+            _ =>
+            {
+                written = true;
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        written.Should().BeFalse();
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task AWriteThatThrowsBeforeItLands_LeavesEveryDocumentWhereItIs()
+    {
+        // Must not fire: the same alignment runs, re-reads C, finds its filing unchanged (the .eml already holds it) and writes
+        // nothing.
+        var rig = new Rig().EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        var refused = new HttpRequestException("the write was refused");
+
+        var act = () => rig.Resolver.ReparentAsync(
+            MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)), _ => throw refused, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.Should().BeSameAs(refused);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AReFile_WritesTheNewDirect_TheOthersToRelated_AndClearsTheStaleValues_InOneUpdate()
     {

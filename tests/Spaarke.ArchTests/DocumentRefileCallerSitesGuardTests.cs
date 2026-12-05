@@ -62,7 +62,8 @@ public class DocumentRefileCallerSitesGuardTests
             "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs",
             nameof(DocumentRefileCaller.None),
             "Task 154 email filing mirror: K1 refuses unmapped columns and parent-document clears; a direct column only for the "
-            + "communication's stored primary (option A); stored filing only; app-only reader."),
+            + "communication's stored governing record (option A, EmailDocumentFilingMap.GoverningOf); stored filing only; "
+            + "app-only reader."),
     ];
 
     private static readonly Regex GuardedReference =

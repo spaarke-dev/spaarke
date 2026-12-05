@@ -70,6 +70,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
         Status(result).Should().Be(StatusCodes.Status409Conflict, Detail(result));
         ReasonCode(result).Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
         Detail(result).Should().Be(EmailDocumentFilingMirror.UnfinishedMessage);
+        // ADR-019: a title of its own; the communication's change WAS saved.
+        ((ProblemHttpResult)result).ProblemDetails.Title.Should().Be(EmailDocumentFilingMirror.UnfinishedTitle)
+            .And.NotBe("Record not saved");
         Body(result).Should().NotContain(OrdinaryMatter.ToString()).And.NotContain(FiledCommunication.ToString());
         _user.Patches.Should().ContainSingle("the communication's own change was written");
         FilingSignalDoubles.VerifyEnqueuedOnce(trigger, OrdinaryMatter, FiledCommunication);
