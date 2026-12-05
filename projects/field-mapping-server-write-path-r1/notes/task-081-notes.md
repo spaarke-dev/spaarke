@@ -108,3 +108,18 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
 - **uac-r2's SecureChild check failure** (sprk_billingevent, secure_child_ribbon.js), facts sent to uac-r2:
   - On dev, `secure_child_ribbon.js` is byte-identical to the 16:31Z export and to master. Our import rewrote it with the same content at 16:50:57Z.
   - sprk_billingevent's RibbonDiff in the 16:31Z export held only theme r3's ThemeSwitch ids. Our import wrote that back unchanged and did not publish the table.
+
+## Add-icon dev import (owner go 2026-12-05: "Yes, merge and import")
+
+- **#3736:** auto-merge is on (merge commit).
+- **Generator:** the import used the #3736 generator at 5764757de0 (sha256 7B142FC279B17289…).
+- **Export:** dev SpaarkeMaster at 21:10Z. Theme r3 confirmed it had no import in the window. This export is the rollback copy: `C:\tmp\fm081\live2\SpaarkeMaster_dev_pre081b.zip`.
+- **Merge:** across the 8 tables, node by node, the only change is ModernImage CommandBarNewIcon → Add on the `sprk.NativeCreate.*` buttons.
+- **Import:** async op 3a19a6c3-f0f0-f111-a5ed-00224829aef9, 21:13–22:16Z.
+- **Publish:** `PublishXml` for the 8 tables at 22:17:21Z.
+- **Verify** (read-only, #3736 script, run twice): PASS, 23 tables; 10/10 New buttons have the Add icon.
+- **Next:**
+  1. Theme r3 imports its icon pass.
+  2. uac-r2 imports its Access icon pass.
+  3. The owner runs ONE Regenerate ribbon metadata.
+  4. Then the UI check, and commit the re-exported SpaarkeMaster RibbonDiff copies.
