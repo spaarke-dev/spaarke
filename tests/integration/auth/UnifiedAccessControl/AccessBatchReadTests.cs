@@ -255,9 +255,23 @@ public sealed class AccessBatchReadTests
         var cachedAt = (await world.Cached.GetUserAccessAsync(Oid, hitId, CallerToken)).CachedAt;
         world.Dataverse.Reset();
         world.Source.ResetCounts();
+        // The two misses get DIFFERENT answers, so an answer stored or returned under the other miss's id is seen (#3730
+        // review pass 1, K1).
+        world.Dataverse.Rights[Documents[1]] = "ReadAccess";
+        world.Dataverse.Rights[Documents[2]] = "";
 
         var asked = DateTimeOffset.UtcNow;
         var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { hitId, Documents[1], Documents[2] }, CallerToken))!;
+
+        snapshots.Select(s => s.ResourceId).Should().Equal(hitId, Documents[1], Documents[2]);
+        snapshots[1].AccessRights.Should().Be(AccessRights.Read);
+        snapshots[2].AccessRights.Should().Be(AccessRights.None);
+        var stored1 = StoredEntry(await world.EntryAsync(Documents[1]));
+        var stored2 = StoredEntry(await world.EntryAsync(Documents[2]));
+        stored1.ResourceId.Should().Be(Documents[1]);
+        stored1.AccessRightsValue.Should().Be((int)AccessRights.Read, "each miss's answer is stored under its own key");
+        stored2.ResourceId.Should().Be(Documents[2]);
+        stored2.AccessRightsValue.Should().Be((int)AccessRights.None);
 
         world.Dataverse.RpaCalls.Should().Be(2, "the cached document is not read again");
         world.Dataverse.LookupCalls.Should().Be(1, "the two misses go to the inner source as ONE batch");
@@ -332,6 +346,28 @@ public sealed class AccessBatchReadTests
         snapshots[1].AccessRights.Should().Be(AccessRights.None);
         snapshots[1].Faulted.Should().BeTrue("a missing answer is never an allow and never cached");
         snapshots[0].AccessRights.Should().Be(AccessRights.Read);
+    }
+
+    [Fact]
+    public async Task BatchReply_SlotNamingAnotherDocument_IsAFault_NeverThatDocumentsAnswer()
+    {
+        // #3730 review pass 1 (K2): a full-length reply in another order must not grant one document's rights to another.
+        var ids = Documents.Take(3).ToList();
+        var source = new ScriptedSource
+        {
+            BatchReply = asked => new[] { Allow(asked[1]), Allow(asked[0]), Allow(asked[2].ToUpperInvariant()) },
+        };
+
+        var snapshots = await AccessDataSourceBatch.ReadAsync(source, Oid, ids, CallerToken, CancellationToken.None);
+
+        snapshots[0].ResourceId.Should().Be(ids[0], "the fault is recorded for the id that was asked");
+        snapshots[1].ResourceId.Should().Be(ids[1]);
+        snapshots[0].Faulted.Should().BeTrue();
+        snapshots[0].AccessRights.Should().Be(AccessRights.None);
+        snapshots[1].Faulted.Should().BeTrue();
+        snapshots[1].AccessRights.Should().Be(AccessRights.None);
+        snapshots[2].Faulted.Should().BeFalse("the same id in another spelling is the same document");
+        snapshots[2].AccessRights.Should().Be(AccessRights.Read);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -572,6 +608,16 @@ public sealed class AccessBatchReadTests
     };
 
     private static AccessSnapshot Allow(string id) => new() { UserId = Oid, ResourceId = id, AccessRights = AccessRights.Read };
+
+    private sealed record StoredAccess(string ResourceId, int AccessRightsValue);
+
+    /// <summary>The stored cache entry's id and rights (the decorator's stored shape, read case-insensitively).</summary>
+    private static StoredAccess StoredEntry(string? json)
+    {
+        json.Should().NotBeNull("the answer was stored");
+        return System.Text.Json.JsonSerializer.Deserialize<StoredAccess>(
+            json!, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+    }
 
     private static AuthorizationService Service(IAccessDataSource source, string? throwFor = null)
         => new(source, new IAuthorizationRule[] { new NamingRule(throwFor) }, NullLogger<AuthorizationService>.Instance);

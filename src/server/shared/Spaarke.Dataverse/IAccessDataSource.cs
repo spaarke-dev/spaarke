@@ -190,7 +190,19 @@ public static class AccessDataSourceBatch
 
         for (var i = 0; i < results.Length; i++)
         {
-            results[i] = reply[i] ?? new AccessSnapshot
+            // A slot is the answer for the id at the same position. A slot that names another document is never taken as
+            // this one's answer: it is a fault (denies, is not cached). Compared as GUIDs, since a cache hit keeps the id's
+            // own spelling; ids that are not GUIDs are taken by position, as before.
+            var slot = reply[i];
+            if (slot is not null
+                && Guid.TryParse(slot.ResourceId, out var answered)
+                && Guid.TryParse(resourceIds[i], out var asked)
+                && answered != asked)
+            {
+                slot = null;
+            }
+
+            results[i] = slot ?? new AccessSnapshot
             {
                 UserId = userId,
                 ResourceId = resourceIds[i],
