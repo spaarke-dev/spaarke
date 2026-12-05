@@ -101,3 +101,11 @@ Known limits:
 - **R1-K4** Clears skip the stored-filing check, so a concurrent unfile can clear after another mirror aligned. The next pass corrects it, but a crash in between leaves no marker.
 - **R1-K5** A deleted C logs a false CRITICAL.
 - **Tests (F3):** the gaps are being closed by the test agent. The external-plane test proves `StripToReadableColumns` only. The route tests substitute the mirror's answer.
+## 6. Fix round 1 (2026-12-05; branch at 568d801c81)
+
+- Commits `73ee20fbd4` (R1-1, R1-4, R1-5, R1-K3), `d97b441f52` (R1-2 marker hide in `CommunicationOpenThreadGate`, document half only) and `568d801c81` (R1-K2). Gap tests are in `018511b55c`.
+- Seeding proofs were done for R1-1, R1-2 and R1-5/K3/K2. ArchTests 3011/0; filtered BFF tests 2440/2.
+- **Added beyond the brief, for review:** `CallerMayFileAfterSuggestedAsync`. When the before-write check was skipped for a Suggested row and C is found confirmed on re-read, the caller's rights are checked then. A "no" moves nothing and marks C.
+- **R1-4 wording:** "The communication was re-filed, but some of its email documents could not be moved with it (refile_unfinished)." It does not say "try again": resending the same filing moves no parent lookup.
+- **Open:** two `OutboundAttachmentArchiveTests` still assert direct `sprk_matter` on the archived .eml. They are settled by the owner's A/B/C choice.
+- 🔴 **Deploy order:** `sprk_documentfilingunfinishedon` must exist in Dataverse (and the field-security script must be applied) BEFORE this BFF reaches an environment. Without the column the narrowing read faults and, failing closed, hides every communication-linked document from external callers.
