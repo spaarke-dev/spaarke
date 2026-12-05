@@ -344,6 +344,23 @@ describe('documentParentCandidates with the record a document was listed under',
     expect(documentParentCandidates(matterLink)).toEqual([{ root: 'matters', id: MATTER }]);
     expect(documentParentCandidates({})).toEqual([]);
   });
+
+  it("D-57: a module row admitted through the caller's own request tries that request LAST (after a 403 on its matter)", () => {
+    expect(documentParentCandidates({ ...matterLink, sprk_relatedservicerequest: { id: REQUEST } })).toEqual([
+      { root: 'matters', id: MATTER },
+      { root: 'servicerequests', id: REQUEST },
+    ]);
+    expect(documentParentCandidates({ _sprk_relatedservicerequest_value: REQUEST })).toEqual([
+      { root: 'servicerequests', id: REQUEST },
+    ]);
+    // Listed under that same request: asked once, first.
+    expect(
+      documentParentCandidates({
+        sprk_relatedservicerequest: { id: REQUEST },
+        [DOCUMENT_LISTED_UNDER]: { root: 'servicerequests', id: REQUEST },
+      })
+    ).toEqual([{ root: 'servicerequests', id: REQUEST }]);
+  });
 });
 
 // ---------------------------------------------------------------------------

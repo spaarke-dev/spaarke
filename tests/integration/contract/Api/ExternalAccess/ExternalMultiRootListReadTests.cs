@@ -1,11 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Spaarke.Dataverse;
-using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -43,6 +44,9 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
     {
         _fixture = fixture;
         _fixture.Reset();
+        // D-57: the host's ceiling and invoice seam, as a test that changed them left them.
+        _fixture.WorkforceCeiling.Reset();
+        _fixture.InvoiceHiding = InvoiceHidingStub.NoneHidden();
     }
 
     public static TheoryData<string> Roots => new() { "projects", "matters", "workassignments" };
@@ -879,6 +883,7 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
         Registry().FindByEntity("sprk_document")!.RootRuleAttributes.Should().BeEquivalentTo(new[]
         {
             "sprk_project", "sprk_matter", "sprk_workassignment",
+            "sprk_relatedservicerequest", // D-57 #3734: the request dimension, projected so ScopeRows sees it (not a root of the rule)
             "sprk_relatedproject", "sprk_relatedmatter", "sprk_relatedworkassignment",
             "sprk_canonicaldocument", "sprk_invoice", "sprk_parentdocument", "sprk_relatedagreement",
             "sprk_relatedcommunication", "sprk_relatedevent", "sprk_relatedinvoice", "sprk_relatedtodo",
@@ -1566,6 +1571,552 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
         _ => _fixture.Data.AddDocumentRaw(segment, record, name, ("_sprk_matter_value", "not-a-guid")),
     };
 
+    // =====================================================================
+    // D-57 (#3734, owner 2026-12-05; uac-r2 ruling 2026-12-05): the documents module (grid 3af4102c) also lists the documents of
+    // the caller's OWN service requests, exactly as GET /servicerequests/{id}/documents lists them for that caller, never more.
+    // The route runs through the real host; the module through the real pipeline over the SAME FakeDataverse (its request read,
+    // invoice decision, secure flags, live parents, narrowing and ancestor chain are the production reads).
+    // =====================================================================
+
+    private static readonly Guid OwnRequest = Guid.Parse("d5700000-0000-4000-8000-000000000001");
+    private static readonly Guid OtherContactsRequest = Guid.Parse("d5700000-0000-4000-8000-000000000002");
+    private static readonly Guid OtherContact = Guid.Parse("d5700000-0000-4000-8000-0000000000c2");
+    private static readonly Guid RequestInvoice = Guid.Parse("d5700000-0000-4000-8000-0000000000a1");
+
+    /// <summary>Grid 3af4102c's FetchXML shape: the typed roots, not the request column (the server projects that).</summary>
+    private const string DocumentsGridFetch =
+        "<fetch><entity name='sprk_document'><attribute name='sprk_documentid'/><attribute name='sprk_documentname'/>"
+        + "<attribute name='sprk_project'/><attribute name='sprk_matter'/><attribute name='sprk_workassignment'/></entity></fetch>";
+
+    /// <summary>
+    /// The cases of the parity table. Must fire: "own", and the linked systemuser whose role holds the route's ceiling (the
+    /// control). Every other one must not fire.
+    /// </summary>
+    public static TheoryData<string> RequestPathCases => new()
+    {
+        "own", "another-contacts-request", "partner-switch-off", "below-the-ceiling", "also-on-a-secure-root",
+        "restricted", "request-invoice-hidden", "parent-chain-unreadable",
+        // D-57 review F4: filed on an unreadable secure root through a related twin, and through a live parent.
+        "also-on-a-secure-root-through-a-twin", "also-on-a-secure-root-through-a-live-parent",
+        // D-57 review F1: a systemuser reading the secure matter only through its linked WorkforceHome contact.
+        "linked-systemuser-role-below-the-route-ceiling", "linked-systemuser-role-holds-the-route-ceiling",
+    };
+
+    /// <summary>The parity cases the route and the module list the document in; every other one lists nothing.</summary>
+    private static readonly HashSet<string> RequestPathMustFire = new() { "own", "linked-systemuser-role-holds-the-route-ceiling" };
+
+    /// <summary>The parity cases whose empty answer is a DECISION, so the list must not say "may be incomplete".</summary>
+    private static readonly HashSet<string> RequestPathDecidedEmpty = new()
+    {
+        "another-contacts-request", "partner-switch-off", "below-the-ceiling",
+    };
+
+    /// <summary>
+    /// D-57 gate K (uac-r2): the parity cases whose empty answer may hide rows the route would list, so the list says "may be
+    /// incomplete": the request path dropped for a linked systemuser (its route binding would drop the linked contact's term).
+    /// </summary>
+    private static readonly HashSet<string> RequestPathTruncatedEmpty = new() { "linked-systemuser-role-below-the-route-ceiling" };
+
+    [Theory]
+    [MemberData(nameof(RequestPathCases))]
+    public async Task DocumentsModuleFetch_RequestPath_AdmitsExactlyWhatTheServiceRequestDocumentsRouteLists(string @case)
+    {
+        var (caller, request, rows, hiding) = ArrangeRequestCase(@case);
+        try
+        {
+            _fixture.Principal = caller;
+            _fixture.InvoiceHiding = hiding;
+            var routeIds = await ServiceRequestRouteIdsAsync(request);
+
+            var (body, _) = await RunRequestDocumentsFetchAsync(caller, rows, hiding.Seam);
+
+            var moduleIds = body.Entities.Select(r => r["sprk_documentid"]!.ToString()!.ToLowerInvariant()).ToList();
+            moduleIds.Should().BeEquivalentTo(routeIds.Select(id => id.ToLowerInvariant()), "parity with GET /servicerequests/{id}/documents");
+            if (RequestPathMustFire.Contains(@case))
+                moduleIds.Should().ContainSingle($"must fire: {@case}");
+            else
+                moduleIds.Should().BeEmpty($"must not fire: {@case}");
+            if (RequestPathDecidedEmpty.Contains(@case))
+                body.Truncated.Should().BeFalse($"{@case} is a decision, not a fault");
+            if (RequestPathTruncatedEmpty.Contains(@case))
+                body.Truncated.Should().BeTrue($"{@case} drops the request path: the list must say it may be incomplete");
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_AWorkforceRequester_SeesTheirOwnRequestsDocument_WithTheRequestLink()
+    {
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var (id, row) = SeedRequestDocument(OwnRequest, "Own request document");
+
+        var (body, executed) = await RunRequestDocumentsFetchAsync(WorkforceRequester(), new[] { row }, InvoiceHidingStub.NoneHidden().Seam);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned["sprk_documentid"].Should().Be(Guid.Parse(id));
+        returned["sprk_relatedservicerequest"].Should().Be(OwnRequest, "the SPA opens the row through the request's own routes");
+        body.Truncated.Should().BeFalse();
+        executed.Should().Contain("attribute=\"sprk_relatedservicerequest\" operator=\"in\"").And.Contain(OwnRequest.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DocumentsModuleFetch_ACiamPartnerRequester_SeesTheirRequestsDocument_OnlyWithThePartnerSwitchOn(bool switchOn)
+    {
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var (_, row) = SeedRequestDocument(OwnRequest, "Partner request document");
+        var registry = Registry(partnerServiceRequests: switchOn);
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            PrincipalWith(), new[] { row }, InvoiceHidingStub.NoneHidden().Seam, registry);
+
+        body.Entities.Should().HaveCount(switchOn ? 1 : 0);
+        body.Truncated.Should().BeFalse("a partner the switch excludes is a decision, not a fault");
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_ARowOnTheCallersMatterNamingAnotherContactsRequest_IsListedWithoutTheRequestLink()
+    {
+        // Read-only and never more: the request column is returned only when it names one of the caller's own admitted requests.
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        _fixture.Data.AddServiceRequest(OtherContactsRequest, OtherContact);
+        var caller = WorkforceRequester(matter: RecordB);
+        var row = (Dictionary<string, object?>)DocRow("Matter document", matter: RecordB, extra: ("sprk_relatedservicerequest", OtherContactsRequest));
+        row["sprk_documentid"] = Guid.NewGuid();
+        row["@formattedValues"] = new Dictionary<string, string> { ["sprk_relatedservicerequest"] = "Someone else's request" };
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(caller, new[] { row }, InvoiceHidingStub.NoneHidden().Seam);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned.Keys.Should().NotContain("sprk_relatedservicerequest");
+        returned.Keys.Should().NotContain("@formattedValues");
+    }
+
+    [Fact]
+    public async Task ResolveCallerServiceRequestIds_ARequestLinkedToAnInvoiceTheCallerCannotSee_AdmitsNone_AndAFaultedDecisionSaysTruncated()
+    {
+        // The route's own request-level invoice gate (RightsForServiceRequestAsync → GetServiceRequestInvoiceLinksAsync +
+        // DecideInvoiceLinkedRowAsync), isolated from the documents' ancestor chain.
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact, invoice: RequestInvoice);
+        _fixture.Data.AddServiceRequest(OtherContactsRequest, CallerContact);
+        var registry = Registry();
+        var service = _fixture.Data.NewService();
+
+        async Task<PerRequestScopeIds> ResolveAsync(InvoiceHidingStub hiding) =>
+            await ExternalModuleDataEndpoints.ResolveCallerServiceRequestIdsAsync(
+                WorkforceRequester(), registry, _fixture.WorkforceCeiling, service.GetServiceRequestsRequestedByAsync, hiding.Seam,
+                NullLogger.Instance, CancellationToken.None);
+
+        var hidden = await ResolveAsync(InvoiceHidingStub.Hiding(RequestInvoice));
+        hidden.Ids.Should().BeEquivalentTo(new[] { OtherContactsRequest });
+        hidden.Truncated.Should().BeFalse("a decided 'not visible' is an answer");
+
+        var visible = await ResolveAsync(InvoiceHidingStub.NoneHidden());
+        visible.Ids.Should().BeEquivalentTo(new[] { OwnRequest, OtherContactsRequest });
+
+        var faulted = await ResolveAsync(InvoiceHidingStub.Faulting());
+        faulted.Ids.Should().BeEquivalentTo(new[] { OtherContactsRequest });
+        faulted.Truncated.Should().BeTrue("a decision that could not be made must not read as 'no request documents'");
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_TheRequestReadFaults_NoRequestRows_TruncatedAndLogged_ThePmwRowsStillReturn()
+    {
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var (_, requestRow) = SeedRequestDocument(OwnRequest, "Request document");
+        var matterRow = (Dictionary<string, object?>)DocRow("Matter document", matter: RecordB);
+        matterRow["sprk_documentid"] = Guid.NewGuid();
+        var registry = Registry();
+        var logs = new ExternalRecordDocumentRoutesTests.CapturingLoggerProvider();
+        var logger = logs.CreateLogger("test");
+        var resolver = ExternalModuleDataEndpoints.PerRequestScope(
+            registry, _fixture.WorkforceCeiling,
+            (_, _) => throw new ExternalDataService.DataverseUnavailableException("the request read failed (test)"),
+            InvoiceHidingStub.NoneHidden().Seam, logger);
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            WorkforceRequester(matter: RecordB), new IReadOnlyDictionary<string, object?>[] { requestRow, matterRow },
+            InvoiceHidingStub.NoneHidden().Seam, registry, resolver, logger);
+
+        body.Entities.Select(r => r["sprk_documentname"]).Should().Equal("Matter document");
+        body.Truncated.Should().BeTrue("the SPA shows its 'list may be incomplete' notice");
+        var entry = logs.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains("sprk_relatedservicerequest")).Subject;
+        entry.Message.Should().NotContain(CallerContact.ToString()).And.NotContain(WorkforceRequester().Email);
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_DataverseFailsTheRequestRead_NoRequestRows_Truncated_TheProjectMatterAndWorkAssignmentRowsStillReturn()
+    {
+        // D-57 review F4: the production shape of a fault. GetServiceRequestsRequestedByAsync does not throw on a Dataverse fault; the
+        // read comes back EMPTY and truncated, so only the truncated flag tells the list it may be incomplete.
+        var workAssignment = Guid.Parse("d5700000-0000-4000-8000-0000000000f1");
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var (_, requestRow) = SeedRequestDocument(OwnRequest, "Request document");
+        var rows = new List<IReadOnlyDictionary<string, object?>> { requestRow };
+        foreach (var (name, project, matter, wa) in new (string, Guid?, Guid?, Guid?)[]
+                 {
+                     ("Project document", RecordA, null, null), ("Matter document", null, RecordB, null), ("Work assignment document", null, null, workAssignment),
+                 })
+        {
+            var row = (Dictionary<string, object?>)DocRow(name, project: project, matter: matter, workAssignment: wa);
+            row["sprk_documentid"] = Guid.NewGuid();
+            rows.Add(row);
+        }
+
+        _fixture.Data.LookupReadFaults["sprk_servicerequests"] = HttpStatusCode.ServiceUnavailable;
+
+        var (body, executed) = await RunRequestDocumentsFetchAsync(
+            WorkforceRequester(matter: RecordB, project: RecordA, workAssignment: workAssignment), rows, InvoiceHidingStub.NoneHidden().Seam);
+
+        _fixture.Data.Urls.Should().Contain(u => u.Contains("/sprk_servicerequests?", StringComparison.Ordinal), "the request read was sent and failed");
+        body.Entities.Select(r => r["sprk_documentname"]).Should().BeEquivalentTo(new[] { "Project document", "Matter document", "Work assignment document" });
+        body.Truncated.Should().BeTrue("a failed request read must not read as 'no request documents'");
+        executed.Should().NotContain("attribute=\"sprk_relatedservicerequest\" operator=\"in\"");
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_TheCallerCancels_DuringTheRequestRead_IsRethrown_NotLoggedAsAFault()
+    {
+        // D-57 review F4: a cancelled request is the caller going away, not a fault: rethrown, nothing logged as an error, no
+        // truncated answer.
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var (_, row) = SeedRequestDocument(OwnRequest, "Request document");
+        var registry = Registry();
+        var logs = new ExternalRecordDocumentRoutesTests.CapturingLoggerProvider();
+        var logger = logs.CreateLogger("test");
+        var service = _fixture.Data.NewService();
+        var resolver = ExternalModuleDataEndpoints.PerRequestScope(
+            registry, _fixture.WorkforceCeiling, service.GetServiceRequestsRequestedByAsync, InvoiceHidingStub.NoneHidden().Seam, logger);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        var act = () => RunRequestDocumentsFetchAsync(
+            WorkforceRequester(), new[] { row }, InvoiceHidingStub.NoneHidden().Seam, registry, resolver, logger, cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning, "a cancelled request is not a fault and says nothing truncated");
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_ManyOwnRequests_InjectChunkedInConditions()
+    {
+        var ids = Enumerable.Range(1, Tier2ScopeFilterInjector.MaxValuesPerInCondition + 1).Select(_ => Guid.NewGuid()).ToHashSet();
+        PerRequestScopeResolver resolver = (_, _, _) => Task.FromResult(new PerRequestScopeIds(ids, Truncated: false));
+
+        var (_, executed) = await RunRequestDocumentsFetchAsync(
+            WorkforceRequester(), Array.Empty<IReadOnlyDictionary<string, object?>>(), InvoiceHidingStub.NoneHidden().Seam, resolver: resolver);
+
+        System.Text.RegularExpressions.Regex.Matches(executed, "attribute=\"sprk_relatedservicerequest\" operator=\"in\"").Count
+            .Should().Be(2);
+        foreach (var id in ids)
+            executed.Should().Contain(id.ToString());
+    }
+
+    // =====================================================================
+    // D-57 gate F4 (uac-r2): a row admitted ONLY through the request dimension carries no column value GET
+    // /servicerequests/{id}/documents would not show that caller: no link to an internal record the caller does not hold, no root
+    // name, no creator name (the route returns the creator ids only), no file type or modified date. A row also admitted through
+    // a project, matter or work assignment is unchanged.
+    // =====================================================================
+
+    private static readonly Guid InternalRoot = Guid.Parse("d5700000-0000-4000-8000-0000000000b1");
+    private static readonly Guid InternalUploader = Guid.Parse("d5700000-0000-4000-8000-0000000000b2");
+    private const string InternalRootName = "Internal root record F4-name";
+    private const string InternalUploaderName = "Internal uploader F4-name";
+
+    /// <summary>Grid 3af4102c's columns with the creator stamps, file type and modified date the module also returns.</summary>
+    private const string DocumentsGridFetchWithCreators =
+        "<fetch><entity name='sprk_document'><attribute name='sprk_documentid'/><attribute name='sprk_documentname'/>"
+        + "<attribute name='sprk_documenttype'/><attribute name='createdon'/><attribute name='modifiedon'/><attribute name='sprk_filetype'/>"
+        + "<attribute name='sprk_project'/><attribute name='sprk_matter'/><attribute name='sprk_workassignment'/>"
+        + "<attribute name='sprk_createdbyperson'/><attribute name='sprk_createdbycontact'/></entity></fetch>";
+
+    public static TheoryData<string> RequestOnlyRootColumns => new() { "sprk_matter", "sprk_project", "sprk_workassignment" };
+
+    [Theory]
+    [MemberData(nameof(RequestOnlyRootColumns))]
+    public async Task DocumentsModuleFetch_ARequestOnlyRowAlsoFiledUnderAnUnheldInternalRoot_ReturnsNoRootLinkAndNoName(string rootColumn)
+    {
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var row = SeedRequestDocumentFiledUnder(rootColumn);
+        var caller = WorkforceRequester();
+        _fixture.Principal = caller;
+        var routeIds = await ServiceRequestRouteIdsAsync(OwnRequest);
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            caller, new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle("the route lists it too").Subject;
+        routeIds.Select(Guid.Parse).Should().Equal((Guid)returned["sprk_documentid"]!);
+        returned.Keys.Should().NotContain(k => k == rootColumn || k == "sprk_filetype" || k == "modifiedon", "the route returns none of them");
+        returned["sprk_relatedservicerequest"].Should().Be(OwnRequest);
+        var creator = returned["sprk_createdbyperson"].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Subject;
+        creator.Id.Should().Be(InternalUploader, "the route returns the creator ids");
+        creator.Name.Should().BeNull("the route never returns a creator name");
+        var formatted = returned.TryGetValue("@formattedValues", out var raw) ? (IReadOnlyDictionary<string, string>)raw! : new Dictionary<string, string>();
+        formatted.Keys.Should().NotContain(k => k == rootColumn || k == "sprk_createdbyperson" || k == "sprk_createdbycontact" || k == "modifiedon" || k == "sprk_filetype");
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        payload.Should().NotContain(InternalRootName).And.NotContain(InternalUploaderName).And.NotContain(InternalRoot.ToString());
+    }
+
+    [Theory]
+    [MemberData(nameof(RequestOnlyRootColumns))]
+    public async Task DocumentsModuleFetch_TheSameRowForACallerWhoHoldsTheRoot_IsReturnedUnchanged(string rootColumn)
+    {
+        // Must not fire: the row is admitted through the root's own dimension too, so it keeps today's columns and names.
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var row = SeedRequestDocumentFiledUnder(rootColumn);
+        var caller = rootColumn switch
+        {
+            "sprk_matter" => WorkforceRequester(matter: InternalRoot),
+            "sprk_project" => WorkforceRequester(project: InternalRoot),
+            _ => WorkforceRequester(workAssignment: InternalRoot),
+        };
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            caller, new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned[rootColumn].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Which.Name.Should().Be(InternalRootName);
+        returned["sprk_createdbyperson"].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Which.Name.Should().Be(InternalUploaderName);
+        returned["sprk_filetype"].Should().Be("PDF");
+        ((IReadOnlyDictionary<string, string>)returned["@formattedValues"]!)[rootColumn].Should().Be(InternalRootName);
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_ARowWithNoRequestLink_IsReturnedUnchanged()
+    {
+        // Must not fire: an ordinary matter document of a caller who holds the matter (no request dimension involved).
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, RecordB);
+        var row = (Dictionary<string, object?>)DocRow("Matter document", matter: RecordB);
+        row["sprk_documentid"] = Guid.NewGuid();
+        row["sprk_matter"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", RecordB) { Name = InternalRootName };
+        row["sprk_createdbyperson"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", InternalUploader) { Name = InternalUploaderName };
+        row["sprk_filetype"] = "PDF";
+        row["@formattedValues"] = new Dictionary<string, string> { ["sprk_matter"] = InternalRootName, ["sprk_createdbyperson"] = InternalUploaderName };
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            WorkforceRequester(matter: RecordB), new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned["sprk_matter"].Should().BeSameAs(row["sprk_matter"]);
+        returned["sprk_createdbyperson"].Should().BeSameAs(row["sprk_createdbyperson"]);
+        returned["sprk_filetype"].Should().Be("PDF");
+        ((IReadOnlyDictionary<string, string>)returned["@formattedValues"]!).Should().BeEquivalentTo(
+            new Dictionary<string, string> { ["sprk_matter"] = InternalRootName, ["sprk_createdbyperson"] = InternalUploaderName });
+    }
+
+    /// <summary>
+    /// A document on <see cref="OwnRequest"/> that staff also filed under the ordinary (not secure) internal record
+    /// <see cref="InternalRoot"/> through <paramref name="rootColumn"/>, uploaded by <see cref="InternalUploader"/>; the module row
+    /// carries the lookups as the SDK does (entity references with names, and their display values).
+    /// </summary>
+    private IReadOnlyDictionary<string, object?> SeedRequestDocumentFiledUnder(string rootColumn)
+    {
+        var (rootType, entity) = rootColumn switch
+        {
+            "sprk_matter" => (ExternalGrantRootType.Matter, "sprk_matter"),
+            "sprk_project" => (ExternalGrantRootType.Project, "sprk_project"),
+            _ => (ExternalGrantRootType.WorkAssignment, "sprk_workassignment"),
+        };
+        _fixture.Data.AddOpenRoot(rootType, InternalRoot);
+        var (_, seeded) = rootColumn switch
+        {
+            "sprk_matter" => SeedRequestDocument(OwnRequest, "Request document F4", matter: InternalRoot, createdByPerson: InternalUploader),
+            "sprk_project" => SeedRequestDocument(OwnRequest, "Request document F4", project: InternalRoot, createdByPerson: InternalUploader),
+            _ => SeedRequestDocument(OwnRequest, "Request document F4", workAssignment: InternalRoot, createdByPerson: InternalUploader),
+        };
+        var row = new Dictionary<string, object?>(seeded, StringComparer.OrdinalIgnoreCase)
+        {
+            [rootColumn] = new Microsoft.Xrm.Sdk.EntityReference(entity, InternalRoot) { Name = InternalRootName },
+            ["sprk_createdbyperson"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", InternalUploader) { Name = InternalUploaderName },
+            ["sprk_filetype"] = "PDF",
+            ["modifiedon"] = new DateTime(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc),
+            ["@formattedValues"] = new Dictionary<string, string>
+            {
+                [rootColumn] = InternalRootName,
+                ["sprk_createdbyperson"] = InternalUploaderName,
+                ["sprk_filetype"] = "PDF",
+                ["modifiedon"] = "11/30/2026 9:00 AM",
+            },
+        };
+        return row;
+    }
+
+    private static readonly Guid LinkedMatter = Guid.Parse("d5700000-0000-4000-8000-0000000000e1");
+    private static readonly Guid SecureEvent = Guid.Parse("d5700000-0000-4000-8000-0000000000e2");
+
+    private (CallerPrincipal Caller, Guid Request, IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows, InvoiceHidingStub Hiding)
+        ArrangeRequestCase(string @case)
+    {
+        var caller = @case switch
+        {
+            "partner-switch-off" => PrincipalWith(),
+            "linked-systemuser-role-below-the-route-ceiling" or "linked-systemuser-role-holds-the-route-ceiling" => LinkedSystemUser(),
+            _ => WorkforceRequester(),
+        };
+        var request = @case == "another-contacts-request" ? OtherContactsRequest : OwnRequest;
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact, invoice: @case == "request-invoice-hidden" ? RequestInvoice : null);
+        _fixture.Data.AddServiceRequest(OtherContactsRequest, OtherContact);
+        var hiding = @case == "request-invoice-hidden" ? InvoiceHidingStub.Hiding(RequestInvoice) : InvoiceHidingStub.NoneHidden();
+        if (@case is "below-the-ceiling" or "linked-systemuser-role-below-the-route-ceiling")
+        {
+            // The role reads documents and matters (so the module's own bindings keep the linked term) but not service requests.
+            _fixture.WorkforceCeiling.Ceiling = Sprk.Bff.Api.Services.Dataverse.Privileges.WorkforceRoleCeiling.Available(
+                Sprk.Bff.Api.Tests.AccessControl.WorkforceCeilingDouble.OwnerPrerequisite
+                    .Where(p => p.Key != "sprk_servicerequest").ToDictionary(p => p.Key, p => p.Value));
+        }
+
+        if (@case is "also-on-a-secure-root" or "also-on-a-secure-root-through-a-twin" or "also-on-a-secure-root-through-a-live-parent")
+            _fixture.Data.AddSecureRoot(ExternalGrantRootType.Matter, Hidden);
+        if (@case == "also-on-a-secure-root-through-a-live-parent")
+            _fixture.Data.AddFilingRow("sprk_event", SecureEvent, ("sprk_regardingmatter", "sprk_matter", Hidden));
+        if (@case.StartsWith("linked-systemuser", StringComparison.Ordinal))
+            _fixture.Data.AddSecureRoot(ExternalGrantRootType.Matter, LinkedMatter);
+
+        var (_, row) = @case switch
+        {
+            "also-on-a-secure-root" => SeedRequestDocument(request, "Also on a secure matter", matter: Hidden),
+            "also-on-a-secure-root-through-a-twin" => SeedRequestDocument(request, "Also on a secure matter's twin", relatedMatter: Hidden),
+            "also-on-a-secure-root-through-a-live-parent" =>
+                SeedRequestDocument(request, "On an event under a secure matter", relatedEvent: SecureEvent),
+            "linked-systemuser-role-below-the-route-ceiling" or "linked-systemuser-role-holds-the-route-ceiling" =>
+                SeedRequestDocument(request, "Also on a matter read through the linked contact", relatedMatter: LinkedMatter),
+            "restricted" => SeedRequestDocument(request, "Restricted", accessPermission: Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted),
+            "parent-chain-unreadable" => SeedRequestDocument(request, "Parent never comes back", parentDocument: Guid.NewGuid()),
+            _ => SeedRequestDocument(request, "Request document"),
+        };
+        return (caller, request, new[] { row }, hiding);
+    }
+
+    /// <summary>
+    /// Seeds one document filed to <paramref name="request"/> in the FakeDataverse (what the route reads), and returns the SAME
+    /// seeded row as a module FetchXML row (what the grid's fetch returns; <see cref="ModuleRowOf"/>), so the two sides cannot drift.
+    /// </summary>
+    private (string Id, IReadOnlyDictionary<string, object?> Row) SeedRequestDocument(
+        Guid request, string name, Guid? matter = null, Guid? parentDocument = null, int? accessPermission = null,
+        Guid? relatedMatter = null, Guid? relatedEvent = null, Guid? project = null, Guid? workAssignment = null,
+        Guid? createdByPerson = null)
+    {
+        var extra = new List<(string Column, Guid Value)>();
+        if (matter is { } m) extra.Add(("_sprk_matter_value", m));
+        if (project is { } pr) extra.Add(("_sprk_project_value", pr));
+        if (workAssignment is { } wa) extra.Add(("_sprk_workassignment_value", wa));
+        if (createdByPerson is { } cp) extra.Add(("_sprk_createdbyperson_value", cp));
+        if (parentDocument is { } p) extra.Add(("_sprk_parentdocument_value", p));
+        if (relatedMatter is { } rm) extra.Add(("_sprk_relatedmatter_value", rm));
+        if (relatedEvent is { } ev) extra.Add(("_sprk_relatedevent_value", ev));
+        var id = accessPermission is { } level
+            ? _fixture.Data.AddDocumentRaw("servicerequests", request, name, (ExternalDocumentNarrowing.AccessPermissionField, level))
+            : _fixture.Data.AddDocument("servicerequests", request, name, extra.ToArray());
+        return (id, ModuleRowOf(id));
+    }
+
+    /// <summary>
+    /// D-57 review F4: the FakeDataverse's stored document row as the SDK hands it to the module fetch: <c>_x_value</c> lookups as
+    /// GUIDs under their logical names <c>x</c> (a value that is not a GUID is passed on unchanged), the key as a GUID, every other
+    /// column as stored. Projected later through the executed FetchXML (<see cref="ProjectThroughFetch"/>).
+    /// </summary>
+    private IReadOnlyDictionary<string, object?> ModuleRowOf(string documentId)
+    {
+        var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["@logicalName"] = "sprk_document" };
+        foreach (var (column, value) in _fixture.Data.StoredRow("sprk_documents", "sprk_documentid", documentId))
+        {
+            var lookup = System.Text.RegularExpressions.Regex.Match(column, "^_(\\w+)_value$");
+            if (lookup.Success)
+                row[lookup.Groups[1].Value] = value is string text && Guid.TryParse(text, out var target) ? target : value;
+            else if (column == "sprk_documentid")
+                row[column] = Guid.Parse((string)value!);
+            else
+                row[column] = value;
+        }
+
+        return row;
+    }
+
+    /// <summary>The ids <c>GET /servicerequests/{id}/documents</c> lists for the fixture's caller; a refusal lists none.</summary>
+    private async Task<IReadOnlyList<string>> ServiceRequestRouteIdsAsync(Guid request)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/servicerequests/{request}/documents");
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+            return Array.Empty<string>();
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("value").EnumerateArray().Select(v => v.GetProperty("sprk_documentid").GetString()!).ToList();
+    }
+
+    /// <summary>
+    /// The real documents-module pipeline with the production request resolver over the FakeDataverse, on the principal the
+    /// production handler hands it: the route filter's per-table binding of a linked contact's term (/fetch declares its ceiling
+    /// in the handler), then <see cref="ExternalModuleDataEndpoints.WithWorkforceCeilingAsync"/> (deny, bind to the module's table).
+    /// </summary>
+    private async Task<(FetchResponseDto Body, string Executed)> RunRequestDocumentsFetchAsync(
+        CallerPrincipal caller, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, ExternalInvoiceHiding? hiding,
+        ExternalModuleRegistry? registry = null, PerRequestScopeResolver? resolver = null, ILogger? logger = null,
+        CancellationToken ct = default, string? fetchXml = null)
+    {
+        registry ??= Registry();
+        var service = _fixture.Data.NewService();
+        resolver ??= ExternalModuleDataEndpoints.PerRequestScope(
+            registry, _fixture.WorkforceCeiling, service.GetServiceRequestsRequestedByAsync, hiding, NullLogger.Instance);
+        var executed = string.Empty;
+        var handlerPrincipal = await WorkforceRoleCeilingGate.BindLinkedContactTermPerTableAsync(
+            caller, _fixture.WorkforceCeiling, NullLogger.Instance, ct);
+        var result = await ExternalModuleDataEndpoints.WithWorkforceCeilingAsync(
+            "sprk_document", handlerPrincipal, registry, _fixture.WorkforceCeiling, NullLogger.Instance, ct,
+            bound => ExternalModuleDataEndpoints.ExecuteScopedFetchCoreAsync(
+                new FetchRequestDto("sprk_document", fetchXml ?? DocumentsGridFetch, PagingCookie: null), bound, registry, new FetchXmlEntityExtractor(),
+                (request, _) =>
+                {
+                    executed = request.FetchXml;
+                    return Task.FromResult(new FetchResponseDto(ProjectThroughFetch(request.FetchXml, rows), MoreRecords: false, PagingCookie: null));
+                },
+                service.GetNonSecureRootsAsync, service.NarrowDocumentsAsync, logger ?? NullLogger.Instance, ct,
+                service.GetLiveParentRootsAsync, hiding, service.ReadModuleDocumentAncestorLinksAsync, resolver));
+        return (result.Should().BeOfType<Ok<FetchResponseDto>>().Subject.Value!, executed);
+    }
+
+    /// <summary>A workforce contact (the requester), optionally holding Read on a project, a matter and a work assignment.</summary>
+    private static CallerPrincipal WorkforceRequester(Guid? matter = null, Guid? project = null, Guid? workAssignment = null) => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = CallerContact,
+        Email = "workforce.requester@example.test",
+        ProjectAccess = project is { } p
+            ? new[] { CallerProjectAccess.FromLevel(p, ExternalAccessLevel.ViewOnly) }
+            : Array.Empty<CallerProjectAccess>(),
+        MatterAccess = matter is { } m ? new Dictionary<Guid, AccessRights> { [m] = AccessRights.Read } : new Dictionary<Guid, AccessRights>(),
+        WorkAssignmentAccess = workAssignment is { } w
+            ? new Dictionary<Guid, AccessRights> { [w] = AccessRights.Read }
+            : new Dictionary<Guid, AccessRights>(),
+    };
+
+    /// <summary>
+    /// D-57 review F1: a licensed user (systemuser) whose own contact requested <see cref="OwnRequest"/>, holding Read on the
+    /// secure <see cref="LinkedMatter"/> ONLY through its A9-linked WorkforceHome contact's grant (#3154).
+    /// </summary>
+    private static CallerPrincipal LinkedSystemUser() => new()
+    {
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = CallerContact,
+        SystemUserId = Guid.Parse("d5700000-0000-4000-8000-000000000051"),
+        Email = "linked.user@example.test",
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        MatterAccess = new Dictionary<Guid, AccessRights> { [LinkedMatter] = AccessRights.Read },
+        WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+        LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+        {
+            [(ExternalGrantRootType.Matter, LinkedMatter)] = AccessRights.Read,
+        },
+    };
+
     /// <summary>The ids the list route returned, through the real host.</summary>
     private async Task<IReadOnlyList<string>> ListIds(string kind, string segment)
     {
@@ -1605,11 +2156,17 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
         return row;
     }
 
-    private static ExternalModuleRegistry Registry()
+    private static ExternalModuleRegistry Registry(bool partnerServiceRequests = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        // D-57: the partner switch (ExternalAccess:PartnerServiceRequestsEnabled), off by default as in production.
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ExternalAccess:PartnerServiceRequestsEnabled"] = partnerServiceRequests ? "true" : "false",
+            })
+            .Build());
         services.AddExternalAccess();
         return services.BuildServiceProvider().GetRequiredService<ExternalModuleRegistry>();
     }

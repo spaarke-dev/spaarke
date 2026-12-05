@@ -386,13 +386,36 @@ export function documentParentCandidates(record: DetailRecord): DocumentParentCa
   // #3713: the record the document was listed under comes first (the route that listed it); the typed links follow.
   const listedUnder = listedUnderOf(record);
   if (listedUnder) candidates.push(listedUnder);
-  for (const { attribute, root } of DOCUMENT_PARENT_LINKS) {
+  for (const { attribute, root } of [...DOCUMENT_PARENT_LINKS, DOCUMENT_REQUEST_LINK]) {
     const id = lookupId(record[attribute] ?? record[`_${attribute}_value`]);
     if (id && !candidates.some(c => c.root === root && c.id.toLowerCase() === id.toLowerCase())) {
       candidates.push({ root, id });
     }
   }
   return candidates;
+}
+
+/**
+ * D-57 (#3734): the service request a module row was admitted through, tried LAST. The BFF returns `sprk_relatedservicerequest`
+ * on a documents-module row only when it names one of the caller's own requests the row was admitted through
+ * (`RedactPerRequestLinks`), and that request's content route checks the request and the document for the caller. It covers a
+ * row that also names a project, matter or work assignment the caller cannot read: those answer 403 and the download moves on.
+ */
+const DOCUMENT_REQUEST_LINK: { attribute: string; root: DocumentRoot } = {
+  attribute: 'sprk_relatedservicerequest',
+  root: 'servicerequests',
+};
+
+/**
+ * D-57 (#3734). The service request a Documents-grid row was listed through, when that is the only way it was: the row names
+ * no project, matter or work assignment and does name a `sprk_relatedservicerequest`. The BFF returns that column only when it
+ * names one of the caller's own requests the row was admitted through (`RedactPerRequestLinks`). Null for every other row.
+ */
+export function documentRequestOnlyParent(record: DetailRecord): string | null {
+  if (DOCUMENT_PARENT_LINKS.some(({ attribute }) => lookupId(record[attribute] ?? record[`_${attribute}_value`]))) {
+    return null;
+  }
+  return lookupId(record.sprk_relatedservicerequest ?? record._sprk_relatedservicerequest_value);
 }
 
 /** The modal title for a read row: the first non-empty title column, else the entity label. */

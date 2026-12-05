@@ -52,8 +52,13 @@ public class ExternalDocumentNarrowingGuardTests
         [$"{typeof(ExternalMessageEndpoints).FullName}::EvaluateRecordGateAsync"] =
             "Scopes the message's REGARDING record (a project / matter / work assignment row) to gate the message; it returns " +
             "no document row, and the message routes refuse attachments.",
-        [$"{typeof(ExternalNotificationFeedEndpoints).FullName}::GetFeedCoreAsync"] =
-            "Scopes service-request rows for the notification feed; no documents.",
+        // D-57 review F2: the one helper the notification feed (GetFeedCoreAsync) and the module documents fetch
+        // (ResolveCallerServiceRequestIdsAsync) share; both entries it replaced are gone.
+        [$"{typeof(ExternalModuleDataEndpoints).FullName}::AdmittedOwnServiceRequestsAsync"] =
+            "Scopes the caller's own SERVICE-REQUEST rows (the Service Requests module's requester predicate) for the notification " +
+            "feed and, D-57 #3734, to the id set of the documents module's request dimension; it returns no document row. The " +
+            "documents those ids admit are scoped, narrowed and hidden by ExecuteScopedFetchCoreAsync, which reaches the " +
+            "narrowing (pinned above).",
     };
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());

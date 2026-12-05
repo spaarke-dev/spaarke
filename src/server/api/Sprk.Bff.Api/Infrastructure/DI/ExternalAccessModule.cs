@@ -553,6 +553,16 @@ public static class ExternalAccessModule
                 new ScopeDimension { Attribute = "sprk_project", AccessibleIds = p => p.GetAccessibleProjectIds().ToHashSet() },
                 new ScopeDimension { Attribute = "sprk_matter", AccessibleIds = p => p.GetAccessibleMatterIds() },
                 new ScopeDimension { Attribute = "sprk_workassignment", AccessibleIds = p => p.GetAccessibleWorkAssignmentIds() },
+                // D-57 #3734 (owner 2026-12-05; uac-r2 ruling 2026-12-05): also the documents of the caller's OWN service
+                // requests, exactly as GET /servicerequests/{id}/documents lists them. A request is not a grant root (not in
+                // RootLinks, not in ExternalGrantRootType): its ids are resolved once per module fetch
+                // (ExternalModuleDataEndpoints.ResolveCallerServiceRequestIdsAsync), and every synchronous reader sees none.
+                new ScopeDimension
+                {
+                    Attribute = "sprk_relatedservicerequest",
+                    AccessibleIds = _ => EmptyRecordIds,
+                    Source = ScopeDimensionSource.CallerServiceRequests,
+                },
             },
             // Grid 3af4102c. Primary name = sprk_documentname. Unchanged by task 157 (task 134 already
             // admitted no sibling-view column here). No pointer column (sprk_graphdriveid / sprk_graphitemid /
@@ -569,6 +579,10 @@ public static class ExternalAccessModule
                 "sprk_createdbyperson", "sprk_createdbycontact",
                 // spaarke-SPA-external-access-platform-r3 task 002 (owner 2026-10-29): grid column on grid 3af4102c.
                 "sprk_filetype", "modifiedon",
+                // D-57 #3734, uac-r2 ruling 2026-12-05: lets the SPA open a request-admitted row through the request's own routes.
+                // Not grid-derived: the fetch returns it only when it names one of the caller's admitted requests
+                // (ExternalModuleDataEndpoints.RedactPerRequestLinks), and it cannot be filtered or sorted on.
+                "sprk_relatedservicerequest",
             },
         });
 
