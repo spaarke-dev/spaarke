@@ -37,3 +37,7 @@ Theme r3 reported that its `command-bar-standard.json` already holds rows for th
 So #3704 does not touch them; each button keeps one writer.
 
 There is no collision on `sprk_document`: this generator adds only the Form New there. Its grid New is added for To Do and Email only.
+
+## Merge
+
+Owner, 2026-12-04: "Merge when green". GitHub auto-merge is on for #3704 (merge commit). Not applied on dev.
