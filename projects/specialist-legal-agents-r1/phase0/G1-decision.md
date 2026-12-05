@@ -1,7 +1,7 @@
 # Phase 0 go/no-go record (G1 decision)
 
 > **Task:** 030 (spec FR-13). **Version 1, 2026-12-04.**
-> **Status:** The D-A7 recommendation is ready for the owner's decision. The D-A12 and D-A13 recommendations are provisional: the tests that decide them (G5/G2 in task 023, G6 in task 024) have not run. This record is updated when they and the patent spike (025) report.
+> **Status:** **D-A7 decided by the owner, 2026-12-04: server-side (variant c)**, recorded in `../design.md` §12. The D-A12 and D-A13 recommendations are provisional: the tests that decide them (G5/G2 in task 023, G6 in task 024) have not run. This record is updated when they and the patent spike (025) report.
 > **This record recommends; it does not decide.** The owner records D-A7 (and later D-A12 and D-A13) in `../design.md` §12. This file does not edit design.md.
 
 ## 1. Results of every Phase 0 test
@@ -95,6 +95,6 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 
 ## 4. What the owner decides
 
-1. **Record D-A7 in `../design.md` §12.** Recommended: server-side (variant c), on the evidence in §2.
+1. ~~Record D-A7 in `../design.md` §12.~~ **Done 2026-12-04: the owner decided server-side (variant c).**
 2. **Close task 026 (G1-PAT) as not needed.** No (a)/(b) variant is in contention.
 3. **Later:** D-A12 after task 023, and D-A13 after task 024. This record is updated with their results and the patent spike (025) first.
