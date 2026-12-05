@@ -1,6 +1,6 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
-> **Last Updated**: 2026-12-05 ~02:45Z (first real Front Door run at claim/approve; task 022 paused)
+> **Last Updated**: 2026-12-05 (first Front Door run complete; Decision wizard finish screen; task 022 paused)
 > **Phase**: Phase 1. Done: 001–007, 009–017, 019, 020, 021, 023, 024, 025. 018 🔄 (claim/approve live check left). 008 🔄. **Active: task 022 (Console "Submit as a request", FR-14), rigor FULL, sonnet/high per POML (run by the Opus session).**
 
 ## Quick Recovery
@@ -41,10 +41,18 @@
 - **Approver:** the claim needs membership of the request's owning team. The owner's account is NOT a member (root BU). Candidate: `testuser1@spaarke.com` (BU1, Read-Write, linked contact used by one user only).
 - **Correction (2026-12-04, from the owner's attempt):** Spaarke-tenant accounts (testuser1@, the owner's spaarke.com) get "Your organization is not set up for Spaarke" in the BROWSER SPA. Its workforce link is the customer-HOME-directory sign-in only (`standalone-plane.ts` header; Spaarke's tenant is reserved in `backend-selection.ts`). Licensed Spaarke users reach the SPA only in the Teams tab. Browser requester = a WorkforceHome contact (Dewey Cheatham tenant: Tony Howe, Tracy Cheatham). Test User 1 approves in the model-driven app, not the SPA. The owner's spaarke.com contact is plane External (unusual; check if a submit from it is refused).
 
-## ACTIVE NOW (2026-12-05 ~02:45Z): first real Front Door run on dev, at the claim/approve step
-- **#1821:** PR #3671 open (tests only, 14 tests, mutants M1-M9 killed), uac-r2 access PASS; merge waits on the owner's go after Router + Client lint are green.
-- **Run:** RQST-0019 (synthetic NDA, requester Tony Howe), run 50bbaad2, Awaiting approval; 16/16 edits, 3 outputs + analysis. uac-r2 checks 1-3 all PASS (ResolvedFallback first-run item closed). Claim race on every continuation filed as #3688.
-- **Dev data done (owner go):** intake approval + triage policies applied and enabled; `signal-reevaluation` triggered (dev BFF host `spaarke-bff-dev.azurewebsites.net`; admin trigger with the az CLI login, scope api://1e40baad-…/.default). Signal SIG-1845 exists, team-owned.
-- **Now:** the owner opened Record Decisions on RQST-0019 in the MDA. The FOUND step shows "Someone in the request's legal team must claim this item before it is decided." and NO Claim button. Per `FoundStep.tsx:220-236` that text means the server's claim description has `canClaim` false AND `callerCanClaim` false for the signed-in user (not a host-wiring gap). Next: confirm which account is signed in (the owner's spaarke.com account is in the root BU; the claim needs the request's owning team + Read/Write + a single linked contact; see `IntakeWorkItemClaimHandler.DescribeAsync`). The expected approver is testuser1@spaarke.com.
-- **Open owner questions:** (1) acclerator-r1's fallback-rule change to `agreement-edit-plan` (+ replan) and re-running its evals (relayed approval not accepted; needs the owner's go here). (2) Merge #3671.
-- **Coordination recorded:** consolidation-r1 will extract the run core of IntakeRunJobHandler/IntakeRunStore after Phase 1 (with our agreement); FR-21 Copilot register rows go to it (`projects/spaarke-ai-platform-consolidation-r1/coordination/`).
+## ACTIVE NOW (2026-12-05): first Front Door run done; Decision wizard finish screen built, awaiting deploy go
+- **Run:** RQST-0019 (run 50bbaad2) is Completed; request stage Returned. Approved by Test User 1 at 04:14:56Z; Return at 04:16:00Z released External + Clean (the internal redline stays Restricted by design). uac-r2 post-Return checks 2+3 PASS. An internal non-member reads by role depth, which is expected: they are not flagged external.
+- **Owner hand checks (External SPA):** as the requester: list PASS (Clean, External Redline, upload; return message shown). Open failed ("no access"): #3713, fixed SPA-only by spa-r4 and **live on dev now** (SPA f610f1e252). NEXT: the owner retests open/preview/download as Tony Howe. Still owed: an unrelated contact sees 0 of 3.
+- **Decision wizard (owner asks):** commits d9a95b6cf7, b26de763b9, 2526586ccd, 456b715aba, plus the ConfirmStep nit (commit after this checkpoint).
+  - After Record the wizard shows the shared finish screen in the other wizards' pattern: "Decision/Dismissal recorded" (+ "with warnings"); a brand-colour sentence naming the item; "Next steps created: …"; warnings via config.warnings.
+  - Footer: Done, or Next open item + Close. Review decision goes back to the read-only replay, which ends in a primary Close.
+  - WizardShell has a new additive `successScreen` prop; WizardSuccessScreen has a new testid `wizard-success-warnings`.
+  - Tests: wizard 639/639; spaarke-decisions widget 430 + 2 build-only skips.
+  - **ontology-r1 signed off on all four commits** and wants the PR number when this goes to master.
+  - **NOT deployed.** Open owner question: rebuild and deploy the web resources (`sprk_recorddecisions`, `sprk_spaarkeai`) to dev? Then take a quick Console look (per ontology).
+- **#1821:** PR #3671 is open (tests only), uac-r2 PASS; merge waits on the owner's go.
+- **Coordination:**
+  - D-A7: specialist extends IAgreementAi (additive only, at its Wave C, after our Phase 1). Recorded in project CLAUDE.md §4.
+  - #3688 (claim race) is filed.
+- **Other open owner questions:** acclerator-r1's fallback rule for agreement-edit-plan + evals re-run (needs the owner's go here); task 022 (Console "Submit as a request") is paused at Step 1.

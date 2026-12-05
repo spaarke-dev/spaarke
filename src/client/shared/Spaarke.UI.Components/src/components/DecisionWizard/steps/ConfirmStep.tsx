@@ -163,6 +163,7 @@ export const ConfirmStep: React.FC = () => {
   // ---- Closed item: the read-only record of the decision ---------------------------------------
   if (resolution) {
     const nameOf = (scope: StepScope) => (code: string) => fieldLabel(draft, scope, code);
+    const createdSteps = createdNextStepLabels(resolution.followOns, plan.nextSteps);
     return (
       <div className={styles.root} data-testid="step-confirm">
         <Text as="h2" size={500} weight="semibold">
@@ -209,11 +210,11 @@ export const ConfirmStep: React.FC = () => {
             );
           })}
         </ul>
-        {createdNextStepLabels(resolution.followOns, plan.nextSteps).length > 0 ? (
+        {createdSteps.length > 0 ? (
           <div>
             <Text weight="semibold">Next steps created</Text>
             <ul className={styles.list}>
-              {createdNextStepLabels(resolution.followOns, plan.nextSteps).map((label, i) => (
+              {createdSteps.map((label, i) => (
                 <li key={`${label}-${i}`}>
                   <Body1>{label}</Body1>
                 </li>
