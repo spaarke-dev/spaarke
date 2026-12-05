@@ -1588,6 +1588,174 @@ section.
 
 ---
 
+### ISS-069 — Columns and field security the BFF relies on exist on dev only (added by script, not in SpaarkeMaster)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-05 |
+| **Source** | Parity audit 2026-12-05 (`notes/parity-audit-2026-12-05/`, groups G1 + G2; reports A row 4, D rows 1–5) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3753 |
+
+**Description**
+
+Four operator scripts created columns on spaarkedev1 that the BFF reads and writes, and one script field-secured two columns. None of it is in the SpaarkeMaster source, and no handler runs these scripts, so a new stamp gets none of it. This is the same failure ISS-055 had. Confirmed live: each item is present on dev and absent on ACME.
+
+- `sprk_playbookrun`: runkind, parentrunid, summary, correlationid, errorcode, playbookconsumerid, regardingentitytype, regardingrecordid, analysisactionid.
+- `sprk_playbooknoderun`: analysisactionid, completedon, confidence, sequence, startedon.
+- `sprk_processingjob`: harnesskey, redrivecount, lastredriveon, stagingblobprefix, engineexecutionid, outputdocument, servicerequest, createdbyperson, and an inserted `sprk_jobtype` option.
+- `sprk_servicerequest`: intakechannel, intakestage (field-secured, 3 permission rows), sendemailupdates, currentrun, correlationid.
+- `sprk_document` and `sprk_analysis`: sourcestandard.
+- Field security on `sprk_document.sprk_parentdocument` and `sprk_relatedcommunication`: secured with 3 permission rows each on dev; on ACME, not secured and no rows.
+
+**Failure on a stamp:** playbook-run recording (`PlaybookRunRecordStore.cs`) and intake writes (`IntakeRunStore.cs`, `NdaIntakeHarness.cs`) send columns the table does not have, so Dataverse rejects them. The two document pointer columns accept direct writes the BFF is meant to own.
+
+**Entry-points**
+
+- Scripts: `scripts/dataverse/Add-PlaybookRunColumns.ps1`, `scripts/Add-ProcessingJobIntakeRunColumns.ps1`, `scripts/Add-ServiceRequestIntakeColumns.ps1`, `scripts/Add-IntakeSourceStandardColumns.ps1`, `scripts/Set-DocumentPointerFieldSecurity.ps1:269`
+- Target: `src/dataverse/solutions/SpaarkeMaster/Entities/{sprk_PlaybookRun,sprk_PlaybookNodeRun,sprk_ProcessingJob,sprk_ServiceRequest,sprk_Document,sprk_Analysis}/Entity.xml`, `Other/FieldSecurityProfiles.xml`
+- Open item in `projects/spaarke-intake-pipeline-r1/notes/010-servicerequest-intake-columns.md:11`
+
+**Suggested fix**
+
+Add every column, option and field-permission row to the SpaarkeMaster source using dev's metadata (the ISS-055 method). Classify any newly secured column in `AccessModelSourceColumnsGuardTests`. Ship them in SpaarkeMaster 1.3.7.0. Prevention is part of ISS-070.
+
+**Estimated effort**: about 1 day plus a release
+**Blockers**: none; coordinate with spaarke-intake-pipeline-r1 (owner of the intake columns)
+**Related**: ISS-055 (#3512), #3210, #2317
+
+---
+
+### ISS-070 — Ribbons, views, web resources and PCF controls on dev live only in side solutions; nothing checks dev against SpaarkeMaster
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-05 |
+| **Source** | Parity audit 2026-12-05 (group G3; report A rows 1–3, 5–9) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3754 |
+
+**Description**
+
+Dev carries components in side solutions or the default solution that are not in the SpaarkeMaster source, so a new stamp never gets them. Confirmed absent on ACME:
+
+- **Dark Mode switch:** the `sprk.ThemeSwitch.<entity>.*` ribbon commands on 83 entities (solution SpaarkeThemeSwitchRibbons, imported on dev 2026-12-05). The source change exists only in commit `1a3b159e88`, which no remote branch contains.
+- **Application ribbon:** `sprk.Global.SprkChat.Open.Command` and `sprk.Global.SidePaneManager.Command` (ApplicationRibbon 1.3.0.1). Without them a stamp has no global chat button, and the Navigator side pane is not registered on app load.
+- **View:** "Submissions needing attention" on `sprk_invoicesubmission` (`a371c4e6-32cc-f111-a05b-7c1e520a989f`).
+- **Web resources:** `sprk_DocumentDelete.js`, `sprk_kpi_ribbon_actions.js`, `sprk_recordprocedures` (referenced by 2 source files) and 5 `sprk_/icons/cmd/*.svg` icons.
+- **PCF controls:** ScopeConfigEditor, UpdateRelatedButton, AssociationResolver and PlaybookBuilderHost.
+- **To classify as product or legacy:** tables `sprk_technologyarea`, `sprk_patentclassification` and `sprk_workassignmenttype` (10 forms and 22 views between them); columns `sprk_agreement` billingstatus/openeddate/closeddate, `sprk_organization.sprk_organizationcode` and `sprk_workassignment.sprk_workassignmenttype`; site maps CorporateMatterManagement, DocumentManagement, LawFirmCaseManagement and SpaarkePlatform.
+
+**Root cause:** no check compares dev with the SpaarkeMaster source. ISS-055, ISS-069 and this issue were all found by hand.
+
+**Entry-points**
+
+- Method and queries: `projects/customer-provisioning-orchestration-r1/notes/parity-audit-2026-12-05/A-solution-components.md` and `D-script-only-changes.md`
+- `src/dataverse/solutions/SpaarkeMaster/**/RibbonDiff.xml`, `Other/Customizations.xml`, `WebResources/`
+- `docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md:145,225`
+
+**Suggested fix**
+
+1. The owning projects export each item into the SpaarkeMaster source: darkmode-theme-r3 for ThemeSwitch (push `1a3b159e88`), the side-pane and chat owners for the application ribbon, e-billing for the view. Ship it in SpaarkeMaster 1.3.7.0.
+2. Add a read-only parity script, run before each SpaarkeMaster release: dev solution components not in source, `sprk_` columns, ribbon command ids, web resource names, and writer scripts whose identifiers are missing from source. It ships with a ratchet baseline for the items classified as dev-only.
+
+**Estimated effort**: export about 1 day across owners; parity script 1–2 days
+**Blockers**: owners for ThemeSwitch (#3375) and the global ribbon (#3393)
+**Related**: #3375, #3393, #1676, #2584, ISS-069
+
+---
+
+### ISS-071 — Stamps do not get the configuration rows that chat, briefing, notifications, the external SPA and field mapping read
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-05 |
+| **Source** | Parity audit 2026-12-05 (group G4; report B rows 1–22) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3755 |
+
+**Description**
+
+Dev has configuration rows that the H12a and H12b seeds do not create. The code that reads each one is named in `B-configuration-data.md`. Counts below are dev versus ACME, from live reads.
+
+- **AI rows:**
+  - default chat persona `SYS-DEFAULT` (1/0; `PlaybookChatContextProvider.cs:229` logs CRITICAL without it);
+  - topic registry `matter-health/single` and `matter-summary/single` (2/0);
+  - chat context map (3/0);
+  - action types (21/5; the table is not in `AiContentSet.Phases`);
+  - playbooks (33/12): Daily Briefing Narrate, predict-matter-cost@v1, 6 notification playbooks, Patent Claims, Lease / Financial-terms / Quick review;
+  - playbook nodes (92/25);
+  - 8 `SYS-*` tools: working document, workspace tab, invoke playbook, analysis query;
+  - knowledge KNW-001..010;
+  - actions Agreement Edit Plan/Replan and Brief Narrate Channel, with their consumers;
+  - output type Review Summary Memo.
+- **Other rows:**
+  - e-billing setting `Default` (1/0);
+  - communication rule `Default - all matters, 0.45` (1/0);
+  - 4 email-update fields (4/0);
+  - 2 app-role module maps (2/0; external SPA entitlements);
+  - reporting entities (5/0) and views (4/0);
+  - 3 Attorney Matrix field-mapping profiles: Matter→Project, Project→Matter, Matter→Work Assignment;
+  - policy "Classified fee or scope change, with no budget revision since";
+  - search-index catalog rows `spaarke-knowledge-index-v2` and `spaarke-discovery-index`;
+  - 15 optional chart definitions.
+- **Partly seeded but absent on ACME:** summarize-document-for-chat@v1 and -for-workspace@v1, KNW-001, and the edit-plan actions are in the seed files, so the cause is unknown (ACME may predate them).
+
+**Failure on a stamp:** chat runs on a hard-coded fallback prompt, and briefing narration, notification playbooks and cost prediction don't run. The assistant lacks its workspace and working-document tools. External SPA users get no module entitlements. The attorney matrix doesn't cascade to projects or work assignments. "Propose field updates" from email has no target fields.
+
+**Entry-points**
+
+- `projects/customer-provisioning-orchestration-r1/notes/parity-audit-2026-12-05/B-configuration-data.md` (ids, code references)
+- Seeders: `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AiSeedChain/AiContentSet.cs`, `Handlers/AppConfigSeed/**`, `scripts/seed-data/**`
+
+**Suggested fix**
+
+Export each needed row from dev into the H12a or H12b seed data under a fixed id, add `sprk_analysisactiontype` to the H12a phase order, and extend the field-mapping seeder with the three profiles. Find out why ACME lacks the rows that are already seeded. Classify the practice-area × document-type rows and the 15 charts with the owner (test data or product).
+
+**Estimated effort**: 2–3 days
+**Blockers**: none; coordinate playbook rows with the AI projects (#3250, #3661)
+**Related**: #3250, #3661, #3189 (playbook part), #3075
+
+---
+
+### ISS-072 — 152 BFF app settings and 4 model deployments on dev have no stamp source
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-05 |
+| **Source** | Parity audit 2026-12-05 (groups G5 + G6; report C rows 2–3) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3756 |
+
+**Description**
+
+Key names only. `spaarke-bff-dev` has 236 app settings and ACME's BFF has 84. Of the 152 dev-only keys, the feature sections are absent from `appsettings.template.json` and from the H4b catalog (`PerEnvSourceCatalog.cs`). They include EmailProcessing, RecordSync, Reindexing, Membership, DeletedDocumentIndexSweep, Notifications__Suggestions, the Communication AutoFile/SemanticMatch/AiClassification/TrackingFooter sections, the ExternalAccess and SecureRoot/SecureChild/IdentityLink/Ontology writes flags, `AiSearch__DiscoveryIndexName/KnowledgeIndexName/ReferencesEndpoint/SemanticConfigName`, `AzureOpenAI__EmbeddingModelName` and `AiSafety__PromptShield__ChatPipelineEnabled`. A stamp runs on code defaults. Most of these are on by default. These are off by default and stay off on a stamp: Membership EventPublisher, TrackingFooter, AgentService, SuggestionGate, CategoryRouting and AutoIndexToRag.
+
+Dev also has the OpenAI deployments gpt-5-reasoning, gpt-5.4-mini, gpt-5.6-luna and text-embedding-3-small. ACME has gpt-4o, gpt-4o-mini and text-embedding-3-large, so reasoning-tier Actions fall back to the standard model.
+
+**Failure on a stamp:** a feature that dev turns on by setting stays at its code default on a stamp, and nobody chose that. Each key needs a recorded decision: stamp value, code default, or dev-only.
+
+**Entry-points**
+
+- `projects/customer-provisioning-orchestration-r1/notes/parity-audit-2026-12-05/C-azure-bff-identity.md`
+- Key lists (names only): regenerate with `az webapp config appsettings list --query "[].name"` for both apps
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BulkAppSettings/PerEnvSourceCatalog.cs`, `appsettings.template.json`, `infrastructure/bicep/modules/openai.bicep`, PinnedModelCatalog
+
+**Suggested fix**
+
+Review the 152 keys and the default-off features with the owner. Add the chosen stamp values to the H4b catalog, and mark the rest dev-only in a checked list (so a new dev-only key fails a test until someone classifies it). Decide the stamp model set.
+
+**Estimated effort**: 1 day of review, then small changes
+**Blockers**: owner decisions per feature
+**Related**: ISS-070 (prevention), #3210
+
+---
+
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
