@@ -12,7 +12,7 @@
 | **Role** | Main session `ontology-r1`. R1 is closed (task 090 ✅ 2026-12-04). Still: review PRs touching ontology-owned files (`Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI) for peers who hold our sign-off conditions (below); answer peers. Peer messages are not owner approvals. |
 | **Working dir** | `C:\code_files\spaarke-wt-spaarke-ontology-platform-r1`, branch `docs/ontology-platform-design` (pushed). Dev BFF `82100e5dfb` (uac-r2, live 21:27:49Z 2026-12-04 = `2c7a4879e3` + master `93627bc134`, no ontology-owned files; GATE PASS to 22:03:43Z). Close-out PR #3675 **merged** (auto-merge, 2026-12-04); main checkout fast-forwarded. |
 | **Active task** | **None — project complete.** Every task is ✅, ⏸️ (deferred with an issue) or 🚫. |
-| **Next Action** | Owner's call: (1) the test-diet report's 36 recommended file moves and 99 ambiguous methods (`notes/test-diet-report.md`; nothing applied); (2) `/repo-cleanup` (merge done: #3675); (3) `/devops-project-archive` when ready. No zz data on dev; nothing uncommitted. |
+| **Next Action** | Owner's call: (1) the test-diet report's 36 recommended file moves and 99 ambiguous methods (`notes/test-diet-report.md`; nothing applied); (2) `/devops-project-archive` when ready. `/repo-cleanup` ran 2026-12-05: no ephemeral files, structure compliant, no secrets; it redacted one mailbox address and one tenant domain in two notes (on this branch; master still has the old text until a docs PR); the other environment ids and user names stay with DI-145 #2639. No zz data on dev. |
 
 ## Close-out results (task 090)
 

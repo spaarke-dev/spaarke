@@ -12,7 +12,7 @@ already Resolved/Superseded; only `sprk_signalstatus` counts, `statecode` stays 
 | Run | Matter | Open item (Signal) | Assignee (contact) | Expected recipient kind |
 |---|---|---|---|---|
 | A, internal, box ticked | PAT-191184 `e9638630-6a63-f111-ab0c-000d3a582930` | `a5094ce2-cfd2-f111-84e8-002248359bb2` | Test User 1 `ac6d7b68-fd21-f111-88b5-7ced8d1dc988` (testuser1@spaarke.com; Workforce plane) → systemuser testuser1 `8d7bad7a-e39e-f011-bbd3-7c1e5217cd7c`, BU1 | Internal |
-| B, external, box ticked | CMRCL-788888 `042f4462-860e-f111-8342-7c1e520aa4df` | `517e44e8-cfd2-f111-84e8-002248359bb2` | Ralph Schroeder `2e419a4f-010d-f111-8342-7ced8d1dc988` (ralph.schroeder@hotmail.com; External/CIAM plane; active grant `6e59257b-b0c1-f111-a05c-0022482913fc` on this matter) | External |
+| B, external, box ticked | CMRCL-788888 `042f4462-860e-f111-8342-7c1e520aa4df` | `517e44e8-cfd2-f111-84e8-002248359bb2` | Ralph Schroeder `2e419a4f-010d-f111-8342-7ced8d1dc988` (the owner's external test mailbox; External/CIAM plane; active grant `6e59257b-b0c1-f111-a05c-0022482913fc` on this matter) | External |
 | C, box unticked | CMRCL-197894 `764eefa8-a453-f111-a825-7c1e520aa4df` | `551f72ee-cfd2-f111-84e8-002248359bb2` | any contact | none (notify off) |
 
 Optional D, no access (gate negative): an internal contact whose one linked user cannot read the matter (walled or secure). Pick at run
@@ -23,14 +23,14 @@ time; expected: no email, no bell, the wizard's quiet warning "no access" (`assi
 For each run: open the matter's no-budget item in the Decide lane → Assign Task → assignee as in the table, a short What to do and a
 Due date → "Send email notification" ticked (A, B) or unticked (C) → Confirm. Note the time (UTC) and any warning on Confirm.
 
-Then, for B only: open ralph.schroeder@hotmail.com, and sign in to the external portal as that contact.
+Then, for B only: open the owner's external test mailbox, and sign in to the external portal as that contact.
 
 ## 3. What each run must show
 
 | Run | Email | Bell | Wizard | Other |
 |---|---|---|---|---|
 | A | One email to testuser1@spaarke.com **from the owner's mailbox**: matter link, What to do, Due | One `appnotification` for testuser1, "A task was assigned to you", "Open matter" opens PAT-191184 | No warning | `sprk_communication` with `sprk_correlationid = assign-task-{eventId:N}`, filed under the matter |
-| B | One email to ralph.schroeder@hotmail.com **from the system mailbox** (not the owner's address); portal link; assigner by display name only; no '@' of the assigner in the body | **None** (external: no bell) | No warning | Same tracked communication. In the portal, the task shows on CMRCL-788888 (generic event row, no deep link: DI-135 #2445) |
+| B | One email to the owner's external test mailbox **from the system mailbox** (not the owner's address); portal link; assigner by display name only; no '@' of the assigner in the body | **None** (external: no bell) | No warning | Same tracked communication. In the portal, the task shows on CMRCL-788888 (generic event row, no deep link: DI-135 #2445) |
 | C | None | None | No warning | The task is still created |
 
 ## 4. Checks I run after each step (read-only)
