@@ -480,8 +480,9 @@ internal sealed class ParentLineageWalk
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
 /// Event's value (round 2 Q6; round 81): enforcement keeps reading the roots. A COMMUNICATION's own value is read by exactly
 /// two decisions, and the communication itself is still decided by its roots: (1) <c>RestrictedFilingShareBar</c> (uac-r2
-/// task 198) withholds a share from a user flagged external at grant only, when the message's own value is Restricted (how it treats a value
-/// it cannot classify is that class's own rule, stated there); (2) THE external document narrowing
+/// task 198) withholds a share from a user flagged external when the message's own value is Restricted or no known level, and
+/// removes such shares on it only when the message is filed under nothing (#3707: a filed message's removal follows what it
+/// inherits); (2) THE external document narrowing
 /// (<c>ExternalDocumentNarrowing</c>, spaarkeai-word-add-in-r1 task 160, uac-r2 review M4) hides a document from a caller
 /// who is not an internal systemuser when the first communication on its chain reads Restricted or unreadable (an absent
 /// column, a non-integer or an unknown option). A parentless child's own value is recorded only (owner, 2026-10-08: "This is fine
@@ -501,6 +502,17 @@ internal static class InheritedAccessPermission
     internal const int Standard = 100000000;
     internal const int Limited = 100000001;
     internal const int Restricted = 100000002;
+
+    /// <summary>
+    /// #3705: whether an ENFORCEMENT reader treats <paramref name="value"/> as Restricted — Restricted, or a value that is no
+    /// known level (fail closed: the most restrictive level). Null (Standard), Standard and Limited are not. A reader decides
+    /// access by it; a writer never copies or rewrites a stored value because of it (an unknown value stays undetermined and
+    /// reported there).
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): <see cref="MostRestrictive"/> returns null for an unknown value and
+    /// <c>FilingPermission.Rank</c> ranks a carried value; neither answers "is this own-row value Restricted for a reader",
+    /// which six readers across Api, Infrastructure and Services ask, so one predicate keeps their answer identical.</remarks>
+    internal static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
 
     /// <summary>The tables whose value is inherited (round 81). Work assignments and projects are tasks 174/175.</summary>
     internal static readonly IReadOnlySet<string> Tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -579,6 +591,14 @@ internal static class InheritedAccessPermission
     /// <summary>What a row's parents give it.</summary>
     internal sealed record Answer(ParentTopsStatus Status, int? Value, IReadOnlyList<ParentTop> Tops, string? Reason)
     {
+        /// <summary>
+        /// #3705 (main-session round): every top was READ and at least one ranks as Restricted (<see cref="RanksAsRestricted"/>:
+        /// Restricted, or a value that is no known level). Read-only for the share bar and the reconciler's bar: an answer whose
+        /// tops include an unknown value stays <see cref="ParentTopsStatus.Undetermined"/>, so no writer copies anything from
+        /// it. False for a read fault, a missing top, or a depth or loop limit (nothing was read to rank).
+        /// </summary>
+        internal bool AnyTopRanksAsRestricted { get; init; }
+
         /// <summary>Task 022b: the row has no parent, or every parent was read and what they give is a KNOWN level other than
         /// Restricted (Standard or Limited).</summary>
         internal bool NoRestrictedAncestor =>
@@ -610,11 +630,14 @@ internal static class InheritedAccessPermission
         if (tops.Status != ParentTopsStatus.Found)
             return new Answer(tops.Status, null, tops.Tops, tops.Reason);
 
-        var value = MostRestrictive(tops.Tops.Select(t => t.Row.GetAttributeValue<OptionSetValue>(Column)?.Value));
+        var values = tops.Tops.Select(t => t.Row.GetAttributeValue<OptionSetValue>(Column)?.Value).ToList();
+        var value = MostRestrictive(values);
+        var anyRestricted = values.Any(RanksAsRestricted);
         return value is null
             ? new Answer(ParentTopsStatus.Undetermined, null, tops.Tops,
                 "a record at the top of its filing holds an Access Permission that is not Standard, Limited or Restricted")
-            : new Answer(ParentTopsStatus.Found, value, tops.Tops, null);
+            { AnyTopRanksAsRestricted = anyRestricted }
+            : new Answer(ParentTopsStatus.Found, value, tops.Tops, null) { AnyTopRanksAsRestricted = anyRestricted };
     }
 
     /// <summary>A short "table id" list of the tops, for logs and the job report.</summary>

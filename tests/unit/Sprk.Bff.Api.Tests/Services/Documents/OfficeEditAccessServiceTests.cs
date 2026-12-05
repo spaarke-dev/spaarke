@@ -256,6 +256,22 @@ public class OfficeEditAccessServiceTests
         NoContainerGrantOrRead();
     }
 
+    [Theory(DisplayName = "#3705: a flagged Write holder on a record whose Access Permission is no known level gets no grant (it ranks as Restricted)")]
+    [InlineData(100000003)]
+    [InlineData(5)]
+    public async Task Flagged_UnknownAccessPermission_NoGrant(int unknown)
+    {
+        FlaggedCallerOnUnrestrictedProject();
+        _entities.Setup(e => e.RetrieveAsync("sprk_project", ProjectId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_project", ProjectId) { ["sprk_accesspermission"] = new OptionSetValue(unknown) });
+
+        var result = await OpenAsFlagged();
+
+        result.Should().Be(new OfficeEditAccess(false, "none"));
+        NoItemGrant();
+        NoContainerGrantOrRead();
+    }
+
     [Theory(DisplayName = "Task 191g: a flagged Write holder on a document that is NOT externally visible (hidden, undecided, faulted) gets no item grant")]
     [InlineData("Hidden", "DocumentHidden", false)]
     [InlineData("Hidden", "CommunicationHidden", false)]
