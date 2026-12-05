@@ -4,7 +4,7 @@
     <title>Task 144 part 1: an email Communication's re-file or unfile moves its email documents (mirror after ReparentAsync, through the shared document re-file core)</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
     <gate>after 159; 160 on master no later than this task</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF .cs on the record ownership write path (access, owner, container); tags bff-api, dataverse, auth.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -62,6 +62,7 @@
     <constraint source="review R2-S8 N1">The wiring resolver, mirror, core, resolver is a constructor cycle: break it with Lazy&lt;&gt; or a scope factory, named in the code.</constraint>
     <constraint source="field-mapping-r1 PR #3685">When this task lands, check the field-mapping admin guide row that says an email document's links follow a re-file of its email once task 154 ships; reword it to match what shipped.</constraint>
     <constraint source="uac-r2 review of #3708, K1 (binding)">The core skips every check for a cleared lookup, for every caller kind (only F3 applies, when the move leaves a secure record). So: with DocumentRefileCaller.None, refuse (write nothing) any ParentChanges key that is not a document column mapped from one of C's regarding fields; with None and with ForImpersonatedUser, refuse clearing sprk_parentdocument. Register the mirror's None call site in DocumentRefileCallerSitesGuardTests.RegisteredCallers (task 159 K3; the registry is empty until then), and pass the app-only IGenericEntityService to None (159 K2 limit).</constraint>
+    <constraint source="owner 2026-12-05, option B (escalation trigger 1 answered)">The mirror runs after ReparentAsync settles C, so it fires only when a change moves one of C's ownership-parent lookups (RecordOwnershipResolver.OwnershipParentEntities: matter, project, invoice, service request, work assignment, event, budget, analysis…). When it runs it mirrors ALL of C's records (Q2), so organization/person columns are aligned then too. A change to ONLY non-parent regarding lookups (sprk_regardingorganization, sprk_regardingperson, sprk_regardingaccount, and any other whose table is not an ownership parent) is written without ReparentAsync (IncomingAssociationResolver.ApplyDecisionAsync plain branch; child-records PATCH NotARefile; generic update handler) and is NOT mirrored here: task 158's pass aligns it (158 fast-follows 154, owner 2026-12-05). Build the column mapping so 158 can call the same mapping (one mapping, not a copy). Do not add mirror call sites on those plain-write paths. State this known limit in the notes and the PR.</constraint>
   </constraints>
 
   <knowledge>
@@ -133,6 +134,7 @@
     <criterion testable="true">The retry marker cannot be cleared by a user (form, Xrm.WebApi, child-records PATCH) and is cleared only by 158's pass after alignment.</criterion>
     <criterion testable="true">An inbound or thread caller logs CRITICAL when a re-file is unfinished.</criterion>
     <criterion testable="true">Negative (159 review K1): with no caller, a ParentChanges key outside the columns mapped from C's regarding fields is refused and nothing is written; clearing sprk_parentdocument is refused for None and ForImpersonatedUser.</criterion>
+    <criterion testable="true">Option B (owner 2026-12-05): a change to only non-parent regarding lookups does not call the mirror (asserted), and a later parent change mirrors every one of C's records including the non-parent ones.</criterion>
   </acceptance-criteria>
 
   <notes>Owner answers: design §7. uac-r2 review: notes/144-uac-r2-review-2026-12-04.md. Run suites single-process with IDENTITY_ENDPOINT/IDENTITY_HEADER set.</notes>

@@ -1,0 +1,57 @@
+# Task 154 — email filing mirror: working notes
+
+> Task: `tasks/154-email-filing-mirror-in-reparent.poml`. Design: `notes/144-email-filing-alignment-design.md` §7.
+
+## 1. Step 1 inventory (read-only, origin/master after #3700 and #3708, 2026-12-05)
+
+Who writes a Communication's (C's) regarding lookups, and whether the write goes through `RecordOwnershipResolver.ReparentAsync` (interface `:162`, implementation `:2664`; the post-settle point is around `:3073-3077`, with no hook there today).
+
+**Through `ReparentAsync` (the mirror runs on these):**
+
+| Writer | Where |
+|---|---|
+| Filing PATCH `PATCH /api/communications/{id}/filing` | `CommunicationEndpoints.cs:144` → `ChildRecordEndpoints.UpdateAsync` (filing only) → `OwnedChildWrite.RefileAsync` (`ReparentAsync` `:2473`, `AfterReparentAsync` `:2519`) |
+| Reconciled email filing | `ReconciledEmailFiling` → `IncomingAssociationResolver` (`ReparentAsync` `:541`) |
+| Thread lookup | `ThreadResolver:576` |
+| Field-mapping push | `FieldMappingEndpoints.cs:1959` |
+| AI update node | `UpdateRecordActionCore:431` |
+| Generic update handler | `DataverseUpdateHandler:235` |
+
+Callers run `DirectMessageOwnerStep.AfterReparentAsync` and `SecureChildReconciler.AfterRefileAsync` after it.
+
+**Not through `ReparentAsync`:**
+
+| Writer | What it writes |
+|---|---|
+| `IncomingAssociationResolver.ApplyDecisionAsync`, plain branch (`ownerAlreadyResolved \|\| parentChanges.Count == 0`) | non-parent regarding lookups, the resolver pair, the status |
+| Child-records PATCH, `NotARefile` branch (`ChildRecordEndpoints.cs:884-889`) | non-parent columns |
+| `ReconciledEmailFiling:347` | status only |
+| `InquiryDispositionService:565` | status only |
+| `DirectMessageRecipient:262` | thread |
+| `MessagingIngestor` | chat (out of scope) |
+
+**Why the split:** `RecordReparent.ParentChangesIn` (`:1483`) keeps only `EntityReference`s whose table is in `RecordOwnershipResolver.OwnershipParentEntities` (`:2214`). C has 12 regarding columns (`RegardingFieldMap.AllRegardingFields`). Organization (`sprk_organization`), person (`contact`) and account are not ownership parents, so a change to only those never reaches `ReparentAsync`.
+
+This fired escalation trigger 1.
+
+## 2. Owner decision (2026-12-05)
+
+- "B: parents now, rest via 158". The mirror runs only after `ReparentAsync`. When it runs it mirrors ALL of C's records (Q2), so organization and person are aligned then too. No mirror call sites go on the plain-write paths.
+- "but task 158 needs to fast follow and be aligned with the parents". 158 is the next task after 154, ahead of 155, 156 and 157. Its non-parent alignment gives the same result as the mirror: the same column mapping (one shared mapping, built in 154), task 159's core, and the existing ~2-minute recent-changes cadence.
+
+**Known limit (state it in the PR):** until 158 is on dev, a change to only C's organization, person or account lookup leaves its email documents on the old value. They are corrected by the next parent move, or by 158's pass once it ships.
+
+## 3. Retry marker (new column) — §11 justification
+
+Proposed: one nullable DateTime column on `sprk_communication`, provisional name `sprk_documentfilingunfinishedon`. Set means a re-file of C's documents is unfinished; the value is when that was found. Only 158's pass clears it, after alignment.
+
+- **Existing:** no existing column fits. `sprk_retrycount` (int) and `sprk_errormessage` have no server writer, and the sweeps select by filing state.
+- **Extension:** `sprk_retrycount` has no defined meaning on this table, and cannot carry the time 158's pass needs to order and age its work.
+- **Cost of doing nothing:** an unfinished re-file is invisible to 158's pass, so the documents stay filed to the old record while C has moved.
+
+Protection, copying the thread-flag pattern:
+- add it to `InheritedAccessPermission.BffOwnedCommunicationColumns` (`ParentLineage.cs`, ~:747) so `RefuseAppOnlyWrite` (`:1455`) and the user-write refusal cover it;
+- add it to the field-security profiles "Spaarke BFF-Managed Field Writers" (BFF app users: Read, Create, Update) and "Spaarke BFF-Managed Field Readers" (Read, on each business unit's default team) through a `scripts/Set-ThreadFlagFieldSecurity.ps1`-style script (dry run by default, `-Apply`, `-Verify`);
+- `CommunicationBffOwnedColumnRefusalTests` keeps the script and the list equal.
+
+Creating the column on dev needs the owner's go (`dataverse-create-schema`); uac-r2 reviews the schema first.

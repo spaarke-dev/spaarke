@@ -45,6 +45,8 @@
     <constraint source="public repo">Reports and committed notes hold counts and ids only, no names or email addresses.</constraint>
     <constraint source="review R2-M3">The pass is the only clearer of 154's retry marker, and only after a re-read shows C and its documents aligned.</constraint>
     <constraint source="review R2-S8">Apply is not offered to the owner until the external-access owner's OK is recorded in notes/158-backfill-dry-run.md.</constraint>
+    <constraint source="owner 2026-12-05, option B (from task 154)">154 mirrors only when an ownership-parent lookup of C moves. This pass is the aligner for a change to ONLY C's non-parent regarding lookups (sprk_regardingorganization, sprk_regardingperson, sprk_regardingaccount, and any other whose table is not an ownership parent), which are written without ReparentAsync. It must select such communications (for example by comparing C's stored regarding with its email documents' sprk_related* lookups, over C rows modified since the last pass) and align them through task 159's core, as for any other misalignment.</constraint>
+    <constraint source="owner 2026-12-05 (fast follow)">158 fast-follows 154: it starts as soon as 154 merges, ahead of 155, 156 and 157, and its dev deploy goes with 154's or the next one after it. Non-parent alignment must give the same result as the parent mirror: same column set, same values, same task 159 core and same caller rules as 154's mirror (one mapping, not a second copy). It runs on the existing recent-changes cadence (SecureChildReconciliationJob, about every two minutes), so a non-parent-only change is aligned within one pass.</constraint>
   </constraints>
 
   <knowledge>
@@ -102,6 +104,8 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
     <criterion testable="true">Negative (S14): confirming a Suggested C (status change only) with no document drift writes nothing; with drift, the status change triggers alignment.</criterion>
     <criterion testable="true">The retry marker is cleared only after a re-read shows alignment; a failed alignment leaves it set.</criterion>
+    <criterion testable="true">Option B (owner 2026-12-05): after C's organization or person lookup alone is changed (no ownership-parent change), the next pass aligns its email documents' sprk_related* lookups to C.</criterion>
+    <criterion testable="true">Fast follow (owner 2026-12-05): for the same C, the documents' sprk_related* values after the 158 pass equal what 154's mirror writes after a parent move (asserted with one shared expectation), and a non-parent-only change is aligned by the next recent-changes pass.</criterion>
   </acceptance-criteria>
 
   <execution>
