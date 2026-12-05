@@ -682,8 +682,10 @@ public sealed class EmailDocumentFilingMirrorTests
     }
 
     [Fact]
-    public async Task WhenTheCommunicationsChangeIsPutBack_ItsDocumentsAreNotTouched()
+    public async Task WhenTheCommunicationsChangeIsPutBack_ItsDocumentsFollowTheFilingAsPutBack_AndNoMarkerIsSet()
     {
+        // Review R1-1: any fault after the change is written ends with the documents on the communication's filing as re-read
+        // then (here the old record, put back), or the communication marked. The original fault still reaches the caller.
         var rig = new Rig().StandardDocuments();
         var failure = new InvalidOperationException("missing prvAssignsprk_communication");
         rig.Directory.AssignmentFault = failure;
@@ -692,8 +694,10 @@ public sealed class EmailDocumentFilingMirrorTests
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
         Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
-        rig.DocumentListings.Should().BeEmpty();
-        rig.DocumentWrites.Should().BeEmpty();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+            ShouldBeFiledOnlyTo(rig.Row(document), OldMatter);
+        Held(rig.Row(HandLinked), "sprk_matter").Should().Be(OldMatter, "a document hand-linked to the record is not the email's");
+        rig.MarkerWrites.Should().BeEmpty();
     }
 
     [Fact]

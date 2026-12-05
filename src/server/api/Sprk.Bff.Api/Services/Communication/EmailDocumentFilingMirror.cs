@@ -58,10 +58,14 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>The stable code of an unfinished re-file of C's documents (review M3).</summary>
     public const string UnfinishedReasonCode = "refile_unfinished";
 
-    /// <summary>The fixed sentence every writer surfaces for <see cref="UnfinishedReasonCode"/>; it names no record.</summary>
+    /// <summary>
+    /// The fixed sentence every writer surfaces for <see cref="UnfinishedReasonCode"/>; it names no record. Review R1-4: it promises
+    /// nothing (no automatic retry, and no "try again": re-sending the same filing moves no parent lookup, so it would not run the
+    /// mirror).
+    /// </summary>
     public const string UnfinishedMessage =
-        "The communication was re-filed, but its email documents could not all be re-filed with it; they are retried automatically "
-        + "(" + UnfinishedReasonCode + ").";
+        "The communication was re-filed, but some of its email documents could not be moved with it ("
+        + UnfinishedReasonCode + ").";
 
     /// <summary>How many passes re-file the documents before the result is unfinished (uac-r2 review R2-S6).</summary>
     internal const int MaxAlignAttempts = 3;
@@ -470,7 +474,16 @@ public sealed class EmailDocumentFilingMirror
             if (_request.SecureExitCaller is not { } caller || !IsEmail(current))
                 return null;
 
-            var targets = EmailDocumentFilingMap.TargetsFor(FilingAfterChange(current, _request));
+            // Review R1-5: THE rule (TargetsOf) on the row as the change leaves it. A Suggested filing writes no document
+            // (owner Q1), so no right is asked for it. The request does not carry a status the change may write with the filing,
+            // so the row's status as read stands for it; AlignAsync asks the same question of C as re-read if the change
+            // confirmed it (CheckSkippedAsSuggested).
+            if (TargetsOf(RowAfterChange(current, _request)) is not { } targets)
+            {
+                _checkSkippedAsSuggested = true;
+                return null;
+            }
+
             IReadOnlyList<Entity> documents;
             try
             {
@@ -487,6 +500,19 @@ public sealed class EmailDocumentFilingMirror
             if (documents.Any(IsSubmissionDocument) || documents.All(d => Aligned(d, targets)))
                 return null;
 
+            return await RefuseUnlessCallerMayFileAsync(caller, targets, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Set when <see cref="RefuseBeforeWriteAsync"/> asked nothing because C's filing was Suggested (review R1-5).</summary>
+        private bool _checkSkippedAsSuggested;
+
+        /// <summary>
+        /// Review M5: the caller's Read and AppendTo on every record <paramref name="targets"/> names. A "no" refuses with
+        /// <see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>; a check that cannot be made refuses too (fail closed).
+        /// </summary>
+        private async Task<RecordOwnerResolution?> RefuseUnlessCallerMayFileAsync(
+            SecureRemovalCaller caller, IReadOnlyDictionary<string, EntityReference?> targets, CancellationToken ct)
+        {
             foreach (var target in targets.Values.OfType<EntityReference>().DistinctBy(t => (t.LogicalName, t.Id)))
             {
                 AccessRights rights;
@@ -517,9 +543,34 @@ public sealed class EmailDocumentFilingMirror
         }
 
         /// <summary>
-        /// The alignment (review M1 / M3), run once C's change is written — after its owner settled, or after an owner write
-        /// that did not settle was put back (C as re-read then). Never throws. <see langword="false"/>: unfinished — C carries the
-        /// marker and the writer answers <c>refile_unfinished</c>.
+        /// Review R1-5: the check skipped for a Suggested filing is asked of C as re-read after the write, when the change confirmed
+        /// it (a writer that sets the status with the filing). A "no", or a check that cannot be made, keeps every document where it
+        /// is: <see langword="false"/> (unfinished, C is marked). <see langword="true"/>: nothing to ask, or allowed.
+        /// </summary>
+        private async Task<bool> CallerMayFileAfterSuggestedAsync(Guid communicationId)
+        {
+            if (!_checkSkippedAsSuggested || _request.SecureExitCaller is not { } caller)
+                return true;
+
+            var communication = await _mirror._appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, CommunicationColumns, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
+                return true;
+
+            if (await RefuseUnlessCallerMayFileAsync(caller, targets, CancellationToken.None).ConfigureAwait(false) is not { } refused)
+                return true;
+
+            _mirror._logger.LogWarning(
+                "Email-document mirror: communication {CommunicationId} was confirmed with its re-file, and its email documents may "
+                + "not be filed by the caller to its records ({Code}); they were not moved.", communicationId, refused.RefusalCode);
+            return false;
+        }
+
+        /// <summary>
+        /// The alignment (review M1 / M3), run once C's change is written — after its owner settled, or after anything after the
+        /// write failed (C as re-read then; review R1-1). Never throws. <see langword="false"/>: unfinished — C carries the marker
+        /// and the writer answers <c>refile_unfinished</c>.
         /// </summary>
         public async Task<bool> AlignAsync()
         {
@@ -528,7 +579,14 @@ public sealed class EmailDocumentFilingMirror
             bool aligned;
             try
             {
-                aligned = await _mirror.AlignPassesAsync(communicationId, _request.SecureExitCaller, changed).ConfigureAwait(false);
+                // Review R1-K3: C's own stored Access Permission first, from the filing it holds now, so each document's value
+                // (refreshed as it moves; it reads C's) is never left above C's after a move from a Restricted record to a
+                // Standard one. Never throws.
+                await _mirror._restamper.RefreshInheritedAccessPermissionAsync(
+                    CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false);
+
+                aligned = await CallerMayFileAfterSuggestedAsync(communicationId).ConfigureAwait(false)
+                    && await _mirror.AlignPassesAsync(communicationId, _request.SecureExitCaller, changed).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -546,10 +604,10 @@ public sealed class EmailDocumentFilingMirror
         }
 
         /// <summary>
-        /// C's records after the change: its regarding lookups as read, with the change's regarding columns (ParentChanges and
-        /// RegardingLinksSet, any key spelling) laid over them.
+        /// C as the change leaves it, for <see cref="TargetsOf"/>: its regarding lookups as read, with the change's regarding
+        /// columns (ParentChanges and RegardingLinksSet, any key spelling) laid over them, and its association status as read.
         /// </summary>
-        private static IReadOnlyList<EntityReference> FilingAfterChange(Entity current, RecordReparent request)
+        private static Entity RowAfterChange(Entity current, RecordReparent request)
         {
             var after = new Entity(current.LogicalName, current.Id);
             foreach (var column in RegardingFieldMap.AllRegardingFields)
@@ -557,6 +615,9 @@ public sealed class EmailDocumentFilingMirror
                 if (current.GetAttributeValue<EntityReference>(column) is { } held)
                     after[column] = held;
             }
+
+            if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
+                after[AssociationStatusColumn] = status;
 
             foreach (var (key, value) in request.ParentChanges.Select(c => (c.Key, (EntityReference?)c.Value))
                          .Concat(request.RegardingLinksSet.Select(c => (c.Key, (EntityReference?)c.Value))))
@@ -574,7 +635,7 @@ public sealed class EmailDocumentFilingMirror
                     after[column] = value;
             }
 
-            return FilingOf(after);
+            return after;
         }
     }
 }

@@ -2737,11 +2737,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             answer = await ReparentCoreAsync(request, applyChange, session, ct).ConfigureAwait(false);
         }
-        catch (RecordOwnerUnsettledException) when (session.ParentMoveWritten)
+        catch (Exception) when (session.ParentMoveWritten)
         {
-            // Review M3: the communication's change was written and its owner did not settle; its filing was put back, or another
-            // writer's stands. The documents follow the communication's filing as re-read now (no write when they already do).
-            // The mirror never throws, so the owner failure is what the writer sees.
+            // Review M3, review R1-1: the communication's change was written and something after it failed — its owner did not
+            // settle (RecordOwnerUnsettledException), the owner write faulted and its filing was put back or kept, or the put-back
+            // itself failed. Whatever failed, the documents follow the communication's filing as re-read now (no write when they
+            // already do), or the communication is marked for the alignment pass. The mirror never throws and runs with no
+            // cancellation, so the original failure is what the writer sees.
             await session.AlignAsync().ConfigureAwait(false);
             throw;
         }
