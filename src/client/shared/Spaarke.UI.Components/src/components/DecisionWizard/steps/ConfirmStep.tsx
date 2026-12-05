@@ -50,6 +50,7 @@ import {
   describeWrites,
   failureHeading,
   failureMessage,
+  createdNextStepLabels,
   recordWarnings,
   suppressionEffect,
 } from '../decisionDisplay';
@@ -208,13 +209,13 @@ export const ConfirmStep: React.FC = () => {
             );
           })}
         </ul>
-        {(resolution.followOns ?? []).length > 0 ? (
+        {createdNextStepLabels(resolution.followOns, plan.nextSteps).length > 0 ? (
           <div>
             <Text weight="semibold">Next steps created</Text>
             <ul className={styles.list}>
-              {(resolution.followOns ?? []).map((f, i) => (
-                <li key={`${f.code}-${f.id ?? i}`}>
-                  <Body1>{plan.nextSteps.find(n => n.code === f.code)?.label ?? f.code}</Body1>
+              {createdNextStepLabels(resolution.followOns, plan.nextSteps).map((label, i) => (
+                <li key={`${label}-${i}`}>
+                  <Body1>{label}</Body1>
                 </li>
               ))}
             </ul>

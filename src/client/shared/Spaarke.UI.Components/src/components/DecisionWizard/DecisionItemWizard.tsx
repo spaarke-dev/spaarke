@@ -23,16 +23,7 @@
  */
 
 import * as React from 'react';
-import {
-  Button,
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
-  Spinner,
-  Text,
-  makeStyles,
-  tokens,
-} from '@fluentui/react-components';
+import { Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { AddCircleRegular, CheckmarkCircleFilled } from '@fluentui/react-icons';
 import { WizardShell } from '../Wizard/WizardShell';
 import type { IWizardShellHandle, IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
@@ -56,7 +47,7 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, leftOpenDetail, needsSendChoice } from './decisionRecording';
-import { recordWarnings } from './decisionDisplay';
+import { createdNextStepLabels, recordWarnings } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
   DecisionLookup,
@@ -677,42 +668,52 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
     [onRecord]
   );
 
-  // ---- The finish screen (owner 2026-12-05: "same as others with finish screen") ----------------------------------------
-  // Shown in place of the steps once the item is recorded here, like the success screen of the other wizards: a check, what
-  // happened, the route's warnings, and the footer's way on. The status bar stays above it (the shell's status-bar slot).
+  // ---- The finish screen (owner 2026-12-05: "same as others with finish screen", "follow same pattern") -----------------
+  // Shown in place of the steps once the item is recorded here, in the other wizards' success-screen pattern (Create Matter,
+  // Project, Event, Work Assignment): "<thing> recorded" (+ "with warnings"), one sentence naming the item in brand colour that
+  // ends "See details below." when there are warnings, short notes below it (here: the next steps created, owner "Yes, list
+  // them"), and the warnings in the success screen's own warnings section. The status bar stays above it (the shell's slot).
   const recordResult = ready?.recordResult ?? null;
   const finishScreen: IWizardSuccessConfig | null =
-    ready && justRecorded && resolution && !reviewing
+    ready && plan && justRecorded && resolution && !reviewing
       ? (() => {
           const warnings = recordWarnings(recordResult);
+          const hasWarnings = warnings.length > 0;
           const dismissed = resolution.resolutionType === 'Dismissed';
-          const detail = resolution.leftOpen
-            ? leftOpenDetail(resolution.steps)
-            : dismissed
-              ? 'The item was dismissed and the dismissal is in the Decision Record.'
-              : 'The decision is in the Decision Record and the item is closed.';
+          const outcome = dismissed
+            ? 'has been dismissed'
+            : resolution.leftOpen
+              ? 'has been decided'
+              : 'has been decided and closed';
+          const created = createdNextStepLabels(resolution.followOns, plan.nextSteps);
           return {
             icon: <CheckmarkCircleFilled fontSize={64} style={{ color: tokens.colorPaletteGreenForeground1 }} />,
-            title: dismissed ? 'Dismissal recorded' : 'Decision recorded',
+            title: `${dismissed ? 'Dismissal' : 'Decision'} recorded${hasWarnings ? ' with warnings' : ''}`,
             body: (
               <div data-testid="decision-finish">
-                <Text block size={300} style={{ color: tokens.colorNeutralForeground2 }}>
-                  {detail}
+                <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+                  <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>&ldquo;{title}&rdquo;</span>{' '}
+                  {outcome}
+                  {hasWarnings ? ', with warnings. See details below.' : '.'}
                 </Text>
-                {warnings.length > 0 ? (
-                  <MessageBar intent="warning" data-testid="record-warnings">
-                    <MessageBarBody>
-                      <MessageBarTitle>The decision was recorded. Please check:</MessageBarTitle>
-                      <ul>
-                        {warnings.map(w => (
-                          <li key={w}>{w}</li>
-                        ))}
-                      </ul>
-                    </MessageBarBody>
-                  </MessageBar>
+                {resolution.leftOpen ? (
+                  <Text block size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+                    {leftOpenDetail(resolution.steps)}
+                  </Text>
+                ) : null}
+                {created.length > 0 ? (
+                  <Text
+                    block
+                    size={300}
+                    style={{ color: tokens.colorNeutralForeground2 }}
+                    data-testid="finish-next-steps"
+                  >
+                    Next steps created: {created.join(', ')}.
+                  </Text>
                 ) : null}
               </div>
             ),
+            warnings,
             // Right-aligned like the others: the way on is primary, then the secondary ways out.
             actions: (
               <>

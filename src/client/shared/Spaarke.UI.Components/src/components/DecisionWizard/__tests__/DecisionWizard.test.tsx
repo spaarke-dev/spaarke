@@ -275,6 +275,8 @@ describe('Path B review records once', () => {
     await waitFor(() => expect(bar).toHaveFocus());
     expect(maybeButton('Record decision')).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
+    // The finish screen lists the next step the decision created (owner 2026-12-05, "Yes, list them").
+    expect(screen.getByTestId('finish-next-steps')).toHaveTextContent('Next steps created: Add To Do.');
     await u.click(button('Next open item'));
     await screen.findByTestId('step-found');
     expect(screen.getByText('2 of 2')).toBeInTheDocument();
@@ -317,8 +319,11 @@ describe('Path B review records once', () => {
     await thresholdToConfirm(u);
     await u.click(button('Record decision'));
     const finish = await screen.findByTestId('decision-finish');
+    // The other wizards' pattern: "<thing> recorded", and one sentence naming the item.
     expect(screen.getByText('Decision recorded')).toBeInTheDocument();
-    expect(finish).toHaveTextContent('The decision is in the Decision Record and the item is closed.');
+    expect(finish).toHaveTextContent(/^“.+” has been decided and closed\.$/);
+    expect(screen.queryByTestId('finish-next-steps')).toBeNull();
+    expect(screen.queryByTestId('wizard-success-warnings')).toBeNull();
     expect(screen.queryByTestId('step-confirm')).toBeNull();
     expect(maybeButton('Back')).toBeNull();
     expect(maybeButton('Next open item')).toBeNull();
@@ -367,7 +372,7 @@ describe('Path B review records once', () => {
     const finish = await screen.findByTestId('decision-finish');
     expect(screen.getByText('Dismissal recorded')).toBeInTheDocument();
     expect(screen.queryByText('Decision recorded')).toBeNull();
-    expect(finish).toHaveTextContent('The item was dismissed and the dismissal is in the Decision Record.');
+    expect(finish).toHaveTextContent(/” has been dismissed\.$/);
   });
 });
 
@@ -1320,8 +1325,17 @@ describe('what the route says it closed', () => {
     expect((service.commit.mock.calls[0][1] as DecisionReview).alsoResolve).toEqual([OTHER_ID]);
     // The other item was not closed: it is still counted, and the person is told.
     expect(bar).toHaveTextContent('1 other open item left');
-    expect(screen.getByTestId('record-warnings')).toHaveTextContent('An item could not be closed and was left open.');
-    expect(screen.getByTestId('record-warnings').textContent).not.toMatch(/signal_close_failed/);
+    // Warnings follow the other wizards: "with warnings" in the title and the sentence, the words in the warnings section.
+    expect(screen.getByText('Dismissal recorded with warnings')).toBeInTheDocument();
+    expect(screen.getByTestId('decision-finish')).toHaveTextContent('with warnings. See details below.');
+    const warnings = screen.getByTestId('wizard-success-warnings');
+    expect(warnings).toHaveTextContent('An item could not be closed and was left open.');
+    expect(warnings.textContent).not.toMatch(/signal_close_failed/);
+    // The Confirm step behind Review decision still shows them too.
+    await u.click(button('Review decision'));
+    expect(await screen.findByTestId('record-warnings')).toHaveTextContent(
+      'An item could not be closed and was left open.'
+    );
     expect(button('Next open item')).toBeInTheDocument();
   });
 

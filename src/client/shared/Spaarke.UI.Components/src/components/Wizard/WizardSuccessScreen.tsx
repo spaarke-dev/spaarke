@@ -116,7 +116,7 @@ export const WizardSuccessScreen: React.FC<Props> = ({ config }) => {
 
       {/* Warnings */}
       {hasWarnings && (
-        <div className={styles.warningsSection} aria-live="polite">
+        <div className={styles.warningsSection} aria-live="polite" data-testid="wizard-success-warnings">
           {config.warnings!.map((warning, i) => (
             <MessageBar key={i} intent="warning">
               <MessageBarBody>{warning}</MessageBarBody>
