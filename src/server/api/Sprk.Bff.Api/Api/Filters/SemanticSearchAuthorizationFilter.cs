@@ -967,8 +967,8 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// and the caller got a 499.</para>
     /// <para>Ten seconds is several times what a healthy step takes (one parent check is well under a second; the trim is one
     /// to three reads). A step that runs out of time fails closed, exactly as one that faulted: a parent not checked in time
-    /// is not readable, rows not examined are not served, a trim that did not finish shows no rows. The three steps together
-    /// wait at most 30 s.</para>
+    /// is not readable, rows not examined are not served, a trim that did not finish shows no rows. A search runs at most two
+    /// of the steps (a parent step, then the trim), so its access steps wait at most 20 s.</para>
     /// </remarks>
     internal static readonly TimeSpan AccessStepTimeLimit = TimeSpan.FromSeconds(10);
 
@@ -1523,7 +1523,8 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             ? new List<SearchWarning>(existing)
             : new List<SearchWarning>();
 
-        if (incomplete)
+        // An empty page whose check did not run says only that (below): PARTIAL_RESULTS would blame the caller's access.
+        if (incomplete && !accessCheckUnavailable)
         {
             warnings.Add(new SearchWarning
             {

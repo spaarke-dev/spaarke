@@ -49,7 +49,8 @@ public sealed class Issue3494_SearchAccessStepsTimeLimitTests
 
         rest.Status.Should().Be(HttpStatusCode.OK);
         rest.Body.GetProperty("results").GetArrayLength().Should().Be(0, "fail closed: a parent not checked in time is not readable");
-        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable);
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable)
+            .And.NotContain(SearchWarningCode.PartialResults, "the page says the check did not run, not that access was missing");
         HasNextPage(rest.Body).Should().BeFalse("no next page is offered when the access check did not run");
         rest.Body.GetRawText().Should().NotContain("SECRET");
         check.Task.IsCanceled.Should().BeTrue("the abandoned read's token is cancelled at the limit");
@@ -103,7 +104,51 @@ public sealed class Issue3494_SearchAccessStepsTimeLimitTests
         rest.Body.GetProperty("results").GetArrayLength().Should().Be(0);
         WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable,
             "a check that could not answer is not \"nothing you can open matched\"");
+        WarningCodes(rest.Body).Should().NotContain(SearchWarningCode.PartialResults);
         HasNextPage(rest.Body).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RestSearchAll_WhenOneParentCheckFaultsAndAnotherAnswers_ServesTheReadableRows_AsAPartialPage()
+    {
+        var (host, _, held) = await StartAsync();
+        await using var started = host;
+        var faulted = Guid.NewGuid();
+        var readable = Guid.NewGuid();
+        host.DocumentIndex.Returns(
+            Doc(faulted, "SECRET-UNCHECKED") with { IndexPosition = 0 },
+            Doc(readable, "Beta") with { IndexPosition = 1 });
+
+        var search = host.RestDocumentsAsync(AllScope());
+        (await held.Reader.ReadAsync().AsTask().WaitAsync(Guard)).SetResult(Snapshot(faulted, AccessRights.None, faulted: true));
+        (await held.Reader.ReadAsync().AsTask().WaitAsync(Guard)).SetResult(Snapshot(readable, AccessRights.Read));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString())
+            .Should().Equal(["Beta"]);
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.PartialResults, "a parent's rows were withheld without an answer")
+            .And.NotContain(SearchWarningCode.AccessCheckUnavailable, "rows were served: the MCP tool must not turn this page into a 503");
+        rest.Body.GetRawText().Should().NotContain("SECRET-UNCHECKED");
+    }
+
+    [Fact]
+    public async Task RestSearchAll_WhenAFaultedCheckStillGrantsRead_ServesTheRow_WithNoWarning()
+    {
+        var (host, _, held) = await StartAsync();
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.DocumentIndex.Returns(Doc(parent, "Alpha"));
+
+        var search = host.RestDocumentsAsync(AllScope());
+        // A Read degraded to the read probe is marked faulted (never cached), but it IS Dataverse's answer for this request.
+        (await held.Reader.ReadAsync().AsTask().WaitAsync(Guard)).SetResult(Snapshot(parent, AccessRights.Read, faulted: true));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString())
+            .Should().Equal(["Alpha"]);
+        WarningCodes(rest.Body).Should().BeEmpty();
     }
 
     [Fact]
