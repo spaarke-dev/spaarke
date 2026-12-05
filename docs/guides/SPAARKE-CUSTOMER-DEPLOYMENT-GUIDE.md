@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-10-14
+> **Last Updated**: 2026-12-05
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -2456,6 +2456,45 @@ BFF.
 1. The customer's IT removes the app.
 2. The operator deletes the auth config in the Teams developer portal, which is the only place to delete one.
 3. The registry row is deactivated, never deleted.
+
+### 7.13 Phase 13 — Microsoft's Legal plugins in the customer's tenant (customer's IT; after Ready)
+
+**Rule (owner, D-A13, 2026-12-05).** Microsoft's **Legal for Cowork** plugin is **off** for Spaarke users. The **Word
+legal plugin stays on**. The binding text is the protocol owned by specialist-legal-agents-r1:
+`projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md`, tracked in #3737. Questions or changes
+go to that project, not to this guide.
+
+**Why.** With Legal for Cowork on, Cowork routed none of the eight Spaarke tasks in the G6 test to Spaarke. Microsoft
+documents no priority between plugins.
+
+**The step.** In the customer's Microsoft 365 admin center, go to **Agents › Tools** and do one of the following:
+- **Block** the "Legal" (Legal for Cowork) plugin.
+- Or scope it to groups that exclude the Spaarke users.
+
+A user's own toggle is not the control.
+
+**Keep on.** The Word policy **"Legal Skills in M365 Copilot in Word"** stays on. It is the supported way to redline
+with tracked changes in Word, and it runs the attorney's exported Spaarke playbook.
+
+**When.** Apply the Block only once Spaarke's **general contract review** and **redline summary** are live for that
+customer, because those are the two Spaarke functions that replace what users would otherwise miss. Until then, the
+step's status is **planned**.
+
+**Who.** The click is the customer admin's in Model 2 tenants and in a Model 1 customer's home tenant. It is the
+owner's in a Spaarke tenant. The operator never makes it, and the provisioning run does not make it.
+
+**Record it** in the run's handoff report (`runs/{runId}.md` § Tenant settings), which is the customer's tenant
+inventory. Record one of these values:
+
+| Value | Meaning |
+|---|---|
+| `planned` | The Spaarke functions are not yet live for this customer. |
+| `blocked` | Legal for Cowork is Blocked. |
+| `scoped-out` | Legal for Cowork is scoped to groups that exclude the Spaarke users. |
+| `left-on-by-customer` | The customer chose to keep it on. Spaarke must still behave (protocol rule 6). |
+
+Record each value with its date and who made the change, and record the Word policy as `on`. When the status changes
+later, add a dated line; do not overwrite the earlier one.
 
 ---
 
