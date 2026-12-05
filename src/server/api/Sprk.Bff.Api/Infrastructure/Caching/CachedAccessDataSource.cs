@@ -28,11 +28,12 @@ namespace Sprk.Bff.Api.Infrastructure.Caching;
 /// miss and read by nothing in the repo (task 132 removed them with their TTLs).
 ///
 /// Performance target: Authorization overhead drops from 50-200ms (Dataverse) to &lt;10ms on cache hit.
-/// Security: Fail-open to inner data source on cache errors (cache is optimization, not requirement).
+/// Security: a cache read error falls through to a live read from the inner data source (the cache is an optimization,
+/// not a requirement); it never grants anything the live read would not.
 ///
 /// <para><b>A fault is never stored (task 132 · C12).</b> The inner source marks a snapshot
 /// <see cref="AccessSnapshot.Faulted"/> when it is not a complete Dataverse answer — a failed read, a 429/5xx/timeout,
-/// a failed user lookup, a failed probe or team/role sub-read, or a DEGRADED probe-derived Read after
+/// a failed user lookup, a failed probe, or a DEGRADED probe-derived Read after
 /// <c>RetrievePrincipalAccess</c> gave no answer. Such a snapshot is returned to the request unchanged and NOT
 /// cached, so a transient fault denies one request instead of 60 seconds of them, and a Write holder is never pinned
 /// at Read. A legitimate None (RPA answered with no rights, a 403/404 probe, a user lookup that found no systemuser)
@@ -58,8 +59,8 @@ namespace Sprk.Bff.Api.Infrastructure.Caching;
 ///
 /// A boolean mode flag is sufficient here (no further per-identity hash needed) because <c>userId</c>
 /// (the first parameter of <see cref="GetUserAccessAsync"/>) is already the caller's stable 'oid'
-/// claim — both call sites (<c>AuthorizationService.cs:49</c>, <c>AiAuthorizationService.cs:176-178</c>
-/// via <c>CheckDocumentAccessAsync</c>) extract <c>userId</c> and <c>userAccessToken</c> from the SAME
+/// claim — the callers (<c>AuthorizationService.GetCallerAccessAsync</c> / <c>GetCallerAccessManyAsync</c>, and
+/// <c>AiAuthorizationService.CheckDocumentAccessAsync</c>) take <c>userId</c> and <c>userAccessToken</c> from the SAME
 /// validated <c>ClaimsPrincipal</c> for a single request, so two different OBO callers already produce
 /// two different <c>userId</c> values and therefore two different keys — the mode flag only needs to
 /// separate SP-mode from OBO-mode for the SAME oid, not disambiguate between distinct OBO identities
@@ -190,6 +191,83 @@ public class CachedAccessDataSource : IAccessDataSource
         CacheUnlessFaulted(tenantId, DocumentAccessResource, cacheId, snapshot);
 
         return snapshot;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>#3730: the cache is read per id under the SAME key <see cref="GetUserAccessAsync"/> uses; only the misses go to
+    /// the inner source, in ONE batch (through <see cref="AccessDataSourceBatch.ReadBatchAsync"/>); each answer then passes through
+    /// <see cref="CacheUnlessFaulted"/>, so task 132's rule is unchanged: a faulted answer is never stored, a complete one is
+    /// stored for the same TTL. A hit returns the snapshot the cache restores (its <see cref="AccessSnapshot.CachedAt"/> is
+    /// when it was cached) and a miss returns the inner answer unchanged, so every <c>CachedAt</c> keeps its meaning for
+    /// <c>DocumentContainerRelocator.MayWriteAsync</c>, which refuses an answer older than its question.</para>
+    /// <para>No <c>tid</c>: nothing is read from or written to the cache, exactly as for the single read.</para>
+    /// <para>An inner source with no batch read makes this answer <see langword="null"/> too, so the caller asks per id
+    /// through <see cref="GetUserAccessAsync"/> (cache-aware, one read per id) instead of this method reading per id and
+    /// losing the answers it has when one read throws.</para>
+    /// </remarks>
+    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
+        ArgumentNullException.ThrowIfNull(resourceIds);
+        foreach (var resourceId in resourceIds)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(resourceId, nameof(resourceIds));
+        }
+
+        if (resourceIds.Count == 0)
+        {
+            return Array.Empty<AccessSnapshot>();
+        }
+
+        // The single read's auth-mode discriminator (A-19 / FR-13, task 014), so a batch and a single read share keys.
+        var authMode = string.IsNullOrEmpty(userAccessToken) ? "sp" : "obo";
+
+        var tenantId = TenantFor(_httpContextAccessor?.HttpContext?.User);
+        if (tenantId is null)
+        {
+            return await AccessDataSourceBatch.ReadBatchAsync(_inner, userId, resourceIds, userAccessToken, ct);
+        }
+
+        var results = new AccessSnapshot[resourceIds.Count];
+        var cacheIds = new string[resourceIds.Count];
+        var misses = new List<int>();
+        for (var i = 0; i < resourceIds.Count; i++)
+        {
+            cacheIds[i] = DocumentAccessCacheId(authMode, userId, DocumentIdSegment(resourceIds[i]));
+            var cached = await TryGetAsync(tenantId, DocumentAccessResource, cacheIds[i], ct);
+            if (cached is not null)
+            {
+                results[i] = cached;
+            }
+            else
+            {
+                misses.Add(i);
+            }
+        }
+
+        if (misses.Count > 0)
+        {
+            var read = await AccessDataSourceBatch.ReadBatchAsync(
+                _inner, userId, misses.Select(i => resourceIds[i]).ToList(), userAccessToken, ct);
+            if (read is null)
+            {
+                return null;
+            }
+
+            for (var j = 0; j < misses.Count; j++)
+            {
+                var index = misses[j];
+                results[index] = read[j];
+                CacheUnlessFaulted(tenantId, DocumentAccessResource, cacheIds[index], read[j]);
+            }
+        }
+
+        return results;
     }
 
     /// <inheritdoc />
@@ -328,7 +406,8 @@ public class CachedAccessDataSource : IAccessDataSource
     /// </summary>
     /// <remarks>
     /// Carries no fault flag on purpose (task 132): a faulted snapshot is never written, so every hit is a complete
-    /// answer and restores with <see cref="AccessSnapshot.Faulted"/> false.
+    /// answer and restores with <see cref="AccessSnapshot.Faulted"/> false. The team and role lists are always empty since
+    /// #3730 (nothing reads them); they stay so the stored shape does not change.
     /// </remarks>
     internal sealed class CachedAccessSnapshot
     {
