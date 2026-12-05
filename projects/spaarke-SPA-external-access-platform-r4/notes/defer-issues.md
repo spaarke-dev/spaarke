@@ -670,3 +670,15 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 **Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
 
 **Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: In progress (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (board Type=Bug).
+
+## D-56 — External SPA: OutsideCounselDashboard truncated-list test fails intermittently (https://github.com/spaarke-dev/spaarke/issues/3719)
+
+**Found.** 2026-12-05, running the full external-spa suite for #3713. Pre-existing on master (reproduced with master's SPA source).
+
+**What.**
+- `tests/OutsideCounselDashboard.truncated.test.tsx` "a COMPLETE empty list keeps its empty states and shows no notice" sometimes waits out its timeout for the empty-state text. It passes 5/5 alone (`-t "COMPLETE empty"`) but fails about 1 run in 3 with the whole file, which points to state leaking between cases (the file has no `afterEach(cleanup)` and resets only two mocks).
+- A second case ("a cut-short document list ... N+") failed every run (`getByText` right after the heading). It is fixed in the #3713 PR (`findByText`, as d6dc437943 did for the sibling case), plus load-tolerant waits.
+
+**Why it matters.** A red external-spa suite hides real regressions.
+
+**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).

@@ -39,6 +39,10 @@ vi.mock('../src/hooks/useExternalContext', () => ({
 
 import { OutsideCounselDashboard } from '../src/pages/OutsideCounselDashboard';
 
+/** Load-tolerant waits: other suites and sessions share this runner (a 1 s default timed out under load). */
+const WAIT = { timeout: 12000 };
+const SLOW = 30000;
+
 function renderDashboard(): void {
   render(
     <FluentProvider theme={webLightTheme}>
@@ -56,14 +60,14 @@ beforeEach(() => {
   getDocuments.mockReset();
 });
 
-describe('OutsideCounselDashboard — cut-short and unreadable lists', () => {
+describe('OutsideCounselDashboard — cut-short and unreadable lists', { timeout: SLOW }, () => {
   it('an empty list the BFF flagged truncated says it could not be loaded — never "no activity / no documents"', async () => {
     getEvents.mockResolvedValue({ items: [], truncated: true });
     getDocuments.mockResolvedValue({ items: [], truncated: true });
     renderDashboard();
 
     // Recent Activity, Upcoming and My Documents each say so.
-    await waitFor(() => expect(screen.getAllByText(/could not be loaded just now/)).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByText(/could not be loaded just now/)).toHaveLength(3), WAIT);
     expect(screen.queryByText(EMPTY_STATES)).toBeNull();
   });
 
@@ -72,7 +76,7 @@ describe('OutsideCounselDashboard — cut-short and unreadable lists', () => {
     getDocuments.mockRejectedValue(new Error('network'));
     renderDashboard();
 
-    await waitFor(() => expect(screen.getAllByText(/could not be loaded just now/)).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByText(/could not be loaded just now/)).toHaveLength(3), WAIT);
     expect(screen.queryByText(EMPTY_STATES)).toBeNull();
   });
 
@@ -81,8 +85,8 @@ describe('OutsideCounselDashboard — cut-short and unreadable lists', () => {
     getDocuments.mockResolvedValue({ items: [], truncated: false });
     renderDashboard();
 
-    expect(await screen.findByText(/No documents found across your projects/)).toBeTruthy();
-    expect(await screen.findByText(/No recent activity found/)).toBeTruthy();
+    expect(await screen.findByText(/No documents found across your projects/, undefined, WAIT)).toBeTruthy();
+    expect(await screen.findByText(/No recent activity found/, undefined, WAIT)).toBeTruthy();
     expect(screen.queryByTestId('truncated-list-notice')).toBeNull();
   });
 
@@ -94,8 +98,10 @@ describe('OutsideCounselDashboard — cut-short and unreadable lists', () => {
     });
     renderDashboard();
 
-    expect(await screen.findByText('My Documents (12+)')).toBeTruthy();
-    expect(screen.getByText(/Showing 10 of more than 12 documents/)).toBeTruthy();
+    expect(await screen.findByText('My Documents (12+)', undefined, WAIT)).toBeTruthy();
+    // findBy, not getBy (as in the complete-list case below): the heading's count can render while the section still
+    // shows its spinner, so the "Showing" line may come a tick later.
+    expect(await screen.findByText(/Showing 10 of more than 12 documents/, undefined, WAIT)).toBeTruthy();
   });
 
   it('a complete document list shows its exact count', async () => {
@@ -106,8 +112,8 @@ describe('OutsideCounselDashboard — cut-short and unreadable lists', () => {
     });
     renderDashboard();
 
-    expect(await screen.findByText('My Documents (12)')).toBeTruthy();
+    expect(await screen.findByText('My Documents (12)', undefined, WAIT)).toBeTruthy();
     // findBy, not getBy: under a loaded runner the "Showing" line can render a tick after the heading.
-    expect(await screen.findByText(/Showing 10 of 12 documents/)).toBeTruthy();
+    expect(await screen.findByText(/Showing 10 of 12 documents/, undefined, WAIT)).toBeTruthy();
   });
 });
