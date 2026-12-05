@@ -4,7 +4,7 @@
     <title>Go/no-go record: phase0/G1-decision.md</title>
     <phase>4 Decision and clean-up</phase>
     <gate>after 007 and 021-026</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new decision file with explicit ADR constraints</rigor-reason>
     <model-tier>opus</model-tier>
