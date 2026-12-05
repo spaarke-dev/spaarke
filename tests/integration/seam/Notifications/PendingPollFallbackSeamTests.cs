@@ -271,7 +271,10 @@ public sealed class PendingPollFallbackSeamTests
                 return new EntityCollection(new List<Entity>());
             });
 
-        var resolver = new SystemUserIdentityResolver(dataverseMock.Object, new NoOpDistributedCache(), NullLogger<SystemUserIdentityResolver>.Instance);
+        var noOp = new NoOpDistributedCache();
+        var resolver = new SystemUserIdentityResolver(dataverseMock.Object, noOp, NullLogger<SystemUserIdentityResolver>.Instance,
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(noOp, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<IHttpContextAccessor>()); // #3732 review K3: required; no HttpContext, so no tid and no per-request memo
 
         var result = await NotificationsEndpoints.GetPendingAsync(BuildAuthenticatedContext(oid), outbox, resolver, kind: null, ct: default);
 

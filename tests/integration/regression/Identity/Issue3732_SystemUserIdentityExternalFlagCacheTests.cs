@@ -150,6 +150,147 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
         var rig = new Rig { Tenant = TenantA, RowMissing = true };
 
         (await rig.IsExternalAsync()).Should().BeTrue("nobody to confirm internal: fail closed");
+
+        // K1: the missing-row answer is external, so it is cached like any external answer (a new request: no memo).
+        (await rig.IsExternalAsync()).Should().BeTrue();
+        rig.FlagReads.Should().Be(1, "the missing-row answer is external and is served from the tenant cache");
+        rig.Keys.Should().Equal($"tenant:{TenantA}:sysuser-isexternal:{User:D}:v1");
+    }
+
+    // ---- K2: a faulting tenant cache never fails the check, nor changes the live answer; the caller's cancellation still propagates.
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_throwing_tenant_cache_falls_through_to_the_live_answer(bool flag)
+    {
+        var faulting = FaultingTenantCache(out var gets, out var sets);
+        var rig = new Rig(faulting) { Flag = flag, Tenant = TenantA };
+
+        (await rig.IsExternalAsync()).Should().Be(flag, "a cache fault falls through to the live read, which is authoritative");
+
+        rig.FlagReads.Should().Be(1);
+        gets().Should().Be(1, "the cache was asked, and threw");
+        sets().Should().Be(flag ? 1 : 0, "only an external answer is written, and the write threw");
+    }
+
+    [Fact]
+    public async Task The_callers_cancellation_still_propagates_through_the_tenant_cache()
+    {
+        var faulting = FaultingTenantCache(out _, out _);
+        var rig = new Rig(faulting) { Flag = false, Tenant = TenantA };
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var act = () => rig.Resolver.IsExternalAsync(User, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("a cancellation is not a cache fault to fall through");
+        rig.FlagReads.Should().Be(0);
+    }
+
+    // ---- K3: the two dependencies the external-flag cache needs are required, so a DI graph without them fails at resolve.
+
+    [Fact]
+    public void The_tenant_cache_and_the_http_context_accessor_are_required()
+    {
+        var dataverse = Mock.Of<IDataverseService>();
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var tenantCache = new TenantCache(cache, NullLogger<TenantCache>.Instance);
+        var logger = NullLogger<SystemUserIdentityResolver>.Instance;
+
+        var noTenantCache = () => new SystemUserIdentityResolver(dataverse, cache, logger, null!, Mock.Of<IHttpContextAccessor>());
+        var noAccessor = () => new SystemUserIdentityResolver(dataverse, cache, logger, tenantCache, null!);
+
+        noTenantCache.Should().Throw<ArgumentNullException>().WithParameterName("tenantCache");
+        noAccessor.Should().Throw<ArgumentNullException>().WithParameterName("httpContextAccessor");
+    }
+
+    // ---- K4: one request remembers its own answers, true and false; the next request reads again.
+
+    [Fact]
+    public async Task Two_checks_of_the_same_user_in_one_request_make_one_read()
+    {
+        var rig = new Rig { Flag = false, Tenant = TenantA };
+        rig.BeginRequest();
+
+        (await rig.IsExternalAsync()).Should().BeFalse();
+        (await rig.IsExternalAsync()).Should().BeFalse();
+
+        rig.FlagReads.Should().Be(1, "the request remembers its own internal answer");
+        rig.Keys.Should().BeEmpty("the internal answer is still never written to the shared cache");
+    }
+
+    [Fact]
+    public async Task Two_requests_make_two_reads_for_an_internal_user_and_see_a_new_flag()
+    {
+        var rig = new Rig { Flag = false, Tenant = TenantA };
+
+        rig.BeginRequest();
+        (await rig.IsExternalAsync()).Should().BeFalse();
+
+        rig.Flag = true; // flagged outside the BFF between the two requests
+        rig.BeginRequest();
+        (await rig.IsExternalAsync()).Should().BeTrue("the flag takes effect on the next request (owner decision (a))");
+
+        rig.FlagReads.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_read_that_throws_is_not_remembered_and_the_next_check_in_the_request_reads_again()
+    {
+        var rig = new Rig { Flag = false, Tenant = TenantA, ReadFails = true };
+        rig.BeginRequest();
+
+        var act = () => rig.IsExternalAsync();
+        await act.Should().ThrowAsync<InvalidOperationException>();
+
+        rig.ReadFails = false;
+        (await rig.IsExternalAsync()).Should().BeFalse("the throw was not remembered, so this check read live");
+        rig.FlagReads.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Different_users_in_one_request_do_not_share_an_entry()
+    {
+        var other = Guid.Parse("37320000-0000-0000-0000-00000000cc02");
+        var rig = new Rig { Flag = false, Tenant = TenantA };
+        rig.BeginRequest();
+
+        (await rig.IsExternalAsync(User)).Should().BeFalse();
+        rig.Flag = true;
+        (await rig.IsExternalAsync(other)).Should().BeTrue("another user's answer is not this user's");
+        (await rig.IsExternalAsync(User)).Should().BeFalse("this user's own answer is remembered for the request");
+
+        rig.FlagReads.Should().Be(2, "one read per user");
+    }
+
+    /// <summary>An <see cref="ITenantCache"/> whose Get and Set throw a non-cancellation fault (after honouring the caller's token).</summary>
+    private static ITenantCache FaultingTenantCache(out Func<int> gets, out Func<int> sets)
+    {
+        var getCount = 0;
+        var setCount = 0;
+        var cache = new Mock<ITenantCache>(MockBehavior.Strict);
+        cache.Setup(c => c.GetAsync<bool?>(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, string _, int _, string _, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref getCount);
+                throw new InvalidOperationException("redis down");
+            });
+        cache.Setup(c => c.SetAsync<bool?>(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<bool?>(),
+                It.IsAny<TimeSpan?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, string _, int _, bool? _, TimeSpan? _, string _, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref setCount);
+                throw new InvalidOperationException("redis down");
+            });
+
+        gets = () => Volatile.Read(ref getCount);
+        sets = () => Volatile.Read(ref setCount);
+        return cache.Object;
     }
 
     [Fact]
@@ -167,7 +308,8 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
         private readonly RecordingCache _cache = new();
         private int _flagReads;
 
-        public Rig()
+        /// <param name="tenantCache">The tenant cache to use instead of the real <see cref="TenantCache"/> (a faulting one, K2).</param>
+        public Rig(ITenantCache? tenantCache = null)
         {
             var dataverse = new Mock<IDataverseService>();
             dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -188,12 +330,13 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
                 });
 
             var http = new Mock<IHttpContextAccessor>();
-            http.SetupGet(a => a.HttpContext).Returns(() => Tenant is null ? null : ContextFor(Tenant));
+            // Unless a test begins a request, every check is its own request (a fresh HttpContext); null Tenant is no HttpContext.
+            http.SetupGet(a => a.HttpContext).Returns(() => _request ?? (Tenant is null ? null : ContextFor(Tenant)));
 
             var services = new ServiceCollection()
                 .AddSingleton(dataverse.Object)
                 .AddSingleton<IDistributedCache>(_cache)
-                .AddSingleton<ITenantCache>(new TenantCache(_cache, NullLogger<TenantCache>.Instance))
+                .AddSingleton<ITenantCache>(tenantCache ?? new TenantCache(_cache, NullLogger<TenantCache>.Instance))
                 .AddSingleton(http.Object)
                 .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
                 .BuildServiceProvider();
@@ -202,7 +345,12 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
 
         public bool? Flag { get; set; }
         public bool RowMissing { get; init; }
-        public bool ReadFails { get; init; }
+        public bool ReadFails { get; set; }
+
+        private HttpContext? _request;
+
+        /// <summary>Starts a new request for the current <see cref="Tenant"/>: every check until the next call shares its HttpContext.</summary>
+        public void BeginRequest() => _request = ContextFor(Tenant ?? "");
 
         /// <summary>The caller's <c>tid</c>; null is no HttpContext at all, "" is a principal without a <c>tid</c> claim.</summary>
         public string? Tenant { get; set; }
@@ -212,6 +360,8 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
         public IReadOnlyList<string> Keys => _cache.Keys;
 
         public Task<bool> IsExternalAsync() => Resolver.IsExternalAsync(User);
+
+        public Task<bool> IsExternalAsync(Guid user) => Resolver.IsExternalAsync(user);
 
         public void SeedRaw(string key, byte[] value) => _cache.Set(key, value, new DistributedCacheEntryOptions());
 

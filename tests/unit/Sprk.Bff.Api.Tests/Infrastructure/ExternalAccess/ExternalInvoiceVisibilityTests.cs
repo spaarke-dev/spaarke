@@ -915,10 +915,14 @@ public sealed partial class ExternalInvoiceVisibilityTests
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Callback<QueryExpression, CancellationToken>((q, _) => flagReads.Add(q))
             .ReturnsAsync(new EntityCollection(new List<Entity> { row }));
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
         var resolver = new SystemUserIdentityResolver(
             dataverse.Object,
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
-            NullLogger<SystemUserIdentityResolver>.Instance);
+            cache,
+            NullLogger<SystemUserIdentityResolver>.Instance,
+            // #3732 review K3: required. No HttpContext, so no tid and no per-request memo: every check reads live, as before.
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
         var invoice = _world.OwnedInvoice();
         _world.Source(invoice, permission: Restricted);
 

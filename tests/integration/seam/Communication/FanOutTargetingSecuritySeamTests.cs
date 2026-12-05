@@ -332,11 +332,15 @@ public sealed class FanOutTargetingSecuritySeamTests
                 return new EntityCollection(new List<DataverseEntity> { row });
             });
 
+        var cache = new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+            Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
         var resolver = new SystemUserIdentityResolver(
             dataverse.Object,
-            new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
-                Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())),
-            NullLogger<SystemUserIdentityResolver>.Instance);
+            cache,
+            NullLogger<SystemUserIdentityResolver>.Instance,
+            // #3732 review K3: required. No HttpContext (a fan-out runs in the background), so no tid and no per-request memo.
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
 
         return new CommunicationFanOutTargetingService(
             entity.Object,

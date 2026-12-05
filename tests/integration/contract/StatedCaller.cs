@@ -97,8 +97,12 @@ public sealed class StatedCaller
             .Returns((QueryExpression q, CancellationToken _) => caller.Answer(q));
 
         services.RemoveAll<ISystemUserIdentityResolver>();
+        var noStore = new NoStoreCache();
         services.AddSingleton<ISystemUserIdentityResolver>(new SystemUserIdentityResolver(
-            dataverse.Object, new NoStoreCache(), NullLogger<SystemUserIdentityResolver>.Instance));
+            dataverse.Object, noStore, NullLogger<SystemUserIdentityResolver>.Instance,
+            // #3732 review K3: required. No HttpContext here, so no tid: nothing is cached and there is no per-request memo, as before.
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(noStore, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
         services.RemoveAll<ICallerSystemUserResolver>();
         services.AddScoped<ICallerSystemUserResolver>(sp =>
         {
