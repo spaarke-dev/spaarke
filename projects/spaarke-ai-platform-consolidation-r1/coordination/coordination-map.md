@@ -19,6 +19,8 @@
 | Decision | Owner of the decision | Depends on |
 |---|---|---|
 | Package shape: skills only vs package carries the one connector (R2) | mcp-r1 task 040, owner | mcp-r1 T10 |
+| ~~D-A7: specialist NDA review client-side or server-side~~ Decided 2026-12-04, server-side (G1 variant c), extending intake's `IAgreementAi`; runs write `sprk_playbookrun` through `PlaybookRunRecordStore` | owner (specialist `phase0/G1-decision.md`) | consolidation #3660 writer |
+| ~~D-A13: Microsoft Legal for Cowork for Spaarke users~~ Decided 2026-12-05: off (admin Block or group scope); the Word legal plugin stays on. Register §6 M1/M2; #3737 | owner (specialist `notes/legal-for-cowork-off-protocol.md`) | Spaarke general contract review and redline summary live in the tenant |
 | Who owns the NDA agent in the tenant (one Spaarke NDA agent per tenant?) | owner (specialist-legal-agents-r1 D-A11) | accelerator R1 close |
 | Whether "Spaarke AI" (D1) stays | owner | — |
 | ~~Park accelerator-claude-r2, or fold it into accelerator-r1~~ Decided 2026-12-04: kept separate | owner | — |
