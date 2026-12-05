@@ -44,13 +44,13 @@
 ## ACTIVE NOW (2026-12-05): first Front Door run done; Decision wizard finish screen built, awaiting deploy go
 - **Run:** RQST-0019 (run 50bbaad2) is Completed; request stage Returned. Approved by Test User 1 at 04:14:56Z; Return at 04:16:00Z released External + Clean (the internal redline stays Restricted by design). uac-r2 post-Return checks 2+3 PASS. An internal non-member reads by role depth, which is expected: they are not flagged external.
 - **Owner hand checks (External SPA):** as the requester: list PASS (Clean, External Redline, upload; return message shown). Open failed ("no access"): #3713, fixed SPA-only by spa-r4 and **live on dev now** (SPA f610f1e252). NEXT: the owner retests open/preview/download as Tony Howe. Still owed: an unrelated contact sees 0 of 3.
-- **Decision wizard (owner asks):** commits d9a95b6cf7, b26de763b9, 2526586ccd, 456b715aba, plus the ConfirmStep nit (commit after this checkpoint).
+- **Decision wizard (owner asks):** commits d9a95b6cf7, b26de763b9, 2526586ccd, 456b715aba, plus the ConfirmStep nit 02e128612b.
   - After Record the wizard shows the shared finish screen in the other wizards' pattern: "Decision/Dismissal recorded" (+ "with warnings"); a brand-colour sentence naming the item; "Next steps created: …"; warnings via config.warnings.
   - Footer: Done, or Next open item + Close. Review decision goes back to the read-only replay, which ends in a primary Close.
   - WizardShell has a new additive `successScreen` prop; WizardSuccessScreen has a new testid `wizard-success-warnings`.
   - Tests: wizard 639/639; spaarke-decisions widget 430 + 2 build-only skips.
   - **ontology-r1 signed off on all four commits** and wants the PR number when this goes to master.
-  - **NOT deployed.** Open owner question: rebuild and deploy the web resources (`sprk_recorddecisions`, `sprk_spaarkeai`) to dev? Then take a quick Console look (per ontology).
+  - **Deployed to dev 2026-12-05 (owner go):** master merged into the branch first (e7ffb1aef4; UntilReturnOwnNarrowingTests.cs kept master's #3711 version), then `sprk_recorddecisions` and `sprk_spaarkeai` rebuilt and published; read back from dev, both carry the finish screen and the #3691 sign-in redirect. NEXT: owner looks at the finish screen (MDA Record Decisions and the Console), per ontology.
 - **#1821:** PR #3671 is open (tests only), uac-r2 PASS; merge waits on the owner's go.
 - **Coordination:**
   - D-A7: specialist extends IAgreementAi (additive only, at its Wave C, after our Phase 1). Recorded in project CLAUDE.md §4.
