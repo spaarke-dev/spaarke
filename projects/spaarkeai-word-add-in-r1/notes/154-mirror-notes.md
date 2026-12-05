@@ -109,3 +109,7 @@ Known limits:
 - **R1-4 wording:** "The communication was re-filed, but some of its email documents could not be moved with it (refile_unfinished)." It does not say "try again": resending the same filing moves no parent lookup.
 - **Open:** two `OutboundAttachmentArchiveTests` still assert direct `sprk_matter` on the archived .eml. They are settled by the owner's A/B/C choice.
 - 🔴 **Deploy order:** `sprk_documentfilingunfinishedon` must exist in Dataverse (and the field-security script must be applied) BEFORE this BFF reaches an environment. Without the column the narrowing read faults and, failing closed, hides every communication-linked document from external callers.
+## 7. Option A refinements (2026-12-05)
+
+- **Which record takes the direct column:** the record master's `StageArchiveRecordLink` chooses (D-218): the primary if its type has a direct column, otherwise the first regarding, in `RegardingFieldMap.All` order, that has one. Budget inquiries (a service request with a matter) keep direct `sprk_matter`. One shared function serves the archive create, the mirror and K1. uac-r2 agrees.
+- **Known limit, owned by uac-r2 (#3747):** `SecureChildLineage.DocumentPrimaryRank` ranks the direct `sprk_invoice` with the related links. A document whose primary is an invoice and that also has a related core record takes its owner from the related record. This is the same for every create path today, and uac-r2 fixes it with a dev count and an owner-gated re-own pass. Not changed in 154.
