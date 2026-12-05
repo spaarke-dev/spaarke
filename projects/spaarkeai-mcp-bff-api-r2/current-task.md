@@ -1,13 +1,15 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
 > **Last Updated**: 2026-12-05 ~22:25Z
-> **Phase**: Phases 0–3 on master and live on dev; 049 and **042 closed**. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it.
+> **Phase**: Phases 0–3 on master and live on dev (4890f7f3fb, GATE PASS). 012 DONE. 019/029/039 live checks done over MCP and REST, and FR-13 restart PASS (23:02Z); the browser-pane parts wait for the owner to sign in. 041 run D, 043 E2E: browser, owner sign-in.
 > **Task 042 DONE 2026-12-05.**
 > - Report: `notes/nfr-latency-size.md`.
 > - NFR-02 compose fix: **PR #3717** (branch `work/spaarkeai-mcp-bff-api-r2-042`, worktree **C:\wt042**; commits d360300c65, c513a5c2c7, 1bdc7eae8b). Zip +78 B; 918 MCP tests and 2,996 ArchTests pass. Adversarial review and ADR check: no F1–F3; fixes in 1bdc7eae8b. uac-r2 caller-path review requested.
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
 > **#3206 (PR #3712) and #3717 MERGED 2026-12-05 and LIVE on dev in `4890f7f3fb`** (the spike base + master 4dd3153167, LIVE 22:01:39Z; uac-r2's GATE window runs to about 22:33Z).
 > **Exact next action:**
+> - **Defect in diagnosis:** no Copilot playbook run's results are ever saved (all 6 "Copilot playbook run" analyses on dev are still Draft with no working document). A background root-cause agent is running; file it and fix it after its report (`notes/deploy-dev-049.md` "Tasks 019 / 029 / 039 live checks").
+> - Owner said "you can proceed with these" (2026-12-05 ~22:40Z) to: run D, 043 E2E, the signed-in checks + restart, the 012 go, the #3715 bound, and the #3730/#3731/#3732 choices. Done: 012, #3715 (D-042-briefing-bound), restart, A/B covered by C (D-041-AB); #3730/#3732 go relayed to uac-r2. Waiting: the browser pane is signed out (login.microsoftonline.com). Once the owner signs in: Console smoke (019), the widgets in Chat (029/039), 043, then run D.
 > - uac-r2 GATE PASS for `4890f7f3fb` (30 min: 0 5xx, 0 exceptions; rollback 82100e5dfb). My checks passed: the compose schema has to/cc maxLength 320, and list_documents returns newest first with hasMore (`notes/deploy-dev-049.md`).
 > - #3714: re-timed on `4890f7f3fb` at 1.1–7.3 s, with indemnity at limit 50 (43 hits) taking 7.3 s. Posted on the issue, which stays open. #3730 should cut the per-hit cost.
 > - **#3752 (D-042-4)**, filed 2026-12-05: 6 of 7 dev search calls left no App Insights telemetry (F4 reproduced).

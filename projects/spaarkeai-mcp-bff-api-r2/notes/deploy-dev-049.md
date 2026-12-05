@@ -177,3 +177,46 @@ uac-r2 deployed `4890f7f3fb` (the spike base + master 4dd3153167, which carries 
 - **list_documents order (#3206 / #3712): PASS.** Documents come newest first, ordered by `modifiedon` and then id, and `hasMore` is set when there is another page. No dev matter has more than 50 documents, so a full 50-row page could not be checked.
 - **Search timing (#3714):** improved, but not consistently under 5 s at limit 50. Times are 1.1 to 7.3 s; indemnity at limit 50 (43 hits) took 7.3 s. Posted on #3714, which stays open.
 - **Telemetry gap:** only 1 of the 7 searches reached App Insights. Filed as #3752 (D-042-4).
+
+### Tasks 019 / 029 / 039 live checks on dev `4890f7f3fb` (2026-12-05 ~22:55–23:05Z, owner "you can proceed with these")
+
+The calls ran over MCP and REST from mcp-r2's workstation, as the owner's account. The browser pane was signed out, so the checks inside Copilot and the Console wait for the owner to sign in.
+
+**019:** `POST /api/agent/message` → **404** (the legacy agent route is gone) and `/healthz` → 200. Runbook E1 (the tenant Registry rows) is still the owner's step; it is not confirmed here.
+
+**029/039, one call per tool.** 30 tools listed, including `spike_*`.
+| Tool | ms | Result |
+|---|---|---|
+| get_portfolio | 1,566 | ok |
+| list_playbooks | 1,100 | ok (20 per page, more on page 2) |
+| find_records | 1,817 | ok |
+| search_documents (limit 5) | 2,020 | ok |
+| list_documents | 650 | ok |
+| get_document | 3,098 | ok; over the 3 s read bound once (single sample) |
+| list_tasks | 666 | ok (51 matching; the first page is 50) |
+| get_task | 727 | ok |
+| create_task (on the test matter, `regardingRecordType` 1) | 6,249 | ok; single sample, compare #3730 |
+| complete_task | 2,030 | ok |
+| get_matter_finance (test matter) | 658 | isError `finance.summary.not_found`: no snapshot for this matter, same as REST (F3) |
+| get_briefing | 5,278 | ok (152 highlights); within the new 20 s bound (D-042-briefing-bound) |
+| show_decisions | 2,318 | ok |
+| compose_email | 721 | ok (a draft, not sent) |
+| run_playbook (summarize-document-for-chat@v1, test document) | 4,657 | started run `7841636d-…`, which completed in 4 s |
+| get_playbook_run | 585 | completed, 1 node |
+| get_playbook_run_results | 1,450 | **"finished, but its results could not be saved"**: see the defect below |
+| start_analysis (test document) | 2,662 | created analysis `8c903ff1-…` (Draft, not run) |
+| get_analysis | 606 | ok |
+| get_matter_summary | 2,601 start, then 830 cached | ok (task 012 §7) |
+
+Test data: task `8c31a495-…`, created and then completed. Analyses `8c903ff1-…` and `73a59297-…` are both named TEST / "Copilot playbook run", on the test document.
+
+**Defect (being diagnosed): no Copilot playbook run's results are ever saved.** All six `sprk_analysis` rows named "Copilot playbook run …" on dev (2026-12-03 to 2026-12-05) are still Draft, with `modifiedon` equal to `createdon` and no working document. So `spaarke_get_playbook_run_results` can never show results. Root cause is in progress.
+
+**FR-13 restart check (owner go): PASS.**
+- `az webapp restart` on spaarke-bff-dev at 23:02:09Z; `/healthz` was 200 again at 23:02:21Z. uac-r2 was told first.
+- Run `7841636d-…`, started 22:59:24Z (before the restart), reads back after it:
+  - over REST, `GET /api/ai/playbooks/runs/{id}` → 200, state 2 (completed), with the same started and completed times as before;
+  - over MCP, `spaarke_get_playbook_run` → completed.
+- The Binding run `cd39b901-…` (matter summary, no playbook id) answers 404 on that REST route, before and after the restart. The route is keyed to a playbook, so it does not serve Binding runs; MCP reads the run.
+
+**Routing eval runs A and B:** the owner delegated the open question ("you can proceed with these"). mcp-r2 counts A and B as covered by run C, which ran with every tool listed, a superset of A's and B's tool sets. Run D re-runs the misses. `notes/routing-eval-A.md` and `-B.md` are not written.

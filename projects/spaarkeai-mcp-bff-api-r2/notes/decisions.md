@@ -302,3 +302,8 @@ Task 042's plan was 50 live calls per tool as the test user. The owner chose ins
   - A cached narration would differ from the Console's live one.
   - The measured calls (n=6) were 3.3–16.1 s, inside 20 s.
 - **Follow-up:** none filed. Cutting the narration cost (fewer rows, a smaller model) is a Daily Briefing platform question, not an r2 defect. If any call exceeds 20 s, reopen #3715.
+
+## D-041-AB — Routing runs A and B count as covered by run C (2026-12-05)
+- **Delegation:** the owner wrote "you can proceed with these" to the open list, which included "whether runs A/B count". mcp-r2 decided; the owner can override.
+- **Decision:** run C (2026-12-03) offered every tool, a superset of what runs A (about 9 tools) and B (about 18) would have offered. Routing that holds with more competing tools also holds with fewer, so A and B are not run separately. Run D re-tests C's misses after the D1 description fixes.
+- **Effect:** tasks 029 and 039 do not produce `notes/routing-eval-A.md` / `-B.md`; the eval evidence is `notes/routing-eval-summary.md` (run C) plus run D.
