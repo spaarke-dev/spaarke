@@ -705,7 +705,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return await next(context);
         }
 
-        if (await _playbookService.GetPlaybookAsync(playbookId) == null)
+        // The decision above read the row through the request's memo (#3731); a found row is answered from it, so a deny no longer reads it again.
+        if (await PlaybookUseReads.ReadAsync(_playbookService, httpContext, playbookId, httpContext.RequestAborted) == null)
         {
             _logger?.LogWarning("Playbook not found: {PlaybookId}", playbookId);
             return Results.NotFound();

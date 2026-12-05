@@ -158,6 +158,22 @@ public sealed class Issue3731_PlaybookStartReadsTests
     }
 
     [Fact]
+    public async Task StartRequest_PlaybookNotFound_BothDecisionsDeny_AndTheMissIsNotRemembered()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (playbookId, document) = world.AllowedRun();
+        var documentId = AttachableDocument(world, document);
+        world.Host.Playbooks.Setup(p => p.GetPlaybookAsync(playbookId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PlaybookResponse?)null);
+
+        var (run, create) = await StartDecisionsAsync(world, world.CallerContext(), playbookId, documentId);
+
+        run.IsAllowed.Should().BeFalse();
+        create.IsAllowed.Should().BeFalse();
+        PlaybookReads(world, playbookId).Should().Be(2, "a playbook not found is not remembered: the second decision reads again");
+    }
+
+    [Fact]
     public async Task ANewRequest_ReadsThePlaybookAgain_NothingIsSharedAcrossRequests()
     {
         await using var world = await PlaybookRunWorld.StartAsync();
