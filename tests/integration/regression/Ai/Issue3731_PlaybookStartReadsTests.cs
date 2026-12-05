@@ -136,6 +136,28 @@ public sealed class Issue3731_PlaybookStartReadsTests
     }
 
     [Fact]
+    public async Task OneRequest_TwoPlaybooks_APublicRowNeverStandsInForAPrivateOne()
+    {
+        // The chat path decides several playbook ids on one request (AiAuthorizationFilter), so the memo's key is the id: a public
+        // playbook decided first must not let a private one the caller may not use pass on its row.
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var (publicId, document) = world.AllowedRun();
+        var privateId = Guid.NewGuid();
+        world.Host.PrivatePlaybook(privateId);
+        world.Host.NodesOf(privateId, Sprk.Bff.Api.Services.Ai.Nodes.ExecutorType.AiAnalysis);
+        var http = world.CallerContext();
+
+        var first = await PlaybookAuthorizationFilter.AuthorizePlaybookRunAsync(http, publicId, [document], null, CancellationToken.None);
+        var second = await PlaybookAuthorizationFilter.AuthorizePlaybookRunAsync(http, privateId, [document], null, CancellationToken.None);
+
+        first.IsAllowed.Should().BeTrue(first.ReasonCode);
+        second.Outcome.Should().Be(PlaybookRunAuthorizationOutcome.PlaybookUnavailable, "the private playbook is decided on its own row and rights");
+        PlaybookReads(world, publicId).Should().Be(1);
+        PlaybookReads(world, privateId).Should().Be(1);
+        world.Host.Access.Calls.Count(c => c.Set == Playbooks && c.Id == privateId).Should().Be(1, "the caller's rights on the private row were asked");
+    }
+
+    [Fact]
     public async Task ANewRequest_ReadsThePlaybookAgain_NothingIsSharedAcrossRequests()
     {
         await using var world = await PlaybookRunWorld.StartAsync();

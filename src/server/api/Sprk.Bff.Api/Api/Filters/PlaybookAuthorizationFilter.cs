@@ -461,7 +461,10 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// #3731: ONE request's playbook rows as the playbook-use decision read them, in that request's <see cref="HttpContext.Items"/>
     /// (the <see cref="CallerMetadataReadMemo.RequestScope"/> pattern), so a request that decides playbook use on the same id twice
     /// reads the row once. A playbook run start does exactly that: the run decision (<see cref="DecideRunAsync"/>), then the
-    /// analysis create decision (<c>AnalysisAuthorizationFilter.DecideCreateAsync</c>), both inside the same request.
+    /// analysis create decision (<c>AnalysisAuthorizationFilter.DecideCreateAsync</c>), both inside the same request. Every
+    /// playbook-use decision reads through it (it sits in <c>EvaluatePlaybookUseAsync</c>): this filter's own routes, the run
+    /// decision, the analysis promote/create/execute decisions and the chat-context check (<c>AiAuthorizationFilter</c>, which can
+    /// decide several playbook ids on one request; the key is the playbook id).
     /// </summary>
     /// <remarks>
     /// <para><b>What is kept.</b> Only a playbook the read FOUND. A read that throws is not kept (the exception reaches the
