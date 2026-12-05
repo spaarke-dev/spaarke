@@ -170,17 +170,18 @@ public class RestrictedFilingShareBarOutcomeTests
     }
 
     [Fact]
-    public async Task AfterFiling_WhenOwnValueIsRestrictedButTheLiveFilingIsStandard_DecidesFromTheFiling()
+    public async Task AfterFiling_WhenOwnValueIsRestrictedUnderAStandardFiling_IsRestricted_AsTheGrantDecides()
     {
-        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing.
+        // #3707 (owner decision): the removal decides as the grant does, its OWN value first, so a message set Restricted above
+        // its parent (round 87) loses the shares of users flagged external. (Before #3707 it decided from the filing alone.)
         var (message, rows) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
         ShareWith(rows, External);
 
         var outcome = await Bar().AfterFilingAsync(message, CancellationToken.None);
 
-        outcome.TargetRestricted.Should().BeFalse();
-        Holds("sprk_communication", message, External).Should().BeTrue();
+        outcome.TargetRestricted.Should().BeTrue();
+        Holds("sprk_communication", message, External).Should().BeFalse();
     }
 
     [Fact]
@@ -472,29 +473,29 @@ public class RestrictedFilingShareBarOutcomeTests
     [Theory]
     [InlineData(InheritedAccessPermission.Standard)]
     [InlineData(InheritedAccessPermission.Restricted)]
-    public async Task RestrictedForGrant_WhenTheOwnValueIsNoKnownLevel_IsUndecided_AndWarns(int filedUnder)
+    public async Task RestrictedForGrant_WhenTheOwnValueIsNoKnownLevel_IsRestricted_AndWarns(int filedUnder)
     {
         // An unknown own option was read as "not Restricted" and fell through to the filing, so under a Standard filing a user
-        // flagged external could be granted. It is undecided now, whatever the filing says.
+        // flagged external could be granted. #3705: it ranks as Restricted now, whatever the filing says.
         var (message, _) = Message(FiledUnder(Matter(filedUnder)));
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
 
         var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
 
-        restricted.Should().BeNull("an own value that is no known level is never read as 'not Restricted'");
+        restricted.Should().BeTrue("an own value that is no known level ranks as Restricted (#3705)");
         _log.Single(LogLevel.Warning, message, ("Value", 100000099));
     }
 
     [Fact]
-    public async Task EligibleForGrant_AnExternalCandidate_WhenTheOwnValueIsNoKnownLevel_UnderAStandardRecord_IsNotEligible_AndIncomplete()
+    public async Task EligibleForGrant_AnExternalCandidate_WhenTheOwnValueIsNoKnownLevel_UnderAStandardRecord_IsNotEligible_AndSettled()
     {
         var (message, _) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
 
         var (eligible, complete) = await Bar().EligibleForGrantAsync(message, [Internal, External], CancellationToken.None);
 
-        eligible.Should().BeEquivalentTo(new[] { Internal }, "only the user flagged external is barred while the value is unknown");
-        complete.Should().BeFalse("an undecided target is retried, never settled as a grant");
+        eligible.Should().BeEquivalentTo(new[] { Internal }, "only the user flagged external is barred: the value ranks as Restricted");
+        complete.Should().BeTrue("#3705: an unknown own value is a decided Restricted, not an undecided target");
     }
 
     [Theory]

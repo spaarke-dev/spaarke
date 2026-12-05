@@ -43,7 +43,8 @@ internal sealed record ChildAccessPermissionRun
     public int Parentless { get; init; }
 
     /// <summary>Rows whose parents could not be decided (unreadable, missing, too deep, a loop): not written, carried. Also a
-    /// parentless communication whose own value is no known level: reported, not carried (a retry would read the same value).</summary>
+    /// parentless communication whose own value is no known level: reported, not carried (a retry would read the same value);
+    /// the Restricted bar still runs on it (#3707).</summary>
     public int Undetermined { get; init; }
 
     /// <summary>Writes that failed: carried, and the run is not a success.</summary>
@@ -251,8 +252,8 @@ internal sealed class ChildAccessPermissionReconciler
     /// is released only when they are: otherwise a user who can write a document could set a link and release it, and a
     /// user who can write an <c>.eml</c> but not its children could release the children. A fault throws.</param>
     /// <param name="restrictedCommunicationBar">uac-r2 task 198 Part D, fix round 1 (R3): for EVERY communication this run
-    /// examines whose value is Restricted — inherited through its filing (written now or already stored), or its own value when
-    /// it is filed under nothing — removes the shares of users flagged external
+    /// examines whose value is Restricted — inherited through its filing (written now or already stored), or its own stored value
+    /// (#3707: Restricted or no known level, filed or not, as the grant bar reads it) — removes the shares of users flagged external
     /// (<see cref="RestrictedFilingShareBar.RemoveBarredSharesAsync"/>); <c>true</c> when complete. A row it leaves incomplete is
     /// carried, so the next run tries again, and the sweep (which a restart starts again) finds it after a restart. Bounded per
     /// run by the write cap (see <see cref="RunAsync"/>). Never asked in a report-only run. <c>null</c>: not run.</param>
@@ -449,23 +450,29 @@ internal sealed class ChildAccessPermissionReconciler
             {
                 parentless++; // round 81: its own value is the user's — never written, even after an un-file
                 // R3 (finding 9): a communication filed under nothing whose OWN value is Restricted is barred like a filed one.
+                // #3707: so is one whose own value is no known level (it ranks as Restricted, as the grant bar reads it).
                 var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-                if (own == InheritedAccessPermission.Restricted)
+                if (InheritedAccessPermission.RanksAsRestricted(own))
                     DueForBar(table, id, written: false);
-                else if (string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
-                         && InheritedAccessPermission.MostRestrictive([own]) is null)
+                if (string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                    && InheritedAccessPermission.MostRestrictive([own]) is null)
                 {
-                    // An own value that is no known level is never read as "not Restricted" (the grant bar refuses a user
-                    // flagged external on it): it is counted and reported, never settled as clear.
+                    // An own value that is no known level is never read as "not Restricted": the bar runs on it (above), and it
+                    // is still counted and reported as undetermined, never settled as clear (the stored value is not settled).
                     undetermined++;
                     if (problems.Count < MaxProblems)
                         problems.Add($"{table} {id:D}: its own Access Permission is not a known level ({own})");
                     _logger.LogWarning(
                         "[CHILD-ACCESS-PERMISSION] {Table} {Id}: filed under nothing, and its own Access Permission is not a known " +
-                        "level ({Value}); it is reported, not settled.", table, id, own);
+                        "level ({Value}); it is reported, not settled, and the Restricted bar runs on it.", table, id, own);
                 }
                 continue;
             }
+
+            // #3707: the row's OWN stored value bars as the grant bar reads it (RestrictedFilingShareBar, own value first):
+            // Restricted, or no known level — including a filed message set stricter than its parent by hand (round 87).
+            var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            var ownBarred = InheritedAccessPermission.RanksAsRestricted(stored);
 
             var answer = await InheritedAccessPermission.ResolveAsync(_walk, parents, ct, (table, id)).ConfigureAwait(false);
             if (answer.Status != ParentTopsStatus.Found || answer.Value is not { } inherited)
@@ -477,10 +484,11 @@ internal sealed class ChildAccessPermissionReconciler
                 _logger.LogWarning(
                     "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                     "its stored value is left as it is.", table, id, answer.Reason);
+                if (ownBarred)
+                    DueForBar(table, id, written: false); // #3707: its own value bars, whatever the filing gives
                 continue;
             }
 
-            var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
             var inheritsRestricted = inherited == InheritedAccessPermission.Restricted;
             if (stored == inherited)
             {
@@ -488,7 +496,7 @@ internal sealed class ChildAccessPermissionReconciler
                 // R3 (findings 3 and 4): EVERY communication already Restricted is barred, not only a carried one — a re-file
                 // whose own bar did not finish, one created under an already-Restricted record, and (after a restart, which
                 // empties the carry) the sweep's rows.
-                if (inheritsRestricted)
+                if (inheritsRestricted || ownBarred)
                     DueForBar(table, id, written: false);
                 continue;
             }
@@ -496,8 +504,8 @@ internal sealed class ChildAccessPermissionReconciler
             if (writes && attempted >= maxWrites)
             {
                 deferred++; // F3: the window is kept, so the next run lists this row again and writes it
-                if (inheritsRestricted)
-                    DueForBar(table, id, written: false); // R3: its value is Restricted by inheritance, written or not
+                if (inheritsRestricted || ownBarred)
+                    DueForBar(table, id, written: false); // R3 / #3707: Restricted by inheritance or by its own value
                 continue;
             }
 
@@ -527,6 +535,8 @@ internal sealed class ChildAccessPermissionReconciler
                 // in this run's bar phase, below).
                 if (inheritsRestricted)
                     DueForBar(table, id, written: true);
+                else if (ownBarred)
+                    DueForBar(table, id, written: false); // #3707: its own value as read barred it (the grant bar's reading)
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -536,15 +546,16 @@ internal sealed class ChildAccessPermissionReconciler
                     problems.Add($"{table} {id:D}: the write failed ({ex.GetType().Name})");
                 _logger.LogError(ex, "[CHILD-ACCESS-PERMISSION] {Table} {Id}: writing its inherited Access Permission {To} failed; " +
                     "it is tried again next run.", table, id, inherited);
-                if (inheritsRestricted)
-                    DueForBar(table, id, written: false); // R3: Restricted by inheritance, whether or not the copy was written
+                if (inheritsRestricted || ownBarred)
+                    DueForBar(table, id, written: false); // R3 / #3707: Restricted by inheritance or by its own value
             }
         }
 
         // ── uac-r2 task 198 Part D, fix round 1 (R3): the Restricted bar, on every communication whose value is Restricted ──
         // Coordinator ruling 1: the bar (RestrictedFilingShareBar.RemoveBarredSharesAsync) runs on every communication this run
         // examined whose value is Restricted — inherited through its filing (InheritedAccessPermission, the rule the bar itself
-        // uses), or its own value when it is filed under nothing — not only on a value change or a carried id. A row the bar does
+        // uses), or its own stored value (#3707: Restricted or no known level, filed or not, as the grant bar reads it) — not
+        // only on a value change or a carried id. A row due only because of its own value takes its kind's order. A row the bar does
         // not finish is carried, and the sweep (which every new job instance starts again) finds it after a restart, so the
         // sweep is the durable backstop. Only in a run that writes.
         //

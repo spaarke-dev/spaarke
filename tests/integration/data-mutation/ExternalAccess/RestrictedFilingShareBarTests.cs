@@ -124,6 +124,64 @@ public class RestrictedFilingShareBarTests
         }
     }
 
+    [Theory(DisplayName = "#3707 must-fire: the removal reads the message's OWN value first, as the grant does — Restricted or unknown bars under a Standard parent or none")]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    [InlineData(100000003, true)]
+    [InlineData(InheritedAccessPermission.Restricted, false)]
+    [InlineData(100000003, false)]
+    public async Task AfterFiling_OwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(int own, bool filed)
+    {
+        var (message, rows) = filed
+            ? Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)))
+            : Message();
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        ShareWith(rows, External, Internal, BlankFlag);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+        {
+            Holds(table, id, External).Should().BeFalse($"the message's own value {own} bars a user flagged external on {table}");
+            Holds(table, id, Internal).Should().BeTrue();
+            Holds(table, id, BlankFlag).Should().BeTrue();
+        }
+    }
+
+    [Theory(DisplayName = "#3707 must-not-fire: an own Standard, Limited or blank value under a Standard parent (or none) removes nothing")]
+    [InlineData(InheritedAccessPermission.Standard, true)]
+    [InlineData(InheritedAccessPermission.Limited, true)]
+    [InlineData(null, true)]
+    [InlineData(InheritedAccessPermission.Standard, false)]
+    [InlineData(null, false)]
+    public async Task AfterFiling_OwnKnownNotRestricted_RemovesNothing(int? own, bool filed)
+    {
+        var (message, rows) = filed
+            ? Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)))
+            : Message();
+        if (own is { } value)
+            _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(value));
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue($"{table} is not Restricted");
+        _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#3707 must-not-fire: an own Standard value under a parent whose value cannot be decided removes nothing (logged)")]
+    public async Task AfterFiling_InheritedUndecided_RemovesNothing()
+    {
+        var (message, rows) = Message(("sprk_regardingmatter", "sprk_matter", Matter(100000003)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        ShareWith(rows, External);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue("the inherited value cannot be decided, so nothing is removed");
+    }
+
     [Fact(DisplayName = "198 D must-fire: a target Restricted by INHERITANCE (an event under a Restricted matter) bars the external participant too")]
     public async Task FiledToARecordThatInheritsRestricted_AnExternalParticipantLosesTheirShares()
     {

@@ -135,23 +135,75 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
     }
 
-    [Fact(DisplayName = "198 unknown own value (must-fire): a message filed under nothing whose own value is no known level is counted undetermined, never settled as clear")]
-    public async Task Run_AParentlessMessageWhoseOwnValueIsNoKnownLevel_IsUndetermined_AndNothingIsWritten()
+    [Fact(DisplayName = "198 unknown own value (must-fire, #3707): a message filed under nothing whose own value is no known level is counted undetermined, and the bar runs on it")]
+    public async Task Run_AParentlessMessageWhoseOwnValueIsNoKnownLevel_IsUndetermined_AndIsBarred()
     {
         var job = new Harness();
         job.LinkColumns.Users[ExternalUser] = true;
+        job.LinkColumns.Users[InternalUser] = false;
         var message = job.Child("sprk_communication", 100000099);
-        job.Shares.Seed("sprk_communication", message, DataversePrincipalRef.User(ExternalUser), 1);
+        foreach (var user in new[] { ExternalUser, InternalUser })
+            job.Shares.Seed("sprk_communication", message, DataversePrincipalRef.User(user), 1);
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
         report.GetProperty("parentless").GetInt32().Should().Be(1);
         report.GetProperty("undetermined").GetInt32().Should().Be(1, "an unknown own option is reported, not read as Standard");
-        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0, "a share is removed only on a positive answer");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1, "#3705: an unknown own value ranks as Restricted");
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should()
             .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("not a known level"));
         job.World.AccessPermissionWrites.Should().BeEmpty("a parentless row's own value is never written");
-        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided answer removes nothing");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse("the bar removes the external user's share");
+        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#3707 must-fire: a FILED message whose own value is Restricted or no known level is barred, under a Standard matter")]
+    [InlineData(100000002)]
+    [InlineData(100000099)]
+    public async Task Run_AFiledMessageWhoseOwnValueBars_UnderAStandardMatter_IsBarred(int own)
+    {
+        var job = new Harness();
+        var (_, message, attachment) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_communication", message, Column, new OptionSetValue(own));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1);
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse($"its own value {own} bars, as the grant reads it");
+        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeFalse("content rows included");
+        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "#3707 must-fire: a FILED message whose own value is Restricted is barred when its parent's value cannot be decided")]
+    public async Task Run_AFiledOwnRestrictedMessage_UnderAnUndecidableMatter_IsBarred()
+    {
+        var job = new Harness();
+        var (matter, message, _) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_matter", matter, Column, new OptionSetValue(100000099));
+        job.World.Set("sprk_communication", message, Column, new OptionSetValue(Restricted));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("undetermined").GetInt32().Should().BeGreaterThan(0, "the inherited value cannot be decided");
+        job.World.AccessPermissionWrites.Should().BeEmpty("an undecided inherited value writes nothing");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse("its own Restricted bars whatever the filing gives");
+    }
+
+    [Theory(DisplayName = "#3707 must-not-fire: a FILED message whose own value is Standard, Limited or blank under a Standard matter is not barred")]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task Run_AFiledMessageWhoseOwnValueDoesNotBar_UnderAStandardMatter_IsNotBarred(int? own)
+    {
+        var job = new Harness();
+        var (_, message, attachment) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_communication", message, Column, own is { } v ? new OptionSetValue(v) : null);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
+        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeTrue();
     }
 
     [Fact(DisplayName = "198 unknown own value (scope): a parentless To Do with an unknown own value is display-only and not reported")]

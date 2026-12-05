@@ -36,8 +36,9 @@ namespace Sprk.Bff.Api.Services.Access;
 /// ones: it is one rule.
 /// </summary>
 /// <remarks>
-/// <para><b>Fail closed, never widening.</b> Nothing here grants. Whether the target is Restricted that cannot be decided removes
-/// nothing (logged), as the remover does for unreadable flags. A user is barred only on a STORED <c>sprk_isexternal = true</c>
+/// <para><b>Fail closed, never widening.</b> Nothing here grants. The message's own value is read first, by the grant and the
+/// removal alike (#3707): Restricted, or a value that is no known level (#3705), bars. An inherited value that cannot be decided
+/// removes nothing (logged), as the remover does for unreadable flags. A user is barred only on a STORED <c>sprk_isexternal = true</c>
 /// (a blank flag is internal, owner round 67); a user-flag read that faults removes nothing; a user the read did not return is
 /// logged and left for the next pass. A share read that faults leaves that row as it is. A revoke is confirmed by a strict
 /// read-back; one not confirmed is logged and reported incomplete.</para>
@@ -94,20 +95,22 @@ internal sealed class RestrictedFilingShareBar
     internal sealed record Outcome(bool? TargetRestricted, IReadOnlyList<(string Table, Guid RowId, Guid UserId)> Removed, bool Complete);
 
     /// <summary>
-    /// After a re-file: decides whether the message's target is Restricted (the inherited Access Permission over its live
-    /// filing) and, when it is, removes the barred users' shares. Never throws (cancellation aside).
+    /// After a re-file: decides whether the message is Restricted the same way a GRANT does (#3707): its own Access Permission
+    /// first (Restricted, or a value that is no known level), then the inherited one over its live filing; when it is, removes
+    /// the barred users' shares. An inherited value that cannot be decided removes nothing (logged). Never throws
+    /// (cancellation aside).
     /// </summary>
     internal async Task<Outcome> AfterFilingAsync(Guid communicationId, CancellationToken ct)
     {
         bool? restricted;
         try
         {
-            restricted = await TargetIsRestrictedAsync(communicationId, ct).ConfigureAwait(false);
+            restricted = await TargetIsRestrictedAsync(communicationId, includeOwnValue: true, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogError(ex, "[RESTRICTED-FILING] {Table} {Id}: whether the record it is filed under is Restricted could not be " +
-                "read; no share was removed.", CommunicationTable, communicationId);
+            _logger.LogError(ex, "[RESTRICTED-FILING] {Table} {Id}: whether it is Restricted could not be read; no share was removed.",
+                CommunicationTable, communicationId);
             restricted = null;
         }
 
@@ -272,12 +275,12 @@ internal sealed class RestrictedFilingShareBar
 
     /// <summary>
     /// <c>true</c> when the message is filed under a Restricted record (inherited through its filing) — or, with
-    /// <paramref name="includeOwnValue"/>, when its own <c>sprk_accesspermission</c> is Restricted; <c>false</c> when it is
-    /// filed under none or the value is not Restricted; <c>null</c> when that cannot be decided (logged).
+    /// <paramref name="includeOwnValue"/>, when its own <c>sprk_accesspermission</c> ranks as Restricted (Restricted, or #3705 a
+    /// value that is no known level); <c>false</c> when it is filed under none or the value is not Restricted; <c>null</c> when
+    /// the inherited value cannot be decided (logged). The grant (<see cref="EligibilityForGrantAsync"/>,
+    /// <see cref="RestrictedForGrantAsync"/>) and the removal (<see cref="AfterFilingAsync"/>) both pass
+    /// <paramref name="includeOwnValue"/> = <c>true</c> (#3707).
     /// </summary>
-    private async Task<bool?> TargetIsRestrictedAsync(Guid communicationId, CancellationToken ct) =>
-        await TargetIsRestrictedAsync(communicationId, includeOwnValue: false, ct).ConfigureAwait(false);
-
     private async Task<bool?> TargetIsRestrictedAsync(Guid communicationId, bool includeOwnValue, CancellationToken ct)
     {
         if (_probe is null)
@@ -298,18 +301,17 @@ internal sealed class RestrictedFilingShareBar
         if (includeOwnValue)
         {
             var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-            if (own == InheritedAccessPermission.Restricted)
-                return true;
-
-            // An own value that is no known level is never read as "not Restricted": the grant bar fails closed on it, the
-            // same as the inherited value below and ExternalDocumentNarrowing's reader of this column. Blank is Standard.
-            if (InheritedAccessPermission.MostRestrictive([own]) is null)
+            if (own != InheritedAccessPermission.Restricted && InheritedAccessPermission.RanksAsRestricted(own))
             {
-                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: its own Access Permission is not a known level ({Value}), " +
-                    "so whether it is Restricted cannot be decided; no user flagged external is granted.",
-                    CommunicationTable, communicationId, own);
-                return null;
+                // #3705: an own value that is no known level ranks as Restricted (the most restrictive level), the same as
+                // ExternalDocumentNarrowing's reader of this column: a user flagged external is not granted, and their shares
+                // are removed. Blank is Standard.
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: its own Access Permission is not a known level ({Value}); " +
+                    "it is treated as Restricted.", CommunicationTable, communicationId, own);
             }
+
+            if (InheritedAccessPermission.RanksAsRestricted(own))
+                return true;
         }
 
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
