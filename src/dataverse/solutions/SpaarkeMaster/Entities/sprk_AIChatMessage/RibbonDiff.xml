@@ -1,14 +1,109 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.CustomAction" Location="Mscrm.Form.sprk_aichatmessage.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Flyout" Command="sprk.ThemeSwitch.sprk_aichatmessage.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Light" Command="sprk.ThemeSwitch.sprk_aichatmessage.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aichatmessage.Form.Dark" Command="sprk.ThemeSwitch.sprk_aichatmessage.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_aichatmessage.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_aichatmessage.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Light" Command="sprk.ThemeSwitch.sprk_aichatmessage.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aichatmessage.Grid.Dark" Command="sprk.ThemeSwitch.sprk_aichatmessage.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aichatmessage.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatmessage.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_aichatmessage.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatmessage.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aichatmessage.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_aichatmessage.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aichatmessage.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

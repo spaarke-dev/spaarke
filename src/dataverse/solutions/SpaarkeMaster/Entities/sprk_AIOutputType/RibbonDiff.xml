@@ -1,14 +1,109 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.CustomAction" Location="Mscrm.Form.sprk_aioutputtype.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Flyout" Command="sprk.ThemeSwitch.sprk_aioutputtype.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Light" Command="sprk.ThemeSwitch.sprk_aioutputtype.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aioutputtype.Form.Dark" Command="sprk.ThemeSwitch.sprk_aioutputtype.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_aioutputtype.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_aioutputtype.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Light" Command="sprk.ThemeSwitch.sprk_aioutputtype.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_aioutputtype.Grid.Dark" Command="sprk.ThemeSwitch.sprk_aioutputtype.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_aioutputtype.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aioutputtype.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_aioutputtype.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aioutputtype.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_aioutputtype.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_aioutputtype.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_aioutputtype.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

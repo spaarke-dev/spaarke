@@ -1,14 +1,109 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_ratecard.Form.CustomAction" Location="Mscrm.Form.sprk_ratecard.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_ratecard.Form.Flyout" Command="sprk.ThemeSwitch.sprk_ratecard.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_ratecard.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_ratecard.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_ratecard.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_ratecard.Form.Light" Command="sprk.ThemeSwitch.sprk_ratecard.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_ratecard.Form.Dark" Command="sprk.ThemeSwitch.sprk_ratecard.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_ratecard.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_ratecard.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_ratecard.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Light" Command="sprk.ThemeSwitch.sprk_ratecard.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_ratecard.Grid.Dark" Command="sprk.ThemeSwitch.sprk_ratecard.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_ratecard.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_ratecard.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_ratecard.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_ratecard.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_ratecard.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_ratecard.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_ratecard.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

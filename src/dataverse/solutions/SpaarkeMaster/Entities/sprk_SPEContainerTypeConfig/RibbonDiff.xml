@@ -1,14 +1,109 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.CustomAction" Location="Mscrm.Form.sprk_specontainertypeconfig.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Flyout" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Light" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Form.Dark" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_specontainertypeconfig.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Light" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Grid.Dark" Command="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_specontainertypeconfig.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

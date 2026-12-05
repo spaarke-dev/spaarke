@@ -1,14 +1,109 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.CustomAction" Location="Mscrm.Form.sprk_emailsaverule.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Flyout" Command="sprk.ThemeSwitch.sprk_emailsaverule.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Light" Command="sprk.ThemeSwitch.sprk_emailsaverule.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_emailsaverule.Form.Dark" Command="sprk.ThemeSwitch.sprk_emailsaverule.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_emailsaverule.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_emailsaverule.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Light" Command="sprk.ThemeSwitch.sprk_emailsaverule.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_emailsaverule.Grid.Dark" Command="sprk.ThemeSwitch.sprk_emailsaverule.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_emailsaverule.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_emailsaverule.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_emailsaverule.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_emailsaverule.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_emailsaverule.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_emailsaverule.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_emailsaverule.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

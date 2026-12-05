@@ -1,6 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_organization.Button.Hide" Location="AccessChecker.OpenDialog.sprk_organization.Button" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.Activate.Hide" Location="Mscrm.Form.sprk_organization.Activate" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.AddConnection.Hide" Location="Mscrm.Form.sprk_organization.AddConnection" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.AddToQueue.Hide" Location="Mscrm.Form.sprk_organization.AddToQueue" />
@@ -19,12 +20,14 @@
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.RunScript.Hide" Location="Mscrm.Form.sprk_organization.RunScript" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.RunWorkflow.Hide" Location="Mscrm.Form.sprk_organization.RunWorkflow" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.SaveAsComplete.Hide" Location="Mscrm.Form.sprk_organization.SaveAsComplete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.SendSelected.Hide" Location="Mscrm.Form.sprk_organization.SendSelected" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.SuggestProduct.Hide" Location="Mscrm.Form.sprk_organization.SuggestProduct" />
     <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_organization.ViewHierarchy.Hide" Location="Mscrm.Form.sprk_organization.ViewHierarchy" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Activate.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Activate" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.AddConnection.Hide" Location="Mscrm.HomepageGrid.sprk_organization.AddConnection" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.AddToQueue.Hide" Location="Mscrm.HomepageGrid.sprk_organization.AddToQueue" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.ChangeDataSetControlButton.Hide" Location="Mscrm.HomepageGrid.sprk_organization.ChangeDataSetControlButton" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Deactivate.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Deactivate" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Detect.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Detect" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Flows.RefreshCommandBar.Flows" />
@@ -42,6 +45,7 @@
     </CustomAction>
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.RunScript.Hide" Location="Mscrm.HomepageGrid.sprk_organization.RunScript" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.RunWorkflow.Hide" Location="Mscrm.HomepageGrid.sprk_organization.RunWorkflow" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_organization.Send.Hide" Location="Mscrm.HomepageGrid.sprk_organization.Send" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Activate.Hide" Location="Mscrm.SubGrid.sprk_organization.Activate" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.AddConnection.Hide" Location="Mscrm.SubGrid.sprk_organization.AddConnection" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.AddEmail.Hide" Location="Mscrm.SubGrid.sprk_organization.AddEmail" />
@@ -59,6 +63,7 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.AdvMergeRecords.Hide" Location="Mscrm.SubGrid.sprk_organization.AdvMergeRecords" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Assign.Hide" Location="Mscrm.SubGrid.sprk_organization.Assign" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.AssociateParentChildCase.Hide" Location="Mscrm.SubGrid.sprk_organization.AssociateParentChildCase" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Charts.Hide" Location="Mscrm.SubGrid.sprk_organization.Charts" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Deactivate.Hide" Location="Mscrm.SubGrid.sprk_organization.Deactivate" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Detect.Hide" Location="Mscrm.SubGrid.sprk_organization.Detect" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_organization.Flows.RefreshCommandBar" />
@@ -72,6 +77,40 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.RunReport.Hide" Location="Mscrm.SubGrid.sprk_organization.RunReport" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.RunScript.Hide" Location="Mscrm.SubGrid.sprk_organization.RunScript" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.RunWorkflow.Hide" Location="Mscrm.SubGrid.sprk_organization.RunWorkflow" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_organization.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_organization.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_organization.Form.CustomAction" Location="Mscrm.Form.sprk_organization.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_organization.Form.Flyout" Command="sprk.ThemeSwitch.sprk_organization.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_organization.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_organization.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_organization.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_organization.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_organization.Form.Light" Command="sprk.ThemeSwitch.sprk_organization.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_organization.Form.Dark" Command="sprk.ThemeSwitch.sprk_organization.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_organization.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_organization.MainTab.Actions.Controls._children" Sequence="900">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_organization.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_organization.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_organization.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_organization.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_organization.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_organization.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_organization.Grid.Light" Command="sprk.ThemeSwitch.sprk_organization.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_organization.Grid.Dark" Command="sprk.ThemeSwitch.sprk_organization.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_organization.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Organization.CreateTodo.CustomAction" Location="Mscrm.Form.sprk_organization.MainTab.Actions.Controls._children" Sequence="220">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Organization.CreateTodo.Button" Command="sprk.Wizard.Organization.CreateTodo.Command" LabelText="$LocLabels:sprk.Wizard.CreateTodo.Label" Alt="$LocLabels:sprk.Wizard.CreateTodo.Label" ToolTipTitle="$LocLabels:sprk.Wizard.CreateTodo.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.CreateTodo.ToolTipDescription" Image16by16="$webresource:sprk_/icons/apps/microsoft-to-do.svg" Image32by32="$webresource:sprk_/icons/apps/microsoft-to-do.svg" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/apps/microsoft-to-do.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
@@ -87,6 +126,45 @@
       </DisplayRules>
       <Actions />
     </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_organization.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_organization.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_organization.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_organization.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Organization.CreateTodo.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Organization.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Organization.Form.DisplayRule" />
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openCreateTodoWizard">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
   </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
@@ -99,11 +177,23 @@
       <DisplayRule Id="Mscrm.HideOnModern">
         <CommandClientTypeRule Type="Modern" InvertResult="true" />
       </DisplayRule>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_todo" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.Wizard.Organization.Form.DisplayRule">
+        <FormStateRule State="Existing" />
+      </DisplayRule>
     </DisplayRules>
     <EnableRules>
       <EnableRule Id="Mscrm.ConvertActivity">
         <FormStateRule State="Create" InvertResult="true" />
         <FormStateRule State="Disabled" InvertResult="true" />
+      </EnableRule>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_organization.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+      <EnableRule Id="sprk.Wizard.Organization.Form.EnableRule">
+        <FormStateRule State="Existing" Default="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
@@ -161,6 +251,56 @@
     <LocLabel Id="Mscrm.SubGrid.sprk_organization.NewRecord.ToolTipDescription">
       <Titles>
         <Title description="Create a {0} record." languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_organization.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.Label">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Create a new to-do item linked to this record" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
       </Titles>
     </LocLabel>
   </LocLabels>
