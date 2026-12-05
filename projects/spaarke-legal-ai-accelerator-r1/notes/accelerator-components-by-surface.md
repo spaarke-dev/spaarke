@@ -11,11 +11,15 @@ note `declarative-agents-in-word-2026-11-09`.
 
 | | **Base** | **Advanced** |
 |---|---|---|
-| **Individual** | Files only. Extract one zip into OneDrive `Documents/`; paste one custom instruction. Runs on Microsoft's Copilot runtime, the Legal plugin and our Cowork skills | Adds **Agent Builder** agents the user builds from our recipe; their knowledge is the base files in the user's OneDrive |
+| **Individual** | Files only. Extract one zip into OneDrive `Documents/`; paste one custom instruction. Runs on Microsoft's Copilot runtime, the Word legal plugin and our Cowork skills | Adds **Agent Builder** agents the user builds from our recipe; their knowledge is the base files in the user's OneDrive |
 | **Team** | **No IT.** The library owner keeps the files in a SharePoint library and shares the Cowork plugin and, optionally, an Agent Builder agent with named people | **IT.** The admin deploys the plugin and packaged agents to groups, with central versions |
 
-**Prerequisites at every tier** (admin settings, not install steps): M365 Copilot licence, Microsoft's Legal plugin
-on, Cowork on with credits. Base needs organization-built plugins allowed only if the plugin route is used (skill
+**Prerequisites at every tier** (admin settings, not install steps): M365 Copilot licence, the **Word legal plugin**
+on (tenant policy "Legal Skills in M365 Copilot in Word"), Cowork on with credits. **Microsoft's Legal for Cowork plugin
+is off for Spaarke users** (owner decision D-A13, 2026-12-05, issue #3737; protocol
+`projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md`): an admin Blocks it or scopes it to groups
+that exclude Spaarke users, in that tenant once Spaarke's general contract review and redline summary are live there.
+Our skills still behave if a customer leaves it on. Base needs organization-built plugins allowed only if the plugin route is used (skill
 folders don't need it). Advanced tiers also need Agent Builder, and sharing, not blocked. The setup checks these and
 gives the user an IT one-pager when one fails.
 

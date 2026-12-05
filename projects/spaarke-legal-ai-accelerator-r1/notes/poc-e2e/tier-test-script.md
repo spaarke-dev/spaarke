@@ -514,6 +514,10 @@ in it: the shaded summary table on page 1, tracked changes, comments starting wi
 
 ## T-P2R. Cowork: does `spaarke-nda-review` still win with Legal for Cowork on? (added 2026-12-05)
 
+**Status (2026-12-05): informative, not a gate.** Owner decision D-A13 turns Legal for Cowork off for Spaarke users
+(issue #3737), so this checks only how our skills behave when a customer leaves it on. Run it when convenient; demo@
+still has Legal for Cowork on.
+
 **Why.** Our only T-P2 run (2026-11-05) chose our skill. specialist-legal-agents-r1's G6 (2026-12-05, Legal for
 Cowork 1.0.10) saw `review-contract` take every Spaarke prompt, even ones naming Spaarke, but with a different
 skill and pasted text. This settles it for the current `spaarke-nda-review` (v0.3).
