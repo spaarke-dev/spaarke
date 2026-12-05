@@ -69,7 +69,7 @@ public sealed class PlaybookRunAnalysisSaveTests
         _workingDocument.Setup(x => x.UpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _workingDocument.Setup(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
     }
 
     // ── (b) node mode ───────────────────────────────────────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ public sealed class PlaybookRunAnalysisSaveTests
         dataverse.Verify(x => x.UpdateAsync("sprk_analysis", AnalysisId,
             It.Is<Dictionary<string, object>>(f => f.ContainsKey("sprk_workingdocument")), It.IsAny<CancellationToken>()), Times.Once);
         dataverse.Verify(x => x.UpdateAsync("sprk_analysis", AnalysisId,
-            It.Is<Dictionary<string, object>>(f => f.ContainsKey("statuscode")), It.IsAny<CancellationToken>()), Times.Never,
+            It.Is<Dictionary<string, object>>(f => f.ContainsKey(WorkingDocumentService.AnalysisStatusColumn)), It.IsAny<CancellationToken>()), Times.Never,
             "an analysis whose content was not written is not marked Completed");
     }
 

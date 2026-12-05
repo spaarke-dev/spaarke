@@ -1384,6 +1384,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
             OutputVariable = context.Node.OutputVariable,
             Success = true,
             TextContent = toolResult.Summary,
+            IsAiOutput = true,
             StructuredData = toolResult.Data,
             Confidence = toolResult.Confidence,
             Metrics = NodeExecutionMetrics.FromToolMetadata(toolResult.Execution),

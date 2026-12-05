@@ -91,6 +91,14 @@ public record NodeOutput
     public bool IsDeliverOutput { get; init; }
 
     /// <summary>
+    /// True when this output is the text of an AI node (the AI Completion and AI Analysis executors set it on success). It is what lets a
+    /// run's save take the last AI node's output as the result when nothing streamed and no Deliver Output node ran
+    /// (<see cref="NodeRunResultCollector"/>), without taking a side-effect node's message (for example "Updated sprk_document record")
+    /// as content. Issue #3757.
+    /// </summary>
+    public bool IsAiOutput { get; init; }
+
+    /// <summary>
     /// Deserializes the StructuredData property to the specified type.
     /// </summary>
     /// <typeparam name="T">The type to deserialize to.</typeparam>

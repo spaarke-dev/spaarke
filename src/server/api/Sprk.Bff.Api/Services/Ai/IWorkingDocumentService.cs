@@ -36,14 +36,16 @@ public interface IWorkingDocumentService
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Mark analysis as completed and copy working document to final output.
-    /// Updates status, timestamps, and token usage.
+    /// Marks the analysis Completed: writes its own workflow status (<c>sprk_analysisstatus</c> = Completed, as an
+    /// <c>OptionSetValue</c>) and <c>sprk_completedon</c> (UTC now). It does NOT write <c>statuscode</c> or <c>statecode</c>, so the
+    /// record stays active and editable. The token counts are logged, not stored.
     /// </summary>
     /// <param name="analysisId">The analysis record ID.</param>
     /// <param name="inputTokens">Input token count.</param>
     /// <param name="outputTokens">Output token count.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task FinalizeAnalysisAsync(
+    /// <returns><c>true</c> when the analysis was marked Completed; <c>false</c> when the write failed (logged with the exception type only).</returns>
+    Task<bool> FinalizeAnalysisAsync(
         Guid analysisId,
         int inputTokens,
         int outputTokens,

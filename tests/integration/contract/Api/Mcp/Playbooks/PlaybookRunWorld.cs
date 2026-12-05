@@ -218,9 +218,9 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
 
     /// <summary>
     /// The caller's own OBO read of the analysis row: its name, its document and (when selected) its working document and
-    /// <c>statuscode</c> (<paramref name="statusCode"/>: 2 once the run's save finalized it, the create's 1 when it never did).
+    /// <c>sprk_analysisstatus</c> (<paramref name="analysisStatus"/>: 2 Completed once the run's save finalized it, 0 Draft when it never did, null when the Picklist was never written).
     /// </summary>
-    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int statusCode = 2) =>
+    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int? analysisStatus = 2) =>
         DataverseUser
             .Setup(d => d.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_analysises({analysisId:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string path, CancellationToken _) =>
@@ -237,9 +237,9 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
                     row["sprk_workingdocument"] = workingDocument;
                 }
 
-                if (path.Contains("statuscode", StringComparison.Ordinal))
+                if (path.Contains("sprk_analysisstatus", StringComparison.Ordinal))
                 {
-                    row["statuscode"] = statusCode;
+                    row["sprk_analysisstatus"] = analysisStatus;
                 }
 
                 return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(row));

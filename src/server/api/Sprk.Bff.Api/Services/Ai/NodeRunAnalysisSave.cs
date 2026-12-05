@@ -1,5 +1,6 @@
 using System.Text;
 using System.Threading.Channels;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -21,8 +22,8 @@ namespace Sprk.Bff.Api.Services.Ai;
 
 /// <summary>
 /// What a node run's event stream says its result is, as the Analysis wrapper has always read it: the Deliver Output node's text (the
-/// last one that completed with text), the streamed text of every node (the fallback when no Deliver Output node produced text), whether
-/// a node failed, the run's token counts and whether the run failed. Feed it every <see cref="PlaybookStreamEvent"/> of the run, in order.
+/// last one that completed with text), the streamed text of every node (the fallback when no Deliver Output node produced text), the
+/// last AI node's output (the fallback when neither exists: a non-streaming AI node), whether a node failed, the run's token counts and whether the run failed. Feed it every <see cref="PlaybookStreamEvent"/> of the run, in order.
 /// </summary>
 /// <remarks>Safe for the engine's parallel node writes (one lock). Holds output text in memory for the run only; never logs it.</remarks>
 public sealed class NodeRunResultCollector
@@ -30,6 +31,7 @@ public sealed class NodeRunResultCollector
     private readonly Lock _gate = new();
     private readonly StringBuilder _streamed = new();
     private string? _deliverOutput;
+    private string? _lastAiOutput;
     private bool _hasFailedNodes;
     private bool _runFailed;
     private int _tokensIn;
@@ -54,6 +56,17 @@ public sealed class NodeRunResultCollector
                 && !string.IsNullOrEmpty(deliverOutput.TextContent))
             {
                 _deliverOutput = deliverOutput.TextContent;
+            }
+
+            // The last AI node's output: the fallback for a run whose AI nodes did not stream (a non-streaming AI completion node) and
+            // that has no Deliver Output node. IsAiOutput, not "any text" - the same reason as above. A structured output is rendered
+            // as the Deliver Output node's auto-assembly renders it (a narrative field, else the fields as Markdown); a node with no
+            // structured data contributes its text as is (issue #3757).
+            if (evt.Type == PlaybookEventType.NodeCompleted
+                && evt.NodeOutput is { IsAiOutput: true, Success: true } aiOutput
+                && AiOutputText(aiOutput) is { Length: > 0 } aiText)
+            {
+                _lastAiOutput = aiText;
             }
 
             if (evt.Type == PlaybookEventType.NodeFailed)
@@ -87,12 +100,26 @@ public sealed class NodeRunResultCollector
     }
 
     /// <summary>The run's result as the save reads it (a snapshot).</summary>
-    internal (string? DeliverOutput, string Streamed, bool HasFailedNodes, bool RunFailed, int TokensIn, int TokensOut) Snapshot()
+    internal (string? DeliverOutput, string Streamed, string? AiOutput, bool HasFailedNodes, bool RunFailed, int TokensIn, int TokensOut) Snapshot()
     {
         lock (_gate)
         {
-            return (_deliverOutput, _streamed.ToString(), _hasFailedNodes, _runFailed, _tokensIn, _tokensOut);
+            return (_deliverOutput, _streamed.ToString(), _lastAiOutput, _hasFailedNodes, _runFailed, _tokensIn, _tokensOut);
         }
+    }
+
+    private static string AiOutputText(NodeOutput output)
+    {
+        if (output.StructuredData is { } data)
+        {
+            var rendered = DeliverOutputNodeExecutor.RenderStructuredDataAsMarkdown(data);
+            if (!string.IsNullOrWhiteSpace(rendered))
+            {
+                return rendered;
+            }
+        }
+
+        return output.TextContent ?? string.Empty;
     }
 }
 

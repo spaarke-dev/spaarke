@@ -59,9 +59,11 @@ public class AnalysisResultPersistence
     }
 
     /// <summary>
-    /// Finalize analysis record in Dataverse with token counts.
+    /// Finalize the analysis record in Dataverse: <c>sprk_analysisstatus</c> = Completed and <c>sprk_completedon</c>
+    /// (<see cref="IWorkingDocumentService.FinalizeAnalysisAsync"/>); <c>statuscode</c>/<c>statecode</c> are not written. Returns
+    /// <c>false</c> when the write failed (logged by the service).
     /// </summary>
-    public Task FinalizeAnalysisAsync(Guid analysisId, int inputTokens, int outputTokens, CancellationToken cancellationToken)
+    public Task<bool> FinalizeAnalysisAsync(Guid analysisId, int inputTokens, int outputTokens, CancellationToken cancellationToken)
     {
         return _workingDocumentService.FinalizeAnalysisAsync(analysisId, inputTokens, outputTokens, cancellationToken);
     }
@@ -72,14 +74,18 @@ public class AnalysisResultPersistence
     /// <list type="bullet">
     /// <item>A failed run (<see cref="NodeRunResultCollector.RunFailed"/>): its streamed text, if any, becomes the working document; the
     /// analysis is not finalized.</item>
-    /// <item>A finished run: the Deliver Output node's text, else the streamed text, becomes the working document (none is written
-    /// when there is no text), then the analysis is finalized with the run's token counts.</item>
+    /// <item>A finished run: the Deliver Output node's text, else the streamed text, else the last AI node's output
+    /// (<see cref="NodeRunResultCollector"/>: a non-streaming AI completion node streams nothing), becomes the working document, then
+    /// the analysis is finalized (status Completed). When there is no text at all, nothing is written and the analysis is NOT
+    /// finalized (issue #3757: an empty run must not read as Completed); the outcome's status stays
+    /// <see cref="NodeRunSaveOutcome.FailedStatus"/>.</item>
     /// </list>
     /// Task 037 review F-A: the working document is written through <see cref="IWorkingDocumentService.TryUpdateWorkingDocumentAsync"/>,
     /// which reports a failure, clipped to <see cref="WorkingDocumentMaxChars"/> with <see cref="WorkingDocumentTruncatedMarker"/>
     /// (<see cref="ClipToWorkingDocumentLimit"/>). When that write fails the analysis is NOT finalized (it would read as Completed with an
-    /// empty working document), and <see cref="NodeRunSaveOutcome.ContentSaved"/> is <c>false</c>. The finalize is the existing
-    /// <see cref="FinalizeAnalysisAsync"/> write. Other faults propagate, as they did in the wrapper.
+    /// empty working document), and <see cref="NodeRunSaveOutcome.ContentSaved"/> is <c>false</c>. The finalize is the
+    /// <see cref="FinalizeAnalysisAsync"/> write; a failed finalize is logged by the service and does not change the outcome (the content
+    /// is saved). Other faults propagate, as they did in the wrapper.
     /// </summary>
     /// <param name="analysisId">The <c>sprk_analysis</c> to save to: the analysis its caller created or was handed, never a caller-chosen one.</param>
     /// <param name="run">The run's events, observed to the end (or to its failure).</param>
@@ -87,7 +93,7 @@ public class AnalysisResultPersistence
     public async Task<NodeRunSaveOutcome> SaveNodeRunAsync(Guid analysisId, NodeRunResultCollector run, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
-        var (deliverOutput, streamed, hasFailedNodes, runFailed, tokensIn, tokensOut) = run.Snapshot();
+        var (deliverOutput, streamed, aiOutput, hasFailedNodes, runFailed, tokensIn, tokensOut) = run.Snapshot();
 
         if (runFailed)
         {
@@ -98,8 +104,11 @@ public class AnalysisResultPersistence
             return new NodeRunSaveOutcome(streamed, NodeRunSaveOutcome.FailedStatus, null, null, tokensIn, tokensOut, failedRunSaved);
         }
 
-        // Prefer the Deliver Output node's rendered result; fall back to the content streamed by every node.
-        var finalContent = !string.IsNullOrEmpty(deliverOutput) ? deliverOutput : streamed;
+        // Prefer the Deliver Output node's rendered result; then the content streamed by every node; then the last AI node's output
+        // (a non-streaming AI node streams nothing and has no Deliver Output node after it - issue #3757).
+        var finalContent = !string.IsNullOrEmpty(deliverOutput) ? deliverOutput
+            : !string.IsNullOrEmpty(streamed) ? streamed
+            : aiOutput ?? string.Empty;
 
         var status = NodeRunSaveOutcome.CompletedStatus;
         bool? partialStorage = null;
@@ -124,7 +133,11 @@ public class AnalysisResultPersistence
             return new NodeRunSaveOutcome(finalContent, status, partialStorage, storageMessage, tokensIn, tokensOut, ContentSaved: false);
         }
 
-        await FinalizeAnalysisAsync(analysisId, tokensIn, tokensOut, cancellationToken);
+        // Issue #3757: a run with no content is not finalized (an empty "Completed" analysis reads as "no results"); it stays as created.
+        if (!string.IsNullOrEmpty(finalContent))
+        {
+            await FinalizeAnalysisAsync(analysisId, tokensIn, tokensOut, cancellationToken);
+        }
 
         return new NodeRunSaveOutcome(finalContent, status, partialStorage, storageMessage, tokensIn, tokensOut);
     }
