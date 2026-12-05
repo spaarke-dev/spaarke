@@ -5,7 +5,9 @@
 // must receive with FIXED primary keys — tools, skills, knowledge, actions (with
 // their JPS input/output schemas), playbooks, nodes, their N:N links, playbook
 // canvases and routing rows (sprk_playbookconsumer, ADR-039's single routing
-// surface).
+// surface), plus the AI configuration rows product code reads: the action-type
+// catalog, the default chat persona (SYS-DEFAULT), the insight topic registry
+// and the chat context map (ISS-071).
 //
 // SOURCE OF TRUTH: scripts/seed-data/ai-content/*.json — exported from the
 // authoring environment by Export-AiContent.ps1, reviewed in a PR, embedded in
@@ -15,8 +17,9 @@
 // File), routing-row ids are Binding identities (chips, ledger keys — ADR-040),
 // and the stable-id alternate key sprk_playbookid mirrors the playbook's own id.
 //
-// DEPENDENCY ORDER (Phases): types → tools → skills → knowledge → actions →
-// playbooks → playbook N:N → nodes → node N:N → canvas → routing rows. Validate()
+// DEPENDENCY ORDER (Phases): types → persona, topic registry → tools → skills →
+// knowledge → actions → playbooks → playbook N:N → nodes → node N:N → canvas →
+// routing rows → chat context map. Validate()
 // refuses a set whose lookups, links or canvases point at a row the set does not
 // carry, or at a table that is written later — before anything is written.
 // -----------------------------------------------------------------------------
@@ -118,6 +121,9 @@ internal sealed class AiContentSet
         new AiContentPhase.Rows("sprk_aiskilltype"),
         new AiContentPhase.Rows("sprk_aiknowledgetype"),
         new AiContentPhase.Rows("sprk_aioutputtype"),
+        new AiContentPhase.Rows("sprk_analysisactiontype"),
+        new AiContentPhase.Rows("sprk_aipersona"),
+        new AiContentPhase.Rows("sprk_aitopicregistry"),
         new AiContentPhase.Rows("sprk_analysistool"),
         new AiContentPhase.Rows("sprk_analysisskill"),
         new AiContentPhase.Rows("sprk_analysisknowledge"),
@@ -128,6 +134,7 @@ internal sealed class AiContentSet
         new AiContentPhase.Links(NodeTable),
         new AiContentPhase.Canvas(),
         new AiContentPhase.Rows("sprk_playbookconsumer"),
+        new AiContentPhase.Rows("sprk_aichatcontextmap"),
     ];
 
     private static readonly Lazy<AiContentSet> Loaded = new(LoadEmbedded);

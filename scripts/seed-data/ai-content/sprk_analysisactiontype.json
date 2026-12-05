@@ -1,0 +1,142 @@
+{
+  "table": "sprk_analysisactiontype",
+  "entitySet": "sprk_analysisactiontypes",
+  "primaryKey": "sprk_analysisactiontypeid",
+  "nameColumn": "sprk_name",
+  "match": "naturalKey",
+  "matchKeys": [["sprk_name"]],
+  "columns": [
+    "sprk_actiontypecode",
+    "sprk_executoractiontype",
+    "sprk_name"
+  ],
+  "lookups": [],
+  "rows": [
+    {
+      "sprk_analysisactiontypeid": "31416ad0-5118-f111-8343-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Search"
+    },
+    {
+      "sprk_analysisactiontypeid": "3a8daf85-36da-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Summarize"
+    },
+    {
+      "sprk_analysisactiontypeid": "3d85df1c-eae9-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "01 - Extraction"
+    },
+    {
+      "sprk_analysisactiontypeid": "3e85df1c-eae9-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "03 - Summarization"
+    },
+    {
+      "sprk_analysisactiontypeid": "3f85df1c-eae9-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "05 - Comparison"
+    },
+    {
+      "sprk_analysisactiontypeid": "600380a1-37da-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Find"
+    },
+    {
+      "sprk_analysisactiontypeid": "6fb58650-2e6f-f111-ab0e-70a8a590c51c",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "50 - Create Notification"
+    },
+    {
+      "sprk_analysisactiontypeid": "80c5c244-37da-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Draft"
+    },
+    {
+      "sprk_analysisactiontypeid": "8b83324b-37da-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Report"
+    },
+    {
+      "sprk_analysisactiontypeid": "8d0b9fec-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "110 - Decline to Find"
+    },
+    {
+      "sprk_analysisactiontypeid": "8e0b9fec-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "120 - Return Insight Artifact"
+    },
+    {
+      "sprk_analysisactiontypeid": "9532f478-945e-f111-ab0c-7c1e521b425f",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "60 - Agent Service"
+    },
+    {
+      "sprk_analysisactiontypeid": "a1a3a6e6-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "70 - Grounding Verify"
+    },
+    {
+      "sprk_analysisactiontypeid": "a2a3a6e6-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "80 - Live Fact Resolver"
+    },
+    {
+      "sprk_analysisactiontypeid": "a5a3a6e6-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "90 - Index Retrieve"
+    },
+    {
+      "sprk_analysisactiontypeid": "a844311b-eae9-f011-8406-7c1e520aa4df",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "02 - Classification"
+    },
+    {
+      "sprk_analysisactiontypeid": "a944311b-eae9-f011-8406-7c1e520aa4df",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "04 - Analysis"
+    },
+    {
+      "sprk_analysisactiontypeid": "a9a3a6e6-8f5e-f111-a825-70a8a59455f4",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "100 - Evidence Sufficiency"
+    },
+    {
+      "sprk_analysisactiontypeid": "b45ee628-37da-f011-8406-7ced8d1dc988",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "Analyze"
+    },
+    {
+      "sprk_analysisactiontypeid": "ded404f1-4865-f111-ab0c-70a8a590c51c",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "22 - Update Record"
+    },
+    {
+      "sprk_analysisactiontypeid": "f9dd8bf5-4865-f111-ab0c-7ced8ddc4a05",
+      "sprk_actiontypecode": null,
+      "sprk_executoractiontype": null,
+      "sprk_name": "51 - Query Dataverse"
+    }
+  ]
+}

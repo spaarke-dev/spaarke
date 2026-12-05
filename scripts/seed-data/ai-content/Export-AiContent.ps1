@@ -29,7 +29,14 @@
         would break callers that grep cannot see.
       - Routing rows (sprk_playbookconsumer): every ACTIVE row — the single AI routing surface (ADR-039); the
         BFF reconciles consumer types against ConsumerTypes.cs at boot.
-      - Type rows (tool / skill / knowledge / output types): only the rows a shipped row points at.
+      - Type rows (tool / skill / knowledge types): only the rows a shipped row points at.
+      - Catalogs (output types, action types): every ACTIVE row, matched by name on the stamp like the type rows.
+        Product code names output types (e.g. "Review Summary Memo", ReviewMemoEndpoints / AnalysisResultPersistence),
+        and authoring scripts resolve action types by name (Deploy-AnalysisAction.ps1). ISS-071.
+      - AI configuration rows (ISS-071), every ACTIVE row: the chat persona (SYS-DEFAULT — PlaybookChatContextProvider
+        logs CRITICAL and falls back to a hard-coded prompt without it), the insight topic registry
+        (InsightSummaryCard, GetMatterSummaryTool) and the chat context map (ChatEndpoints; written after the playbooks
+        it selects).
       - N:N links: playbook <-> action / skill / knowledge / tool and node <-> skill / knowledge / tool, for the
         shipped playbooks and nodes.
       - Canvas: each shipped playbook's sprk_canvaslayoutjson, in its own file (written last by the seeder).
@@ -42,6 +49,8 @@
         Every action pin is empty. The copies of the pin inside canvas JSON and node sprk_configjson
         ("modelDeploymentId") are blanked for the same reason.
       - sprk_analysisid (tools, skills, knowledge, actions): a link to a runtime analysis record.
+      - sprk_parentpersonaid (personas): a tenant override's link to the persona it refines; the system default
+        (SYS-DEFAULT) has none, and tenant overrides are customer rows, not product content.
       - sprk_documentid (knowledge): a link to a document record of the authoring environment.
       - Playbook run and index state: sprk_containerid, sprk_indexhash, sprk_indexstatus, sprk_lastindexedat,
         sprk_lastindexerror, sprk_lastrundate.
@@ -94,6 +103,8 @@ $Playbooks = [ordered]@{
     'c546a6cc-c2f5-f011-8406-7ced8d1dc988' = 'PB-010 U.S. Patent Office Action Review: demo office action'
     'ea4d2ecc-4aea-f011-8406-7ced8d1dc988' = 'PB-004 Full Contract Analysis: demo purchase and loan agreements'
     'fe3e5acc-4aea-f011-8406-7c1e520aa4df' = 'PB-007 Risk Scan: demo agreements'
+    # ISS-071 (#3755): active on dev, called by product code, absent from the stamp
+    'fd584739-965e-f111-ab0c-7c1e521b425f' = 'predict-matter-cost@v1: Insights-mode question playbook (InsightsOrchestrator, AssistantQueryFacadeResult, StructuredOutputStreamWidget)'
 }
 
 # Table specs, in the seeder's dependency order. Lookups: column -> target table (exported). LeaveOut: lookups or
@@ -103,7 +114,10 @@ $Specs = [ordered]@{
     sprk_aitooltype       = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
     sprk_aiskilltype      = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
     sprk_aiknowledgetype  = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
-    sprk_aioutputtype     = @{ Kind = 'type';      MatchKeys = @(, @('sprk_name')) }
+    sprk_aioutputtype     = @{ Kind = 'catalog';   MatchKeys = @(, @('sprk_name')) }
+    sprk_analysisactiontype = @{ Kind = 'catalog'; MatchKeys = @(, @('sprk_name')) }
+    sprk_aipersona        = @{ Kind = 'active';    MatchKeys = @(@('sprk_personacode'), @('sprk_name'));                                                                 LeaveOut = @('sprk_parentpersonaid') }
+    sprk_aitopicregistry  = @{ Kind = 'active';    MatchKeys = @(@('sprk_topicname', 'sprk_mode'), @('sprk_name')) }
     sprk_analysistool     = @{ Kind = 'active';    MatchKeys = @(@('sprk_toolcode'), @('sprk_name'));      Lookups = @{ sprk_tooltypeid = 'sprk_aitooltype' };           LeaveOut = @('sprk_analysisid') }
     sprk_analysisskill    = @{ Kind = 'active';    MatchKeys = @(@('sprk_skillcode'), @('sprk_name'));     Lookups = @{ sprk_skilltypeid = 'sprk_aiskilltype' };         LeaveOut = @('sprk_analysisid') }
     sprk_analysisknowledge = @{ Kind = 'active';   MatchKeys = @(@('sprk_knowledgecode'), @('sprk_name')); Lookups = @{ sprk_knowledgetypeid = 'sprk_aiknowledgetype' }; LeaveOut = @('sprk_analysisid', 'sprk_documentid') }
@@ -112,6 +126,7 @@ $Specs = [ordered]@{
                              LeaveOut = @('sprk_canvaslayoutjson', 'sprk_containerid', 'sprk_indexhash', 'sprk_indexstatus', 'sprk_lastindexedat', 'sprk_lastindexerror', 'sprk_lastrundate') }
     sprk_playbooknode     = @{ Kind = 'nodes';     MatchKeys = @();                                         Lookups = @{ sprk_playbookid = 'sprk_analysisplaybook'; sprk_actionid = 'sprk_analysisaction' }; LeaveOut = @('sprk_modeldeploymentid') }
     sprk_playbookconsumer = @{ Kind = 'active';    MatchKeys = @(, @('sprk_consumertype', 'sprk_consumercode', 'sprk_environment')); Lookups = @{ sprk_playbook = 'sprk_analysisplaybook'; sprk_action = 'sprk_analysisaction' } }
+    sprk_aichatcontextmap = @{ Kind = 'active';    MatchKeys = @(, @('sprk_name'));                         Lookups = @{ sprk_playbookid = 'sprk_analysisplaybook' } }
 }
 
 # N:N relationships exported (source side is the owning playbook / node).
@@ -250,7 +265,7 @@ foreach ($table in $Specs.Keys) {
     $select = (@($pk) + $scalarColumns[$table] + @($lookupColumns[$table] | ForEach-Object { "_$($_)_value" }) + @($spec['Unmapped'] ?? @() | ForEach-Object { "_$($_)_value" }) + @('statecode')) -join ','
     $all = Get-AllRows "$api/$($m.EntitySetName)?`$select=$select"
     $picked = switch ($spec.Kind) {
-        'active' { @($all | Where-Object { $_.statecode -eq 0 }) }
+        { $_ -in @('active', 'catalog') } { @($all | Where-Object { $_.statecode -eq 0 }) }
         'playbooks' { @($all | Where-Object { (Format-Guid $_.$pk) -in $playbookIds }) }
         'nodes' { @($all | Where-Object { $_.statecode -eq 0 -and (Format-Guid $_._sprk_playbookid_value) -in $playbookIds }) }
     }
@@ -318,7 +333,7 @@ foreach ($table in $Specs.Keys) {
     [void]$sb.Append("  `"entitySet`": $(ConvertTo-JsonString $m.EntitySetName),`n")
     [void]$sb.Append("  `"primaryKey`": $(ConvertTo-JsonString $pk),`n")
     [void]$sb.Append("  `"nameColumn`": $(ConvertTo-JsonString $m.PrimaryNameAttribute),`n")
-    [void]$sb.Append("  `"match`": $(ConvertTo-JsonString $(if ($spec.Kind -eq 'type') { 'naturalKey' } else { 'fixedId' })),`n")
+    [void]$sb.Append("  `"match`": $(ConvertTo-JsonString $(if ($spec.Kind -in @('type', 'catalog')) { 'naturalKey' } else { 'fixedId' })),`n")
     $keyTexts = @($spec.MatchKeys | ForEach-Object { '[' + ((@($_) | ForEach-Object { ConvertTo-JsonString $_ }) -join ', ') + ']' })
     [void]$sb.Append("  `"matchKeys`": [$($keyTexts -join ', ')],`n")
     [void]$sb.Append("  `"columns`": [`n" + (($scalarColumns[$table] | ForEach-Object { "    $(ConvertTo-JsonString $_)" }) -join ",`n") + "`n  ],`n")

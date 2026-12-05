@@ -35,6 +35,9 @@ public sealed partial class DataverseWebApiAiContentSeederTests
     private const string Node = "70000000-0000-f011-8406-000000000007";
     private const string Consumer = "80000000-0000-f011-8406-000000000008";
     private const string Other = "99999999-0000-f011-8406-000000000009";
+    private const string ActionType = "a0000000-0000-f011-8406-00000000000a";
+    private const string Persona = "b0000000-0000-f011-8406-00000000000b";
+    private const string ContextMap = "c0000000-0000-f011-8406-00000000000c";
 
     // ---- dependency order ------------------------------------------------------------------------------------------
 
@@ -48,6 +51,8 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         outcome.Should().BeOfType<AiContentSeedOutcome.Success>();
         dataverse.Writes.Should().Equal(
             "POST sprk_aitooltypes",
+            "POST sprk_analysisactiontypes",
+            "POST sprk_aipersonas",
             "POST sprk_analysistools",
             "POST sprk_analysisskills",
             "POST sprk_analysisknowledges",
@@ -58,9 +63,13 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             "POST sprk_playbooknodes",
             "LINK sprk_playbooknode_tool",
             "PATCH sprk_analysisplaybooks canvas",
-            "POST sprk_playbookconsumers");
+            "POST sprk_playbookconsumers",
+            "POST sprk_aichatcontextmaps");
 
         dataverse.Row("sprk_analysisplaybooks", Playbook).Should().NotBeNull("the playbook keeps its source id");
+        dataverse.Row("sprk_aipersonas", Persona).Should().NotBeNull("the default chat persona keeps its source id");
+        dataverse.Body("sprk_aichatcontextmaps", ContextMap).GetProperty("sprk_PlaybookId@odata.bind").GetString()
+            .Should().Be($"/sprk_analysisplaybooks({Playbook})", "a chat context row is written after the playbook it selects");
         var node = dataverse.Body("sprk_playbooknodes", Node);
         node.GetProperty("sprk_playbooknodeid").GetString().Should().Be(Node);
         node.GetProperty("sprk_playbookid@odata.bind").GetString().Should().Be($"/sprk_analysisplaybooks({Playbook})");
@@ -106,7 +115,8 @@ public sealed partial class DataverseWebApiAiContentSeederTests
 
         second.Should().BeOfType<AiContentSeedOutcome.Success>();
         dataverse.Writes.Should().Equal(
-            "POST sprk_playbooknodes", "LINK sprk_playbooknode_tool", "PATCH sprk_analysisplaybooks canvas", "POST sprk_playbookconsumers");
+            "POST sprk_playbooknodes", "LINK sprk_playbooknode_tool", "PATCH sprk_analysisplaybooks canvas", "POST sprk_playbookconsumers",
+            "POST sprk_aichatcontextmaps");
     }
 
     [Fact]
@@ -214,6 +224,59 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         dataverse.Row("sprk_analysisactions", Other).Should().NotBeNull("Action is present under its own id, so it is not a customer row");
         success.Summary.Should().NotContain("COLLISION");
         success.Summary.Should().Contain($"sprk_analysisaction/{Action} 'Summarize v2' differs in", "the renamed row is reported, never written");
+    }
+
+    // ---- ISS-071: AI configuration rows --------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Iss071_AnActionTypeAlreadyThereByName_IsNotCreatedTwice_AndNotReported()
+    {
+        // A stamp seeded before ISS-071 has the five "01 - Extraction" .. "05 - Comparison" rows from type-lookups.json under its own ids.
+        var dataverse = new InMemoryDataverse();
+        dataverse.Seed("sprk_analysisactiontypes", "sprk_analysisactiontypeid", Other, new() { ["sprk_name"] = "60 - Agent Service" });
+
+        var outcome = await Seed(dataverse, Files());
+        var again = await Seed(dataverse, Files());
+
+        dataverse.Writes.Should().NotContain("POST sprk_analysisactiontypes", "the catalog matches an action type by name");
+        dataverse.Row("sprk_analysisactiontypes", ActionType).Should().BeNull();
+        outcome.Should().BeOfType<AiContentSeedOutcome.Success>().Which.Summary.Should().NotContain("COLLISION");
+        again.Should().BeOfType<AiContentSeedOutcome.Success>().Which.Summary.Should().Contain("0 row(s) created");
+    }
+
+    [Fact]
+    public void Iss071_AChatContextMapWrittenBeforeThePlaybooks_IsRefused()
+    {
+        var phases = AiContentSet.Phases.Where(p => p is not AiContentPhase.Rows { Table: "sprk_aichatcontextmap" }).ToList();
+        phases.Insert(0, new AiContentPhase.Rows("sprk_aichatcontextmap"));
+
+        AiContentSet.FromFiles(Files(), phases).Validate().Should().Contain(p =>
+            p.Contains("sprk_aichatcontextmap.sprk_playbookid points at sprk_analysisplaybook, which is not written before"));
+    }
+
+    [Fact]
+    public void Iss071_TheEmbeddedExport_CarriesTheAiConfigurationRowsProductCodeReads()
+    {
+        var set = AiContentSet.Embedded;
+
+        // PlaybookChatContextProvider: "production deployments MUST keep the SYS-DEFAULT row seeded".
+        set.Tables["sprk_aipersona"].Rows.Should().ContainSingle(r => r.Id == Guid.Parse("4fe49430-aa62-f111-ab0c-70a8a58ae145"))
+            .Which.DisplayName.Should().Be("SYS-DEFAULT");
+        // InsightSummaryCard / GetMatterSummaryTool topic registry.
+        set.Tables["sprk_aitopicregistry"].Rows.Select(r => r.DisplayName).Should().BeEquivalentTo("matter-health/single", "matter-summary/single");
+        // ChatEndpoints context mapping: three rows, all selecting PB-002 Document Profile.
+        set.Tables["sprk_aichatcontextmap"].Rows.Should().HaveCount(3).And.OnlyContain(r =>
+            r.Lookups["sprk_playbookid"] == Guid.Parse("18cf3cc8-02ec-f011-8406-7c1e520aa4df"));
+        // The full action-type catalog (dev: 21 active rows), matched by name.
+        var actionTypes = set.Tables["sprk_analysisactiontype"];
+        actionTypes.Match.Should().Be(AiContentMatch.NaturalKey);
+        actionTypes.Rows.Should().HaveCount(21);
+        actionTypes.Rows.Select(r => r.DisplayName).Should().Contain(["60 - Agent Service", "51 - Query Dataverse", "01 - Extraction"]);
+        set.Tables["sprk_aioutputtype"].Rows.Select(r => r.DisplayName).Should().Contain("Review Summary Memo");
+        set.Tables["sprk_analysisplaybook"].Rows.Select(r => r.DisplayName).Should().Contain("predict-matter-cost@v1");
+        set.Tables["sprk_analysisaction"].Rows.Select(r => r.DisplayName).Should().Contain(["Agreement Edit Plan", "Agreement Edit Replan"]);
+        set.Tables["sprk_playbookconsumer"].Rows.Select(r => r.Values["sprk_consumertype"].GetString())
+            .Should().Contain(["agreement-edit-plan", "agreement-edit-replan", "intake-harness"]);
     }
 
     // ---- the embedded export ---------------------------------------------------------------------------------------------
@@ -324,6 +387,24 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         "a0d49d0d-4a65-f111-ab0c-70a8a590c51c canvas node de284512-4a65-f111-ab0c-7ced8ddc4a05 has no node row",
         // Create New Project Pre-Fill: the "Start" row is not on the canvas.
         "fc343e9c-3460-f111-ab0b-7c1e521b425f node row f6c3b5d7-aa75-f111-ab0e-7ced8ddc4cc6 'Start' is not on the canvas",
+        // predict-matter-cost@v1 (ISS-071, exported 2026-12-05): same shape as matter-health-single — the canvas uses the node
+        // rows' primary keys as canvas ids, but no row carries __canvasNodeId.
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 10594739-965e-f111-ab0c-7c1e521b425f 'synthesize' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 2b594739-965e-f111-ab0c-7c1e521b425f 'groundCitations' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 41594739-965e-f111-ab0c-7c1e521b425f 'ReturnInsightArtifactNode' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row c8051d3c-965e-f111-a825-70a8a59455f4 'resolveLiveFacts' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cc051d3c-965e-f111-a825-70a8a59455f4 'retrievePrecedents' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cd051d3c-965e-f111-a825-70a8a59455f4 'checkSufficiency' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cf051d3c-965e-f111-a825-70a8a59455f4 'declineInsufficient' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row fe584739-965e-f111-ab0c-7c1e521b425f 'retrieveCohortObservations' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 10594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 2b594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 41594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node c8051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cc051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cd051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cf051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node fe584739-965e-f111-ab0c-7c1e521b425f has no node row",
     ];
 
     private static async Task<AiContentSeedOutcome> Seed(InMemoryDataverse dataverse, Dictionary<string, string> files, CountingCredential? credential = null)
@@ -348,6 +429,14 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             ["sprk_aiskilltype.json"] = Table("sprk_aiskilltype", "sprk_aiskilltypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aiknowledgetype.json"] = Table("sprk_aiknowledgetype", "sprk_aiknowledgetypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aioutputtype.json"] = Table("sprk_aioutputtype", "sprk_aioutputtypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
+            ["sprk_analysisactiontype.json"] = Table("sprk_analysisactiontype", "sprk_analysisactiontypes", "naturalKey", [["sprk_name"]],
+                ["sprk_executoractiontype", "sprk_name"], [],
+                (ActionType, new() { ["sprk_executoractiontype"] = 60, ["sprk_name"] = "60 - Agent Service" })),
+            ["sprk_aipersona.json"] = Table("sprk_aipersona", "sprk_aipersonas", "fixedId", [["sprk_personacode"], ["sprk_name"]],
+                ["sprk_name", "sprk_personacode", "sprk_systemprompt"], [],
+                (Persona, new() { ["sprk_name"] = "SYS-DEFAULT", ["sprk_personacode"] = "SYS-DEF", ["sprk_systemprompt"] = new[] { "You are", "Spaarke AI." } })),
+            ["sprk_aitopicregistry.json"] = Table("sprk_aitopicregistry", "sprk_aitopicregistries", "fixedId", [["sprk_topicname", "sprk_mode"]],
+                ["sprk_mode", "sprk_name", "sprk_topicname"], []),
             ["sprk_analysistool.json"] = Table("sprk_analysistool", "sprk_analysistools", "fixedId", [["sprk_toolcode"], ["sprk_name"]],
                 ["sprk_name", "sprk_toolcode"], [("sprk_tooltypeid", "sprk_ToolTypeId", "sprk_aitooltype")],
                 (Tool, new() { ["sprk_name"] = "Extractor", ["sprk_toolcode"] = "EXT@v1", ["sprk_tooltypeid"] = ToolType })),
@@ -377,6 +466,9 @@ public sealed partial class DataverseWebApiAiContentSeederTests
                     ["sprk_action"] = Action,
                     ["sprk_playbook"] = Playbook
                 })),
+            ["sprk_aichatcontextmap.json"] = Table("sprk_aichatcontextmap", "sprk_aichatcontextmaps", "fixedId", [["sprk_name"]],
+                ["sprk_entitytype", "sprk_name"], [("sprk_playbookid", "sprk_PlaybookId", "sprk_analysisplaybook")],
+                (ContextMap, new() { ["sprk_entitytype"] = "*", ["sprk_name"] = "Global Fallback", ["sprk_playbookid"] = Playbook })),
             ["associations/sprk_analysisplaybook_action.json"] = Link("sprk_analysisplaybook_action", "sprk_analysisplaybook", "sprk_analysisaction", (Playbook, Action)),
             ["associations/sprk_playbook_skill.json"] = Link("sprk_playbook_skill", "sprk_analysisplaybook", "sprk_analysisskill", (Playbook, Skill)),
             ["associations/sprk_playbooknode_tool.json"] = Link("sprk_playbooknode_tool", "sprk_playbooknode", "sprk_analysistool", (Node, Tool)),
