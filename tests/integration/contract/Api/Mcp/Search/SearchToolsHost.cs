@@ -85,6 +85,7 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(world.Logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Mcp:Enabled"] = "true",
@@ -220,6 +221,9 @@ internal sealed class SearchToolsWorld
 
     /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Every entry the host logs, so a test can check the warning an operator would see.</summary>
+    public Sprk.Bff.Api.Tests.Auth.Admin.CapturingLogs Logs { get; } = new();
 }
 
 /// <summary>The document index at its module boundary: returns the seeded rows and records every request it is sent.</summary>
