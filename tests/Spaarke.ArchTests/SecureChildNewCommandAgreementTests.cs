@@ -257,8 +257,12 @@ public class SecureChildNewCommandAgreementTests
         var button = Regex.Match(script, "<Button Id=\"\\$id\"[^>]*\\sSequence=\"(?<seq>[^\"]*)\"");
         if (!button.Success || button.Groups["seq"].Value != "$($s.Sequence)")
             findings.Add("the Button's Sequence is not the surface's Sequence");
-        if (!script.Contains("ModernImage=\"CommandBarNewIcon\"", StringComparison.Ordinal))
-            findings.Add("the New button does not carry the + icon (ModernImage CommandBarNewIcon)");
+        // The + icon is the named modern icon "Add" (the Create menu's +). CommandBarNewIcon is not one: the modern bar drew the
+        // fallback puzzle on dev (2026-12-05).
+        if (!script.Contains("ModernImage=\"Add\"", StringComparison.Ordinal))
+            findings.Add("the New button does not carry the + icon (ModernImage Add)");
+        if (script.Contains("ModernImage=\"CommandBarNewIcon\"", StringComparison.Ordinal))
+            findings.Add("the New button uses ModernImage CommandBarNewIcon, which the modern bar draws as the fallback puzzle icon");
         return findings.ToArray();
     }
 
@@ -289,6 +293,11 @@ public class SecureChildNewCommandAgreementTests
             f => f.StartsWith("the Form button is placed in 'Mscrm.Form.$t.MainTab.Actions.Controls._children'", StringComparison.Ordinal));
         Assert.Contains(NativeCreateGeneratorFindings(Revert(current, "MainTab.Management.Controls._children\"; Sequence = 5", "MainTab.Actions.Controls._children\"; Sequence = 1")),
             f => f.StartsWith("the Grid button is placed in 'Mscrm.HomepageGrid.$t.MainTab.Actions.Controls._children'", StringComparison.Ordinal));
+
+        // Must fire: the earlier icon name, which the modern bar drew as the fallback puzzle (dev, 2026-12-05).
+        var earlierIcon = NativeCreateGeneratorFindings(Revert(current, "ModernImage=\"Add\"", "ModernImage=\"CommandBarNewIcon\""));
+        Assert.Contains(earlierIcon, f => f.StartsWith("the New button does not carry the + icon", StringComparison.Ordinal));
+        Assert.Contains(earlierIcon, f => f.StartsWith("the New button uses ModernImage CommandBarNewIcon", StringComparison.Ordinal));
 
         // Must fire: a form New in the Save group but not after Save (Sequence 10 is Save itself, 30 is after SaveAndClose), a grid New not first.
         foreach (var seq in new[] { "1", "10", "30", "45" })

@@ -36,7 +36,8 @@
                      buttons the merge does not own (gridButton = existing) are not judged here.
                      The effective ribbon keeps a label as a $LocLabels:<id> reference and carries no LocLabels, so the label text is
                      read from the table's stored ribbon diff: GET ribbondiffs (entity = <t>, diffid starting sprk.NativeCreate.), the
-                     LocLabel in each row's rdx, language 1033.
+                     LocLabel in each row's rdx, language 1033. ICON: each owned New button's ModernImage must be "Add" (the + the
+                     Create menu shows); another name, such as CommandBarNewIcon, is drawn as the fallback puzzle and FAILS.
       ALSO PRESENT   A table whose config entry has alsoPresent (the Event form's Add Memo, which creates through the BFF) must show
                      those buttons; a missing one FAILS and is named.
       RETIRED        A table whose config entry has mustBeAbsent (the KPI subgrid's "Add KPI Assessment" button, removed in task 066: the subgrid's
@@ -181,6 +182,7 @@ function Get-ButtonPlacement {
             sequence = $button.GetAttribute('Sequence')
             label = (& $resolve $button.GetAttribute('LabelText'))
             alt = (& $resolve $button.GetAttribute('Alt'))
+            icon = $button.GetAttribute('ModernImage')
         }
     }
     return $found
@@ -241,6 +243,10 @@ function Get-TableVerdict {
             elseif ($shown.TrimStart().StartsWith('+')) { $problems += "$($owned.Id) $($pair[0]) is '$shown': a text '+' repeats the + icon (expected '$($owned.Label)')" }
             elseif ($shown -cne $owned.Label) { $problems += "$($owned.Id) $($pair[0]) is '$shown' (expected '$($owned.Label)')" }
         }
+        # The + icon: ModernImage "Add" (the Create menu's +). Another name, e.g. CommandBarNewIcon, is drawn as the fallback puzzle.
+        $icon = if ($p.PSObject.Properties['icon']) { [string]$p.icon } else { '' }
+        if ([string]::IsNullOrWhiteSpace($icon)) { $problems += "$($owned.Id) icon was not read (expected 'Add')" }
+        elseif ($icon -cne 'Add') { $problems += "$($owned.Id) icon is '$icon' (expected 'Add': another name is drawn as the fallback puzzle icon)" }
         $seq = 0
         $seqOk = [int]::TryParse([string]$p.sequence, [ref] $seq)
         if ([string]$p.group -ne $owned.Group) {
