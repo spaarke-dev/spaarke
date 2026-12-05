@@ -51,6 +51,9 @@
 //     and returned in the diagnostic + evidence alongside drift. The step still
 //     succeeds; the operator decides. Product code that hard-codes the SOURCE id will
 //     not find the row on such a stamp - that is exactly what the report is for.
+//   - Row absent and a KEY LOOKUP (ISS-071) names a target row this environment does
+//     not have (no active row with that key) -> not created, reported as "unresolved";
+//     the step still succeeds. Key lookups are bound at create only, never compared.
 // -----------------------------------------------------------------------------
 
 using System.Globalization;
@@ -169,8 +172,13 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
         var created = new List<string>();
         var drift = new List<string>();
         var collisions = new List<string>();
+        var unresolved = new List<string>();
         var unchanged = 0;
         var rowCount = 0;
+
+        // ISS-071 key lookups: target entity set -> (normalised key -> id), read once per run when first needed. A table's entry is
+        // dropped after the table is seeded, so a later table that points at it sees the rows this run created.
+        var keyIndexes = new Dictionary<string, Dictionary<string, Guid>>(StringComparer.Ordinal);
 
         foreach (var table in tables)
         {
@@ -222,9 +230,48 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
                         continue;
                     }
 
-                    await CreateAsync(envUri, token.Token, table, row, cancellationToken).ConfigureAwait(false);
+                    // Key lookups (ISS-071): every one the row sets must name a row the environment has, or the row is not created
+                    // (a row without its target is useless to the code that reads it, e.g. an email-update field with no record type).
+                    var keyTargets = new Dictionary<string, Guid>(StringComparer.Ordinal);
+                    var missing = new List<string>();
+                    foreach (var lookup in table.KeyLookups)
+                    {
+                        if (!row.KeyLookups.TryGetValue(lookup.Column, out var key))
+                        {
+                            continue;
+                        }
+
+                        if (!keyIndexes.TryGetValue(lookup.TargetEntitySet, out var index))
+                        {
+                            index = await ReadKeyIndexAsync(envUri, token.Token, lookup, cancellationToken).ConfigureAwait(false);
+                            keyIndexes[lookup.TargetEntitySet] = index;
+                        }
+
+                        if (index.TryGetValue(key.Trim().ToUpperInvariant(), out var targetId))
+                        {
+                            keyTargets[lookup.Column] = targetId;
+                        }
+                        else
+                        {
+                            missing.Add($"{lookup.Column} -> {lookup.TargetTable} with {lookup.TargetKeyColumn}='{key}'");
+                        }
+                    }
+
+                    if (missing.Count > 0)
+                    {
+                        var entry = $"{table.Table}/{row.Id} '{row.DisplayName}': no active {string.Join(", ", missing)} in this environment; NOT created";
+                        unresolved.Add(entry);
+                        _logger.LogWarning(
+                            "H12b reference-data lookup target missing (report only, nothing written): customer={CustomerId} {Unresolved}",
+                            input.CustomerId, entry);
+                        continue;
+                    }
+
+                    await CreateAsync(envUri, token.Token, table, row, cancellationToken, keyTargets: keyTargets).ConfigureAwait(false);
                     created.Add($"{table.Table}/{row.Id} '{row.DisplayName}'");
                 }
+
+                keyIndexes.Remove(table.EntitySet);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -282,6 +329,11 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             : $", {collisions.Count} row(s) COLLIDED on a natural key already held by another id and were not created (report only): " +
               string.Join("; ", collisions.Take(MaxDriftListed)) +
               (collisions.Count > MaxDriftListed ? $"; and {collisions.Count - MaxDriftListed} more" : string.Empty);
+        var unresolvedText = unresolved.Count == 0
+            ? string.Empty
+            : $", {unresolved.Count} row(s) were NOT created because a lookup target is missing (report only): " +
+              string.Join("; ", unresolved.Take(MaxDriftListed)) +
+              (unresolved.Count > MaxDriftListed ? $"; and {unresolved.Count - MaxDriftListed} more" : string.Empty);
         var packText = pack.Tables == 0
             ? $"starter taxonomy pack '{pack.Name}': nothing seeded"
             : $"starter taxonomy pack '{pack.Name}': {pack.Rows} row(s) across {pack.Tables} table(s), {pack.Created.Count} created, " +
@@ -297,11 +349,12 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             unchanged,
             drift,
             collisions,
+            unresolved,
             pack = new { name = pack.Name, tables = pack.Tables, rows = pack.Rows, created = pack.Created, present = pack.Present, differs = pack.Differs },
         })).RootElement.Clone();
         return AppConfigSeederResult.Ok(
             $"reference-data seed OK — {rowCount} source row(s) across {tables.Count} table(s): " +
-            $"{created.Count} created, {unchanged} unchanged, {driftText}{collisionText}; {packText}.",
+            $"{created.Count} created, {unchanged} unchanged, {driftText}{collisionText}{unresolvedText}; {packText}.",
             evidence);
     }
 
@@ -458,9 +511,46 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
         return existing;
     }
 
+    /// <summary>
+    /// The ACTIVE rows of a key lookup's target table, indexed by their key (trimmed, case-folded; first wins on a duplicate). ISS-071.
+    /// </summary>
+    private async Task<Dictionary<string, Guid>> ReadKeyIndexAsync(
+        Uri envUri, string bearerToken, ReferenceKeyLookup lookup, CancellationToken cancellationToken)
+    {
+        var index = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        Uri? next = new Uri(envUri,
+            $"/api/data/v9.2/{lookup.TargetEntitySet}?$select={lookup.TargetPrimaryKey},{lookup.TargetKeyColumn}&$filter=statecode eq 0");
+        while (next is not null)
+        {
+            using var request = BuildRequest(HttpMethod.Get, next, bearerToken);
+            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"GET {lookup.TargetEntitySet} (lookup target of {lookup.Column}) returned {(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(text, 400)}");
+            }
+
+            using var doc = JsonDocument.Parse(text);
+            foreach (var row in doc.RootElement.GetProperty("value").EnumerateArray())
+            {
+                if (row.TryGetProperty(lookup.TargetKeyColumn, out var value) && Normalise(value) is { } key)
+                {
+                    index.TryAdd(key, Guid.Parse(row.GetProperty(lookup.TargetPrimaryKey).GetString()!, CultureInfo.InvariantCulture));
+                }
+            }
+
+            next = doc.RootElement.TryGetProperty("@odata.nextLink", out var link) && link.GetString() is { Length: > 0 } nextLink
+                ? new Uri(nextLink)
+                : null;
+        }
+
+        return index;
+    }
+
     private async Task CreateAsync(
         Uri envUri, string bearerToken, ReferenceTable table, ReferenceRow row, CancellationToken cancellationToken,
-        IReadOnlyDictionary<Guid, Guid>? actualIds = null)
+        IReadOnlyDictionary<Guid, Guid>? actualIds = null, IReadOnlyDictionary<string, Guid>? keyTargets = null)
     {
         var body = new Dictionary<string, object?> { [table.PrimaryKey] = row.Id.ToString() };
         foreach (var column in table.Columns)
@@ -479,6 +569,15 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             if (row.Lookups.ContainsKey(lookup.Column))
             {
                 body[$"{lookup.NavigationProperty}@odata.bind"] = $"/{lookup.TargetEntitySet}({ActualId(actualIds ?? new Dictionary<Guid, Guid>(), table, row, lookup.Column):D})";
+            }
+        }
+
+        // Key lookups (ISS-071, Tier 1): the target row the caller found by its key in THIS environment.
+        foreach (var lookup in table.KeyLookups)
+        {
+            if (keyTargets is not null && keyTargets.TryGetValue(lookup.Column, out var targetId))
+            {
+                body[$"{lookup.NavigationProperty}@odata.bind"] = $"/{lookup.TargetEntitySet}({targetId:D})";
             }
         }
 

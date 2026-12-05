@@ -1,0 +1,48 @@
+{
+  "table": "sprk_reportingview",
+  "entitySet": "sprk_reportingviews",
+  "primaryKey": "sprk_reportingviewid",
+  "columns": [
+    "sprk_description",
+    "sprk_isdefault",
+    "sprk_name",
+    "sprk_viewid"
+  ],
+  "keyLookups": [
+    { "column": "sprk_reportingentity", "navigationProperty": "sprk_ReportingEntity", "targetTable": "sprk_reportingentity", "targetEntitySet": "sprk_reportingentities", "targetPrimaryKey": "sprk_reportingentityid", "targetKeyColumn": "sprk_logicalname" }
+  ],
+  "rows": [
+    {
+      "sprk_reportingviewid": "1c84ad1e-e4e5-f011-8406-7c1e525abd8b",
+      "sprk_description": "Active tasks",
+      "sprk_isdefault": true,
+      "sprk_name": "Active Tasks",
+      "sprk_viewid": "7690f9d7-9cb1-4837-ac76-d0705e9e1b75",
+      "sprk_reportingentity": "sprk_event"
+    },
+    {
+      "sprk_reportingviewid": "22a125a6-e4e5-f011-8406-7c1e525abd8b",
+      "sprk_description": "Open tasks with due date or final due dates in the next 7 days",
+      "sprk_isdefault": false,
+      "sprk_name": "Open Tasks 7 Days",
+      "sprk_viewid": "491e5733-fb04-f111-8407-7ced8d1dc988",
+      "sprk_reportingentity": "sprk_event"
+    },
+    {
+      "sprk_reportingviewid": "372b17ae-c2e5-f011-8406-7c1e525abd8b",
+      "sprk_description": "All documents",
+      "sprk_isdefault": false,
+      "sprk_name": "All Documents",
+      "sprk_viewid": "a2a31a92-40a5-f011-bbd3-7c1e5217cd7c",
+      "sprk_reportingentity": "sprk_document"
+    },
+    {
+      "sprk_reportingviewid": "8318eed2-c2e5-f011-8406-7c1e525abd8b",
+      "sprk_description": "Active invoices",
+      "sprk_isdefault": true,
+      "sprk_name": "Active Invoices",
+      "sprk_viewid": "2220a3bc-330e-4405-b441-3605df961878",
+      "sprk_reportingentity": "sprk_invoice"
+    }
+  ]
+}

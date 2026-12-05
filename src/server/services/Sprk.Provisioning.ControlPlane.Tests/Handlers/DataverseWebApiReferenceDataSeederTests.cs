@@ -159,7 +159,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
     {
         // sprk_eventtype_ref.sprk_eventtypecode is a Dataverse alternate key: a POST of the "Task" source id would be
         // refused (409). The seeder must see the other row and report it instead of failing the step.
-        var fake = new FakeDataverseHandler();
+        var fake = StampFake();
         fake.Existing["sprk_eventtype_refs"] =
         [
             "{\"sprk_eventtype_refid\":\"dddddddd-0000-f011-8406-000000000004\",\"sprk_eventtypecode\":\"task\",\"sprk_name\":\"Task (stamp-made)\"}",
@@ -178,7 +178,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
     [Fact]
     public async Task ISS039_AnAgreementTypeKeyHeldByAnotherId_IsACollision_OnTheRealAgreementTypeTable()
     {
-        var fake = new FakeDataverseHandler();
+        var fake = StampFake();
         fake.Existing["sprk_agreementtypes"] =
         [
             "{\"sprk_agreementtypeid\":\"eeeeeeee-0000-f011-8406-000000000005\",\"sprk_key\":\"General\",\"sprk_name\":\"General agreement\"}",
@@ -300,7 +300,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
     [Fact]
     public async Task ISS039_EmbeddedData_SeededIntoAnEmptyEnvironment_CreatesEverySourceRow()
     {
-        var fake = new FakeDataverseHandler();
+        var fake = StampFake();
         var seeder = BuildSeeder(fake, ReferenceDataSet.Tables);
 
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
@@ -350,7 +350,7 @@ public sealed class DataverseWebApiReferenceDataSeederTests
     [Fact]
     public async Task ISS045_GridConfigurations_SeededIntoAnEmptyEnvironment_AreCreatedByTheirFixedIds()
     {
-        var fake = new FakeDataverseHandler();
+        var fake = StampFake();
         var seeder = BuildSeeder(fake, ReferenceDataSet.Tables);
 
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
@@ -381,6 +381,169 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
         result.Diagnostic.Should().Contain("0 created").And.Contain("17 unchanged");
         fake.Posts.Should().BeEmpty();
+    }
+
+    // ---- ISS-071: configuration rows product code reads, and lookups bound by the target's key ---------------------------------
+
+    private const string MatterRecordTypeId = "99999999-0000-4000-8000-000000000001";
+    private const string ProjectRecordTypeId = "99999999-0000-4000-8000-000000000002";
+
+    /// <summary>
+    /// A stamp as H12b's reference-data seeder finds it: the record-type seeder (registered first) has created its rows under
+    /// stamp-made ids, and a created row is readable by a later table of the same run.
+    /// </summary>
+    private static FakeDataverseHandler StampFake()
+    {
+        var fake = new FakeDataverseHandler { PersistPosts = true };
+        fake.Existing["sprk_recordtype_refs"] =
+        [
+            "{\"sprk_recordtype_refid\":\"" + MatterRecordTypeId + "\",\"sprk_recordlogicalname\":\"sprk_matter\",\"statecode\":0}",
+            "{\"sprk_recordtype_refid\":\"" + ProjectRecordTypeId + "\",\"sprk_recordlogicalname\":\"sprk_project\",\"statecode\":0}",
+        ];
+        return fake;
+    }
+
+    private const string KeyLookupTableJson = """
+        {
+          "table": "sprk_pointer",
+          "entitySet": "sprk_pointers",
+          "primaryKey": "sprk_pointerid",
+          "columns": ["sprk_name"],
+          "keyLookups": [
+            { "column": "sprk_target", "navigationProperty": "sprk_Target", "targetTable": "sprk_target_ref", "targetEntitySet": "sprk_target_refs", "targetPrimaryKey": "sprk_target_refid", "targetKeyColumn": "sprk_code" }
+          ],
+          "rows": [
+            { "sprk_pointerid": "aaaaaaaa-0000-f011-8406-000000000001", "sprk_name": "Alpha", "sprk_target": "sprk_matter" },
+            { "sprk_pointerid": "bbbbbbbb-0000-f011-8406-000000000002", "sprk_name": "Beta", "sprk_target": null }
+          ]
+        }
+        """;
+
+    [Fact]
+    public async Task ISS071_AKeyLookup_IsBoundToTheRowTheEnvironmentHoldsUnderThatKey_NotToASourceId()
+    {
+        var fake = new FakeDataverseHandler();
+        fake.Existing["sprk_target_refs"] =
+        [
+            "{\"sprk_target_refid\":\"cccccccc-0000-4000-8000-000000000003\",\"sprk_code\":\"  SPRK_MATTER \"}",
+            "{\"sprk_target_refid\":\"dddddddd-0000-4000-8000-000000000004\",\"sprk_code\":\"sprk_project\"}",
+        ];
+
+        var result = await BuildSeeder(fake, [ReferenceDataSet.Parse(KeyLookupTableJson)]).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("2 created").And.NotContain("lookup target is missing");
+        var alpha = fake.Posts.Select(p => JsonDocument.Parse(p.Body).RootElement).Single(e => e.GetProperty("sprk_name").GetString() == "Alpha");
+        alpha.GetProperty("sprk_Target@odata.bind").GetString().Should().Be("/sprk_target_refs(cccccccc-0000-4000-8000-000000000003)",
+            "the target is found by its key (trimmed, case-insensitive) in THIS environment");
+        alpha.TryGetProperty("sprk_target", out _).Should().BeFalse("the key text is never sent as a column value");
+        var beta = fake.Posts.Select(p => JsonDocument.Parse(p.Body).RootElement).Single(e => e.GetProperty("sprk_name").GetString() == "Beta");
+        beta.EnumerateObject().Should().NotContain(p => p.Name.EndsWith("@odata.bind", StringComparison.Ordinal), "an empty lookup is not bound");
+        fake.Gets.Should().ContainSingle(u => u.AbsolutePath.EndsWith("sprk_target_refs", StringComparison.Ordinal))
+            .Which.Query.Should().Contain("statecode%20eq%200", "only an active target row is bound");
+    }
+
+    [Fact]
+    public async Task ISS071_AKeyLookupWhoseTargetIsMissing_LeavesTheRowUncreated_AndReportsIt_WithoutFailingTheStep()
+    {
+        var fake = new FakeDataverseHandler();
+        fake.Existing["sprk_target_refs"] = ["{\"sprk_target_refid\":\"dddddddd-0000-4000-8000-000000000004\",\"sprk_code\":\"sprk_project\"}"];
+
+        var result = await BuildSeeder(fake, [ReferenceDataSet.Parse(KeyLookupTableJson)]).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, "a missing target is reported, it does not fail the step");
+        result.Diagnostic.Should().Contain("1 created").And.Contain("lookup target is missing")
+            .And.Contain("sprk_pointer/aaaaaaaa-0000-f011-8406-000000000001 'Alpha'").And.Contain("sprk_code='sprk_matter'");
+        fake.Posts.Should().ContainSingle("only Beta (no lookup) is created").Which.Body.Should().Contain("Beta");
+        result.Evidence!.Value.GetProperty("unresolved").GetArrayLength().Should().Be(1);
+    }
+
+    [Fact]
+    public void ISS071_AKeyLookupFile_IsRefused_WhenItIsAStarterPackFile_OrListsTheLookupAsAColumn()
+    {
+        var inPack = KeyLookupTableJson.Replace("\"columns\": [\"sprk_name\"],", "\"match\": \"naturalKey\", \"nameColumn\": \"sprk_name\", \"columns\": [\"sprk_name\"],", StringComparison.Ordinal);
+        var asColumn = KeyLookupTableJson.Replace("\"columns\": [\"sprk_name\"]", "\"columns\": [\"sprk_name\", \"sprk_target\"]", StringComparison.Ordinal);
+
+        FluentActions.Invoking(() => ReferenceDataSet.Parse(inPack)).Should().Throw<InvalidOperationException>().WithMessage("*Tier 1 files only*");
+        FluentActions.Invoking(() => ReferenceDataSet.Parse(asColumn)).Should().Throw<InvalidOperationException>().WithMessage("*key-lookup column*");
+    }
+
+    [Fact]
+    public void ISS071_EmbeddedConfigurationTables_CarryTheRowsProductCodeReads()
+    {
+        var tables = ReferenceDataSet.Tables;
+
+        // The Communication RI default rule (CommunicationRiActionService): all matters, 0.45.
+        var rule = tables.Single(t => t.Table == "sprk_communicationrule").Rows.Should().ContainSingle().Subject;
+        rule.Id.Should().Be(Guid.Parse("dc423a8b-1fbc-f111-aaaf-3833c5e9614d"));
+        rule.Values["sprk_confidencethreshold"].GetDecimal().Should().Be(0.45m);
+        tables.Single(t => t.Table == "sprk_communicationrule").Columns.Should().NotContain("sprk_matter", "the default rule is not scoped to a matter");
+
+        // The email-update allow-list (CommunicationEnrichmentService): bound to the record type by logical name, not a dev id.
+        var fields = tables.Single(t => t.Table == "sprk_emailupdatefield");
+        fields.Rows.Should().HaveCount(4);
+        fields.KeyLookups.Should().ContainSingle(l => l.Column == "sprk_targetentity" && l.TargetEntitySet == "sprk_recordtype_refs"
+                                                      && l.TargetKeyColumn == "sprk_recordlogicalname");
+        fields.Rows.Select(r => (r.KeyLookups["sprk_targetentity"], r.Values["sprk_targetfieldlogicalname"].GetString()))
+            .Should().BeEquivalentTo(new[]
+            {
+                ("sprk_matter", "sprk_matterdescription"), ("sprk_matter", "sprk_nextreviewdate"),
+                ("sprk_project", "sprk_projectdescription"), ("sprk_project", "sprk_nextreviewdate"),
+            });
+
+        // The External Access module map (ModuleEntitlementResolver): app role NAME -> module code.
+        tables.Single(t => t.Table == "sprk_approlemodulemap").Rows
+            .Select(r => (r.Values["sprk_approlename"].GetString(), r.Values["sprk_modulecode"].GetString()))
+            .Should().BeEquivalentTo(new[] { ("FrontDoorUser", "legal-front-door"), ("FrontDoorUser", "policy-library") });
+
+        // The chart-definition form's choices: 5 entities, 4 views each bound to its entity by logical name.
+        tables.Single(t => t.Table == "sprk_reportingentity").Rows.Select(r => r.Values["sprk_logicalname"].GetString())
+            .Should().BeEquivalentTo(["sprk_matter", "sprk_project", "sprk_invoice", "sprk_document", "sprk_event"]);
+        var views = tables.Single(t => t.Table == "sprk_reportingview");
+        views.Rows.Should().HaveCount(4);
+        views.KeyLookups.Should().ContainSingle(l => l.Column == "sprk_reportingentity" && l.TargetKeyColumn == "sprk_logicalname");
+        views.Rows.Should().OnlyContain(r => r.KeyLookups.ContainsKey("sprk_reportingentity"));
+        ReferenceDataSet.TableNames.ToList().IndexOf("sprk_reportingview")
+            .Should().BeGreaterThan(ReferenceDataSet.TableNames.ToList().IndexOf("sprk_reportingentity"), "a view binds to an entity row seeded first");
+    }
+
+    [Fact]
+    public async Task ISS071_EmbeddedData_OnAStamp_BindsEmailUpdateFieldsToTheStampsRecordTypes_AndViewsToTheEntitiesJustCreated()
+    {
+        var fake = StampFake();
+
+        var result = await BuildSeeder(fake, ReferenceDataSet.Tables).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().NotContain("lookup target is missing");
+        var posted = fake.Posts.Select(p => (Set: p.Uri.AbsolutePath.Split('/')[^1], Body: JsonDocument.Parse(p.Body).RootElement)).ToList();
+
+        posted.Where(p => p.Set == "sprk_emailupdatefields").Select(p => p.Body.GetProperty("sprk_TargetEntity@odata.bind").GetString())
+            .Should().BeEquivalentTo([
+                $"/sprk_recordtype_refs({MatterRecordTypeId})", $"/sprk_recordtype_refs({MatterRecordTypeId})",
+                $"/sprk_recordtype_refs({ProjectRecordTypeId})", $"/sprk_recordtype_refs({ProjectRecordTypeId})",
+            ]);
+        var documentEntity = posted.Single(p => p.Set == "sprk_reportingentities" && p.Body.GetProperty("sprk_logicalname").GetString() == "sprk_document");
+        posted.Single(p => p.Set == "sprk_reportingviews" && p.Body.GetProperty("sprk_name").GetString() == "All Documents")
+            .Body.GetProperty("sprk_ReportingEntity@odata.bind").GetString()
+            .Should().Be($"/sprk_reportingentities({documentEntity.Body.GetProperty("sprk_reportingentityid").GetString()})");
+        posted.Where(p => p.Set == "sprk_approlemodulemaps").Should().HaveCount(2);
+        posted.Where(p => p.Set == "sprk_communicationrules").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ISS071_ASecondRun_OnTheSameStamp_CreatesNothing()
+    {
+        var fake = StampFake();
+        await BuildSeeder(fake, ReferenceDataSet.Tables).SeedAsync(Input(), CancellationToken.None);
+        var firstRunPosts = fake.Posts.Count;
+
+        var result = await BuildSeeder(fake, ReferenceDataSet.Tables).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("0 created").And.Contain("no drift");
+        fake.Posts.Should().HaveCount(firstRunPosts, "every row the first run created is found by its id");
+        fake.Methods.Should().NotContain(m => m == HttpMethod.Patch || m == HttpMethod.Put || m == HttpMethod.Delete);
     }
 
     [Fact]

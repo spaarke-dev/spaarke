@@ -139,7 +139,8 @@ public static class AppConfigSeedScopes
 
     /// <summary>
     /// Tier 1 product-configuration reference tables with fixed primary keys (<c>sprk_eventtype_ref</c>,
-    /// <c>sprk_agreementtype</c>, <c>sprk_triagecategory</c>). Seeded by
+    /// <c>sprk_agreementtype</c>, <c>sprk_triagecategory</c>, the hard-coded grid configurations, and since ISS-071 the
+    /// configuration rows listed in <see cref="ReferenceDataSet.TableNames"/>). Seeded by
     /// <see cref="DataverseWebApiReferenceDataSeeder"/>: create-if-missing by id, drift reported, never overwritten (ISS-039).
     /// </summary>
     public const string ReferenceData = "reference-data";

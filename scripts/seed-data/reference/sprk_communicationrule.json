@@ -1,0 +1,28 @@
+{
+  "table": "sprk_communicationrule",
+  "entitySet": "sprk_communicationrules",
+  "primaryKey": "sprk_communicationruleid",
+  "columns": [
+    "sprk_confidencethreshold",
+    "sprk_enabled",
+    "sprk_flagprivilege",
+    "sprk_name",
+    "sprk_priority",
+    "sprk_taskduedays",
+    "sprk_taskfinalduedays",
+    "sprk_tenant"
+  ],
+  "rows": [
+    {
+      "sprk_communicationruleid": "dc423a8b-1fbc-f111-aaaf-3833c5e9614d",
+      "sprk_confidencethreshold": 0.45,
+      "sprk_enabled": true,
+      "sprk_flagprivilege": false,
+      "sprk_name": "Default - all matters, 0.45 confidence (recall-first)",
+      "sprk_priority": 500,
+      "sprk_taskduedays": 1,
+      "sprk_taskfinalduedays": 3,
+      "sprk_tenant": null
+    }
+  ]
+}
