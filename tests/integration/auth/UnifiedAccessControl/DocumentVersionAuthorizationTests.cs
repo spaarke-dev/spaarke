@@ -386,7 +386,7 @@ public class DocumentVersionTestFixture : DocumentDestroyAuthorizationTestFixtur
             throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByParentAsync(Guid parentDocumentId, CancellationToken ct = default) =>
             throw new NotSupportedException(NotModelled);
-        public Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default) =>
+        public Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, int limit = IDocumentDataverseService.DocumentsByRecordDefaultLimit, CancellationToken ct = default) =>
             throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default) =>
             throw new NotSupportedException(NotModelled);

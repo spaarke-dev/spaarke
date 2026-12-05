@@ -512,7 +512,8 @@ public class RestrictedFilingShareBarOutcomeTests
         var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
 
         restricted.Should().BeTrue("an own value that is no known level ranks as Restricted (#3705)");
-        _log.Single(LogLevel.Warning, message, ("Value", 100000099));
+        _log.Single(LogLevel.Warning, message, ("Value", 100000099)).Message
+            .Should().Contain("treated as Restricted", "the warning says what the answer does (#1821)");
     }
 
     [Fact]

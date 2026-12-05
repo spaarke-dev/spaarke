@@ -216,7 +216,7 @@ public sealed class FileAccessBrokerTestFixture : DocumentDestroyAuthorizationTe
         public Task<DocumentEntity?> GetDocumentByEmailLookupAsync(Guid emailId, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
         public Task<DocumentEntity?> GetEmailArchiveByCommunicationAsync(Guid communicationId, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByParentAsync(Guid parentDocumentId, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
-        public Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
+        public Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, int limit = IDocumentDataverseService.DocumentsByRecordDefaultLimit, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByInvoiceAsync(Guid invoiceId, Guid? excludeDocumentId = null, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);
         public Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default) => throw new NotSupportedException(NotModelled);

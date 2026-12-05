@@ -2957,6 +2957,13 @@ public partial class SignalReevaluationJobTests
             _listener.Start();
         }
 
+        /// <summary>ISS-064: the total of a counter with no dimension.</summary>
+        public long Counter(string name)
+        {
+            lock (_measurements)
+                return _measurements.Where(m => m.Name == name).Sum(m => m.Value);
+        }
+
         public long Counter(string name, string tag, string value)
         {
             lock (_measurements)
@@ -3266,6 +3273,9 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>#1661 round 2: a read that faults (a Dataverse timeout), chosen per query.</summary>
         public Func<QueryExpression, Exception?>? FaultOn { get; set; }
+
+        /// <summary>ISS-064: an exception to throw for a FetchXML read of the named subject table (the evaluator's own read).</summary>
+        public Func<string, Exception?>? FetchFaultOn { get; set; }
 
         /// <summary>Task 102b fix round 4 (K c): a smaller page than the query asks for, so a test can reach a second page or the per-run
         /// bound without seeding thousands of rows. Null: the query's own <c>PageInfo.Count</c>.</summary>
@@ -3708,6 +3718,7 @@ public partial class SignalReevaluationJobTests
         {
             var entity = XElement.Parse(fetch.Query).Element("entity")!;
             var name = entity.Attribute("name")!.Value;
+            if (FetchFaultOn?.Invoke(name) is { } fetchFault) throw fetchFault;
             if (name is "sprk_invoice" or "sprk_budget") return Task.FromResult(Aggregate(name, entity, fetch.Query));
             Fetches.Add(fetch.Query);
             var result = new EntityCollection();

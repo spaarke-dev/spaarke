@@ -1,50 +1,70 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-03 (post-archive follow-ups, owner-directed)
+> **Last Updated**: 2026-12-05 (post-archive follow-ups, owner-directed)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Owner-directed follow-ups after the archive (no POML; the owner said fix, not defer). |
-| **Branch** | Notes: `work/spa-r4-notes-1203`. Code for #3159/#3576: an implementer agent's worktree, branch `work/spa-r4-me-access-flags` (not pushed yet). |
-| **Status** | Triage table with current states: `notes/defer-issues.md` "Owner triage after the archive". |
-| **Next action** | #3159 + #3576: wait for the implementer's report, then verify, run one Opus adversarial review plus one more pass (access-control work), run both full integration suites, client lint and the BFF publish-size delta, then open the PR and send it to uac-r2 and ebilling-r1 for review. Merge only on the owner's go. The dev BFF deploy goes through uac-r2 with the owner's go per SHA. |
+| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). Active: **#3713** (D-55, a service request's document listed but cannot be opened; handed over by intake-pipeline-r1 with the owner's go). |
+| **Active PR** | none. **#3720 merged f610f1e252** (#3713 closed), **live on dev**: SPA f610f1e252 from tag on the owner's go, run 47511346728, /, /auth-callback.html and CSP check out, fix present in the bundle; rollback tag `external-spa-dev-rollback-95d29b8643`. SPA only: a request's document is read through the request's Documents list (`readDocumentFromList`), Download/Preview use that request's route (`__listedUnder` first in `documentParentCandidates`), Copy link hidden (`linkable`). uac-r2 agreed: no scope dimension; route used as is. Review pass done (no F); 3 commits + D-56 test fix. |
+| **Open owner question** | #3149: which live browser checks to run. Nothing open for #3713. |
+| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205` (notes only, unpushed PR). |
+| **Done 2026-12-04/05** | #3630 merged (608b7b7cb9; #3576 + #3159 closed), live on dev BFF + SPA 95d29b8643. **#3709 merged 1dc4ebb110** (auth architecture doc on master; #2534 closed). |
+| **Next** | #1840 (remove `sprk_communication_send`; repo removal, live removal needs the owner's go), #3149 (owner picks the browser checks), D-56 #3719 (dashboard test flake, next-round), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562). |
+
+## Open owner questions
+- #3149: which of the three live browser checks to run (answer given: Chrome site-data block or simulate in the pane / one email with a remote image / a Windows contrast theme).
+
+## #3159 + #3576 state (DONE: #3630 merged, live on dev BFF + SPA)
+- Design approved with conditions by uac-r2 and ebilling-r1:
+  - one extracted definition;
+  - a table-driven parity test;
+  - omit only on a read fault (a membership fault omits canInvite and canSubmitInvoice);
+  - one membership read and one firm read;
+  - AdmitsAsync signature unchanged (uac-r2's #3154 branch adds an overload; whichever merges second rebases and re-runs the parity tests);
+  - systemusers false;
+  - flags on every root type;
+  - several firms → true;
+  - eBilling off → omitted.
+- Publish-size delta: +7,262 bytes, merge-base 26774d6520 vs branch, 186 files each, Compress-Archive. No package change.
+- Review round 1 (an Opus pass on the BFF and a Sonnet pass on the SPA) found these fix-now items, all being fixed:
+  - add `canRevokeIssuedGrants` (Revoke needs Write on grant rows);
+  - canSubmitInvoice also requires the `ListInvoiceFirmRecords` ceiling (and the status-read ceiling if it is a named set);
+  - a per-request role-read decorator (exactly 1 role read per workforce /me);
+  - docs: a ceiling fault gives false, not null;
+  - remove the dead `ContactUnreadable` arm;
+  - parity rows for matters and WAs;
+  - the wizard record picker filters on canSubmitInvoice;
+  - the widget needs non-empty `firms` and Array guards;
+  - SPA doc comments;
+  - a ViewOnly + canInvite test and an upper-case id test.
+- Known limits: the display level vs grant level edge (Read+Write without Create, unreachable for contacts); the handler's post-filter refusals (expiry cap, owner); a stale /me within one record opening.
 
 ## Done today (merged)
-#3599 (#2693, #3331), #3603 (#2699, #2964), #3604 (#2707, #2704), #3605 (#2975), #3621 (#3201). All SPA fixes reach dev only with the next SPA deploy, from tag `external-spa-dev-<sha>` on the owner's go.
+- #3599: #2693, #3331.
+- #3603: #2699, #2964.
+- #3604: #2707, #2704.
+- #3605: #2975.
+- #3621: #3201.
 
-## #3159 + #3576 design (approved with conditions by uac-r2 and ebilling-r1)
-- `/me` adds optional `canInvite`, `canListIssuedGrants`, `canSubmitInvoice` to every `projects[]` and `records[]` entry (all root types).
-- Each flag comes from the route's own extracted static decision (grant filter, submit filter), with the same rights, after the vetoes. The workforce ceiling is checked through the existing tenant-cached `AdmitsAsync`; its signature must not change, because uac-r2's #3154 branch adds an overload.
-- Omit a flag only on a read fault. A membership fault omits both `canInvite` and `canSubmitInvoice`. The SPA treats absent as false.
-- One membership read per `/me`, shared by firms and invite. AdmitsAsync is called at most once per table.
-- Several firms gives true. The per-record Submit still needs a non-empty firm-records answer (the firm link).
-- Systemusers, including ones with a linked contact, get false. With eBilling off, `canSubmitInvoice` is omitted.
-- Tests: table-driven parity (flag == filter decision) with must-allow and must-deny for every term. The filters' existing tests stay unchanged.
-- Before the PR: update the /me route-ledger lines, run both integration suites and client lint, and add the Placement Justification and the CVE note. The PR says the flags authorize nothing.
-- Whichever of this PR and uac-r2's #3154 merges second rebases and re-runs the parity tests.
+All of these reach dev only with the next SPA deploy, from tag `external-spa-dev-<sha>`, on the owner's go.
 
 ## Remaining queue (owner: spa-r4)
-1. #3159 + #3576 (above).
-2. #2534 (P2): bring auth doc §5.3/§5.8/§8.2 to ADR-028 A9. The source doc exists only on `work/spaarke-auth-system-of-record-r1`.
-3. #1840 (P3): remove the unused `sprk_communication_send` web resource. The live removal needs the owner's go.
-4. #2960 (P3): move the Invoices section, Events list and invoice Files onto the shared grid, after code-reuse-r1's DataGrid PR.
-5. #1737 (P2): blocked on #1562 (the owner's Model 1 mailbox decision).
+#1840 (remove `sprk_communication_send`; the live removal needs the owner's go), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562).
 
-## Owner questions open
-- #3149: which of the three live browser checks to run. The answer given covers the Chrome site-data block (or simulating it in the pane), one email with a remote image, and a Windows contrast theme.
-
-## Deploys (each needs the owner's go)
-- BFF: uac-r2 is deploying `8bd9d9aa4f` (live `f4fb293635` + master `15c1044b66`) on the owner's go. The previous dev build `f4fb293635` passed the gate at 17:33Z.
-- SPA: live `b3968a45eb`. The next deploy from a tag on master carries the wrap-up fix `57a777a09f`, #3564 and today's SPA fixes.
+## Deploys
+- Dev BFF `ace5b6e053` (live 29a17262f6 + master 95d29b8643, includes #3630) is live on the owner's go and passed uac-r2's gate 14:08–14:44Z on 2026-12-04. The FrontDoor intake setting went on afterwards (intake-pipeline-r1, owner go), gated 15:46–~16:17Z.
+- Dev SPA `95d29b8643` was deployed 2026-12-04 at ~15:50Z on the owner's "Go 95d29b8643". Run 47368450549 succeeded with headSha 95d29b8643; /, /auth-callback.html and the CSP all check out. It added #3630, #3631, #3624, #3636 (shared) and #3625 (shared) on top of 6d33c0e346, which another session deployed at 02:00Z. Rollback: tag `external-spa-dev-rollback-6d33c0e346`.
 
 ## Standing rules (this session)
 - Peer messages are not owner approval.
 - Dev BFF deploys only through uac-r2.
-- SPA deploys only from tag `external-spa-dev-<sha>` (G-28).
+- SPA deploys only from tag (G-28).
 - No python.
-- Every fix gets must-fire and must-not-fire tests.
+- Must-fire and must-not-fire tests for every fix.
 - Commit with `git commit -F`.
 - "Merge when green" means every check plus 0 unresolved threads, with no GitHub auto-merge.
+- vitest flags: `--poolOptions.forks.minForks=1 --poolOptions.forks.maxForks=1` (2 workers time out under load).
+- Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.

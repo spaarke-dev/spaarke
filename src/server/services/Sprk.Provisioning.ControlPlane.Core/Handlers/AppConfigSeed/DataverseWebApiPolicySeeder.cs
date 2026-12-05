@@ -36,6 +36,12 @@
 //     before enabling). A new stamp gets its policies enabled so the Worklist shows items without a manual step. That default is
 //     OWNER DECISION 2026-11-30 ("Yes, on by default"). It is the single constant PoliciesEnabledOnCreate (the tests
 //     read the constant, not a literal).
+//   - ISS-065: a NEW policy is created DISABLED (sprk_enabled = false) when the stamp cannot evaluate its rule: the subject table, or a column
+//     the current version's rule body reads (the subject's `when` / `threshold.field`, each exists/notExists clause's table, its filter columns and
+//     its join `path`), is absent from the stamp's attribute metadata (EntityDefinitions(...)/Attributes, read once per table per run; a 404 is
+//     "table absent"). The BFF's nightly job faults on such a rule, so it must not run until the solution carries the column; the result text
+//     names each one ("POL-X created disabled: sprk_a.sprk_b missing"). Any OTHER metadata read failure is a Failed seed, never a silent disable.
+//     An existing row is not judged and not written (the rule above).
 //   - An existing row is never re-owned. A row owned by someone else is named in the result text (not a failure); the owner
 //     is checked on read-back only for rows this run created.
 //   - A version row is immutable (FR-49): a body, plan, template, headline or proposed action that differs, a policy bind or
@@ -200,7 +206,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
 
             await CheckOwnerTeamAsync(dataverse, teamId, token).ConfigureAwait(false);
 
-            var run = new ApplyRun(dataverse, maps, teamId);
+            var run = new ApplyRun(dataverse, maps, new StampColumns(dataverse), teamId);
             foreach (var definition in definitions)
             {
                 await run.ApplyAsync(definition, token).ConfigureAwait(false);
@@ -261,9 +267,11 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     /// The policy and version work of one seed run: counts, the rows this run created, the rows owned by someone else and the policies an
     /// administrator changed. Every method takes the caller's token as a parameter; nothing here holds it.
     /// </summary>
-    private sealed class ApplyRun(Session dv, OptionMaps maps, Guid teamId)
+    private sealed class ApplyRun(Session dv, OptionMaps maps, StampColumns stampColumns, Guid teamId)
     {
         private readonly HashSet<Guid> _created = [];
+        private readonly HashSet<Guid> _createdDisabled = [];
+        private readonly List<string> _createdDisabledNotes = [];
         private readonly List<string> _foreignOwned = [];
         private readonly List<string> _administratorChanges = [];
         private Guid? _authoredBy;
@@ -284,6 +292,12 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 "read-back equals the definitions. " + (PoliciesEnabledOnCreate
                     ? "Created policies are ENABLED (sprk_enabled = Yes); an existing row's sprk_enabled is never written."
                     : "Created policies are DISABLED (sprk_enabled = No): the owner enables each after review; an existing row's sprk_enabled is never written.");
+            if (_createdDisabledNotes.Count > 0)
+            {
+                text += $" {_createdDisabledNotes.Count} created policy(ies) are DISABLED (sprk_enabled = No) because this environment cannot evaluate their rule: " +
+                        $"{string.Join("; ", _createdDisabledNotes)}. Enable each once the solution carries the missing table or column; the seed never writes sprk_enabled on an existing row.";
+            }
+
             if (_administratorChanges.Count > 0)
             {
                 text += $" An administrator's change through the product wins over the seed, so nothing was written for: {string.Join("; ", _administratorChanges)}.";
@@ -412,6 +426,17 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                     }
                 }
 
+                // A NEW policy is created disabled when the stamp cannot evaluate its rule (a read, before the first write).
+                string? disabledReason = null;
+                if (row is null)
+                {
+                    var missing = await stampColumns.MissingForAsync(policy.Current.RuleBody, bearerToken).ConfigureAwait(false);
+                    if (missing.Count > 0)
+                    {
+                        disabledReason = string.Join(", ", missing);
+                    }
+                }
+
                 if (versionRows.Any(v => v.Row is null))
                 {
                     // A read, before the first write: the versions' author.
@@ -422,8 +447,13 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 var changed = false;
                 if (row is null)
                 {
-                    await dv.SendAsync(HttpMethod.Post, "sprk_policies", PolicyCreateBody(policy), bearerToken).ConfigureAwait(false);
+                    await dv.SendAsync(HttpMethod.Post, "sprk_policies", PolicyCreateBody(policy, enabled: disabledReason is null && PoliciesEnabledOnCreate), bearerToken).ConfigureAwait(false);
                     _created.Add(policy.PolicyId);
+                    if (disabledReason is not null)
+                    {
+                        _createdDisabled.Add(policy.PolicyId);
+                        _createdDisabledNotes.Add($"{policy.Code} created disabled: {disabledReason}");
+                    }
                 }
                 else
                 {
@@ -536,9 +566,10 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                         diffs.Add(ownerDiff);
                     }
 
-                    if (row.Bool("sprk_enabled") != PoliciesEnabledOnCreate)
+                    var expectedEnabled = !_createdDisabled.Contains(policy.PolicyId) && PoliciesEnabledOnCreate;
+                    if (row.Bool("sprk_enabled") != expectedEnabled)
                     {
-                        diffs.Add($"sprk_enabled live='{row.Bool("sprk_enabled")}' expected='{PoliciesEnabledOnCreate}' (a row this run created)");
+                        diffs.Add($"sprk_enabled live='{row.Bool("sprk_enabled")}' expected='{expectedEnabled}' (a row this run created)");
                     }
                 }
 
@@ -621,7 +652,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             return parsed;
         }
 
-        private Dictionary<string, object?> PolicyCreateBody(PolicyEntry p) => new(StringComparer.Ordinal)
+        private Dictionary<string, object?> PolicyCreateBody(PolicyEntry p, bool enabled) => new(StringComparer.Ordinal)
         {
             ["sprk_policyid"] = p.PolicyId.ToString("D"),
             ["sprk_name"] = p.Name,
@@ -633,7 +664,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             ["sprk_severity"] = maps.Value("sprk_policy", "sprk_severity", p.Severity),
             ["sprk_priority"] = p.Priority,
             ["sprk_countstowardsuppression"] = p.CountsTowardSuppression,
-            ["sprk_enabled"] = PoliciesEnabledOnCreate,
+            ["sprk_enabled"] = enabled,
             ["ownerid@odata.bind"] = $"/teams({teamId:D})",
         };
 
@@ -683,6 +714,141 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             {
                 _foreignOwned.Add(what);
             }
+        }
+    }
+
+    /// <summary>
+    /// ISS-065: the stamp's attribute metadata, read once per table per run (EntityDefinitions(LogicalName='x')/Attributes). A table the stamp
+    /// lacks answers 404 = absent; any other failure, or an answer without attributes, is a <see cref="SeedFailure"/> (fail closed).
+    /// </summary>
+    private sealed class StampColumns(Session dv)
+    {
+        private readonly Dictionary<string, HashSet<string>?> _byTable = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// What of <paramref name="ruleBody"/> the stamp lacks, each as "table.column missing" or "table missing": the subject, and every
+        /// column the body reads (the PredicateCompiler's read set: the subject's when / threshold.field, each clause's filter columns and
+        /// join path). Empty when the stamp can evaluate the rule.
+        /// </summary>
+        internal async Task<List<string>> MissingForAsync(JsonNode ruleBody, string bearerToken)
+        {
+            var reads = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            var missing = new List<string>();
+            if (ruleBody is not JsonObject body || body["subject"] is not JsonValue subjectValue || !subjectValue.TryGetValue<string>(out var subject)
+                || string.IsNullOrWhiteSpace(subject))
+            {
+                return ["the rule body names no subject table"];
+            }
+
+            void Read(string table, string? column)
+            {
+                if (!reads.TryGetValue(table, out var columns))
+                {
+                    reads[table] = columns = [];
+                }
+
+                if (column is not null && !columns.Contains(column, StringComparer.Ordinal))
+                {
+                    columns.Add(column);
+                }
+            }
+
+            static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+
+            Read(subject, null);
+            if (body["when"] is JsonObject when)
+            {
+                foreach (var field in when)
+                {
+                    Read(subject, field.Key);
+                }
+            }
+
+            if (body["threshold"] is JsonObject threshold && Text(threshold["field"]) is { } thresholdField)
+            {
+                Read(subject, thresholdField);
+            }
+
+            if (body["all"] is JsonArray clauses)
+            {
+                foreach (var clause in clauses.OfType<JsonObject>())
+                {
+                    var related = Text(clause["exists"]) ?? Text(clause["notExists"]);
+                    if (related is null)
+                    {
+                        continue;
+                    }
+
+                    Read(related, null);
+                    if (clause["filter"] is JsonObject filter)
+                    {
+                        foreach (var field in filter)
+                        {
+                            Read(related, field.Key);
+                        }
+                    }
+
+                    if (Text(clause["path"]) is { } path)
+                    {
+                        Read(related, path);
+                    }
+                }
+            }
+
+            foreach (var (table, columns) in reads)
+            {
+                var live = await OfAsync(table, bearerToken).ConfigureAwait(false);
+                if (live is null)
+                {
+                    missing.Add($"{table} missing");
+                    continue;
+                }
+
+                missing.AddRange(columns.Where(c => !live.Contains(c)).Select(c => $"{table}.{c} missing"));
+            }
+
+            return missing;
+        }
+
+        /// <summary>The logical names of the table's attributes (case-insensitive), or null when the stamp has no such table (404).</summary>
+        private async Task<HashSet<string>?> OfAsync(string table, string bearerToken)
+        {
+            if (_byTable.TryGetValue(table, out var known))
+            {
+                return known;
+            }
+
+            HashSet<string>? columns = null;
+            // A logical name only: it goes into the request path (a definition is embedded, but never trust a name into a URL).
+            if (table.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            {
+                var metadata = await dv.GetOrNullAsync($"EntityDefinitions(LogicalName='{table}')/Attributes?$select=LogicalName", bearerToken).ConfigureAwait(false);
+                if (metadata is { } root)
+                {
+                    if (!root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
+                    {
+                        throw new SeedFailure($"the attribute metadata of '{table}' returned no value array, so whether its columns exist is unknown. Nothing was written for this policy.");
+                    }
+
+                    columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var attribute in value.EnumerateArray())
+                    {
+                        if (attribute.TryGetProperty("LogicalName", out var name) && name.ValueKind == JsonValueKind.String)
+                        {
+                            columns.Add(name.GetString()!);
+                        }
+                    }
+
+                    if (columns.Count == 0)
+                    {
+                        // A table always has attributes (at least its key): an empty list is unreadable, never "every column is missing".
+                        throw new SeedFailure($"the attribute metadata of '{table}' listed no attribute, so whether its columns exist is unknown. Nothing was written for this policy.");
+                    }
+                }
+            }
+
+            _byTable[table] = columns;
+            return columns;
         }
     }
 
@@ -758,6 +924,12 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
     private sealed class Session(HttpClient httpClient, Uri envUri, CancellationToken cancellationToken)
     {
         internal async Task<JsonElement> GetAsync(string relative, string bearerToken)
+            => await GetCoreAsync(relative, bearerToken, notFoundIsNull: false).ConfigureAwait(false) ?? throw new InvalidOperationException("unreachable: a 404 is a failure here");
+
+        /// <summary>A GET whose 404 answers null (the thing asked for does not exist); every other non-success is a <see cref="SeedFailure"/>.</summary>
+        internal Task<JsonElement?> GetOrNullAsync(string relative, string bearerToken) => GetCoreAsync(relative, bearerToken, notFoundIsNull: true);
+
+        private async Task<JsonElement?> GetCoreAsync(string relative, string bearerToken, bool notFoundIsNull)
         {
             var uri = new Uri(envUri, Api + relative);
             try
@@ -765,6 +937,11 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 using var request = FixedGridConfigurationDefinition.BuildRequest(HttpMethod.Get, uri, bearerToken);
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (notFoundIsNull && response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    return null;
+                }
+
                 if (!response.IsSuccessStatusCode)
                 {
                     throw new SeedFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(text)}");

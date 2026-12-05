@@ -204,7 +204,7 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
   (exact https origins, same on every stamp). Never add a customer's Dataverse origin (`CorsModule` admits
   `*.dynamics.com` / `*.powerapps.com` by suffix), never a wildcard, never a `*.azurestaticapps.net` host.
 - **H3 sets exactly** the customer BFF registration's `spa.redirectUris` (the customer's Dataverse origin from intake
-  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`) and `api.preAuthorizedApplications` (Worker setting
+  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`, plus its two sign-in redirect pages under `/WebResources/`, #3691) and `api.preAuthorizedApplications` (Worker setting
   `EntraAppRegOptions__PreAuthorizedClientAppIds__N` on `user_impersonation`). It PATCHes only that registration — never a
   shared client app. A shared client's own sign-in redirects live on that client app, once, never per customer.
 - **Demo-only pre-authorization:** H3 adds `EntraAppRegOptions__DemoPreAuthorizedClientAppIds__N` (the "Spaarke Operator

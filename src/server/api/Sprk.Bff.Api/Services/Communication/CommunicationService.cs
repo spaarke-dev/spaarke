@@ -1720,53 +1720,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
-    /// Dataverse error <c>0x80041103</c> (QueryBuilderNoAttribute) as a signed 32-bit integer, which is how
-    /// <see cref="Microsoft.Xrm.Sdk.OrganizationServiceFault.ErrorCode"/> exposes it: the table has no such attribute. The house idiom
-    /// (<c>RecordOwnershipResolver.AttributeDoesNotExistErrorCode</c>): typed on the code, which is locale-independent.
-    /// </summary>
-    private const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
-
-    /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse refusing a write because <paramref name="column"/> does not
-    /// exist on the table. Two signals, either is enough, both must name the column (a fault about another column is not one, and a
-    /// retry without this column would not fix it):
-    /// <list type="bullet">
-    /// <item>the typed fault: a <c>FaultException&lt;OrganizationServiceFault&gt;</c> whose error code is <c>0x80041103</c> and whose message
-    /// names the column (localized messages still carry the attribute name);</item>
-    /// <item>the text: the message says the table has no such attribute / property ("doesn't contain attribute", "does not contain
-    /// attribute / an attribute", "Could not find a property named", "Invalid property", "does not exist on type").</item>
-    /// </list>
-    /// A fault that merely mentions the column (a privilege, a bad value) is neither. Task 151c-2.
+    /// exist on the table (task 151c-2). The classifier lives in <see cref="DataverseSchemaFaults.IsMissingColumnFault"/>, shared with the
+    /// signal evaluator (ISS-064); this keeps the callers working.
     /// </summary>
-    internal static bool IsMissingColumnFault(Exception? ex, string column)
-    {
-        for (var e = ex; e is not null; e = e.InnerException)
-        {
-            var message = e.Message;
-            if (!message.Contains(column, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (e is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> fault
-                && fault.Detail?.ErrorCode == AttributeDoesNotExistErrorCode)
-            {
-                return true;
-            }
-
-            if (message.Contains("doesn't contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain an attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Invalid property", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not exist on type", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool IsMissingColumnFault(Exception? ex, string column) => DataverseSchemaFaults.IsMissingColumnFault(ex, column);
 
     /// <summary>
     /// Marks the outbound ACS message id processed on the shared <see cref="IIdempotencyService"/> using the

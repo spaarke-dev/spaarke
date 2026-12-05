@@ -1604,7 +1604,7 @@ public class SemanticSearchServiceTests
     {
         _dataverseServiceMock
             .Setup(x => x.GetDocumentsByMatterAsync(
-                It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<DocumentEntity>());
         _dataverseServiceMock
             .Setup(x => x.GetDocumentsByProjectAsync(
@@ -1624,7 +1624,7 @@ public class SemanticSearchServiceTests
             case "matter" or "sprk_matter":
                 _dataverseServiceMock
                     .Setup(x => x.GetDocumentsByMatterAsync(
-                        parentId, It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+                        parentId, It.IsAny<Guid?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(documents);
                 break;
             case "project" or "sprk_project":
