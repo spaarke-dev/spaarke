@@ -30,6 +30,8 @@
 
 ## Coordination owed
 
+- **Before any owner Block or toggle of Legal for Cowork (register M1):** send the planned change to the consolidation session first, so the R4 row is updated before the click. D-A13 adoption so far: consolidation (register, PR #3738, ticked on #3737), intake-r1 and word-add-in-r1 (adopted; waiting for their owner's go to tick #3737).
+
 - Consolidation session `local_eb6b8a72-956c-4807-9ba2-543f707c39e9`: PAT-cw install and removal; G1c2 upload times; removals at 031 (T1, the spike tools); **tell it when the positions schema is ready** (Phase 1 Wave C step 1; its check D7-3 waits on it).
 - intake-r1: send the proposed `IAgreementAi` extension shape (review id, per-position outcome, ratchet input) at Wave C start; we write, intake reviews.
 - acclerator-r1: when our positions schema settles, send the differences from its `## House positions` format (PR #3694).
