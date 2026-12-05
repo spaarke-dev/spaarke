@@ -777,8 +777,8 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         var tables = ReferenceDataSet.Pack(PackName);
 
         tables.Select(t => t.Table).Should().Equal(ReferenceDataSet.PackTableNames[PackName]);
-        // D5: the 8 UTBMS code sets and their 161 codes come first, then the seven taxonomy tables.
-        tables.Select(t => t.Rows.Count).Should().Equal(8, 161, 14, 16, 14, 8, 18, 9, 8);
+        // D5: the 8 UTBMS code sets and their 161 codes come first, then the eBilling settings row (ISS-071), then the seven taxonomy tables.
+        tables.Select(t => t.Rows.Count).Should().Equal(8, 161, 1, 14, 16, 14, 8, 18, 9, 8);
         foreach (var table in tables)
         {
             table.Match.Should().Be(ReferenceMatch.NaturalKey, table.Table);
@@ -820,7 +820,8 @@ public sealed class DataverseWebApiReferenceDataSeederTests
         var result = await BuildSeeder(fake, [], ReferenceDataSet.Pack).SeedAsync(PackInput(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        fake.Posts.Should().HaveCount(87 + 8 + 161 - 4, "the 87 taxonomy rows and the 169 D5 billing rows, less the four dev rows that are present");
+        fake.Posts.Should().HaveCount(87 + 8 + 161 + 1 - 4,
+            "the 87 taxonomy rows, the 169 D5 billing rows and the eBilling settings row, less the four dev rows that are present");
         var created = fake.Posts.Select(p => p.Body).ToList();
         created.Should().NotContain(b => b.Contains("\"LITG\"") || b.Contains("\"PAT\""));
         created.Should().Contain(b => b.Contains("\"CORPMA\""));

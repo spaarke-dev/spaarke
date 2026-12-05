@@ -35,8 +35,11 @@ public sealed class BillingCodePackTests
     private const string CodeSetBind = "sprk_CodeSet@odata.bind";
     private const string DefaultSetBind = "sprk_DefaultBillingCodeSet@odata.bind";
 
-    /// <summary>Every row of the pack: 8 code sets, 161 codes, and the seven taxonomy tables (87 rows).</summary>
-    private const int PackRows = 8 + 161 + 87;
+    /// <summary>Every row of the pack: 8 code sets, 161 codes, the eBilling settings row (ISS-071) and the seven taxonomy tables (87 rows).</summary>
+    private const int PackRows = 8 + 161 + 1 + 87;
+
+    private const string SettingsEntitySet = "sprk_ebillingsettings";
+    private const string SettingsCodeSetBind = "sprk_DefaultCodeSet@odata.bind";
 
     // ---- seeding order ----------------------------------------------------------------------------------------------
 
@@ -114,6 +117,54 @@ public sealed class BillingCodePackTests
         PostedRow(fake, MatterTypesEntitySet, "sprk_mattertypename", "Tax").TryGetProperty(DefaultSetBind, out _).Should().BeFalse("an unmapped type stays unmapped");
     }
 
+    // ---- ISS-071: the eBilling settings singleton ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ISS071_TheEbillingSettingsRow_IsCreatedWithDevsValues_AndUtbmsLitigationAsItsDefaultCodeSet()
+    {
+        var fake = new DataverseWebApiReferenceDataSeederTests.FakeDataverseHandler { PersistPosts = true };
+
+        var result = await RunAsync(fake);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        var settings = fake.Posts.Where(p => EntitySet(p.Uri) == SettingsEntitySet).Select(p => JsonDocument.Parse(p.Body).RootElement)
+            .Should().ContainSingle("the table is a singleton").Subject;
+        settings.GetProperty("sprk_ebillingsettingid").GetString().Should().Be("92acd624-c6c8-f111-a05c-7c1e52154cae", "dev's id is kept");
+        settings.GetProperty("sprk_name").GetString().Should().Be("Default");
+        settings.GetProperty("sprk_singleton").GetInt32().Should().Be(100000000, "the required singleton key value");
+        settings.GetProperty("sprk_matterapproverroles").GetString().Should().Be("100000000,100000004");
+        settings.GetProperty("sprk_reliabilitythreshold").GetDecimal().Should().Be(0.9m);
+        settings.GetProperty("sprk_codingchunksize").GetInt32().Should().Be(25);
+        using (var mapping = JsonDocument.Parse(settings.GetProperty("sprk_apexportmapping").GetString()!))
+        {
+            mapping.RootElement.GetProperty("columns").GetArrayLength().Should().BeGreaterThan(0);
+        }
+
+        settings.TryGetProperty("sprk_apexportemail", out _).Should().BeFalse("dev's own AP address never travels to a customer stamp");
+        var litigationSet = PostedRow(fake, SetsEntitySet, "sprk_name", "UTBMS Litigation").GetProperty("sprk_billingcodesetid").GetString();
+        BoundId(settings, SettingsCodeSetBind, SetsEntitySet).Should().Be(litigationSet);
+        fake.Posts.Select(p => EntitySet(p.Uri)).ToList().IndexOf(SettingsEntitySet)
+            .Should().BeGreaterThan(fake.Posts.Select(p => EntitySet(p.Uri)).ToList().LastIndexOf(SetsEntitySet), "its code set exists first");
+    }
+
+    [Fact]
+    public async Task ISS071_AStampWhoseSettingsRowAlreadyExists_UnderAnotherId_KeepsItUnwritten()
+    {
+        // The singleton alternate key would refuse a second row; the row an admin (or Deploy-EbillingSettingsSchema.ps1) made is matched by
+        // name and never written, whatever its values.
+        var fake = new DataverseWebApiReferenceDataSeederTests.FakeDataverseHandler { PersistPosts = true };
+        fake.Existing[SettingsEntitySet] =
+        [
+            "{\"sprk_ebillingsettingid\":\"99999999-0000-4000-8000-0000000000ee\",\"sprk_name\":\"Default\",\"sprk_singleton\":100000000,\"sprk_reliabilitythreshold\":0.95,\"statecode\":0}",
+        ];
+
+        var result = await RunAsync(fake);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Posts.Should().NotContain(p => EntitySet(p.Uri) == SettingsEntitySet);
+        fake.Methods.Should().NotContain(m => m == HttpMethod.Patch || m == HttpMethod.Put || m == HttpMethod.Delete, "an admin's tuning wins");
+    }
+
     // ---- idempotence --------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -127,7 +178,7 @@ public sealed class BillingCodePackTests
         var second = await RunAsync(fake);
 
         second.Status.Should().Be(AppConfigSeederStatus.Ok, second.Diagnostic);
-        second.Diagnostic.Should().Contain($"{PackRows} row(s) across 9 table(s), 0 created, {PackRows} already present")
+        second.Diagnostic.Should().Contain($"{PackRows} row(s) across 10 table(s), 0 created, {PackRows} already present")
             .And.NotContain("DIFFER", "what the first run created equals the pack");
         fake.Posts.Should().HaveCount(postsAfterFirstRun, "the second run creates nothing");
         fake.Methods.Skip(requestsAfterFirstRun).Should().OnlyContain(m => m == HttpMethod.Get, "and writes nothing of any kind");

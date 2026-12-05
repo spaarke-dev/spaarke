@@ -1,0 +1,55 @@
+{
+  "table": "sprk_ebillingsetting",
+  "entitySet": "sprk_ebillingsettings",
+  "primaryKey": "sprk_ebillingsettingid",
+  "match": "naturalKey",
+  "nameColumn": "sprk_name",
+  "lookups": [
+    {
+      "column": "sprk_defaultcodeset",
+      "navigationProperty": "sprk_DefaultCodeSet",
+      "targetTable": "sprk_billingcodeset",
+      "targetEntitySet": "sprk_billingcodesets"
+    }
+  ],
+  "columns": [
+    "sprk_name",
+    "sprk_singleton",
+    "sprk_matterapproverroles",
+    "sprk_projectapproverroles",
+    "sprk_workassignmentapproverroles",
+    "sprk_reliabilitythreshold",
+    "sprk_weightanalyzer",
+    "sprk_weightarithmetic",
+    "sprk_weightreferencematch",
+    "sprk_weightselfreport",
+    "sprk_arithmeticfailcap",
+    "sprk_referencemissingcap",
+    "sprk_relatedwindowdays",
+    "sprk_codingchunksize",
+    "sprk_firmnoticeaienabled",
+    "sprk_apexportmapping"
+  ],
+  "rows": [
+    {
+      "sprk_ebillingsettingid": "92acd624-c6c8-f111-a05c-7c1e52154cae",
+      "sprk_name": "Default",
+      "sprk_singleton": 100000000,
+      "sprk_matterapproverroles": "100000000,100000004",
+      "sprk_projectapproverroles": "100000000,100000004",
+      "sprk_workassignmentapproverroles": "100000000,100000004",
+      "sprk_reliabilitythreshold": 0.9,
+      "sprk_weightanalyzer": 0.5,
+      "sprk_weightarithmetic": 0.25,
+      "sprk_weightreferencematch": 0.15,
+      "sprk_weightselfreport": 0.1,
+      "sprk_arithmeticfailcap": 0.5,
+      "sprk_referencemissingcap": 0.8,
+      "sprk_relatedwindowdays": 7,
+      "sprk_codingchunksize": 25,
+      "sprk_firmnoticeaienabled": true,
+      "sprk_apexportmapping": "{\"version\":1,\"columns\":[{\"source\":\"batch.id\",\"name\":\"BatchId\"},{\"source\":\"invoice.id\",\"name\":\"SpaarkeInvoiceId\"},{\"source\":\"firm.name\",\"name\":\"VendorName\"},{\"source\":\"firm.apVendorId\",\"name\":\"VendorApId\"},{\"source\":\"firm.taxId\",\"name\":\"VendorTaxId\"},{\"source\":\"invoice.firmInvoiceNumber\",\"name\":\"InvoiceNumber\"},{\"source\":\"invoice.trackingNumber\",\"name\":\"TrackingNumber\"},{\"format\":\"date\",\"name\":\"InvoiceDate\",\"source\":\"invoice.invoiceDate\"},{\"format\":\"date\",\"name\":\"DueDate\",\"source\":\"invoice.dueDate\"},{\"format\":\"date\",\"name\":\"BillingPeriodStart\",\"source\":\"invoice.billingPeriodStart\"},{\"format\":\"date\",\"name\":\"BillingPeriodEnd\",\"source\":\"invoice.billingPeriodEnd\"},{\"source\":\"invoice.currency\",\"name\":\"Currency\"},{\"format\":\"decimal\",\"name\":\"BilledTotal\",\"source\":\"invoice.billedTotal\"},{\"format\":\"decimal\",\"name\":\"LineAdjustmentsTotal\",\"source\":\"invoice.lineAdjustmentsTotal\"},{\"format\":\"decimal\",\"name\":\"InvoiceAdjustmentsTotal\",\"source\":\"invoice.invoiceAdjustmentsTotal\"},{\"format\":\"decimal\",\"name\":\"ApprovedTotal\",\"source\":\"invoice.approvedTotal\"},{\"source\":\"record.type\",\"name\":\"CoreRecordType\"},{\"source\":\"record.number\",\"name\":\"CoreRecordNumber\"},{\"source\":\"record.name\",\"name\":\"CoreRecordName\"},{\"source\":\"record.lawDepartmentMatterNumber\",\"name\":\"LawDepartmentMatterNumber\"},{\"source\":\"record.firmClientMatterNumber\",\"name\":\"FirmClientMatterNumber\"},{\"source\":\"invoice.poNumber\",\"name\":\"PONumber\"},{\"source\":\"approval.approvedBy\",\"name\":\"ApprovedBy\"},{\"format\":\"date\",\"name\":\"ApprovedOn\",\"source\":\"approval.approvedOn\"},{\"source\":\"invoice.documentUrl\",\"name\":\"DocumentUrl\"}],\"lineColumns\":[{\"format\":\"date\",\"name\":\"date\",\"source\":\"line.date\"},{\"source\":\"line.type\",\"name\":\"type\"},{\"source\":\"line.timekeeper\",\"name\":\"timekeeper\"},{\"format\":\"decimal\",\"name\":\"hours\",\"source\":\"line.hours\"},{\"format\":\"decimal\",\"name\":\"rate\",\"source\":\"line.rate\"},{\"format\":\"decimal\",\"name\":\"billed\",\"source\":\"line.billed\"},{\"format\":\"decimal\",\"name\":\"approved\",\"source\":\"line.approved\"},{\"source\":\"line.taskCode\",\"name\":\"taskCode\"},{\"source\":\"line.activityCode\",\"name\":\"activityCode\"},{\"source\":\"line.expenseCode\",\"name\":\"expenseCode\"}]}",
+      "sprk_defaultcodeset": "643a70a0-6572-5cf0-baa5-dc6fd4d9ed63"
+    }
+  ]
+}

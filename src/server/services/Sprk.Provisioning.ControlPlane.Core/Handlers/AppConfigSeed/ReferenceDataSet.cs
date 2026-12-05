@@ -172,6 +172,11 @@ internal static class ReferenceDataSet
             [
                 "sprk_billingcodeset",
                 "sprk_billingcode",
+                // ISS-071: the eBilling settings singleton ("Default", dev's values; its default code set bound to UTBMS Litigation
+                // through the pack lookup). Seeded with the billing codes it belongs with: a pack of none seeds neither, and the
+                // BFF's EbillingSettingsReader then uses its built-in defaults (equal to these values). sprk_apexportemail (dev's
+                // own AP address) is not seeded: each customer sets its own.
+                "sprk_ebillingsetting",
                 "sprk_mattertype_ref",
                 "sprk_mattersubtype_ref",
                 "sprk_practicearea_ref",
