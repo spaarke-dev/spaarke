@@ -563,6 +563,19 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         if (others.Count == 0)
             return participants;
 
+        // Task 198 ruling 6 (the Restricted bar on every Direct grant): the message's OWN or inherited Access Permission is
+        // checked before the visibility predicate, which reads roots only. An unfiled message keeps its own value (round 81), so
+        // a message that was Restricted, or whose value is no known level, grants no participant flagged external (or unread).
+        var bar = new RestrictedFilingShareBar(
+            _entityService, _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _accessGrant, _webApi, _logger);
+        if (await bar.RestrictedForGrantAsync(communicationId, ct) is not false)
+        {
+            _logger.LogWarning("Message {CommunicationId} is Restricted (or that cannot be decided): {NotGranted} of its {Count} " +
+                "Direct participant(s) flagged external (or unreadable) are not granted (ThreadId={ThreadId}).",
+                communicationId, others.Count, participants.Count, threadId);
+            return unflagged;
+        }
+
         // Bound (i'): the exemption is asked only for the flagged members of a recognized unfiled Direct message's stamped pair
         // (bound iii); everyone else flagged is asked without it.
         var recognition = await DirectMessageParticipantShares.RecognizeUnfiledDirectMessageAsync(_entityService, communicationId, _logger, ct);

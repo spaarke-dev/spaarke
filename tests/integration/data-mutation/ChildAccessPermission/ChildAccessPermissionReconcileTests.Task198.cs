@@ -147,7 +147,23 @@ public partial class ChildAccessPermissionReconcileTests
 
         report.GetProperty("parentless").GetInt32().Should().Be(1);
         report.GetProperty("undetermined").GetInt32().Should().Be(1, "an unknown own option is reported, not read as Standard");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0, "a share is removed only on a positive answer");
+        report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should()
+            .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("not a known level"));
         job.World.AccessPermissionWrites.Should().BeEmpty("a parentless row's own value is never written");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided answer removes nothing");
+    }
+
+    [Fact(DisplayName = "198 unknown own value (scope): a parentless To Do with an unknown own value is display-only and not reported")]
+    public async Task Run_AParentlessToDoWhoseOwnValueIsNoKnownLevel_IsNotUndetermined()
+    {
+        var job = new Harness();
+        job.Child("sprk_todo", 100000099);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("parentless").GetInt32().Should().Be(1);
+        report.GetProperty("undetermined").GetInt32().Should().Be(0);
     }
 
     [Fact(DisplayName = "198 unknown own value (must-not-fire): a parentless Standard or blank message is not undetermined")]

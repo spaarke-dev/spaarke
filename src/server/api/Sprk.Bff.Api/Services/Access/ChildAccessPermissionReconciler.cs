@@ -42,7 +42,8 @@ internal sealed record ChildAccessPermissionRun
     /// <summary>Rows with no parent: their own value stands, never written (round 81).</summary>
     public int Parentless { get; init; }
 
-    /// <summary>Rows whose parents could not be decided (unreadable, missing, too deep, a loop): not written, carried.</summary>
+    /// <summary>Rows whose parents could not be decided (unreadable, missing, too deep, a loop): not written, carried. Also a
+    /// parentless communication whose own value is no known level: reported, not carried (a retry would read the same value).</summary>
     public int Undetermined { get; init; }
 
     /// <summary>Writes that failed: carried, and the run is not a success.</summary>
@@ -451,7 +452,8 @@ internal sealed class ChildAccessPermissionReconciler
                 var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                 if (own == InheritedAccessPermission.Restricted)
                     DueForBar(table, id, written: false);
-                else if (InheritedAccessPermission.MostRestrictive([own]) is null)
+                else if (string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                         && InheritedAccessPermission.MostRestrictive([own]) is null)
                 {
                     // An own value that is no known level is never read as "not Restricted" (the grant bar refuses a user
                     // flagged external on it): it is counted and reported, never settled as clear.
