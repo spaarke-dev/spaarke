@@ -437,3 +437,14 @@ The owner was asked "Fix both #3705 and #3707 to fail closed?" and answered "Yes
 - filed under nothing: its own value (Restricted or unknown → remove).
 Why: the reconciler writes a filed communication's stored value from its parent in both directions, so a hand-set stricter value does not last (the round-87 gap, filed as #3721). The stored value can also be stale right after a re-file. Reading it first would revoke shares that should stay, and make access flap. Share GRANT stays stricter (own value first): it only withholds, and the backstop retries.
 Before any deploy of this rule, count rows whose value is unknown (2026-12-05 on dev: 0 in matters, projects, work assignments, communications, documents, To Dos and events). An unknown value on a root ends paired external grants within one job cycle, and those grants are not restored automatically.
+
+## Governing principle for related records and messages (owner, uac-r2, 2026-12-05)
+
+The owner, replying about #3721: "whatever the correct setting the key is that if a user has access to a record then they have access to the messages (and any other related records). The only exception is if the message is private or internal and the user is external (or for records if the record is explicitly at an access level that excludes the user)."
+
+How it applies:
+- **Default:** access to a record means access to its messages and other related records (the 1-hop inheritance).
+- **Messages:** the only exclusion is a message marked private or internal, with an external user (contact, or systemuser flagged external).
+- **Related records:** excluded only when the record itself is explicitly set to a level that excludes the user (Restricted, or Secure for those it does not name).
+- **#3721:** a message an internal user sets Restricted (internal use only) by hand must keep that, even when its parent is Standard, so external users are excluded. Today the reconciler overwrites it with the parent's value. The fix keeps the stricter own value (as documents already do) and enforces max(own, inherited) for external users. Internal users are unaffected.
+- **Open point:** what "private" covers for internal users who can see the record (Direct messages) will be checked against today's behaviour before anything changes.
