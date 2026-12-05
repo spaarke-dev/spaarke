@@ -1,12 +1,12 @@
 ---
 name: spaarke-accelerator-setup
-description: Set up the Spaarke legal accelerators for this attorney — check that the sandbox can run the accelerator scripts, record their usual side, posture and author details in a profile file, choose the NDA playbook (Spaarke baseline or their own), produce a custom-instructions block to paste into Preferences, and run a trial NDA review. Re-runnable. Use for "set up Spaarke", "set up my legal accelerators", "accelerator setup", "onboard me to the NDA accelerator", "change my Spaarke defaults". Do NOT use for reviewing a contract (use spaarke-nda-review or review-contract), for creating a playbook from precedents (use create-playbook), or for creating or editing skills in general (use Skill Management).
+description: Set up the Spaarke legal accelerators for this attorney — check that the sandbox can run the accelerator scripts, record their usual side, posture and author details in a profile file, choose the NDA playbook (Spaarke baseline or their own), produce a custom-instructions block to paste into Preferences, and run a trial NDA review. Re-runnable. Use for "set up Spaarke", "set up my legal accelerators", "accelerator setup", "onboard me to the NDA accelerator", "change my Spaarke defaults". Do NOT use for reviewing a contract (use spaarke-nda-review for NDAs; other contracts are outside this skill), for creating a playbook from precedents (outside this skill), or for creating or editing skills in general (use Skill Management).
 license: Proprietary
 metadata:
   category: productivity
   icon: Settings
   publisher: Spaarke
-  version: 0.1.2-mvp
+  version: 0.1.3-mvp
   homepage: https://spaarke.com
 ---
 

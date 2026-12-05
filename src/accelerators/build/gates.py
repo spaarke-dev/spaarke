@@ -92,6 +92,12 @@ def lint_skill(folder, topic_ids):
         add("description-triggers", "description has no 'Use for ...' trigger phrases")
     if "Do NOT use for" not in desc:
         add("description-routing", "description has no 'Do NOT use for ...' line")
+    # D-A13 (owner 2026-12-05): Legal for Cowork is off for Spaarke users, so a description never sends the user to
+    # one of its skills; exclude the task and say "outside this skill" (or name the Spaarke skill) instead.
+    handoffs = sorted(n for n in RESERVED_NAMES if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(n), desc))
+    if handoffs:
+        add("description-handoff", f"description names Microsoft legal skill(s) {handoffs}; Legal for Cowork is off "
+                                   "for Spaarke users (D-A13), so say 'outside this skill' instead")
     if "compatibility" in fm and len(str(fm["compatibility"])) > 500:
         add("compatibility-length", "compatibility exceeds 500 chars")
     md = fm.get("metadata", {})
