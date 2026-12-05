@@ -3,7 +3,7 @@
 Python 3 standard library only.
 
 Usage:
-  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side mutual | --no-side] [--profile legal-profile.md] > playbook.json
+  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side <side> | --no-side] [--profile legal-profile.md] > playbook.json
 
 House positions (--profile): the attorney's own positions, recorded by spaarke-accelerator-setup in the profile's
 "## House positions" section, one per line as "<topic id>: <position>". They override the playbook's position on
@@ -28,7 +28,9 @@ Rules (closed sets; ambiguous input is rejected, never guessed):
   - every topic id must exist in the catalogue; duplicates are errors;
   - field labels are exactly those above; each topic needs Preferred and Priority;
   - Priority is High, Medium or Low;
-  - header needs Version and Side; Side is mutual, disclosing or receiving.
+  - header needs Version and Side; Side is one of the catalogue's sides, the union of its topics' sides (mutual,
+    disclosing or receiving for NDAs; customer/supplier, customer/provider, licensor/licensee or controller/processor
+    for other contract types). A catalogue whose topics declare no sides falls back to the NDA sides.
 Catalogue topics the playbook does not cover are reported as "silent" (the skill must say so).
 Exit codes: 0 ok, 2 bad input, 3 playbook violates the format.
 """
@@ -48,7 +50,7 @@ FIELDS = {
 }
 HEADER_KEYS = {"version": "version", "owner": "owner", "effective": "effective",
                "jurisdiction default": "jurisdiction_default", "side": "side", "status": "status"}
-SIDES = {"mutual", "disclosing", "receiving"}
+SIDES = {"mutual", "disclosing", "receiving"}  # NDA sides; the fallback when a catalogue declares none
 PRIORITIES = {"High", "Medium", "Low"}
 TOPIC_RE = re.compile(r"^##\s+topic:\s*(?P<id>\S+)\s*$")
 FIELD_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z /]*?):\s*(?P<value>.*)$")
@@ -56,6 +58,12 @@ FIELD_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z /]*?):\s*(?P<value>.*)$")
 
 class FormatError(Exception):
     pass
+
+
+def allowed_sides(catalogue_ids):
+    """The sides a playbook for this catalogue may name: the union of its topics' sides, or SIDES when none."""
+    found = set().union(*catalogue_ids.values()) if catalogue_ids else set()
+    return found or set(SIDES)
 
 
 REPEATED_VERSION_RE = re.compile(r"(?i)\b(v\d+(?:\.\d+)*)(?:\s+\1(?!\.?\d))+")  # 'v1 v1.2' is not a repeat
@@ -139,8 +147,14 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
     for k in ("version", "side") if require_side else ("version",):
         if k not in meta:
             errors.append(f"header is missing {k!r}")
-    if meta.get("side") and meta["side"].lower() not in SIDES:
-        errors.append(f"side {meta['side']!r} is not one of {sorted(SIDES)}")
+    sides = allowed_sides(catalogue_ids)
+    if meta.get("side") and meta["side"].lower() not in sides:
+        errors.append(f"side {meta['side']!r} is not one of {sorted(sides)}")
+    elif (side_filter and meta.get("side") and meta["side"].lower() not in SIDES
+          and side_filter.lower() != meta["side"].lower()):
+        # A one-sided contract playbook (customer, licensee, ...) holds that side's positions only; using it for the
+        # other side would apply the wrong positions silently. NDA sides keep their old behaviour (mutual playbooks).
+        errors.append(f"playbook is for side {meta['side'].lower()!r}; it cannot be used for side {side_filter!r}")
     seen = set()
     for t in topics:
         tid = t["id"]
@@ -256,7 +270,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Parse and validate a Markdown legal playbook.")
     ap.add_argument("playbook")
     ap.add_argument("--topics", required=True, help="topics.json catalogue shipped in the skill's references/")
-    ap.add_argument("--side", choices=sorted(SIDES), help="report silent topics for this side")
+    ap.add_argument("--side", help="report silent topics for this side (one of the catalogue's sides)")
     ap.add_argument("--no-side", action="store_true",
                     help="non-contract document type (for example a legal hold notice): the header needs no Side")
     ap.add_argument("--profile", help="the attorney profile (legal-profile.md): apply its '## House positions'")
@@ -268,6 +282,12 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as ex:
         print(json.dumps({"error": str(ex)}), file=sys.stderr)
         return 2
+    if a.side is not None:
+        a.side = a.side.lower()
+        if a.side not in allowed_sides(cat):
+            print(json.dumps({"error": f"--side {a.side!r} is not one of {sorted(allowed_sides(cat))}"}),
+                  file=sys.stderr)
+            return 2
     try:
         result = parse(text, cat, a.side, require_side=not a.no_side)
     except FormatError as ex:

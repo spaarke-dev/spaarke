@@ -94,6 +94,34 @@ class TestCatalogues(unittest.TestCase):
         for needle in ("prefix is not msa", "not within party_sides", "default_priority 'Urgent'", "unknown CUAD"):
             self.assertIn(needle, found)
 
+    def test_playbook_schema_lists_every_catalogue_side(self):
+        """legal-playbook.schema.json types the side by hand; a new practice's party_sides must be added there too."""
+        import json
+        with open(os.path.join(ROOT, "core", "schemas", "legal-playbook.schema.json"), encoding="utf-8") as f:
+            schema = json.load(f)
+        enum = set(schema["properties"]["meta"]["properties"]["side"]["enum"])
+        needed = set(playbook_parse.SIDES)
+        for name in os.listdir(PRACTICES):
+            if os.path.isfile(os.path.join(PRACTICES, name, "topics.yaml")):
+                needed |= set(load(name).get("party_sides") or [])
+        self.assertEqual(needed - enum, set(), "add these sides to legal-playbook.schema.json")
+
+    def test_position_seeds_parse_and_cover_their_side(self):
+        """Each contract type ships one test seed (positions/baseline-<side>.md) that parses against its catalogue,
+        covers every topic for its side, and says it is not attorney-approved."""
+        seeds = {"msa": "customer", "services": "customer", "licence": "licensee", "dpa": "controller"}
+        for name, side in seeds.items():
+            with self.subTest(practice=name), tempfile.TemporaryDirectory() as tmp:
+                ba.generate_topic_files(os.path.join(PRACTICES, name), tmp)
+                cat = playbook_parse.load_catalogue(os.path.join(tmp, "topics.json"))
+                path = os.path.join(PRACTICES, name, "positions", f"baseline-{side}.md")
+                with open(path, encoding="utf-8") as f:
+                    out = playbook_parse.parse(f.read(), cat)
+                self.assertEqual(out["meta"]["side"], side)
+                self.assertIn(side, load(name)["party_sides"])
+                self.assertEqual(out["silent_topics"], [])
+                self.assertIn("not attorney-approved", out["meta"]["status"])
+
     def test_checks_pass_nda_without_party_sides(self):
         """The NDA catalogue predates party_sides; the sides rule only applies where they are declared."""
         self.assertEqual(problems(load("nda"), "nda"), [])
