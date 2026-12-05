@@ -1402,7 +1402,7 @@ Proposed sender definition (ontology-r1, 2026-12-03; NOT yet owner-confirmed —
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — fix PR https://github.com/spaarke-dev/spaarke/pull/3698 (green, not merged; reaches ACME with a gated BFF deploy) |
 | **Urgency** | now |
 | **Filed** | 2026-12-04 |
 | **Source** | ACME browser check 2026-12-04: Worklist "Last checked Nov 29"; App Insights `sprk-acme-prod-insights` (runs failed 12/1, 12/2, 12/3) |
@@ -1444,7 +1444,7 @@ violations, partition skips) keep failing the run. Include the compiler message 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — fix PR https://github.com/spaarke-dev/spaarke/pull/3695 (green, not merged; reaches ACME with a Worker deploy) |
 | **Urgency** | now |
 | **Filed** | 2026-12-04 |
 | **Source** | Same investigation as ISS-064 (ACME, 2026-12-04) |
@@ -1480,7 +1480,7 @@ does not enable it either (admin decision), so the H13/handoff report should lis
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — fix PR https://github.com/spaarke-dev/spaarke/pull/3703 (pages live + registered on spaarkedev1 2026-12-05 and verified end to end; ACME needs b4882848 registration, Worker >= #3703, SpaarkeMaster release) |
 | **Urgency** | now |
 | **Filed** | 2026-12-04 |
 | **Source** | ACME browser check 2026-12-04 (invoice form, embedded InvoiceFiles page: "Sign-in could not be verified for this session"); reproduced by clearing the MSAL cache |
@@ -1521,7 +1521,7 @@ Auth change: owner sign-off and two adversarial-verifier passes.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — fix PR https://github.com/spaarke-dev/spaarke/pull/3697 (green, not merged; reaches ACME with the next SpaarkeMaster release) |
 | **Urgency** | now |
 | **Filed** | 2026-12-04 |
 | **Source** | ACME browser check 2026-12-04: Console Invoices workspace shows status "1" and dates like `2026-11-28T00:00:00Z` |
@@ -1558,7 +1558,7 @@ returns no attributes without names.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In Progress — fix PR https://github.com/spaarke-dev/spaarke/pull/3696 (green, not merged; reaches ACME with the next SpaarkeMaster release) |
 | **Urgency** | now |
 | **Filed** | 2026-12-04 |
 | **Source** | ACME browser check 2026-12-04 (MTR-DEMO-001, Billing tab) |
