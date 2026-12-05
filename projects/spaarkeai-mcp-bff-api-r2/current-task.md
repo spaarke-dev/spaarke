@@ -1,14 +1,16 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-05 ~05:30Z
-> **Phase**: Phases 0–3 on master and live on dev; 049 closed. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it. Owner "Yes, start both" (2026-12-04): task 042 + the #3206 PR.
-> **Active task: 042** (STANDARD + Step 9.5, tagged testing). Method D-042-method (owner: dev logs + in-process size). Done so far:
-> - `notes/nfr-latency-size.md` (41ee92c698, updated 8f61946f7d); `--measure` extended (bc3ac5a913).
-> - NFR-02 breach FIXED: compose_email refuses a draft of 64 KiB or more (b927576cfc, 2 tests).
-> - NFR-01 breaches filed (defer-issues.md + GitHub): D-042-1 #3714 search_documents (re-measure after #3679); D-042-2 #3715 get_briefing (owner decision on the bound); D-042-3 #3716 run_playbook start. send_email is covered by D-040-3.
-> - Running: the adversarial review + ADR check of the change set; an implementer building PR branch `work/spaarkeai-mcp-bff-api-r2-042` in **C:\wt042** (cherry-picks bc3ac5a913 + b927576cfc off master), tests, zip publish-size for 042 and #3206, CVE check. No push.
-> **#3206:** PR #3712 open (pushed 7d789c477b; build/tests/caller grep/CVE clean; uncompressed delta +564 B; the zip delta comes from the implementer → add it to the PR body). Caller-path review requested from uac-r2 (queued). The owner gives the merge go.
-> **Exact next action:** when the reviewer and implementer report, fix the findings, then push the 042 branch, open the PR (Placement Justification, zip delta), and send it to uac-r2. Mark 042 complete (POML, TASK-INDEX, drift check, portfolio sync). Update #3712 with the zip delta. Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
+> **Last Updated**: 2026-12-05 ~07:00Z
+> **Phase**: Phases 0–3 on master and live on dev; 049 and **042 closed**. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it.
+> **Task 042 DONE 2026-12-05.**
+> - Report: `notes/nfr-latency-size.md`.
+> - NFR-02 compose fix: **PR #3717** (branch `work/spaarkeai-mcp-bff-api-r2-042`, worktree **C:\wt042**; commits d360300c65, c513a5c2c7, 1bdc7eae8b). Zip +78 B; 918 MCP tests and 2,996 ArchTests pass. Adversarial review and ADR check: no F1–F3; fixes in 1bdc7eae8b. uac-r2 caller-path review requested.
+> - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
+> **#3206: PR #3712.** uac-r2 PASS; zip +756 B; owner "Yes merge when ready" → auto-merge (merge commit) set, waiting on CI. Merged → remove C:\wt3206 with Remove-WorktreeSafe.ps1.
+> **Exact next action:**
+> - #3717: wait for the uac-r2 review, then ask the owner for the merge go. Remove C:\wt042 after it merges.
+> - Run D results from the owner → score 041.
+> - Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
 
 ## Quick Recovery
 | Field | Value |
@@ -24,7 +26,7 @@
 
 ## Remaining project work
 - 041: D1 PR + deploy + owner re-run; ask whether runs A/B count as covered by C.
-- 042: in Step 9.5 (see header).
+- 042: DONE (PR #3717 open).
 - 043: dev E2E checklist (owner runs). 019/029/039 signed-in checks; 039 FR-13 restart (owner go).
 - 012: owner go for `scripts/dataverse/Set-MatterSummaryTopicRegistryKey.ps1`.
 - #3206: PR #3712 (owner merge go). 090 wrap-up last.

@@ -4,7 +4,7 @@
     <title>Latency and result-size run on dev (NFR-01, NFR-02)</title>
     <phase>3 Email, evaluation and E2E</phase>
     <gate>After 049 (all tools on dev)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Measurement against dev with a script; no product code expected</rigor-reason>
     <model-tier>sonnet</model-tier>

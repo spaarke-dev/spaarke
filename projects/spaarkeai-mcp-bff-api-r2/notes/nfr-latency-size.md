@@ -146,6 +146,8 @@ NFR-02:
    - Plain prose at the 20,000-character limit still opens (33,346 bytes).
    - Tests: `SendEmailToolAuthTests.ComposeEmail_ABodyWithinTheCharacterLimitThatEncodesPast64KiB_IsRefusedWithTheFix` (CJK and quotes) and `ComposeEmail_APlainBodyAtTheCharacterLimit_OpensUnder64KiB`.
    - `--measure` records the two adversarial rows as expected refusals (607 bytes each) and exits 0.
+   - Review fixes (1bdc7eae8b on the PR branch): each to/cc item is capped at 320 characters; the refusal states the real limits; a boundary test.
+   - PR #3717 (branch `work/spaarkeai-mcp-bff-api-r2-042`; zip delta +78 B; no CVE). Not merged yet.
 
 Disposition:
 
