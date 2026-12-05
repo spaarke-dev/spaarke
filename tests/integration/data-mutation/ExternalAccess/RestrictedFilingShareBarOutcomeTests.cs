@@ -487,6 +487,30 @@ public class RestrictedFilingShareBarOutcomeTests
     }
 
     [Fact]
+    public async Task RestrictedForGrant_UnderAParentWhoseValueIsNoKnownLevel_IsRestricted()
+    {
+        // #3705 round 2: every top was read and one ranks as Restricted, so the grant is barred (was undecided).
+        var (message, _) = Message(FiledUnder(Matter(100000099)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeTrue("a parent value that is no known level ranks as Restricted");
+    }
+
+    [Fact]
+    public async Task RestrictedForGrant_UnderAParentThatCannotBeRead_IsUndecided()
+    {
+        var matter = Matter(InheritedAccessPermission.Restricted);
+        var (message, _) = Message(FiledUnder(matter));
+        _world.FailingRowReadsOf("sprk_matter", matter).FailingIdListReadsOf("sprk_matter", matter);
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeNull("a top that was not read is not a decided Restricted");
+    }
+
+    [Fact]
     public async Task EligibleForGrant_AnExternalCandidate_WhenTheOwnValueIsNoKnownLevel_UnderAStandardRecord_IsNotEligible_AndSettled()
     {
         var (message, _) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));

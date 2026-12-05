@@ -176,13 +176,46 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeTrue();
     }
 
-    [Fact(DisplayName = "#3707 must-not-fire: a FILED message whose own value is Restricted under a matter whose value cannot be decided is not barred")]
-    public async Task Run_AFiledOwnRestrictedMessage_UnderAnUndecidableMatter_IsNotBarred()
+    [Theory(DisplayName = "#3705 must-fire: a FILED message under a matter whose value is no known level (alone or beside a Restricted project) is barred, still undetermined, and nothing is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_AFiledMessage_UnderAnUnknownMatter_AloneOrBesideARestrictedProject_IsBarred_AndWritesNothing(bool besideRestricted)
+    {
+        var job = new Harness();
+        var (matter, message, attachment) = SharedMessageUnderAStandardMatter(job);
+        job.World.Set("sprk_matter", matter, Column, new OptionSetValue(100000099));
+        if (besideRestricted)
+            job.World.Set("sprk_communication", message, "sprk_regardingproject",
+                new EntityReference("sprk_project", job.Root("sprk_project", Restricted)));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("undetermined").GetInt32().Should().BeGreaterThan(0, "the inherited value is still not decided");
+        job.World.AccessPermissionWrites.Should().BeEmpty("an undecided inherited value writes nothing");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().BeGreaterThan(0,
+            "every top was read and one ranks as Restricted");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse();
+        Holds(job, "sprk_communicationattachment", attachment, ExternalUser).Should().BeFalse("content rows included");
+        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#3705 must-not-fire: a FILED message whose own value is Restricted under a matter that cannot be read, or is missing, is not barred and writes nothing")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Run_AFiledOwnRestrictedMessage_UnderAMatterThatFaultsOrIsMissing_IsNotBarred(bool faults)
     {
         var job = new Harness();
         var (matter, message, _) = SharedMessageUnderAStandardMatter(job);
-        job.World.Set("sprk_matter", matter, Column, new OptionSetValue(100000099));
         job.World.Set("sprk_communication", message, Column, new OptionSetValue(Restricted));
+        if (faults)
+        {
+            job.World.Set("sprk_matter", matter, Column, new OptionSetValue(Restricted)); // a fault hides even a Restricted value
+            job.World.FailingRowReadsOf("sprk_matter", matter).FailingIdListReadsOf("sprk_matter", matter);
+        }
+        else
+        {
+            job.World.Set("sprk_communication", message, "sprk_regardingmatter", new EntityReference("sprk_matter", Guid.NewGuid()));
+        }
 
         var report = (await job.RunAsync()).GetProperty("accessPermission");
 
@@ -190,6 +223,57 @@ public partial class ChildAccessPermissionReconcileTests
         job.World.AccessPermissionWrites.Should().BeEmpty("an undecided inherited value writes nothing");
         report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided effective value removes nothing");
+    }
+
+    /// <summary>#3707: a shared message on a Direct thread (typed Direct, not default) between two stamped users; the thread is
+    /// filed under <paramref name="anchorMatter"/> when given.</summary>
+    private static Guid SharedThreadedDirectMessage(Harness job, int own, Guid? anchorMatter = null)
+    {
+        job.LinkColumns.Users[ExternalUser] = true;
+        job.LinkColumns.Users[InternalUser] = false;
+        var thread = Guid.NewGuid();
+        if (anchorMatter is { } anchor)
+            job.World.OrdinaryChild("sprk_communicationthread", thread, ("sprk_regardingmatter", "sprk_matter", anchor));
+        else
+            job.World.OrdinaryChild("sprk_communicationthread", thread);
+        job.World.Set("sprk_communicationthread", thread, "sprk_threadtype", new OptionSetValue(100000001));
+        job.World.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", false);
+        var message = job.Child("sprk_communication", own, ("sprk_communicationthread", "sprk_communicationthread", thread));
+        job.World.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", InternalUser));
+        job.World.Set("sprk_communication", message, "sprk_directrecipient", new EntityReference("systemuser", ExternalUser));
+        foreach (var user in new[] { ExternalUser, InternalUser })
+            job.Shares.Seed("sprk_communication", message, DataversePrincipalRef.User(user), 1);
+        return message;
+    }
+
+    [Theory(DisplayName = "#3707 must-fire: a message on an UNANCHORED Direct thread is parentless — its own Restricted or unknown value bars, and Standard is not written over it")]
+    [InlineData(Restricted)]
+    [InlineData(100000099)]
+    public async Task Run_AMessageOnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_IsBarred_AndItsValueIsKept(int own)
+    {
+        var job = new Harness();
+        var message = SharedThreadedDirectMessage(job, own);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("parentless").GetInt32().Should().Be(1, "an unanchored Direct thread is no parent");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(1);
+        job.World.AccessPermissionWrites.Should().BeEmpty("the thread's Standard is never written over the message's own value");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeFalse();
+        Holds(job, "sprk_communication", message, InternalUser).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "#3707 must-not-fire: a message on a Direct thread ANCHORED under a Standard matter follows the matter: no bar, and Standard is written as today")]
+    public async Task Run_AMessageOnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter()
+    {
+        var job = new Harness();
+        var message = SharedThreadedDirectMessage(job, Restricted, job.Root("sprk_matter", Standard));
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0);
+        job.World.AccessPermissionWrites.Should().Contain(("sprk_communication", message, Standard), "it follows the matter");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
     }
 
     [Theory(DisplayName = "#3707 must-not-fire: a FILED message whose own value is Standard, Limited or blank under a Standard matter is not barred")]

@@ -252,9 +252,19 @@ public sealed record FilingPermission(int Value, SecureFilingParent From)
         : value == InheritedAccessPermission.Limited ? 1
         : 0;
 
-    /// <summary>The stricter of two (the first on a tie); <c>null</c> stands for Standard.</summary>
-    internal static FilingPermission? Stricter(FilingPermission? a, FilingPermission? b) =>
-        b is null || (a is not null && Rank(a.Value) >= Rank(b.Value)) ? a : b;
+    /// <summary>The stricter of two; <c>null</c> stands for Standard. On a tie the first, except that a Restricted value is
+    /// preferred over a value that is no known level (#3705), so the carried value is Restricted whenever one is.</summary>
+    internal static FilingPermission? Stricter(FilingPermission? a, FilingPermission? b)
+    {
+        if (b is null)
+            return a;
+        if (a is null)
+            return b;
+        var (rankA, rankB) = (Rank(a.Value), Rank(b.Value));
+        if (rankA != rankB)
+            return rankA > rankB ? a : b;
+        return a.Value != InheritedAccessPermission.Restricted && b.Value == InheritedAccessPermission.Restricted ? b : a;
+    }
 }
 
 /// <summary>
@@ -330,14 +340,18 @@ public sealed record AccessPermissionFloor(int? Value, bool Decided)
     /// <summary>A parent's value could not be read, or the plan was refused.</summary>
     public static AccessPermissionFloor Undecided { get; } = new(null, false);
 
-    /// <summary>Decided, and a parent filed in the create is Restricted. #3705: a parent value that is no known level is NOT
-    /// Restricted here on purpose: this answer lets values copied from a Restricted source into the new row
-    /// (<c>RecordCreationService.RootAccessPermission</c>), so the fail-closed reading of an unknown value is "not Restricted".</summary>
+    /// <summary>Decided, and a parent filed in the create is Restricted. #3705: a parent value that is no known level is never
+    /// Restricted here: this answer lets values copied from a Restricted source into the new row
+    /// (<c>RecordCreationService.RootAccessPermission</c>), so such a floor is undecided (<see cref="Of"/>) and the create reports
+    /// that the check could not be made.</summary>
     public bool IsRestricted => Decided && Value == InheritedAccessPermission.Restricted;
 
-    /// <summary>The floor <paramref name="answer"/> sets: its strictest value when every parent was read, else undecided.</summary>
+    /// <summary>The floor <paramref name="answer"/> sets: its strictest value when every parent was read, else undecided.
+    /// #3705: a strictest value that is no known level is undecided too (the create reports the check could not be made).</summary>
     internal static AccessPermissionFloor Of(SecureParentsAnswer answer) =>
-        answer.IsKnown ? new(answer.StrictestPermission?.Value, true) : Undecided;
+        answer.IsKnown && SecureRootInheritance.RankOf(answer.StrictestPermission?.Value) >= 0
+            ? new(answer.StrictestPermission?.Value, true)
+            : Undecided;
 }
 
 /// <summary>A work assignment or project filed under a given record.</summary>
@@ -981,6 +995,7 @@ public sealed partial class SecureRootInheritance
     {
         bool floorSecure;
         int floorRank;
+        bool floorFromUnknown; // #3705: the floor is Restricted only because a parent's value is no known level
         if (filingUnchanged)
         {
             var chain = await ReadSecureParentsAsync(_dataverse, _logger, table, recordId, ct, _recordTypes, MaxFilingDepth)
@@ -988,11 +1003,15 @@ public sealed partial class SecureRootInheritance
             if (!chain.IsKnown)
                 return Refused(table, chain.Unverifiable!);
             (floorSecure, floorRank) = FloorOf(chain);
+            floorFromUnknown = chain.StrictestPermission is { } strictest && RankOf(strictest.Value) < 0;
         }
         else
         {
             floorSecure = direct.HasSecureParent || filedUnder.Any(p => p.Flag == true);
-            floorRank = filedUnder.Select(p => Math.Max(0, RankOf(p.Permission))).DefaultIfEmpty(0).Max();
+            // #3705: an unknown parent value ranks as Restricted here too: a re-file never lowers a value under it (this
+            // refuses; it never writes).
+            floorRank = filedUnder.Select(p => FilingPermission.Rank(p.Permission)).DefaultIfEmpty(0).Max();
+            floorFromUnknown = floorRank == 2 && !filedUnder.Any(p => p.Permission == InheritedAccessPermission.Restricted);
         }
 
         var noun = table.Trim().Equals(Project, StringComparison.OrdinalIgnoreCase) ? "project" : "work assignment";
@@ -1006,6 +1025,13 @@ public sealed partial class SecureRootInheritance
                     return Refusal(AccessFollowsParent.ReasonCode, $"the Access Permission written to this {noun} could not be read, so it was not written");
                 if (RankOf(option) < floorRank)
                 {
+                    if (floorFromUnknown)
+                    {
+                        return Refusal(AccessFollowsParent.ReasonCode,
+                            $"this {noun} is filed under {parents}, and a record it is filed under holds an Access Permission that " +
+                            "is not a known level (it ranks as the most restrictive), so this one's cannot be lowered; it was not written");
+                    }
+
                     return Refusal(AccessFollowsParent.ReasonCode,
                         $"this {noun} is filed under {parents}, so its Access Permission cannot be lower than " +
                         $"{(floorRank == 2 ? "Restricted" : "Limited")} (owner round 87); it was not written");

@@ -332,10 +332,32 @@ internal sealed class RestrictedFilingShareBar
         if (parents.Count == 0)
             return Parentless();
 
+        // #3707: a Direct message whose only parent is its UNANCHORED thread is filed under nothing (the unfiled-Direct rule,
+        // DirectMessageParticipantShares): the removal decides on its own value, not the thread's blank. Asked only by the
+        // removal; a recognition read that faults removes nothing.
+        if (ownValueWhenParentless)
+        {
+            var unfiledDirect = await DirectMessageParticipantShares
+                .IsUnfiledDirectMessageAsync(_dataverse, communicationId, parents, _logger, ct).ConfigureAwait(false);
+            if (unfiledDirect is null)
+            {
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: whether it is an unfiled Direct message could not be read; " +
+                    "no share was removed.", CommunicationTable, communicationId);
+                return null;
+            }
+
+            if (unfiledDirect == true)
+                return Parentless();
+        }
+
         var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (CommunicationTable, communicationId))
             .ConfigureAwait(false);
         if (answer.Status == ParentTopsStatus.NoParent)
             return Parentless();
+        // #3705: every top was read and one ranks as Restricted (Restricted, or a value that is no known level): a settled bar,
+        // for the removal and the grant alike. A read fault, a missing top or a depth/loop limit stays undecided below.
+        if (answer.AnyTopRanksAsRestricted)
+            return true;
         if (answer.Status != ParentTopsStatus.Found || answer.Value is not { } value)
         {
             _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: the Access Permission of the record it is filed under cannot be " +

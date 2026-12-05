@@ -377,6 +377,42 @@ public class ChildAccessCascadeTests : IClassFixture<ProvisionProjectTestFixture
     }
 
     /// <summary>
+    /// #3705 round 2: a BFF write that RE-FILES a work assignment under a matter whose Access Permission is no known level ranks
+    /// that matter as Restricted: a lower value is refused (it never writes), with a reason that says the value is not a known
+    /// level; Restricted itself passes. Must-not-fire: under a Limited matter the refusal names Limited, as before.
+    /// </summary>
+    [Fact]
+    public async Task ABffReFile_UnderAMatterWhoseValueIsNoKnownLevel_RefusesALowerValue_AndSaysWhy()
+    {
+        var (current, unknown, limited, workAssignment) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        OrdinaryMatter(current, Standard);
+        OrdinaryMatter(unknown, 100000003, name: "Kestrel");
+        OrdinaryMatter(limited, InheritedAccessPermission.Limited, name: "Osprey");
+        FiledWorkAssignment(_fixture, workAssignment, "sprk_regardingmatter", "sprk_matter", current);
+        static KeyValuePair<string, object?>[] ReFile(Guid matter, int value) => new[]
+        {
+            new KeyValuePair<string, object?>("sprk_regardingmatter", new EntityReference("sprk_matter", matter)),
+            new KeyValuePair<string, object?>("sprk_accesspermission", new OptionSetValue(value)),
+        };
+
+        using var scope = _fixture.Services.CreateScope();
+        var inheritance = scope.ServiceProvider.GetRequiredService<SecureRootInheritance>();
+
+        foreach (var lower in new[] { Standard, InheritedAccessPermission.Limited })
+        {
+            var refused = await inheritance.CheckRefileAsync("sprk_workassignment", workAssignment, ReFile(unknown, lower), CancellationToken.None);
+            refused!.RefusalCode.Should().Be(AccessFollowsParent.ReasonCode, $"{lower} is below an unknown value, which ranks as Restricted");
+            refused.Reason.Should().Contain("Kestrel").And.Contain("not a known level").And.NotContain("cannot be lower than");
+        }
+
+        (await inheritance.CheckRefileAsync("sprk_workassignment", workAssignment, ReFile(unknown, Restricted), CancellationToken.None))
+            .Should().BeNull("Restricted is not below an unknown value");
+
+        var underLimited = await inheritance.CheckRefileAsync("sprk_workassignment", workAssignment, ReFile(limited, Standard), CancellationToken.None);
+        underLimited!.Reason.Should().Contain("cannot be lower than Limited").And.NotContain("not a known level");
+    }
+
+    /// <summary>
     /// Verifier K1: the floor lock's own fail-closed branch — a BFF write of the Access Permission on a work assignment whose
     /// matter cannot be read is refused (<c>parent_undetermined</c>), never let through as "no floor".
     /// </summary>

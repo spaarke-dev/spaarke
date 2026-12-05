@@ -547,6 +547,24 @@ internal sealed class DirectMessageParticipantShares
         IGenericEntityService dataverse, Guid communicationId, ILogger logger, CancellationToken ct) =>
         (await ReadRecognitionAsync(dataverse, communicationId, logger, ct).ConfigureAwait(false)).Recognition;
 
+    /// <summary>
+    /// #3707 (main-session round): whether a communication whose ONLY filing parent is its thread
+    /// (<paramref name="parents"/>, from <c>ParentLineageWalk.ParentsOfAsync</c>) is an unfiled Direct message by the one rule
+    /// above (<see cref="RecognizeUnfiledDirectMessageAsync"/>): then it is filed under nothing, and its own Access Permission is
+    /// its effective value (round 81), not the unanchored thread's blank. <c>false</c> without a read when it names any other
+    /// parent, or none. <c>null</c>: the recognition read faulted (the caller decides nothing on it). For the Restricted share bar
+    /// and the access-permission reconciler only; every other caller of the walk keeps the thread as a parent.
+    /// </summary>
+    internal static async Task<bool?> IsUnfiledDirectMessageAsync(
+        IGenericEntityService dataverse, Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> parents, ILogger logger,
+        CancellationToken ct)
+    {
+        if (parents.Count == 0 || parents.Any(p => !string.Equals(p.Table, ThreadTable, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var (recognition, faulted) = await ReadRecognitionAsync(dataverse, communicationId, logger, ct).ConfigureAwait(false);
+        return faulted ? null : recognition is not null;
+    }
+
     /// <summary><see cref="RecognizeUnfiledDirectMessageAsync"/>, telling a read fault (<c>Faulted</c>) from "not recognized".</summary>
     private static async Task<(DirectMessageRecognition? Recognition, bool Faulted)> ReadRecognitionAsync(
         IGenericEntityService dataverse, Guid communicationId, ILogger logger, CancellationToken ct)

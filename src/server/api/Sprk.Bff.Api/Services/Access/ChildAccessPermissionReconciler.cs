@@ -446,7 +446,25 @@ internal sealed class ChildAccessPermissionReconciler
             }
 
             var parents = await _walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
-            if (parents.Count == 0)
+
+            // #3707: a Direct message whose only parent is its UNANCHORED thread is filed under nothing (the unfiled-Direct rule,
+            // DirectMessageParticipantShares), so its own value stands (round 81) and is never written over with the thread's
+            // blank. A recognition read that faults decides nothing: undetermined, carried.
+            var unfiledDirect = string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                ? await DirectMessageParticipantShares.IsUnfiledDirectMessageAsync(_dataverse, id, parents, _logger, ct).ConfigureAwait(false)
+                : false;
+            if (unfiledDirect is null)
+            {
+                undetermined++;
+                CarryDecided(table, id);
+                if (problems.Count < MaxProblems)
+                    problems.Add($"{table} {id:D}: whether it is an unfiled Direct message could not be read");
+                _logger.LogWarning("[CHILD-ACCESS-PERMISSION] {Table} {Id}: whether it is an unfiled Direct message could not be read; " +
+                    "its stored value is left as it is.", table, id);
+                continue;
+            }
+
+            if (parents.Count == 0 || unfiledDirect == true)
             {
                 parentless++; // round 81: its own value is the user's — never written, even after an un-file
                 // R3 (finding 9): a communication filed under nothing whose OWN value is Restricted is barred like a filed one.
@@ -479,6 +497,10 @@ internal sealed class ChildAccessPermissionReconciler
                 _logger.LogWarning(
                     "[CHILD-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
                     "its stored value is left as it is.", table, id, answer.Reason);
+                // #3705: every top was read and one ranks as Restricted (an unknown value included): nothing is written, the
+                // row stays undetermined, and the bar runs on it. A read fault or a missing top bars nothing.
+                if (answer.AnyTopRanksAsRestricted)
+                    DueForBar(table, id, written: false);
                 continue;
             }
 
