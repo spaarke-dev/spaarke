@@ -16,11 +16,16 @@ const PREVIEWABLE: Readonly<Record<string, PreviewKind>> = {
   webp: { kind: 'image', mime: 'image/webp' },
 };
 
-/** The lower-cased extension of a file name, without its dot; '' when the name has none. */
+/**
+ * The lower-cased extension of a file name, without its dot; '' when the name has none. Only 1–5 letters or digits, not all
+ * digits, count: a title such as "Smith v. Jones" or "Agreement v1.2" has a dot but no extension.
+ */
 export function extensionOf(name: string | null | undefined): string {
   const trimmed = (name ?? '').trim();
   const dot = trimmed.lastIndexOf('.');
-  return dot >= 0 ? trimmed.slice(dot + 1).toLowerCase() : '';
+  if (dot < 0) return '';
+  const extension = trimmed.slice(dot + 1).toLowerCase();
+  return /^[a-z0-9]{1,5}$/.test(extension) && !/^\d+$/.test(extension) ? extension : '';
 }
 
 /**

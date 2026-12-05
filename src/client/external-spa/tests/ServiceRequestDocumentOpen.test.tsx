@@ -452,6 +452,12 @@ describe('isNonPreviewableFileName', () => {
       undefined,
       '  ',
       'x.docx.pdf',
+      // A dot in a title is not an extension: these open their record.
+      'Smith v. Jones',
+      'Agreement v1.2',
+      'Acme Inc. Contract',
+      'Acme Inc.',
+      'Notes.',
     ]) {
       expect(isNonPreviewableFileName(name)).toBe(false);
     }

@@ -686,12 +686,12 @@ export type DocumentLibraryProps = DocumentLibraryTarget & {
   /** Called with `true` while an upload is in flight and `false` otherwise (and on unmount), so the host can hold. */
   onBusyChange?: (busy: boolean) => void;
   /**
-   * Opens the document's record (task 013, owner 2026-11-14; the Project page too since the task 023c review). A click on
-   * a document's name calls this with the document's id and the control that was activated (focus returns to it when the
-   * record opened over this one closes; null when focus is on no control); a document with no file (`hasFile === false`)
-   * is still opened (FR-15: its record shows Information only). The record template passes its child-record opener, the
-   * Project page the shell's `useOpenRecord`. With none, the name is still the grid's link (the shared grid has no
-   * plain-text name) and a click does nothing; no host in the app omits it where a Documents list can be shown.
+   * Opens the document's record (task 013, owner 2026-11-14). A click on a document's name calls this with the document's
+   * id and the control that was activated (focus returns to it when the record opened over this one closes; null when focus
+   * is on no control); a document with no file (`hasFile === false`) is still opened (FR-15: its record shows Information
+   * only). A document whose name has an extension with no preview (.docx) is downloaded instead, when the caller may
+   * download it (owner 2026-12-05). The record template's Documents section passes its child-record opener. With none, the
+   * name is still the grid's link (the shared grid has no plain-text name) and a click does nothing.
    */
   onOpenDocument?: (documentId: string, trigger: HTMLElement | null) => void;
 };
