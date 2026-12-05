@@ -116,6 +116,7 @@
 | 078 | [External to-do and event creates refuse on a failed root-name read (#1409)](078-external-create-root-name-read-fails-loud.poml) | #1409 (owner 2026-12-03) | sonnet / high | FULL | W6 | 077; UAC-r2 access review before merge | ✅ |
 | 079 | [Push names the Copy rules it skips for Sync Mode One-time; admin guide sets Sync Mode (#2181)](079-push-names-one-time-copy-rules.poml) | #2181 (owner 2026-12-04, "Preview + guide") | sonnet / high | FULL | W6 | 040 | ✅ #3648 merged 2026-12-04 (24dfe2cb9b); not deployed |
 | 080 | [Email-document lookups, sprk_relatedcommunication and sprk_parentdocument refused as mapping targets](080-email-document-lookups-refused-as-mapping-targets.poml) | word-add-in-r1 144 option A (owner go 2026-12-04 "Yes, start 080") | opus / high | FULL | W6 | 067, 068, 079; word-add-in-r1 154/155 wait for it before dev | ✅ #3685 merged 2026-12-04 (f2f8a4ec7a; UAC-r2 ACCESS PASS); not deployed |
+| 081 | [Native-create New buttons: label "New X", + icon, first after Save / first in grid (#3643)](081-native-create-new-button-label-icon-position.poml) | #3643 (owner 2026-12-04 "yes proceed with the fix") | sonnet / high | STANDARD | W6 | 051 | 🔄 |
 
 ## Phase 7 — W7 Record family service and Family tool (spec amendment 2026-10-27; design.md §12)
 
