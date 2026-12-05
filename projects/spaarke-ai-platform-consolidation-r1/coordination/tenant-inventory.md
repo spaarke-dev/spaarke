@@ -89,6 +89,17 @@ Planned later (rows will come before upload): the accelerator's four-tier team t
 
 Copilot Studio (2026-11-23 screenshot) holds three bots: **Spaarke External Workspace bot** (Published, modified 2026-07-15), **External Workspace bot** (Published, 2026-05-30) and a second **Spaarke External Workspace bot** (Published, 2026-05-11); the Registry lists two "Spaarke External Workspace bot" rows, not shared. Two same-named published bots look like a duplicate; flagged for the external-access project, not removed here. Also: Spaarke save/share and portal Teams apps, portal app `5d88b948…` (Blocked, submitted 2026-10-29). These belong to the external-access and Teams projects and are **out of scope** for this tidy-up unless the owner says otherwise.
 
+## 6. Third-party plugins that affect Spaarke (not Spaarke artifacts)
+
+Listed because their state changes what Spaarke tests see, or because Spaarke policy decides it. Every tenant-level change (Block, group scoping, switch off) is the owner's click and gets an updated row here **first** (R4).
+
+| # | Plugin | Where / who | Spaarke policy | Current state | Change trigger / who | Evidence |
+|---|---|---|---|---|---|---|
+| M1 | **Legal for Cowork** (Microsoft) v1.0.10 | Cowork plugin, dev/demo tenant; **switched on for demo@** by the owner for G6 | **D-A13 (owner, 2026-12-05): OFF for Spaarke users**, through a tenant-admin Block or group scoping that excludes Spaarke users; the user toggle is not the control. Apply it in a tenant once Spaarke's general contract review and redline summary are live there. Spaarke never calls or depends on its skills, and does not reuse its skill names or primary triggers | **ON for demo@**, kept on deliberately: the G6 collision gate and the accelerator's T-P2R still need it | Stays on until the owner Blocks it or switches it off; the owner names when. Before that click this row is updated (R4). specialist-legal-agents-r1 reports | specialist report 2026-12-05; `projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md` (branch `work/specialist-legal-agents-r1`); spaarke-dev/spaarke#3737 |
+| M2 | **Word legal plugin** (Microsoft) | Word | **D-A13: stays ON.** It runs the attorney's exported Spaarke playbook (four-column); Spaarke keeps that export working. Open item D-A14: Word redlining in our own add-in versus this plugin | Not recorded here yet; state per tenant to be confirmed by the owner | No change planned | spaarke-dev/spaarke#3737 |
+
+Phase 1 Spaarke replacements for Legal for Cowork skills (general contract review and edit, redline summary, key-term compare, obligations and deadlines, document checks) come through the normal Action/MCP path, with R4 rows in §1 or §4 before they are packaged.
+
 ## Removed
 
 | # | Artifact | Owner project | Removed on | By | Note |
