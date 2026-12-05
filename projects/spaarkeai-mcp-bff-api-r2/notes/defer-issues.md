@@ -433,3 +433,18 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-03, routing-eval run C (L2/L4/L5/L8).
 - **Gap:** a failed run says only "failed"; a configuration fault looks retryable.
 - **Fix:** persist and return a non-sensitive per-node failure category (from `NodeErrorCodes`), never raw error text (NFR-07); the description tells the model to offer a retry only for transient failures.
+
+## D-042-1 — spaarke_search_documents over the 5 s search bound → #3714
+- **Found:** 2026-12-05, task 042 (dev logs since 2026-12-02).
+- **Failure:** p95 15,902 ms (n=7), about 300 ms per hit; every call with 20 or more hits is over 5 s. All calls predate #3679 (batched detail reads, live on dev in `82100e5dfb`).
+- **Fix:** time it on `82100e5dfb` or later at 20 and 50 hits. If it is still over 5 s, remove the remaining per-hit cost.
+
+## D-042-2 — spaarke_get_briefing over the 3 s read bound → #3715
+- **Found:** 2026-12-05, task 042.
+- **Failure:** p95 16,138 ms (n=6). Every call took 3.3 s or more, because the briefing is AI-narrated over about 150 rows.
+- **Fix:** owner decision. Re-class it (start + status, or a cached narration), give the briefing its own NFR-01 bound, or cut the narration cost.
+
+## D-042-3 — spaarke_run_playbook start over the 5 s start bound → #3716
+- **Found:** 2026-12-05, task 042.
+- **Failure:** 6,259 and 6,541 ms (n=2) to start a detached run.
+- **Fix:** find what the start awaits before returning. Move anything the start answer does not need onto the run's own path, then re-time it.

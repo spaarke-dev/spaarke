@@ -92,8 +92,8 @@ Limit: **65,536 bytes** (64 KiB). Realistic maxima are the spec's 50 search hits
 | `spaarke_list_documents` | 50 documents (the service row limit) | wire | 16,998 | 16.6 | yes |
 | `spaarke_get_document` | one document | wire | 912 | 0.9 | yes |
 | `spaarke_compose_email` | 20,000-character **ASCII prose** body, 20 recipients, 50 suggested documents | wire | 33,346 | 32.6 | yes |
-| `spaarke_compose_email` | 20,000 **CJK** characters body (the schema maximum) | wire | **133,617** | 130.5 | **NO** |
-| `spaarke_compose_email` | 20,000 **double quotes** body (the schema maximum) | wire | **233,617** | 228.1 | **NO** |
+| `spaarke_compose_email` | 20,000 **CJK** characters body (the schema maximum) | wire | **133,617** | 130.5 | **NO** before the fix; now refused, 607 B (breach 5) |
+| `spaarke_compose_email` | 20,000 **double quotes** body (the schema maximum) | wire | **233,617** | 228.1 | **NO** before the fix; now refused, 607 B (breach 5) |
 | `spaarke_list_playbooks` | 20 owned + 20 public, 200-char names, 2,000-char descriptions | wire | 30,846 | 30.1 | yes (40 rows) |
 | `spaarke_list_playbooks` | 20 + 20, escape-heavy longest text | wire | 56,631 | 55.3 | yes (cut to 15, `truncated`) |
 | `spaarke_get_playbook_run` | worst-case status | builder | 678 | 0.7 | yes |
@@ -141,9 +141,23 @@ NFR-01 (named bounds):
 Not named in NFR-01 but worth a decision: `spaarke_complete_decision` took 16,635 ms and 8,487 ms (n=2), under 30 s, far over a read-class 3 s.
 
 NFR-02:
-5. **`spaarke_compose_email`** returns more than 64 KiB for a `body` of 20,000 non-ASCII characters (133,617 bytes) or 20,000 quotes (233,617 bytes), both inside the tool's own input limit. Plain ASCII prose at the limit is 33,346 bytes. No xUnit test covers a non-ASCII body at the limit. Either lower `BodyMaxLength` (a body that cannot exceed about 8,000 characters in the worst encoding), bound the returned body, or record the exception; the owner decides. `--measure` exits 1 on this row until it is resolved (the mode fails on any result of 64 KiB or more, by design).
+5. **`spaarke_compose_email`** returned more than 64 KiB for a `body` of 20,000 non-ASCII characters (133,617 bytes) or 20,000 quotes (233,617 bytes), both inside the tool's own input limit. **Fixed in task 042:**
+   - `ComposeEmailTool.RunAsync` now measures the whole result as the wire writes it (`WireBytes`). A draft that would reach 64 KiB is refused with `mcp.invalid_argument` and the fix text (`DraftTooLong`). It is never cut, because a cut body would change what the user sends.
+   - Plain prose at the 20,000-character limit still opens (33,346 bytes).
+   - Tests: `SendEmailToolAuthTests.ComposeEmail_ABodyWithinTheCharacterLimitThatEncodesPast64KiB_IsRefusedWithTheFix` (CJK and quotes) and `ComposeEmail_APlainBodyAtTheCharacterLimit_OpensUnder64KiB`.
+   - `--measure` records the two adversarial rows as expected refusals (607 bytes each) and exits 0.
 
-Nothing is filed: per the brief, breaches are reported to the caller. FR-14's 30 s rule holds on the evidence (largest 16,635 ms), so the owner rule Q3 escalation ("any tool's p95 over 30 s") is not triggered.
+Disposition:
+
+| # | Breach | Disposition |
+|---|---|---|
+| 1 | `search_documents` | D-042-1, #3714: re-measure after #3679, fix if still over. |
+| 2 | `get_briefing` | D-042-2, #3715: owner decision on the bound or the shape. |
+| 3 | `run_playbook` | D-042-3, #3716: find the start-path cost. |
+| 4 | `send_email` | Covered by the owner's D-040-3 exception (send may take up to 5 min, an irreversible user Send with up to 150 attachments). Not filed. |
+| 5 | `compose_email` size | Fixed (above). |
+
+FR-14's 30 s rule holds on the evidence (largest 16,635 ms), so the owner rule Q3 escalation ("any tool's p95 over 30 s") is not triggered.
 
 ## Other observations
 
