@@ -497,4 +497,16 @@ public sealed class DocumentRefileCoreTests
         rig.Steps.Select(s => s.Step).Should().Equal(["reparent"], "no write, no restamp");
         rig.ReconcilerReads.Should().Be(rig.Steps[0].ReconcilerReads, "no after-refile step");
     }
+
+    [Fact]
+    public void Callers_ThatNameNobody_AreRefused_WhenBuilt()
+    {
+        // uac-r2 review of #3708, K2: an impersonated re-file with an empty user id names nobody, as None with an empty
+        // communication does; both are refused before any re-file can be asked.
+        var noUser = () => DocumentRefileCaller.ForImpersonatedUser(Guid.Empty, new Mock<IDataverseRecordShareService>().Object);
+        var noCommunication = () => DocumentRefileCaller.None(Guid.Empty, new Mock<IGenericEntityService>().Object);
+
+        noUser.Should().Throw<ArgumentException>().WithParameterName("systemUserId");
+        noCommunication.Should().Throw<ArgumentException>().WithParameterName("communicationId");
+    }
 }

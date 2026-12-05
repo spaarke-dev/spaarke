@@ -224,3 +224,25 @@ Compiled callers: Sprk.Bff.Api.Services.Documents.Seed159MethodGroup, Sprk.Bff.A
 **Suites after the fix (before commit):** the five affected ArchTest classes 119/119 (guard 7/7); the affected unit tests 97/97 (core 13/13). Counts on the committed tree are in the commit report.
 
 rework: none task 159
+
+## uac-r2 access review of #3708 (2026-12-05): PASS, plus K2 and K3 added here
+
+uac-r2 passed the head 3f94625e77 on all seven conditions with no F-class finding. It raised three known limits that must be closed before any code builds a `None` or `ForImpersonatedUser` caller.
+
+- **K1 (binding on task 154, not this PR):** the core skips every check for a cleared lookup, for every caller kind; only F3 applies, when the move leaves a secure record. Task 154 must:
+  - for `None`, refuse any `ParentChanges` key that is not a document column mapped from C's regarding fields;
+  - for `None` and `ForImpersonatedUser`, refuse clearing `sprk_parentdocument`.
+
+  Written into `tasks/154-email-filing-mirror-in-reparent.poml` as a constraint and a negative criterion.
+- **K2, fixed here:** `DocumentRefileCaller.ForImpersonatedUser(Guid.Empty, …)` now throws `ArgumentException`, as `None` does for an empty communication. New test: `DocumentRefileCoreTests.Callers_ThatNameNobody_AreRefused_WhenBuilt`.
+- **K3, fixed here:** the new guard `tests/Spaarke.ArchTests/DocumentRefileCallerSitesGuardTests.cs` has an EMPTY registry of callers. A file must be registered there to build `DocumentRefileCaller.None` or `.ForImpersonatedUser`, so tasks 154 and 156 register each caller in their own PR, where the reviewer checks K1.
+  - **What it checks:**
+    - Source (`src/server/**`, `//` and `/* */` comments stripped): the qualified name, called or used as a method group, and any `using static` of `DocumentRefileCaller`.
+    - Compiled (`IlCallScan`): any BFF type whose IL references either factory (a call or an `ldftn`), whatever the receiver.
+    - A registered entry with no caller is STALE.
+  - **Controls:**
+    - Must-fire: seeded source (5 forms) and seeded compiled types (a call and a method group).
+    - Must-not-fire: `ForRequest`, `DocumentRefileCallerKind.None`, comments, and a registered caller.
+    - A STALE entry fires.
+  - **Seeding proof on real source, once:** a temporary `Services/Documents/Seed159K3.cs` calling `DocumentRefileCaller.None` gave 2 failed / 4 passed. The two failures were `UNREGISTERED caller: …Seed159K3.cs:8 builds DocumentRefileCaller.None` and `UNREGISTERED compiled caller: Sprk.Bff.Api.Services.Documents.Seed159K3 …`. The seed was removed and the guard passes 6/6.
+- **Suites before commit:** full ArchTests 3009/3009, the two guard classes 13/13, `DocumentRefileCoreTests` 16/16.

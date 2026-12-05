@@ -452,9 +452,18 @@ public sealed class DocumentRefileCaller
     }
 
     /// <summary>A user the writer acts as by impersonation: AppendTo and F3 asked as that user through
-    /// <paramref name="access"/> (<see cref="SecureRemovalCaller.ForImpersonatedUser"/>). A missing seam denies.</summary>
-    public static DocumentRefileCaller ForImpersonatedUser(Guid systemUserId, IDataverseRecordShareService? access) =>
-        new(DocumentRefileCallerKind.ImpersonatedUser, null, null, null, systemUserId, access);
+    /// <paramref name="access"/> (<see cref="SecureRemovalCaller.ForImpersonatedUser"/>). A missing seam denies. An empty
+    /// <paramref name="systemUserId"/> names nobody and is refused here (uac-r2 review of #3708, K2), as <see cref="None"/>
+    /// refuses an empty communication.</summary>
+    public static DocumentRefileCaller ForImpersonatedUser(Guid systemUserId, IDataverseRecordShareService? access)
+    {
+        if (systemUserId == Guid.Empty)
+        {
+            throw new ArgumentException("A re-file as an impersonated user names that user.", nameof(systemUserId));
+        }
+
+        return new(DocumentRefileCallerKind.ImpersonatedUser, null, null, null, systemUserId, access);
+    }
 
     /// <summary>
     /// No person, re-filing an email document of communication <paramref name="communicationId"/> to that communication's
