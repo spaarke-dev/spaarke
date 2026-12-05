@@ -6,6 +6,8 @@ source: >-
   CUAD or other third-party text.
 playbook: positions/baseline-customer.md
 side: customer
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
 title: PROFESSIONAL SERVICES AGREEMENT
 preamble: >-
   This Professional Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective
@@ -158,7 +160,8 @@ expected:
       topic: svc.payment-terms,
       clause: '7',
       status: deviation,
-      action: 'edit: net 30 from a correct invoice with a dispute right',
+      escalate: true,
+      action: 'edit: net 30 from a correct invoice with a dispute right; no withholding of work over disputed amounts',
     }
   - {
       topic: svc.warranties,
@@ -192,8 +195,8 @@ expected:
   - {
       topic: svc.independent-contractor,
       clause: '14',
-      status: fallback,
-      action: 'none (optional: misclassification indemnity, since the work is not low-risk)',
+      status: deviation,
+      action: 'edit: add an indemnity for claims that Provider personnel are Customer employees (health-data migration is not low-risk work)',
     }
   - {
       topic: svc.non-solicit,
@@ -206,6 +209,7 @@ expected:
       topic: svc.term-termination,
       clause: '16',
       status: deviation,
+      escalate: true,
       action: "edit: Customer convenience termination on 30 days' notice",
     }
   - {

@@ -6,12 +6,16 @@ source: >-
   CUAD or other third-party text.
 playbook: positions/baseline-licensee.md
 side: licensee
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
 title: SOFTWARE LICENCE AGREEMENT
 preamble: >-
   This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”)
   by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California
   (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee
-  (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”).
+  (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”). Licensee runs distribution
+  centres in Tennessee, Ohio and Texas, and told Licensor before signing that its outsourced IT provider will
+  operate the Software.
 sections:
   - num: '1'
     heading: Licence Grant
@@ -131,7 +135,12 @@ expected:
       escalate: true,
       action: 'edit: transfer to affiliates and successors on notice; change of control does not end the licence',
     }
-  - { topic: lic.term-duration, clause: '5', status: compliant, action: none }
+  - {
+      topic: lic.term-duration,
+      clause: '5',
+      status: deviation,
+      action: 'edit: the perpetual licence ends only for uncured material breach of the licence terms (Section 15 allows any breach)',
+    }
   - {
       topic: lic.fees-true-up,
       clause: '6',
@@ -157,7 +166,6 @@ expected:
       topic: lic.ip-indemnity,
       clause: '10',
       status: deviation,
-      escalate: true,
       action: 'edit: indemnity outside the cap (or a 3x super-cap); depreciated refund only as last resort',
     }
   - {

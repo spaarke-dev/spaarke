@@ -39,6 +39,63 @@ def document_xml(path):
         return z.read("word/document.xml").decode("utf-8")
 
 
+def lfs_pointer(path):
+    """*.docx is stored in Git LFS (.gitattributes); a checkout without `git lfs pull` holds pointer files."""
+    with open(path, "rb") as f:
+        return f.read(40).startswith(b"version https://git-lfs")
+
+
+def zip_parts(path):
+    """Part name -> bytes. Compared instead of the zip bytes, which depend on the zlib build (zlib-ng etc.)."""
+    with zipfile.ZipFile(path) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def paragraph_texts(path, view):
+    """Paragraph texts of a docx as Word shows them with every change rejected or accepted."""
+    from lxml import etree
+    drop = {"reject": {"ins", "moveTo"}, "accept": {"del", "moveFrom"}}[view]
+    root = etree.fromstring(document_xml(path).encode("utf-8"))
+    out = []
+    for p in root.iter(W + "p"):
+        text = []
+        for el in p.iter(W + "t", W + "delText", W + "tab"):
+            wrappers = {a.tag[len(W):] for a in el.iterancestors() if a.tag.startswith(W)}
+            if wrappers & drop:
+                continue
+            text.append("\t" if el.tag == W + "tab" else el.text or "")
+        out.append("".join(text))
+    return out
+
+
+def docx_bodies(path, spec, view):
+    paras = paragraph_texts(path, view)
+    bodies = {}
+    for s in spec["sections"]:
+        head = f"{s['num']}.\t{s['heading']}."
+        hits = [p for p in paras if p.startswith(head)]
+        assert len(hits) == 1, f"{path}: section {s['num']} heading found {len(hits)} times"
+        rest = hits[0][len(head):]
+        bodies[s["num"]] = rest[1:] if rest.startswith(" ") else rest
+    return bodies
+
+
+def markup_bodies(path, spec, view):
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    drop, keep = (r"\[\+.*?\+\]", r"\[-(.*?)-\]") if view == "reject" else (r"\[-.*?-\]", r"\[\+(.*?)\+\]")
+    bodies = {}
+    for s in spec["sections"]:
+        head = f"**{s['num']}. {s['heading']}.** "
+        hits = [ln for ln in lines if ln.startswith(head)]
+        assert len(hits) == 1, f"{path}: section {s['num']} found {len(hits)} times"
+        bodies[s["num"]] = re.sub(keep, r"\1", re.sub(drop, "", hits[0][len(head):]))
+    return bodies
+
+
 class GoldenSpecTests(unittest.TestCase):
     def test_every_contract_practice_has_a_golden_set(self):
         for practice in CONTRACT_PRACTICES:
@@ -91,8 +148,18 @@ class GoldenSpecTests(unittest.TestCase):
 
 
 class GoldenCorpusTests(unittest.TestCase):
+    def setUp(self):
+        for practice, path, spec in specs():
+            corpus = os.path.join(os.path.dirname(path), "corpus")
+            for suffix in ("clean", "redline"):
+                docx_path = os.path.join(corpus, f"{spec['id']}-{suffix}.docx")
+                if os.path.isfile(docx_path) and lfs_pointer(docx_path):
+                    self.skipTest(f"{docx_path} is a Git LFS pointer in this checkout (*.docx filter=lfs); "
+                                  "run git lfs pull")
+
     def test_committed_corpus_is_what_the_builder_makes(self):
-        """Rebuild into a temp folder: the bytes must match the committed files (edit the YAML, never the corpus)."""
+        """Rebuild into a temp folder: the content must match the committed files (edit the YAML, never the
+        corpus). Docx files are compared part by part, the text markup byte for byte."""
         for practice, path, spec in specs():
             committed = os.path.join(os.path.dirname(path), "corpus")
             with self.subTest(spec=spec["id"]), tempfile.TemporaryDirectory() as tmp:
@@ -100,11 +167,27 @@ class GoldenCorpusTests(unittest.TestCase):
                     name = os.path.basename(built)
                     mine = os.path.join(committed, name)
                     self.assertTrue(os.path.isfile(mine), f"{name} not committed; run build_contract_corpus.py")
-                    with open(built, "rb") as a, open(mine, "rb") as b:
-                        want, have = a.read(), b.read()
-                    if have.startswith(b"version https://git-lfs"):
-                        self.skipTest(f"{name} is a Git LFS pointer in this checkout (*.docx filter=lfs); run git lfs pull")
-                    self.assertEqual(want, have, f"{name} differs; run build_contract_corpus.py")
+                    if name.endswith(".docx"):
+                        self.assertEqual(zip_parts(built), zip_parts(mine), f"{name} differs; run build_contract_corpus.py")
+                    else:
+                        with open(built, "rb") as a, open(mine, "rb") as b:
+                            self.assertEqual(a.read(), b.read(), f"{name} differs; run build_contract_corpus.py")
+
+    def test_redline_and_text_markup_agree(self):
+        """Reject-all of the redline is the clean contract; accept-all and reject-all of the redline match the
+        same views of the text markup, section by section (moved text included)."""
+        for practice, path, spec in specs():
+            corpus = os.path.join(os.path.dirname(path), "corpus")
+            red = os.path.join(corpus, f"{spec['id']}-redline.docx")
+            clean = os.path.join(corpus, f"{spec['id']}-clean.docx")
+            md = os.path.join(corpus, f"{spec['id']}-text-markup.md")
+            originals = {s["num"]: s["body"] for s in spec["sections"]}
+            with self.subTest(spec=spec["id"], view="clean"):
+                self.assertEqual(docx_bodies(clean, spec, "accept"), originals)
+                self.assertEqual(docx_bodies(red, spec, "reject"), originals)
+            for view in ("reject", "accept"):
+                with self.subTest(spec=spec["id"], view=view):
+                    self.assertEqual(docx_bodies(red, spec, view), markup_bodies(md, spec, view))
 
     def test_redline_has_each_kind_and_clean_has_none(self):
         tags = {"ins": 2, "del": 2, "moveFrom": 1, "moveTo": 1, "rPrChange": 1, "commentRangeStart": 1}
@@ -132,12 +215,13 @@ class GoldenCorpusTests(unittest.TestCase):
             with self.subTest(spec=spec["id"]):
                 self.assertTrue(text.startswith(f"<!-- {spec['source']} -->"))
                 for c in spec["markup"]["changes"]:
-                    if c["kind"] in ("delete", "replace", "move"):
+                    if c["kind"] in ("delete", "replace"):
                         self.assertIn(f"[-{c['text']}-]", text, c["id"])
                     if c["kind"] in ("insert", "replace"):
                         self.assertIn(f"[+{c['new']}+]", text, c["id"])
-                    if c["kind"] == "move":
-                        self.assertIn(f"[+{c['text']}+]", text, c["id"])
+                    if c["kind"] == "move":  # the separating space moves with the text, at both ends
+                        self.assertEqual(text.count(f"[- {c['text']}-]"), 1, c["id"])
+                        self.assertEqual(text.count(f"[+ {c['text']}+]"), 1, c["id"])
                     if c["kind"] == "format":
                         self.assertNotIn(f"[-{c['text']}", text, "format changes have no text-markup form")
 
@@ -173,6 +257,17 @@ class SpecCheckControls(unittest.TestCase):
         spec["markup"]["comments"][0]["section"] = "99"
         self.assertRefused(spec, "unknown section")
 
+    def test_missing_scope_author_or_date_is_refused(self):
+        spec = self.base()
+        del spec["expected_applies_to"]
+        self.assertRefused(spec, "expected_applies_to")
+        spec = self.base()
+        del spec["markup"]["author"]
+        self.assertRefused(spec, "markup.author")
+        spec = self.base()
+        spec["markup"]["date"] = "20 November 2026"
+        self.assertRefused(spec, "markup.date")
+
     def test_duplicate_id_is_refused(self):
         spec = self.base()
         spec["markup"]["comments"][0]["id"] = spec["markup"]["changes"][0]["id"]
@@ -183,6 +278,13 @@ class SpecCheckControls(unittest.TestCase):
         c = next(c for c in spec["markup"]["changes"] if c["kind"] == "delete")
         c["text"] = "this phrase is not in the contract"
         self.assertRefused(spec, "exactly once")
+
+    def test_move_at_section_start_is_refused(self):
+        spec = self.base()
+        c = next(c for c in spec["markup"]["changes"] if c["kind"] == "move")
+        sec = next(s for s in spec["sections"] if s["num"] == c["section"])
+        sec["body"] = c["text"] + " Trailing sentence."
+        self.assertRefused(spec, "must follow a space")
 
     def test_overlapping_changes_are_refused(self):
         spec = self.base()

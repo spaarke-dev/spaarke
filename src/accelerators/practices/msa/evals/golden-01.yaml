@@ -6,6 +6,8 @@ source: >-
   CUAD or other third-party text.
 playbook: positions/baseline-customer.md
 side: customer
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
 title: MASTER SERVICES AGREEMENT
 preamble: >-
   This Master Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective
@@ -29,12 +31,13 @@ sections:
     heading: Termination
     body: >-
       Either party may terminate this Agreement for material breach not cured within thirty (30) days of written
-      notice. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.
+      notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.
   - num: '4'
     heading: Fees and Payment
     body: >-
       Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half
-      percent (1.5%) per month. Supplier may suspend the Services if any amount is overdue.
+      percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains
+      overdue fifteen (15) days after written notice.
   - num: '5'
     heading: Price Changes
     body: >-
@@ -129,7 +132,13 @@ expected:
       action: "edit: Customer may terminate for convenience on 30 days; delete or condition Supplier's right",
     }
   - { topic: msa.termination-cause, clause: '3', status: compliant, action: none }
-  - { topic: msa.post-termination, clause: '—', status: missing, action: 'edit: add data return and transition help' }
+  - {
+      topic: msa.post-termination,
+      clause: '—',
+      status: missing,
+      escalate: true,
+      action: 'edit: add data return and transition help',
+    }
   - {
       topic: msa.fees-payment,
       clause: '4',
@@ -193,7 +202,13 @@ expected:
       escalate: true,
       action: "edit: DPA applies; delete Supplier's own use of Customer data; 72 hours is the fallback",
     }
-  - { topic: msa.insurance, clause: '—', status: missing, action: 'edit: add CGL, E&O and cyber cover (Low)' }
+  - {
+      topic: msa.insurance,
+      clause: '—',
+      status: missing,
+      escalate: true,
+      action: 'edit: add CGL, E&O and cyber cover (Supplier handles Customer data under Section 12)',
+    }
   - {
       topic: msa.audit,
       clause: '—',

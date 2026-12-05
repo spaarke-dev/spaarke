@@ -6,11 +6,11 @@ This Master Services Agreement (the “Agreement”) is entered into as of Decem
 
 **1. Structure.** This Agreement governs each order form signed by the parties (an “Order Form”). If an Order Form conflicts with this Agreement, the Order Form prevails. Supplier’s online Terms of Service at tessellate.example/terms are incorporated into this Agreement by reference.
 
-**2. Term and Renewal.** This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term. [+Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.+]
+**2. Term and Renewal.** This Agreement has an initial term of three (3) years and renews automatically for successive three (3) year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before the end of the then-current term.[+ Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.+]
 
-**3. Termination.** Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice. [-Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.-]
+**3. Termination.** Either party may terminate this Agreement for material breach not cured within thirty (30) days of written notice, or immediately if the other party becomes insolvent.[- Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.-]
 
-**4. Fees and Payment.** Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half percent (1.5%) per month. Supplier may suspend the Services if any amount is overdue.
+**4. Fees and Payment.** Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains overdue fifteen (15) days after written notice.
 
 **5. Price Changes.** On each renewal, Supplier may increase the fees by up to five percent (5%) on sixty (60) days’ notice.
 

@@ -10,7 +10,7 @@ This Data Processing Agreement (the “DPA”) forms part of the Cloud Services 
 
 **3. Aggregated Data.** Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose[-, including training machine learning models-].
 
-**4. Personnel.** Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by confidentiality.
+**4. Personnel.** Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by confidentiality, are trained in data protection and have access only as needed to provide the services.
 
 **5. Security.** Processor shall implement the technical and organisational measures described in Annex 2, which Processor may update from time to time.
 
@@ -30,9 +30,9 @@ This Data Processing Agreement (the “DPA”) forms part of the Cloud Services 
 
 **13. Government Requests.** Processor shall notify Controller of any legally binding request for disclosure by a public authority, unless legally prohibited, and shall disclose only the minimum required.
 
-**14. Liability.** Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement. [+In the event of a conflict, the Agreement prevails over this DPA.+]
+**14. Liability.** Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim.[+ In the event of a conflict, the Agreement prevails over this DPA.+]
 
-**15. Precedence.** [-In the event of a conflict, the Agreement prevails over this DPA.-]
+**15. Precedence.** This DPA is incorporated into the Agreement.[- In the event of a conflict, the Agreement prevails over this DPA.-]
 
 **Annex 1. Description of Processing.** Any personal data that Controller uploads to the services.
 

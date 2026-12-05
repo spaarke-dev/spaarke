@@ -11,7 +11,9 @@ counterparty's markup. From it this script writes, into evals/corpus/:
                          (w:ins, w:del, replace = w:del + w:ins, w:moveFrom/w:moveTo, w:rPrChange, comments)
   <id>-text-markup.md    the same changes as text markup: [-deleted-] and [+inserted+]; a move shows as a delete
                          and an insert; formatting changes and comments have no text-markup form
-The markup list in the YAML is the expected change list for the markup reader (task 5).
+The markup list in the YAML is the expected change list for the markup reader (task 5). A move's `text` is the
+sentence; in both files the move also carries the space that separates it from the text before it, so the reader
+sees " <text>" at both ends. The `expected` rows judge the clean contract (expected_applies_to: clean).
 
 Output is byte-reproducible (fixed core properties, comment dates and zip timestamps), so a test can rebuild the
 corpus and compare it with the committed files. Every document is synthetic: fictional parties, text written for
@@ -71,11 +73,19 @@ def check_spec(spec):
     nums = [s["num"] for s in spec["sections"]]
     if len(set(nums)) != len(nums):
         raise ValueError(f"{spec['id']}: duplicate section numbers")
+    if spec.get("expected_applies_to") != "clean":
+        raise ValueError(f"{spec['id']}: expected_applies_to must be 'clean' (the rows judge the clean contract)")
+    markup = spec.get("markup") or {}
+    # Without author and date every w:ins/w:del gets an empty attribute and comment dates fall back to the build
+    # time, which breaks reproducibility.
+    if not isinstance(markup.get("author"), str) or not markup["author"].strip():
+        raise ValueError(f"{spec['id']}: markup.author is required")
+    if not isinstance(markup.get("date"), str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", markup["date"]):
+        raise ValueError(f"{spec['id']}: markup.date must be a quoted UTC time like '2026-11-20T10:00:00Z'")
     for e in spec["expected"]:
         _keys(e, *EXPECTED_KEYS, f"{spec['id']} expected {e.get('topic')}")
         if e["status"] not in STATUSES:
             raise ValueError(f"{spec['id']} {e['topic']}: unknown status {e['status']!r}")
-    markup = spec.get("markup") or {}
     ids = set()
     for c in markup.get("changes", []):
         if c.get("kind") not in KINDS:
@@ -128,7 +138,13 @@ def section_events(spec, num):
                 events.append((at, at, "insert", c))
             else:
                 at = _once(body, c["text"], c["id"])
-                events.append((at, at + len(c["text"]), "move-from" if c["kind"] == "move" else c["kind"], c))
+                end = at + len(c["text"])
+                if c["kind"] == "move":
+                    if at == 0 or body[at - 1] != " ":
+                        raise ValueError(f"{c['id']}: a moved sentence must follow a space in its section, so the "
+                                         "separating space can move with it")
+                    at -= 1  # the separating space moves with the text (see moved_text)
+                events.append((at, end, "move-from" if c["kind"] == "move" else c["kind"], c))
         if c["kind"] == "move" and c["to_section"] == num:
             events.append((len(body), len(body), "move-to", c))
     for k in markup.get("comments", []):
@@ -140,6 +156,13 @@ def section_events(spec, num):
         if a[1] > b[0] and a[1] != a[0]:
             raise ValueError(f"section {num}: {a[3]['id']} and {b[3]['id']} overlap")
     return body, events
+
+
+def moved_text(dest_body, item):
+    """The text a move inserts at the end of the destination section: the moved sentence with its separating
+    space, as the move source marks it. Reject-all then gives the clean contract and accept-all leaves no stray
+    space at either end."""
+    return ("" if dest_body.endswith(" ") else " ") + item["text"]
 
 
 # ---------- docx ----------
@@ -176,6 +199,8 @@ def _to_del_text(run):
 
 def build_docx(spec, path, redline):
     d = docx.Document()
+    if not hasattr(d, "add_comment"):
+        raise RuntimeError("build_contract_corpus.py needs python-docx 1.2 or later (Document.add_comment)")
     heading_para(d, spec["title"])
     d.add_paragraph(spec["preamble"])
     markup = spec.get("markup") or {}
@@ -224,7 +249,7 @@ def build_docx(spec, path, redline):
                 wrappers.append((r, ("moveFrom", item)))
                 runs_by_change.setdefault(item["id"], []).append(r)
             elif kind == "move-to":
-                r = p.add_run(" " + item["text"] if not body.endswith(" ") else item["text"])
+                r = p.add_run(moved_text(body, item))
                 wrappers.append((r, ("moveTo", item)))
             pos = max(pos, end)
         plain((" " if first else "") + body[pos:])
@@ -303,7 +328,7 @@ def text_markup(spec):
             elif kind == "replace":
                 pieces.append(f"[-{body[at:end]}-][+{item['new']}+]")
             elif kind == "move-to":
-                pieces.append(f" [+{item['text']}+]")
+                pieces.append(f"[+{moved_text(body, item)}+]")
             else:  # format, comment: no text-markup form
                 pieces.append(body[at:end])
             pos = max(pos, end)

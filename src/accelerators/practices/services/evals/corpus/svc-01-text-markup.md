@@ -16,7 +16,7 @@ This Professional Services Agreement (the “Agreement”) is entered into as of
 
 **6. Fees and Expenses.** Fees are charged on a time and materials basis at the rates in Exhibit B. Provider will invoice reasonable travel expenses at cost plus ten percent (10%).
 
-**7. Payment.** Invoices are payable within thirty (30) days. [-Provider may withhold Deliverables and work in progress until all invoices are paid in full.-]
+**7. Payment.** Invoices are payable within thirty (30) days.[- Provider may withhold Deliverables and work in progress until all invoices are paid in full.-]
 
 **8. Warranty.** Provider warrants that the Services will be performed in a professional and workmanlike manner consistent with industry standards. Customer’s sole remedy is re-performance of the non-conforming Services.
 
@@ -34,7 +34,7 @@ This Professional Services Agreement (the “Agreement”) is entered into as of
 
 **15. Non-Solicitation.** For twenty-four (24) months after the last Statement of Work ends, Customer shall not hire any person who performed Services.
 
-**16. Term and Termination.** This Agreement continues until every Statement of Work is complete. Either party may terminate a Statement of Work for material breach not cured within thirty (30) days of written notice. [+Provider may withhold Deliverables and work in progress until all invoices are paid in full.+]
+**16. Term and Termination.** This Agreement continues until every Statement of Work is complete. Either party may terminate a Statement of Work for material breach not cured within thirty (30) days of written notice.[+ Provider may withhold Deliverables and work in progress until all invoices are paid in full.+]
 
 **17. Insurance.** Provider shall maintain commercial general liability insurance of USD 1 million per occurrence.
 

@@ -6,6 +6,8 @@ source: >-
   CUAD or other third-party text.
 playbook: positions/baseline-controller.md
 side: controller
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
 title: DATA PROCESSING AGREEMENT
 preamble: >-
   This Data Processing Agreement (the “DPA”) forms part of the Cloud Services Agreement dated October 1, 2026
@@ -32,7 +34,7 @@ sections:
     heading: Personnel
     body: >-
       Processor shall ensure that the persons it authorises to process Customer Personal Data are bound by
-      confidentiality.
+      confidentiality, are trained in data protection and have access only as needed to provide the services.
   - num: '5'
     heading: Security
     body: >-
@@ -82,10 +84,11 @@ sections:
     heading: Liability
     body: >-
       Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the
-      Agreement.
+      Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding
+      the claim.
   - num: '15'
     heading: Precedence
-    body: In the event of a conflict, the Agreement prevails over this DPA.
+    body: This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA.
   - num: Annex 1
     heading: Description of Processing
     body: Any personal data that Controller uploads to the services.
@@ -187,6 +190,7 @@ expected:
       topic: dpa.records-compliance,
       clause: '—',
       status: missing,
+      escalate: true,
       action: 'edit: add Article 30(2) records and notice when Processor can no longer comply',
     }
   - {

@@ -2,7 +2,7 @@
 
 # SOFTWARE LICENCE AGREEMENT
 
-This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”).
+This Software Licence Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective Date”) by and between Veridyne Software, Inc., a California corporation with offices in San Jose, California (“Licensor”), and Ostrander Logistics Corp., a Delaware corporation with offices in Memphis, Tennessee (“Licensee”), for Licensor’s RouteWise route-planning software (the “Software”). Licensee runs distribution centres in Tennessee, Ohio and Texas, and told Licensor before signing that its outsourced IT provider will operate the Software.
 
 **1. Licence Grant.** Licensor grants Licensee a non-exclusive, non-transferable licence to install and use the Software at Licensee’s Memphis, Tennessee facility for Licensee’s internal business purposes.
 
@@ -26,11 +26,11 @@ This Software Licence Agreement (the “Agreement”) is entered into as of Dece
 
 **11. Limitation of Liability.** Licensor’s aggregate liability shall not exceed the support fees paid in the twelve (12) months preceding the claim. Licensee’s liability for breach of Section 3 is unlimited. Neither party is liable for consequential damages.
 
-**12. Ownership and Feedback.** Licensor owns the Software and all configurations, integrations and outputs that Licensee creates with it. [-Licensor may use any Feedback without restriction.-]
+**12. Ownership and Feedback.** Licensor owns the Software and all configurations, integrations and outputs that Licensee creates with it.[- Licensor may use any Feedback without restriction.-]
 
 **13. Usage Data.** The Software sends usage and telemetry data, including the shipment records it processes, to Licensor, which may use them to improve its products and to train machine learning models.
 
-**14. Confidentiality.** Licensee shall keep the Software and its Documentation confidential. [+Licensor may use any Feedback without restriction.+]
+**14. Confidentiality.** Licensee shall keep the Software and its Documentation confidential.[+ Licensor may use any Feedback without restriction.+]
 
 **15. Termination.** Licensor may terminate this Agreement and the licence immediately on any breach by Licensee. On termination, Licensee shall immediately cease all use and destroy all copies.[- Licensor may disable the Software remotely on termination.-]
 
