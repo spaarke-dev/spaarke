@@ -103,7 +103,8 @@ public sealed class DataverseWebApiRecordTypeSeederTests
     public void T186_L54_EveryEntityTheFieldMappingSeederBinds_IsARecordTypeThisSeederCreates()
     {
         var seeded = DataverseWebApiRecordTypeSeeder.SeedRecordTypes.Select(r => r.LogicalName).ToHashSet();
-        var bound = DataverseWebApiFieldMappingSeeder.SeedProfiles.Select(p => p.TargetEntityLogicalName).Append("sprk_matter");
+        var bound = DataverseWebApiFieldMappingSeeder.SeedProfiles
+            .SelectMany(p => new[] { p.SourceEntityLogicalName, p.TargetEntityLogicalName });
 
         bound.Should().OnlyContain(n => seeded.Contains(n));
 
