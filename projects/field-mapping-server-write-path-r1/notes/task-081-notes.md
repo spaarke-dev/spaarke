@@ -1,0 +1,31 @@
+# Task 081 — native-create New buttons: "New X", the + icon, first after Save (#3643)
+
+Owner direction 2026-12-04: "yes proceed with the fix". A text "+" in the label was never intended.
+
+## Defect
+
+`Merge-NativeCreateRibbon.ps1` wrote the labels "+New {label}" and set the icon `CommandBarNewIcon`, so the 8 buttons showed the + icon and the text "+New X".
+
+The form button also sat on `MainTab.Actions` at sequence 1. That group is the last form group, so New came after every other group, not after Save.
+
+## Change (task/fm-081, f07ae17916; PR #3704)
+
+- **Label:** Alt and LabelText are "New {label}"; the tooltip is unchanged and the icon stays `CommandBarNewIcon`.
+- **Form button:** `Mscrm.Form.{t}.MainTab.Save` at sequence 11. Save is at 10, SaveAndClose at 30, and the next control at 15 or more (theme r3 ribbon feed, 2026-12-04).
+- **Grid button** (To Do and Email only): `Mscrm.HomepageGrid.{t}.MainTab.Management` at sequence 5, first. The platform New is at 10.
+- **Collisions:** none.
+- **Idempotent:** the generator drops every earlier `sprk.NativeCreate.*` node first.
+- **`-Verify`** now judges the label, the group and the sequence.
+- **Pester tests and ArchTest:** extended.
+- **Theme r3:** removed its rows for these buttons from `command-bar-standard.json`, so this generator owns them alone.
+
+## Gates
+
+- Pester 5.7.1: 47/47 (Pester 6.2 breaks this file on an earlier error).
+- ArchTests (`NativeCreate|SecureChildNewCommand`): 19/19.
+- Negative control: against the old generator, 4 new tests fail.
+
+## Not done
+
+- **Dev:** not applied. Applying it means re-running the generator on a fresh export and importing (owner's go). Then Publish All, Regenerate ribbon metadata, check the app feed, and commit the re-exported SpaarkeMaster copies. Wait until theme r3 reports its import done.
+- **Out of scope (owner question):** the wizard list buttons in `src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml` carry a text "+": Matter, Project, Event, Document ("+New X") and Work Assignment ("+Assign Work"). The SecureChild subgrid already reads "New {label}".
