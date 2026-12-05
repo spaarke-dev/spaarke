@@ -91,6 +91,8 @@ internal static class ArchivedEmlNarrowing
             {
                 ["sprk_isinternalonly"] = internalOnly,
                 ["_sprk_communicationthread_value"] = threadId.ToString(),
+                // Task 160: the Web API answers a selected, unset choice as an explicit null (an ABSENT one hides).
+                ["sprk_accesspermission"] = null,
             });
             Add("sprk_communicationthreads", "sprk_communicationthreadid", threadId, new Dictionary<string, object?>
             {
