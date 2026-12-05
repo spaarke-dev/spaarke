@@ -1143,7 +1143,8 @@ public class ExternalDocumentNarrowingGuardTests
                      // Round 4d (#2199, #2200): still a snapshot / a Record-path check on sprk_documents, now narrowed.
                      "Sprk.Bff.Api.Api.Filters.SemanticSearchAuthorizationFilter::AuthorizeDocumentIdsScopeAsync",
                      "Sprk.Bff.Api.Api.Ai.RagEndpoints::SendToIndex",
-                     "Sprk.Bff.Api.Api.DataverseDocumentsEndpoints::AuthorizeRefileTargetsAsync",
+                     // Task 159 (word-add-in-r1): the PUT route's target check moved into the one document re-file core.
+                     "Sprk.Bff.Api.Services.Documents.DocumentRefileCore::AuthorizeAsRequestCallerAsync",
                  })
         {
             Assert.True(uses.ContainsKey(site), $"{site} should be seen using a document decision shape (a snapshot or a Record-path check on sprk_documents) — the scan lost its signal.");
