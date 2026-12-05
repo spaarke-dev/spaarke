@@ -2477,6 +2477,9 @@ If manual recovery fails repeatedly, file a GitHub Issue with:
     [ ] Confirm cost drift alerts configured in Azure
     [ ] Update project #2 (portfolio board) with the new customer entry
     [ ] Copilot agent gate (6f): Retired 2026-11-25 — skip; record "6f retired" (#3173)
+    [ ] Legal for Cowork (D-A13, #3737; guide §7.13): record it in runs/{runId}.md § Tenant settings as
+        planned | blocked | scoped-out | left-on-by-customer, with the Word policy "Legal Skills in M365 Copilot in Word" = on.
+        The click is the customer admin's (or the owner's in a Spaarke tenant), never the operator's.
 ```
 
 **Bucket B HIGH#10 SESSION 18**: When `$script:RegistryStale = $true`, replace the final summary above with the WARNING variant:
