@@ -26,6 +26,14 @@
                      nativeNew = kept: the form and subgrid New are reported, never a failure (an owner decision, see the config's
                      ownerQuestion). With homeGridNew = hidden (budget, KPI assessment: created only in a matter's context, owner OQ-1)
                      Mscrm.HomepageGrid.<t>.NewRecord must be ABSENT.
+                     LABEL AND POSITION of the buttons the merge script owns (sprk.NativeCreate.<t>.Form.New and, where gridButton = add,
+                     sprk.NativeCreate.<t>.Grid.New; #3643): Alt and LabelText must read "New <label>" with no text "+" (the + icon is the
+                     plus), the form button must sit in group Mscrm.Form.<t>.MainTab.Save at Sequence 11-29 (directly after Save at 10; the
+                     next platform control is at 15 or more, SaveAndClose at 30), and the home-grid button in group
+                     Mscrm.HomepageGrid.<t>.MainTab.Management at Sequence 0-9 (first: the platform New is at 10). A "+New <label>" label, a
+                     form New in any other group (the old MainTab.Actions group is the LAST form group) or outside 11-29, a grid New outside
+                     the Management group or at 10 or more, or a placement that could not be read, FAILS and is named. The wizard grid
+                     buttons the merge does not own (gridButton = existing) are not judged here.
       ALSO PRESENT   A table whose config entry has alsoPresent (the Event form's Add Memo, which creates through the BFF) must show
                      those buttons; a missing one FAILS and is named.
       RETIRED        A table whose config entry has mustBeAbsent (the KPI subgrid's "Add KPI Assessment" button, removed in task 066: the subgrid's
@@ -61,9 +69,12 @@
 .PARAMETER InputJson
     Offline mode: judge a captured observation instead of reading an environment (no network, no token). Shape:
     { "tables": { "<t>": { "quickCreate": "off"|"on", "present": [ "<ribbon button id found in the effective ribbon>", ... ],
-                           "newRule": "table"|"no-table"|"absent" } } }
+                           "newRule": "table"|"no-table"|"absent",
+                           "placement": { "<sprk.NativeCreate.<t>.Form.New or .Grid.New>": { "group": "<the Group id the button sits in>",
+                                          "sequence": "<its Sequence>", "label": "<LabelText as shown>", "alt": "<Alt as shown>" } } } } }
     "present" lists which of the checked button ids exist; "newRule" is the state of the subgrid New rule (read only for a table with
-    subgridRule = true). A table missing from the file is UNKNOWN. Used by the Pester tests
+    subgridRule = true); "placement" is read for the buttons the merge script owns (label and position, see LABEL AND POSITION).
+    A table missing from the file is UNKNOWN. Used by the Pester tests
     (a passing fixture and failing fixtures) and to re-judge a saved capture.
 
 .PARAMETER Config
@@ -115,6 +126,56 @@ function Get-CheckedIds {
     [pscustomobject]@{ MustBeAbsent = $mustBeAbsent; MustBePresent = $mustBePresent; Retired = $retired; Reported = $reported; NewIds = $newIds }
 }
 
+function Get-OwnedButtonExpectation {
+    # The label and position the merge script (Merge-NativeCreateRibbon.ps1) gives the New buttons it owns on a redirected table
+    # (#3643): form New first after Save (group MainTab.Save, Sequence 11 - Save is at 10, the next platform control at 15 or more,
+    # SaveAndClose at 30), home-grid New first (group MainTab.Management, Sequence 5 - the platform New is at 10).
+    # Evidence: theme r3 ribbon feed read 2026-12-04 (projects/spaarke-mda-darkmode-theme-r3/notes/task-044-notes.md).
+    param([Parameter(Mandatory)] $Entry)
+    $t = $Entry.table
+    if ($Entry.nativeNew -ne 'redirected') { return @() }
+    $label = "New $($Entry.label)"
+    $owned = @([pscustomobject]@{ Id = "sprk.NativeCreate.$t.Form.New"; Group = "Mscrm.Form.$t.MainTab.Save"; MinSequence = 11; MaxSequence = 29; Label = $label })
+    if ($Entry.gridButton -eq 'add') {
+        $owned += [pscustomobject]@{ Id = "sprk.NativeCreate.$t.Grid.New"; Group = "Mscrm.HomepageGrid.$t.MainTab.Management"; MinSequence = 0; MaxSequence = 9; Label = $label }
+    }
+    return $owned
+}
+
+function Get-ButtonPlacement {
+    # Pure: reads one ribbon XML document's text and returns, for each requested button id found in it, the Group it sits in, its
+    # Sequence and its Alt / LabelText as shown ($LocLabels:<id> references are resolved through the document's LocLabels, language
+    # 1033). A text that is not XML, or a button that is not in it, yields nothing for that id.
+    param([Parameter(Mandatory)] [string] $Text, [Parameter(Mandatory)] [string[]] $Ids)
+    $found = @{}
+    try { [xml] $doc = $Text } catch { return $found }
+    $resolve = {
+        param([string] $value)
+        if ($value -like '$LocLabels:*') {
+            $labelId = $value.Substring('$LocLabels:'.Length)
+            $title = $doc.SelectSingleNode("//*[local-name()='LocLabel' and @Id='$labelId']//*[local-name()='Title' and @languagecode='1033']")
+            if ($title) { return $title.GetAttribute('description') }
+            return $value
+        }
+        return $value
+    }
+    foreach ($id in $Ids) {
+        $button = $doc.SelectSingleNode("//*[local-name()='Button' and @Id='$id']")
+        if (-not $button) { continue }
+        $group = ''
+        for ($n = $button.ParentNode; $n -is [System.Xml.XmlElement]; $n = $n.ParentNode) {
+            if ($n.LocalName -eq 'Group') { $group = $n.GetAttribute('Id'); break }
+        }
+        $found[$id] = [pscustomobject]@{
+            group = $group
+            sequence = $button.GetAttribute('Sequence')
+            label = (& $resolve $button.GetAttribute('LabelText'))
+            alt = (& $resolve $button.GetAttribute('Alt'))
+        }
+    }
+    return $found
+}
+
 function Get-TableVerdict {
     # Pure: an expected entry and an observation ($null = not observed) -> a verdict row. No I/O.
     param([Parameter(Mandatory)] $Entry, $Observation)
@@ -141,6 +202,27 @@ function Get-TableVerdict {
     }
     foreach ($id in $ids.MustBePresent) {
         if ($present -notcontains $id) { $problems += "the redirect button is missing: $id" }
+    }
+    # Label and position of the New buttons the merge script owns (#3643). A button that is missing is reported above, not here.
+    foreach ($owned in @(Get-OwnedButtonExpectation $Entry)) {
+        if ($present -notcontains $owned.Id) { continue }
+        $placed = if ($Observation.placement) { $Observation.placement.PSObject.Properties[$owned.Id] } else { $null }
+        if (-not $placed) { $problems += "the label and position of $($owned.Id) were not observed"; continue }
+        $p = $placed.Value
+        foreach ($pair in @(@('LabelText', [string]$p.label), @('Alt', [string]$p.alt))) {
+            $shown = $pair[1]
+            if ([string]::IsNullOrWhiteSpace($shown) -or $shown -like '$LocLabels:*') { $problems += "$($owned.Id) $($pair[0]) was not readable (expected '$($owned.Label)')" }
+            elseif ($shown.TrimStart().StartsWith('+')) { $problems += "$($owned.Id) $($pair[0]) is '$shown': a text '+' repeats the + icon (expected '$($owned.Label)')" }
+            elseif ($shown -cne $owned.Label) { $problems += "$($owned.Id) $($pair[0]) is '$shown' (expected '$($owned.Label)')" }
+        }
+        $seq = 0
+        $seqOk = [int]::TryParse([string]$p.sequence, [ref] $seq)
+        if ([string]$p.group -ne $owned.Group) {
+            $problems += "$($owned.Id) is in group '$($p.group)' (expected $($owned.Group): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Save' } else { 'first in the list view' }) + ')'
+        }
+        elseif (-not $seqOk -or $seq -lt $owned.MinSequence -or $seq -gt $owned.MaxSequence) {
+            $problems += "$($owned.Id) is at Sequence '$($p.sequence)' (expected $($owned.MinSequence)-$($owned.MaxSequence): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Save at 10' } else { 'before the platform New at 10' }) + ')'
+        }
     }
     if ($Entry.subgridRule -eq $true) {
         $rule = [string]$Observation.newRule
@@ -185,18 +267,20 @@ else {
     $api = "$EnvironmentUrl/api/data/v9.2"
     Add-Type -AssemblyName System.IO.Compression
 
-    function Get-RibbonIds([string] $table) {
+    function Get-RibbonIds([string] $table, [string[]] $ownedIds) {
         $r = Invoke-RestMethod -Headers $headers -Method Get -Uri "$api/RetrieveEntityRibbon(EntityName='$table',RibbonLocationFilter=Microsoft.Dynamics.CRM.RibbonLocationFilters'All')"
         $bytes = [Convert]::FromBase64String($r.CompressedEntityXml)
         $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new($bytes))
         $found = New-Object System.Collections.Generic.HashSet[string]
         $newRule = 'absent'
+        $placement = [ordered]@{}
         try {
             foreach ($entry in $zip.Entries) {
                 $reader = [System.IO.StreamReader]::new($entry.Open())
                 try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($text.TrimStart().StartsWith('<')) {
                     foreach ($m in [regex]::Matches($text, 'Id="([^"]+)"')) { [void] $found.Add($m.Groups[1].Value) }
+                    foreach ($kv in (Get-ButtonPlacement -Text $text -Ids $ownedIds).GetEnumerator()) { $placement[$kv.Key] = $kv.Value }
                     # The subgrid New rule's definition (not the self-closing reference on the command): does it pass the table?
                     $rule = [regex]::Match($text, '<EnableRule Id="sprk\.SecureChild\.' + [regex]::Escape($table) + '\.NativeNewAllowed\.EnableRule">(?<body>.*?)</EnableRule>', 'Singleline')
                     if ($rule.Success) {
@@ -207,7 +291,7 @@ else {
         }
         finally { $zip.Dispose() }
         if ($found.Count -eq 0) { throw "the ribbon for $table came back empty" }
-        return [pscustomobject]@{ Ids = $found; NewRule = $newRule }
+        return [pscustomobject]@{ Ids = $found; NewRule = $newRule; Placement = $placement }
     }
 
     foreach ($entry in $cfg.tables) {
@@ -215,10 +299,10 @@ else {
         try {
             $meta = Invoke-RestMethod -Headers $headers -Method Get -Uri "$api/EntityDefinitions(LogicalName='$t')?`$select=IsQuickCreateEnabled"
             $qc = if ($meta.IsQuickCreateEnabled -eq $false) { 'off' } elseif ($meta.IsQuickCreateEnabled -eq $true) { 'on' } else { '' }
-            $ribbon = Get-RibbonIds $t
+            $ribbon = Get-RibbonIds $t @(Get-OwnedButtonExpectation $entry | ForEach-Object { $_.Id })
             $checked = Get-CheckedIds $entry
             $present = @(($checked.MustBeAbsent + $checked.MustBePresent + $checked.Retired + $checked.Reported) | Select-Object -Unique | Where-Object { $ribbon.Ids.Contains($_) })
-            $observations[$t] = [pscustomobject]@{ quickCreate = $qc; present = $present; newRule = $ribbon.NewRule }
+            $observations[$t] = [pscustomobject]@{ quickCreate = $qc; present = $present; newRule = $ribbon.NewRule; placement = [pscustomobject] $ribbon.Placement }
         }
         catch {
             Write-Warning "$t : read failed ($($_.Exception.Message)); reported UNKNOWN."
