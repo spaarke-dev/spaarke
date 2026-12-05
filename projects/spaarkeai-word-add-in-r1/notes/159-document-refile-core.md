@@ -12,7 +12,7 @@ Review input: `notes/144-uac-r2-review-2026-12-04.md` (P-B / M2, R2-M1a/b/c, N3)
   4. the `CoreAncestorRestamper.AfterWriteAsync` restamp, with `CancellationToken.None`;
   5. `SecureChildReconciler.AfterRefileAsync`, with `CancellationToken.None`, only when a parent moved.
 
-  The file also adds `DocumentRefileRequest`, a caller of three kinds (`DocumentRefileCaller.ForRequest`, `ForImpersonatedUser` and `None(storedFiling)`), and `DocumentRefileOutcome`.
+  The file also adds `DocumentRefileRequest`, a caller of three kinds (`DocumentRefileCaller.ForRequest`, `ForImpersonatedUser` and `None(communicationId, appOnlyDataverse)`; see "Fix round"), and `DocumentRefileOutcome`.
 - **Modified** `src/server/api/Sprk.Bff.Api/Api/DataverseDocumentsEndpoints.cs`. The PUT route builds the core and passes the request caller. It maps a deny to the same 403 and a refusal to the same 409. The handler-local `AuthorizeRefileTargetsAsync` and `RefileTargetOperation` were moved into the core.
 - **New guard** `tests/Spaarke.ArchTests/DocumentReparentSingleCoreGuardTests.cs`.
 - **Retargeted guards.** These ArchTests are not PUT-route tests, so this is a deviation, not an escalation. Their non-vacuity lists or exemptions named the route's type, and the code they check moved:
@@ -94,21 +94,24 @@ Each tree was published with `dotnet publish -c Release src/server/api/Sprk.Bff.
 | 409 RecordOwnerUnsettled | `Put_WhenTheRefiledOwnerCannotBeSettled_Answers409ReloadAndRetry` | pass | pass |
 | 500 | **new** `DocumentPutWriteStepsTests.Put_WhenTheWriteFaults_Is500_AndNamesNoFault` | pass | pass |
 
-## R2-M1c: the three caller kinds (core tests, `DocumentRefileCoreTests`, 10)
+## R2-M1c: the three caller kinds (core tests, `DocumentRefileCoreTests`, 13 after the fix round)
 
 These are new surface, so they ran after only.
 
 | Test | Kind | What it pins |
 |---|---|---|
 | `RefileAsync_ImpersonatedUser_RunsAppendToIsolationReadReparentRestampAndAfterRefile_InThatOrder` | impersonated | AppendTo (no reconciler reads yet), then the isolation read (before the reparent), then the reparent and the write, then the restamp (no reconciler reads between the reparent and the end of the restamp), then the after-refile step (reads after the restamp). Also `CallerSystemUserId`, a non-null `SecureExitCaller`, and restamp tokens that cannot be cancelled. |
-| `RefileAsync_ClearOnly_AsksNoAppendTo_AndStillWritesRestampsAndRunsTheAfterRefileStep` | impersonated | A clear is allowed and asks nothing. |
-| `RefileAsync_NoParentChange_IsAPlainWrite_ThenTheRestamp_WithNoReparent` | any | Plain write. |
+| `RefileAsync_ClearOnly_AsksNoAppendTo_AndStillWritesRestampsAndRunsTheAfterRefileStep` | impersonated | A clear asks no AppendTo (it names no record) but is still a re-file: the reparent, the restamp and the after-refile step run. |
+| `RefileAsync_NoParentChange_IsAPlainWrite_ThenTheRestamp_WithNoReparent` | any | Only an empty `ParentChanges` is a plain write. |
 | `RefileAsync_RequestCaller_AsksAppendToAsTheCallerOnTheTarget_AndHandsTheReparentTheCaller` | request | AppendTo as the oid on `sprk_matters` with the caller's token; `CallerObjectId` = oid; `SecureExitCaller` set. |
 | `RefileAsync_RequestCallerWithoutAppendTo_IsDenied_AndNothingIsWritten` | request | InsufficientRights; no reparent, write, restamp or reconciler read. |
 | `RefileAsync_ImpersonatedUserWithoutAppendTo_IsDenied_AndNothingIsWritten` | impersonated | InsufficientRights; nothing written. |
-| `RefileAsync_ImpersonatedUser_UnderAParentDocument_IsDenied_WithoutAsking` | impersonated | A parent document is denied (NoTarget) without asking: the narrowing needs the request (fail closed). |
-| `RefileAsync_NoCaller_UnderItsStoredFiling_IsWrittenWithoutACheck_AndHandsTheReparentNoCaller` | none | Stored-filing target: no check; `SecureExitCaller` null. |
-| `RefileAsync_NoCaller_UnderARecordOutsideItsStoredFiling_IsDenied_AndNothingIsWritten` | none | Any other target is denied (NoTarget). |
+| `RefileAsync_ImpersonatedUser_UnderAParentDocument_IsDenied_WithoutAsking` | impersonated | A parent document is denied (NoTarget) without asking: an impersonated user can be an external B2B guest, whose filing under a document needs the external document narrowing, which this caller cannot run (fail closed). |
+| `RefileAsync_NoCaller_UnderTheCommunicationsStoredFiling_IsWrittenWithoutACheck_AndHandsTheReparentNoCaller` | none | The document is C's own; a target equal to one of C's stored regarding records (read by the core): no check; `SecureExitCaller` null. |
+| `RefileAsync_NoCaller_AnAttachmentOfTheCommunicationsEml_IsTheCommunicationsDocument_AndIsWritten` | none | A document whose parent is C's .eml (`sprk_isemailarchive`, `sprk_relatedcommunication` = C) is C's document. |
+| `RefileAsync_NoCaller_UnderARecordOutsideTheCommunicationsStoredFiling_IsDenied_AndNothingIsWritten` | none | A target that is not one of C's stored regarding records is denied (NoTarget). |
+| `RefileAsync_NoCaller_ADocumentThatIsNotTheCommunications_IsRefused_EvenUnderItsFiling_AndNothingIsWritten` | none | A document of another communication, whose parent is not an .eml, is refused (NoTarget) even for a target in C's filing. |
+| `RefileAsync_NoCaller_WhenTheMembershipReadFaults_IsDenied_AndNothingIsWritten` | none | A faulting read denies (SystemFailure). |
 | `RefileAsync_NoCaller_MovingASecureDocumentOutOfItsSecureRecord_IsHeld_AndNothingIsWritten` | none | With the REAL resolver over `OwnershipDirectory`, the F3 refusal (`IsForbidden`) means no write, no assignment, no restamp and no after-refile step. |
 
 ## Guard: `DocumentReparentSingleCoreGuardTests`
@@ -135,7 +138,7 @@ The guard is a source scan of `src/server/**`, comments stripped. It enumerates 
   - must-fire for a STALE baseline entry;
   - must-not-fire for the core, a `"sprk_communication"` literal, a comment and a listed generic caller.
 - **Code-review fix (F-class):** the document literal was first compared case-sensitively, so a `"Sprk_Document"` literal would have passed as a non-document table. It is now compared case-insensitively, with a must-fire seed for it. The seed failed before the fix (1 failed / 3 passed) and passes after (4/4).
-- **Limits (K-class):** a method-group reference (`resolver.ReparentAsync` passed as a delegate) and a call through reflection are not seen. Parentheses inside string literals in a call's arguments are not parsed.
+- **Limits (K-class):** a call through reflection is not seen. Parentheses inside string literals in a call's arguments are not parsed. (Bare calls and method groups are covered since the fix round.)
 
 **Seeding proof, done once on real source.** A temporary `src/server/api/Sprk.Bff.Api/Services/Documents/SeededDirectReparent.cs` held one direct `"sprk_document"` call and one variable-table call. The test run gave 1 failed / 3 passed. The file was then deleted, and the guard passes (4/4). The exact output:
 
@@ -163,8 +166,8 @@ These are the counts before the commit; the counts on the committed tree are in 
 
 1. **Four guards retargeted** (listed above). They are ArchTests, not PUT-route tests, and no PUT-route test changed. The census gained an entry for the core's file; the existing entry's shape text was narrowed.
 2. **`CancellationToken.None` on the restamp is pinned at the core only.** It is checked by capturing the tokens the restamp reads received; there is no route-level before test. A request abort cannot be timed deterministically between the write and the restamp through TestServer, and the call was moved verbatim (the diff shows the same argument).
-3. **Impersonated caller with a parent-document target is denied (NoTarget) without asking.** The external document narrowing (`InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync`) needs the HTTP request. With no request the question cannot be answered, so it fails closed. Task 156 may revisit this if a delegated re-file must file under a parent document.
-4. **No-caller kind.** The AppendTo check is skipped only for a target in the stored filing the caller is built with. Every other target is denied. A move out of a secure record is held by the resolver: `SecureExitCaller` is null, so F3 refuses before anything is written.
+3. **Impersonated caller with a parent-document target is denied (NoTarget) without asking.** An impersonated user can be a B2B guest flagged external; filing under a document for such a user needs the external document narrowing (`InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync`), which reads the HTTP request this caller does not have. Denying fails closed. Task 156 may revisit this if a delegated re-file must file under a parent document.
+4. **No-caller kind** (as changed by the fix round). The core reads, app-only, whether the document is an email document of communication C and C's stored regarding records. It refuses any other document, and skips the AppendTo check only for a target equal to one of C's regarding records. Every other target is denied. A move out of a secure record is held by the resolver: `SecureExitCaller` is null, so F3 refuses before anything is written.
 5. **Route comment.** The PUT route's head comment now names the core.
 
 ## Out-of-scope defects
@@ -188,5 +191,30 @@ None found that are clearly real.
   - ADR-029: +6 KB.
   - ADR-038: module-boundary doubles only; no DI-registration or constructor-null tests.
   - Not applicable: ADR-013, ADR-007, ADR-052.
+
+## Fix round (independent adversarial review, 2026-12-04)
+
+The review found no behaviour change in the PUT route and three F2 items. All three are fixed.
+
+1. **The no-caller "stored filing" was caller-supplied.** `DocumentRefileCaller.None(IEnumerable<EntityReference>)` accepted any list, so an app-context writer could name its own targets as "the filing" and skip AppendTo, for any document. **Option (a) chosen:** `None(Guid communicationId, IGenericEntityService appOnlyDataverse)`. The core now reads, app-only:
+   - the document: it is C's only when its own `sprk_relatedcommunication` is C, or its `sprk_parentdocument` is an .eml (`sprk_isemailarchive`) whose `sprk_relatedcommunication` is C (R2-S4). Otherwise NoTarget, nothing written;
+   - C's typed regarding lookups (`RegardingFieldMap.AllRegardingFields`, the one regarding vocabulary every communication read uses), as entity references. A target is allowed without AppendTo only when it equals one of them by table and id.
+
+   A read fault denies (SystemFailure). **Why (a), not (b):** C's regarding references are read through an existing single source of truth (`RegardingFieldMap`), compared by table and id, so no column-slot mapping is built here; that mapping (which document column each record goes to) stays task 154's. Which email documents the mirror selects (Q5: hand-linked documents out of scope) is also 154's; this check only stops a document that is not C's. The app-only reader is handed in with the caller (as `ForImpersonatedUser` takes its access seam), so the route and the core's constructor are unchanged. **Before/after:** the old signature allowed the bypass by construction (any list); the new tests for a document of another communication, a target outside C's filing and a faulting read can only be written against the new signature.
+2. **The guard missed a bare call** (`await ReparentAsync(new RecordReparent { EntityLogicalName = "sprk_document", … })` inside `RecordOwnershipResolver`, the likely shape of 154's call). The scan now matches bare calls and skips declarations (a type or modifier before the name; `=> ReparentAsync(` is a call). **Method groups:** a companion check, `EveryCompiledReparentAsyncReference_IsACallTheSourceScanSees`, reads the compiled BFF with `IlCallScan` (which sees `ldftn`/`ldvirtftn`): every type whose IL references `ReparentAsync` on an `IRecordOwnershipResolver` must be a type in whose file the source scan saw a call. Must-fire / must-not-fire controls for both.
+3. **Doc comments on clears.** A clear is a re-file (reparent, F3, after-refile step); only an empty `ParentChanges` is a plain write, with `CancellationToken.None` as on master. Corrected in the core's class summary, `RefileAsync`, the target-check comment, `DocumentRefileRequest.ParentChanges`, the PUT route comment and two test messages. The impersonated parent-document reason now names the external B2B guest and the narrowing it would need.
+
+**Seed outputs.**
+
+- Bare-call must-fire against the OLD regex (dot required): 1 failed / 6 passed; `Guard_MustFire_ABareDocumentReparentInTheResolver_IsReported` got no problems. With the new regex: 7/7.
+- Real source, once: a temporary bare call inside `RecordOwnershipResolver` and a temporary `Services/Documents/Seed159MethodGroup.cs` holding `resolver.ReparentAsync` as a method group. 2 failed / 5 passed; both seeds were removed and the guard passes 7/7. The exact output:
+
+```
+DOCUMENT re-file outside the core: src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs:2170 calls ReparentAsync for sprk_document. Call DocumentRefileCore.RefileAsync instead.
+UNSEEN compiled reference: Sprk.Bff.Api.Services.Documents.Seed159MethodGroup references IRecordOwnershipResolver.ReparentAsync, but the source scan sees no ReparentAsync call in its file (a method group passed as a delegate, or another shape the text cannot read). Call it directly so the guard can read its table, or re-file a document through DocumentRefileCore.
+Compiled callers: Sprk.Bff.Api.Services.Documents.Seed159MethodGroup, Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver, Sprk.Bff.Api.Services.Documents.DocumentRefileCore, Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler, Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite, Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver, Sprk.Bff.Api.Services.Communication.ThreadResolver, Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore, Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints
+```
+
+**Suites after the fix (before commit):** the five affected ArchTest classes 119/119 (guard 7/7); the affected unit tests 97/97 (core 13/13). Counts on the committed tree are in the commit report.
 
 rework: none task 159
