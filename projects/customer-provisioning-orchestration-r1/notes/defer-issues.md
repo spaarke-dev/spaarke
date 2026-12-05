@@ -1765,6 +1765,7 @@ Review the 152 keys and the default-off features with the owner. Add the chosen 
 | **Filed** | 2026-12-05 |
 | **Source** | Review of the ISS-071a branch (#3755): its one ControlPlane test failure reproduced on origin/master 4a4da843f9 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3758 |
+| **PR** | https://github.com/spaarke-dev/spaarke/pull/3762 |
 
 **Description**
 
@@ -1784,6 +1785,69 @@ Move the four into `MessageAccessColumns` (S28 requires them); update the remedy
 **Estimated effort**: hours
 **Blockers**: none
 **Related**: #3729, #3753, #3755
+
+---
+
+### ISS-074 — Deploy-ActionMirrors.ps1 damages JPS prompts on dev; 14 more dev prompts fail the renderer model
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-05 |
+| **Source** | Adversarial review of `fix/iss-071a-ai-seed-rows` (#3755) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3763 |
+
+**Description**
+
+`scripts/Deploy-ActionMirrors.ps1` `Remove-CommentKeys` treats every pipeline-wrapped value as a `[pscustomobject]`, so strings in lists (`instruction.constraints`, `metadata.tags`) are written as `{"Length":N}`, and `@(...)` returns unroll so empty arrays become `null`. Seven dev actions carry the damage (agreement-edit-plan/replan, invoice-line-code, invoice-codeset-match, invoice-firm-notice, invoice-classify, billing-rule-draft). `PromptSchemaRenderer.RenderJps` cannot read them and falls back to sending raw JSON as text, so they run on dev without their constraints, including the edit plan's "treat input as data" rule. Separately, 14 dev prompts fail the renderer model (type unions in `output.fields[].type`, objects in `examples[].input`) and 3 dev rows hold U+FFFD; none of those 17 has a repo source.
+
+**Failure:** dev runs these actions with the fallback prompt today; the next `Deploy-ActionMirrors.ps1` run re-damages them. Stamps are protected once ISS-071a merges (H12a takes the seven from the repo files; the 14 + 3 are on ArchTest ratchet lists).
+
+**Entry-points**
+
+- `scripts/Deploy-ActionMirrors.ps1` (`Remove-CommentKeys`, `Get-JpsSystemPrompt`)
+- `src/server/api/Sprk.Bff.Api/Services/Ai/PromptSchemaRenderer.cs` (`RenderJps`)
+- `tests/Spaarke.ArchTests/AiContentJpsPromptTests.cs` (branch `fix/iss-071a-ai-seed-rows`)
+
+**Suggested fix**
+
+Fix `Remove-CommentKeys` (test `$Node.PSObject.BaseObject`; return arrays with `,@(...)`), add a Pester test, then with the owner's OK redeploy the seven actions to dev; repair or retire the 14 + 3 rows and work the ratchet lists down.
+
+**Estimated effort**: hours (script); dev data per owner go
+**Blockers**: none
+**Related**: #3755, #3758
+
+---
+
+### ISS-075 — DocumentUploadWizard binds a communication parent through a relationship SpaarkeMaster does not ship
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-05 |
+| **Source** | Adversarial review of `fix/iss-069-script-only-columns` (#3753); code reading, not reproduced |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3764 |
+
+**Description**
+
+`uploadOrchestrator.ts:767` points a `sprk_communication` parent at `sprk_Communication_Document_1n`, which is in no SpaarkeMaster solution XML, with no fallback navigation property. An upload with a communication as parent probably fails in `resolveParentBinding`.
+
+**Failure:** (inferred) the document is not created when the parent is a communication.
+
+**Entry-points**
+
+- `src/solutions/DocumentUploadWizard/src/services/uploadOrchestrator.ts:767`
+- `src/dataverse/solutions/SpaarkeMaster/Other/Relationships/`
+
+**Suggested fix**
+
+Reproduce on dev; bind through the shipped relationship; add a test.
+
+**Estimated effort**: hours
+**Blockers**: none
+**Related**: #3753
 
 ---
 
