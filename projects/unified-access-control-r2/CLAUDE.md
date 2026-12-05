@@ -59,7 +59,7 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
   - child scoping: `ExternalModuleRegistry` `ScopeDimension` + `Tier2ScopeFilterInjector`;
   - the eligibility rule: `InternalShareEndpoints.ClassifyEligibility` / `IsBarredOnRestricted`, the ONE rule for every share writer;
   - rights checked AS THE USER: `CallerRecordAccessProbe`;
-  - document filing: `sprk_related{type}` lookups (legacy direct lookups retire); readers follow BOTH families through `DocumentLinkFields` (2026-09-04).
+  - document filing: write the create-path shape: the primary record in its direct lookup when its type has one, the others in `sprk_related{type}` (owner chose Option A, 2026-12-05, word-add-in-r1 task 154; `notes/decisions.md`). Many readers (subgrids, external lists, MCP, the graph) still read the direct lookup ONLY, so "readers follow both families" (2026-09-04) is NOT true on master. Retiring the direct lookups is one later migration that moves readers and rows together.
 - Parallel safety and the per-PR BFF obligations: §4.
 
 **ADR tensions approved for this project** (root §6.5):
