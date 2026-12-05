@@ -25,7 +25,7 @@
 1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
 2. **Task 024 🔄: G6 run 2026-12-05, FAILS both directions** (`phase0/g6/README.md` "Verdict"; sent to accelerator-r1). Left: probe P2 (owner authors and exports a test playbook, runs Word Run Review) or the owner waives it; Microsoft-side Config 2 optional (owner toggles g1c2 and the Spaarke MCP off). X6 left a draft in demo@'s Outlook Drafts (deleting needs the owner's go). D-A13 recommendation in `phase0/G1-decision.md` §2 with Phase 1 inputs 16–18.
 3. **Task 025** waits on the owner's upload of `phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip` (admin center › Agents › Tools › Registry; never Cowork first; R4 row PAT-cw already PLANNED). Then SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md`).
-4. **Task 030** stays 🔄: fold in 024 and 025, then the owner records D-A13 in design.md §12 (D-A12 done).
+4. **Task 030** stays 🔄 until 025 is folded in. **D-A13 DECIDED 2026-12-05:** Legal for Cowork off for Spaarke users, Word legal plugin kept (`notes/legal-for-cowork-off-protocol.md`; design.md §12; Phase 1 rows 23–28). Tracking issue #3737; 8 live sessions notified (accelerator-r1, accelerator-claude-r2, provisioning-r1, consolidation, mcp-r2, intake-r1, word-add-in-r1, mcp-r1); #438, #945 and #1211 commented. Open: D-A14 (Word redlining in our add-in); the owner decides the sales story for ms-legal-enablement-program and the website setup series.
 5. **Task 031**: remove the test agents and the `spike_*` tools; report removals to consolidation.
 
 ## Coordination owed
