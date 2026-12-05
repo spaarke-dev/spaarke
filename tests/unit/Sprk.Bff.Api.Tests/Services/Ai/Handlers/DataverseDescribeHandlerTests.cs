@@ -1215,8 +1215,10 @@ public sealed class DataverseDescribeHandlerTests : TypedToolHandlerTestFixture
         result.Success.Should().BeTrue(result.ErrorMessage);
         result.Data!.Value.GetProperty("fields").GetProperty("sprk_filesummary").GetString().Should().Be("Summary text");
         _appOnly.Reads("sprk_communications").Should().ContainSingle().Which.Should().EndWith(
-            // Task 160: the narrowing's communication read also carries the communication's own Access Permission.
-            "sprk_communications?$select=sprk_communicationid,sprk_isinternalonly,_sprk_communicationthread_value,sprk_accesspermission" +
+            // Task 160: the narrowing's communication read also carries the communication's own Access Permission; task 154
+            // (R1-2): and the retry marker of an unfinished re-file of its email documents.
+            "sprk_communications?$select=sprk_communicationid,sprk_isinternalonly,_sprk_communicationthread_value,sprk_accesspermission," +
+            "sprk_documentfilingunfinishedon" +
             $"&$filter=sprk_communicationid eq {RelatedCommunicationId:D}&$top=1");
         DocumentNarrowingReads.VerifyNoNarrowingReadAsTheUser(_dataverse);
     }

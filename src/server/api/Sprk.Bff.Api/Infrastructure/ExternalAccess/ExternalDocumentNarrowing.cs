@@ -30,7 +30,10 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// unknown option: <see cref="AccessPermissionOf"/>). An explicit null, Standard and Limited do not hide on this leg (Limited
 /// follows the access evaluator, which vetoes contacts on Restricted only; decided with uac-r2 2026-12-04). The value rides
 /// in the 065 rule's own communication read (<c>hideRestrictedAccess</c>), so it costs no request; the 065 rule's other
-/// caller (<see cref="ExternalVisibility"/>'s communication node) does not ask for it and is unchanged.</item>
+/// caller (<see cref="ExternalVisibility"/>'s communication node) does not ask for it and is unchanged. Task 154 (uac-r2
+/// 2026-12-05): the same read also hides the document while that communication carries the retry marker of an unfinished
+/// re-file of its email documents (<see cref="CommunicationOpenThreadGate.DocumentFilingUnfinishedField"/>; set, or absent from
+/// the answer), whatever the caller's root: the documents may still be filed to a record the communication has left.</item>
 /// <item><b>A Restricted ancestor</b> (main-session scope addition and decision, 2026-10-20). On the SAME walk, ANY
 /// ancestor document (parent, grandparent, great-grandparent) whose own value reads Restricted (or unreadable) hides the
 /// descendant: an attachment under a Restricted .eml is hidden, even when the attachment carries its own visible link. The

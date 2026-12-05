@@ -93,6 +93,8 @@ internal static class ArchivedEmlNarrowing
                 ["_sprk_communicationthread_value"] = threadId.ToString(),
                 // Task 160: the Web API answers a selected, unset choice as an explicit null (an ABSENT one hides).
                 ["sprk_accesspermission"] = null,
+                // Task 154 (R1-2): the retry marker rides in the same read; unset is an explicit null (an ABSENT one hides).
+                ["sprk_documentfilingunfinishedon"] = null,
             });
             Add("sprk_communicationthreads", "sprk_communicationthreadid", threadId, new Dictionary<string, object?>
             {

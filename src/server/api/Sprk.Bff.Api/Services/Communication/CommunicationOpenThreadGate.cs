@@ -73,6 +73,14 @@ internal static class CommunicationOpenThreadGate
     internal const string AccessPermissionField = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column;
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 2026-12-05, review R1-2): the retry marker of an unfinished re-file of the
+    /// communication's email documents (<see cref="EmailDocumentFilingMirror.UnfinishedMarkerColumn"/>), read only by the same
+    /// opt-in veto as <see cref="AccessPermissionField"/>: while it is set the documents may still be filed to a record the
+    /// communication has left, so they are hidden from every external caller, whatever their root.
+    /// </summary>
+    internal const string DocumentFilingUnfinishedField = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+
+    /// <summary>
     /// Stands for a communication link that is present but unreadable (not null, not a GUID). Never read and never in a
     /// visible set, so whatever carries it stays hidden (fail closed).
     /// </summary>
@@ -146,7 +154,9 @@ internal static class CommunicationOpenThreadGate
     /// <paramref name="hideRestrictedAccess"/> is set, the SAME communication read also selects
     /// <see cref="AccessPermissionField"/>, and a communication whose own value is Restricted or unreadable (an absent column, a
     /// value that is not an integer, an unknown option; <see cref="ExternalDocumentNarrowing.AccessPermissionOf"/>) is left out of
-    /// the set. An explicit null, Standard and Limited change nothing. No request is added. <c>false</c> is the 065 rule unchanged,
+    /// the set. An explicit null, Standard and Limited change nothing. Task 154 (uac-r2 2026-12-05, review R1-2): the same read also
+    /// selects <see cref="DocumentFilingUnfinishedField"/>, and a communication whose retry marker is set, or whose answer does not
+    /// carry the column, is left out too (its documents may still sit on a record it has left). No request is added. <c>false</c> is the 065 rule unchanged,
     /// byte for byte (the query included): <see cref="ExternalVisibility"/>'s communication-node rule calls it that way.
     /// </summary>
     internal static async Task<HashSet<Guid>> ReadVisibleCommunicationIdsAsync(
@@ -158,7 +168,7 @@ internal static class CommunicationOpenThreadGate
         var distinct = communicationIds.Where(id => id != Guid.Empty && id != UnreadableLink).Distinct().ToList();
         var threadOf = new Dictionary<Guid, Guid>();
         var select = $"{CommunicationPkField},{CommunicationInternalOnlyFloor.InternalOnlyField},{MessageThreadLookupValue}"
-                     + (hideRestrictedAccess ? $",{AccessPermissionField}" : string.Empty);
+                     + (hideRestrictedAccess ? $",{AccessPermissionField},{DocumentFilingUnfinishedField}" : string.Empty);
         var communicationChunks = await ReadChunksAsync(distinct, (chunk, c) => query(CommunicationSet,
             $"$select={select}" +
             $"&$filter={string.Join(" or ", chunk.Select(id => $"{CommunicationPkField} eq {id:D}"))}&$top={chunk.Length}", c),
@@ -173,6 +183,8 @@ internal static class CommunicationOpenThreadGate
                 if (hideRestrictedAccess && ExternalDocumentNarrowing.AccessPermissionOf(
                         row.TryGetValue(AccessPermissionField, out var access) ? access : null) != DocumentPermission.NotNarrowed)
                     continue; // task 160: a Restricted or unreadable communication hides what comes from it
+                if (hideRestrictedAccess && !DocumentFilingFinished(row))
+                    continue; // task 154 (R1-2): an unfinished re-file of its email documents hides them, fail closed
                 if (TryGuid(row, MessageThreadLookupValue) is not { } threadId || threadId == Guid.Empty) continue;
                 threadOf[id] = threadId;
             }
@@ -228,6 +240,15 @@ internal static class CommunicationOpenThreadGate
         }).ToArray();
         return await Task.WhenAll(reads).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Task 154 (R1-2): whether the row says its email documents' re-file is finished — <see cref="DocumentFilingUnfinishedField"/>
+    /// read as an explicit JSON null. A set value (any value), and a row that does not carry the column, read as unfinished (fail
+    /// closed: the documents are hidden).
+    /// </summary>
+    private static bool DocumentFilingFinished(Dictionary<string, JsonElement> row) =>
+        row.TryGetValue(DocumentFilingUnfinishedField, out var marker)
+        && marker.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
 
     private static Guid? TryGuid(Dictionary<string, JsonElement> row, string key) =>
         row.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String && Guid.TryParse(v.GetString(), out var g) ? g : null;

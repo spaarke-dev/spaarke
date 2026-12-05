@@ -11,6 +11,7 @@
 // ExternalDocumentNarrowing, CommunicationOpenThreadGate) over the in-memory Web API of ExternalRootEventReadTests.FakeDataverse,
 // the way task 160's tests drive them. Only Dataverse is a double (ADR-038 §4).
 
+using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -131,6 +132,9 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         data.AddCommunication(CommunicationId, internalOnly: false, thread);
         data.SetColumn("sprk_communications", "sprk_communicationid", CommunicationId.ToString(), "sprk_accesspermission",
             _world.StampedAccess("sprk_communication", CommunicationId));
+        // Task 154 (R1-2): the retry marker as the communication holds it now (unset: an explicit null).
+        data.SetColumn("sprk_communications", "sprk_communicationid", CommunicationId.ToString(), Marker,
+            _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker)?.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
 
         var filing = new List<(string Column, string Target, Guid Id)>();
         foreach (var (table, column) in RegardingFieldMap.All)
@@ -162,6 +166,13 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         using var client = _fixture.CreateAuthenticatedClient();
         var body = await client.GetFromJsonAsync<ExternalDocumentListResponse>($"/api/v1/external/{route}/{P}/documents");
         return body!.Value.Select(d => d.SprkDocumentid).ToArray();
+    }
+
+    /// <summary>The contact opening one document of the project by itself (its content or its versions).</summary>
+    private async Task<HttpResponseMessage> GetDocumentAsync(string documentId, string route)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        return await client.GetAsync($"/api/v1/external/projects/{P}/documents/{documentId}/{route}");
     }
 
     private static string[] Of(Dictionary<Guid, string> email, string plain) =>
@@ -256,20 +267,100 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
     }
 
     [Fact]
-    public async Task Control_WhileTheReFileToAStandardRecordIsUnfinished_TheContactOfTheOldRecordStillSeesTheDocumentsOnIt()
+    public async Task WhileTheReFileToAStandardRecordIsUnfinished_TheMarkerHidesTheEmailDocumentsFromTheContactOfTheOldRecord()
     {
-        // Must-not-fire control for the case above: with a Standard record nothing is narrowed, so it is the Restricted value
-        // (and not the marker window itself) that hides the documents there.
+        // Review R1-2: the communication left the project for a Standard matter the contact cannot read, its documents are still
+        // on the project (the retry marker is set). Nothing else hides them here: the communication is Standard, its thread Open,
+        // and the matter is not secure. The marker on the communication's narrowing read is what keeps them from the contact.
         TheEmailIsFiledToTheProject(targetRecordRestricted: false);
         TheDocumentsCannotBeFiled();
 
         var answer = await ReFileToAsync(NewMatter);
 
+        answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeTrue();
+        _world.MarkerWrites.Should().ContainSingle();
+        _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().NotBeNull();
+        foreach (var document in EmailDocuments)
+            Held(_world.Row(document), "sprk_project").Should().Be(Project, "the documents are still on the old record");
         _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Standard);
 
         var (email, plain) = ExportTheWorld();
-        (await ContactListAsync()).Should().BeEquivalentTo(Of(email, plain));
+        (await ContactListAsync()).Should().Equal(plain);
+
+        var narrowing = await NarrowAsync(email.Values);
+        foreach (var document in email.Values)
+            narrowing.IsVisible(Guid.Parse(document)).Should().BeFalse("a set marker hides the communication's documents");
+    }
+
+    [Theory]
+    [InlineData("content")]
+    [InlineData("versions")]
+    public async Task WhileTheReFileToAStandardRecordIsUnfinished_TheContactOfTheOldRecord_IsRefusedEachEmailDocumentOpenedByItself(
+        string route)
+    {
+        // Review R1-2, the single-document routes: the same refusal as for a document not part of the record.
+        TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+        TheDocumentsCannotBeFiled();
+
+        (await ReFileToAsync(NewMatter)).DocumentFilingUnfinished.Should().BeTrue();
+
+        var (email, plain) = ExportTheWorld();
+        foreach (var document in email.Values)
+        {
+            using var refused = await GetDocumentAsync(document, route);
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"email document {document} while the marker is set");
+        }
+
+        using var shown = await GetDocumentAsync(plain, route);
+        shown.StatusCode.Should().Be(HttpStatusCode.OK, "must-not-fire: the project's own document is not the communication's");
+    }
+
+    [Theory]
+    [InlineData("content")]
+    [InlineData("versions")]
+    public async Task Control_BeforeAnyReFile_ACommunicationWithoutTheMarker_LeavesEachEmailDocumentOpenToTheContact(string route)
+    {
+        // Must-not-fire control for the refusal above: the same documents, the same contact, the marker never set.
+        TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+
+        var (email, _) = ExportTheWorld();
+        foreach (var document in email.Values)
+        {
+            using var response = await GetDocumentAsync(document, route);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, $"email document {document} with no marker");
+        }
+    }
+
+    [Fact]
+    public async Task Control_ReFilingAStandardRecord_ThroughToTheEnd_TheOldRecordsContactIsStillRefusedByTheRootRule_AndTheNarrowingShowsThem()
+    {
+        // Must-not-fire control: the marker is clear and the documents are on the new record (sprk_relatedmatter). The old
+        // record's contact is still refused each of them, now because they are no longer filed to the project (the route's
+        // root rule), not because of the marker. For a contact of the new record the list reads the direct lookup only
+        // (notes/154-mirror-notes.md §4), so what this pins for that contact is the narrowing's decision: visible.
+        TheEmailIsFiledToTheProject(targetRecordRestricted: false);
+
+        var answer = await ReFileToAsync(NewMatter);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().BeNull();
+        foreach (var document in EmailDocuments)
+            Held(_world.Row(document), "sprk_relatedmatter").Should().Be(NewMatter);
+
+        var (email, plain) = ExportTheWorld();
+        (await ContactListAsync()).Should().Equal(plain);
+        foreach (var document in email.Values)
+        {
+            using var refused = await GetDocumentAsync(document, "content");
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"email document {document} is no longer the project's");
+        }
+
+        var narrowing = await NarrowAsync(email.Values);
+        foreach (var document in email.Values)
+            narrowing.IsVisible(Guid.Parse(document)).Should().BeTrue("the marker is clear and the communication is Standard");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
