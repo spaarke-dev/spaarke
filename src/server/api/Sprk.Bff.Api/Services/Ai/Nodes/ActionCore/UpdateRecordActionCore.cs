@@ -455,7 +455,13 @@ internal sealed class UpdateRecordActionCore
                 cancellationToken).ConfigureAwait(false);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the generic update handler answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                        input.EntityLogicalName, input.ImpersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
             }
 
             // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file.

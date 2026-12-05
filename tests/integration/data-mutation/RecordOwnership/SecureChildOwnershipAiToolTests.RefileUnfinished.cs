@@ -102,4 +102,39 @@ public sealed partial class SecureChildOwnershipAiToolTests
         Status(noAppendTo).Should().Be(StatusCodes.Status404NotFound);
         Body(mirrorRefused).Should().Be(Body(noAppendTo));
     }
+
+    // ── The chat update tool (`dataverse.update_record`), review R1 (the AI tools' answer to an unfinished re-file) ─────────
+
+    [Fact]
+    public async Task UpdateTool_WhenTheEmailDocumentsCouldNotAllFollow_ReturnsAFailedResult_RefileUnfinished_NamingNoRecord()
+    {
+        FiledCommunicationInTheWorld();
+        var trigger = FilingSignalDoubles.Trigger();
+
+        var result = await UpdateRecordThrough(
+            new MirrorAnswering(_world.Resolver(), afterWrite: answer => answer with { DocumentFilingUnfinished = true }),
+            "sprk_communication", FiledCommunication, ReadsBeforeAndAfter(matterBefore: PreviousMatter, matterAfter: OrdinaryMatter).Object,
+            trigger.Object, MatterLookup(OrdinaryMatter));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        result.ErrorMessage.Should().Be(EmailDocumentFilingMirror.UnfinishedMessage);
+        result.ErrorMessage.Should().NotContain(OrdinaryMatter.ToString()).And.NotContain(FiledCommunication.ToString());
+        _user.Patches.Should().ContainSingle("the communication's own change was written and stands");
+    }
+
+    [Fact]
+    public async Task Control_UpdateTool_WhenTheEmailDocumentsFollow_Succeeds()
+    {
+        FiledCommunicationInTheWorld();
+        var trigger = FilingSignalDoubles.Trigger();
+
+        var result = await UpdateRecordThrough(
+            new MirrorAnswering(_world.Resolver()),
+            "sprk_communication", FiledCommunication, ReadsBeforeAndAfter(matterBefore: PreviousMatter, matterAfter: OrdinaryMatter).Object,
+            trigger.Object, MatterLookup(OrdinaryMatter));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _user.Patches.Should().ContainSingle();
+    }
 }

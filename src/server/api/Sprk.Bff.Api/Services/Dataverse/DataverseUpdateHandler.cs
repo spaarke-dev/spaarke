@@ -256,7 +256,12 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 ct);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(entityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the field-mapping push answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(entityLogicalName, reparent);
             }
 
             // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file below.
