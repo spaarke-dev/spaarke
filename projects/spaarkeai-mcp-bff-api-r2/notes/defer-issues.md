@@ -445,6 +445,11 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Fix:** owner decision. Re-class it (start + status, or a cached narration), give the briefing its own NFR-01 bound, or cut the narration cost.
 
 ## D-042-3 — spaarke_run_playbook start over the 5 s start bound → #3716
+- **Breakdown + review (2026-12-05):** ~0.3 s of 6.5 s is r2 runner work. uac-r2's Fable review found three issues, none fail-open:
+  - #3730 (uac-r2): sequential per-document access reads, plus unused teams/roles reads. About −1.5 s.
+  - #3731 (AI platform / record creation): the playbook loads twice, the N:N reads run in sequence, the create decision is asked twice. About −1 s.
+  - #3732: the external flag is cached 10 min (owner decision).
+  uac-r2 asks the owner which to fix.
 - **Found:** 2026-12-05, task 042.
 - **Failure:** 6,259 and 6,541 ms (n=2) to start a detached run.
 - **Fix:** find what the start awaits before returning. Move anything the start answer does not need onto the run's own path, then re-time it.
