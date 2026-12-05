@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Spaarke.Dataverse;
@@ -65,7 +66,11 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     /// <summary>The longest subject accepted, in characters.</summary>
     internal const int SubjectMaxLength = 400;
 
-    /// <summary>The longest body accepted, in characters (the draft must stay under the 64 KiB result limit, NFR-02).</summary>
+    /// <summary>
+    /// The longest body accepted, in characters. The character limit alone does not keep the draft under the 64 KiB result limit
+    /// (NFR-02): the wire escapes a non-ASCII character as six bytes and a quote mark as twelve, so <see cref="RunAsync"/> also refuses a
+    /// draft whose result would reach the limit (task 042).
+    /// </summary>
     internal const int BodyMaxLength = 20_000;
 
     /// <summary>The most recipients (To and Cc each) and suggested documents accepted.</summary>
@@ -207,8 +212,22 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             new Regarding(MatterEntityType, input.MatterId.ToString("D"), null),
             suggested);
 
-        return DecisionToolCall.Success(TextOf(input, suggested), new ComposeBody(draft));
+        // NFR-02: the whole result stays under 64 KiB as the wire writes it. A body within BodyMaxLength can still pass it when it is
+        // mostly non-ASCII text or quote marks; such a draft is refused with the fix, never cut (a cut body would change what the user sends).
+        var result = DecisionToolCall.Success(TextOf(input, suggested), new ComposeBody(draft));
+        return WireBytes(result) < DocumentToolSupport.ResultLimitBytes
+            ? result
+            : DocumentToolSupport.InvalidArgument(DraftTooLong, http);
     }
+
+    /// <summary>The fix for a draft whose result would reach the 64 KiB limit (names arguments only, never their values).</summary>
+    internal const string DraftTooLong =
+        $"The draft is too long to open in one call. Shorten the {BodyArgument} (text in other alphabets and quote marks take more room "
+        + $"than plain English letters) or send fewer {ToArgument}/{CcArgument} recipients, then call {ToolName} again.";
+
+    /// <summary>The size of <paramref name="result"/> as the MCP wire writes it, in UTF-8 bytes.</summary>
+    internal static int WireBytes(CallToolResult result) =>
+        Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions));
 
     /// <summary>
     /// The model-visible text: the fields the model supplied, the kept document names (each on one line), and that the user reviews and

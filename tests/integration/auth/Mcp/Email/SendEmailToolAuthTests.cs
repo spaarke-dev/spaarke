@@ -530,6 +530,49 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
         Serialized(result).Should().NotContain(ForeignName).And.NotContain(OtherMattersDocument.ToString("D"));
     }
 
+    // ---- compose: the result stays under 64 KiB (NFR-02, task 042) --------------------------------------------------------------
+
+    [Theory]
+    [InlineData('語')]
+    [InlineData('"')]
+    public async Task ComposeEmail_ABodyWithinTheCharacterLimitThatEncodesPast64KiB_IsRefusedWithTheFix(char expensive)
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            body = new string(expensive, ComposeEmailTool.BodyMaxLength),
+        });
+
+        var (code, status, message) = ErrorOf(result);
+        (code, status, message).Should().Be((DocumentToolSupport.InvalidArgumentReasonCode, StatusCodes.Status400BadRequest, ComposeEmailTool.DraftTooLong));
+        ComposeEmailTool.WireBytes(result).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes);
+        _world.Host.EmailSender.Sent.Should().BeEmpty("compose never sends");
+    }
+
+    [Fact]
+    public async Task ComposeEmail_APlainBodyAtTheCharacterLimit_OpensUnder64KiB()
+    {
+        _world.CallerMay(Matter, AccessRights.Read);
+        _world.MatterHasDocuments(Matter, (MatterDocument, "brief.pdf"));
+        var paragraph = "Please review the indemnity clause and the limitation of liability, and confirm the wording.\n\n";
+        var body = string.Concat(Enumerable.Repeat(paragraph, ComposeEmailTool.BodyMaxLength / paragraph.Length + 1))[..ComposeEmailTool.BodyMaxLength];
+
+        var result = await _world.ComposeAsync(_world.CallerContext(), new
+        {
+            matterId = Matter.ToString("D"),
+            to = Enumerable.Range(0, 20).Select(i => $"person{i}@example.test").ToArray(),
+            subject = "Master services agreement: next steps",
+            body,
+            suggestedDocumentIds = new[] { MatterDocument.ToString("D") },
+        });
+
+        result.IsError.Should().NotBe(true, Serialized(result));
+        ComposeEmailTool.WireBytes(result).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes);
+    }
+
     // ---- logs (NFR-05) ---------------------------------------------------------------------------------------------------------
 
     [Fact]

@@ -60,6 +60,9 @@ internal static class McpSizeMeasurement
 {
     private const string Env = "https://spaarke-test.crm.dynamics.com";
 
+    /// <summary>A row note that starts with this marks a case whose correct answer is a refusal (an isError result).</summary>
+    private const string ExpectedRefusal = "expected refusal: ";
+
     private sealed record Row(string Tool, string Case, string Via, int Bytes, string Note);
 
     public static async Task RunAsync(StringBuilder output, List<string> failures)
@@ -84,9 +87,14 @@ internal static class McpSizeMeasurement
             var isError = McpResult.IsError(result);
             var bytes = McpResult.Bytes(result);
             rows.Add(new Row(tool, @case, via, bytes, (isError ? "isError! " : string.Empty) + note));
-            if (isError)
+            var refusalExpected = note.StartsWith(ExpectedRefusal, StringComparison.Ordinal);
+            if (isError && !refusalExpected)
             {
                 failures.Add($"size / {tool} / {@case}: returned isError: {result.GetRawText()[..Math.Min(300, result.GetRawText().Length)]}");
+            }
+            else if (!isError && refusalExpected)
+            {
+                failures.Add($"size / {tool} / {@case}: expected a refusal, got a {bytes}-byte result");
             }
             else if (bytes >= McpResult.MaxBytes)
             {
@@ -275,7 +283,8 @@ internal static class McpSizeMeasurement
                 body,
                 suggestedDocumentIds = ids.ToArray(),
             });
-            add("spaarke_compose_email", "adversarial: " + label, "wire", result, "model-supplied input at the schema's maximum, not a realistic draft");
+            // Task 042: the tool refuses a draft whose result would reach 64 KiB (ComposeEmailTool.DraftTooLong), so a refusal is the pass.
+            add("spaarke_compose_email", "adversarial: " + label, "wire", result, ExpectedRefusal + "model-supplied input at the schema's maximum, refused as too long");
         }
     }
 
