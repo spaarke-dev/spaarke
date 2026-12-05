@@ -335,7 +335,13 @@ public sealed class AccessBatchReadTests
             "the early read finished well before the batch ended (the instrument's precondition)");
         snapshots[1].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write);
         (await world.EntryAsync(early)).Should().BeNull("an answer read long before the batch ended is never stored");
-        (await world.EntryAsync(late)).Should().NotBeNull("an answer read as the batch ended is stored, as by the single read");
+        // The decorator measured its "batch ended" no later than this test's, so a late answer that is within the bound here
+        // was within it there and must be stored. On a starved machine the late answer can itself age past the bound before
+        // the batch returns; then it is (correctly) not stored and this half of the test has nothing to prove.
+        if (batchEnded - snapshots[1].CachedAt <= CachedAccessDataSource.MaxBatchMissAgeToCache)
+        {
+            (await world.EntryAsync(late)).Should().NotBeNull("an answer read as the batch ended is stored, as by the single read");
+        }
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
