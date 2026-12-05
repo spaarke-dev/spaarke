@@ -172,7 +172,7 @@ uac-r2 deployed 2c7a4879e3 (ace5b6e053 + master 7ef5d4f70d) on the owner's per-S
 
 ### Master 4dd3153167 on dev (`4890f7f3fb`, LIVE 2026-12-05 22:01:39Z): checks
 
-uac-r2 deployed `4890f7f3fb` (the spike base + master 4dd3153167, which carries #3712 and #3717) on the owner's per-SHA go. uac-r2's GATE window runs until about 22:33Z. These calls were made over MCP from mcp-r2's workstation:
+uac-r2 deployed `4890f7f3fb` (the spike base + master 4dd3153167, which carries #3712 and #3717) on the owner's per-SHA go. uac-r2 GATE PASS (30 minutes: 0 5xx, 0 exceptions, no new failure codes; rollback 82100e5dfb). These calls were made over MCP from mcp-r2's workstation:
 - **Compose schema (#3717): PASS.** In `tools/list`, the `to` and `cc` items of `spaarke_compose_email` carry `maxLength` 320.
 - **list_documents order (#3206 / #3712): PASS.** Documents come newest first, ordered by `modifiedon` and then id, and `hasMore` is set when there is another page. No dev matter has more than 50 documents, so a full 50-row page could not be checked.
 - **Search timing (#3714):** improved, but not consistently under 5 s at limit 50. Times are 1.1 to 7.3 s; indemnity at limit 50 (43 hits) took 7.3 s. Posted on #3714, which stays open.

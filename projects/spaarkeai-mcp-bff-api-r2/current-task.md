@@ -8,7 +8,7 @@
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
 > **#3206 (PR #3712) and #3717 MERGED 2026-12-05 and LIVE on dev in `4890f7f3fb`** (the spike base + master 4dd3153167, LIVE 22:01:39Z; uac-r2's GATE window runs to about 22:33Z).
 > **Exact next action:**
-> - Wait for uac-r2's GATE notice for `4890f7f3fb`. My checks passed: the compose schema has to/cc maxLength 320, and list_documents returns newest first with hasMore (`notes/deploy-dev-049.md`).
+> - uac-r2 GATE PASS for `4890f7f3fb` (30 min: 0 5xx, 0 exceptions; rollback 82100e5dfb). My checks passed: the compose schema has to/cc maxLength 320, and list_documents returns newest first with hasMore (`notes/deploy-dev-049.md`).
 > - #3714: re-timed on `4890f7f3fb` at 1.1–7.3 s, with indemnity at limit 50 (43 hits) taking 7.3 s. Posted on the issue, which stays open. #3730 should cut the per-hit cost.
 > - **#3752 (D-042-4)**, filed 2026-12-05: 6 of 7 dev search calls left no App Insights telemetry (F4 reproduced).
 > - #3716 breakdown posted (2026-12-05): ~0.3 s of 6.5 s is r2 runner work. The rest is access checks (unified-access-control, ~1.9 s), playbook load twice and analysis create (AI platform, ~3.7 s), and the accept wait (0.65 s). Owner 2026-12-05: "have uac-r2 look in to it with a Fable level code review", including related access checks (performance or potential issues). Relayed to uac-r2 with the evidence (queued). Review DONE: #3730 (uac-r2, ~−1.5 s), #3731 (AI platform, ~−1 s), #3732 (external flag TTL, owner decision); no fail-open. uac-r2 asks the owner which to fix.
