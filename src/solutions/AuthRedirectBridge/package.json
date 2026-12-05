@@ -1,0 +1,17 @@
+{
+  "name": "auth-redirect-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "sprk_authbridge.html - the MSAL redirect page for msal-browser 5.x pages inside Dataverse (#3691). Runs only MSAL's redirect bridge.",
+  "scripts": {
+    "build": "tsc --noEmit && vite build && node -e \"require('fs').copyFileSync('dist/index.html', '../../dataverse/solutions/SpaarkeMaster/WebResources/sprk_authbridge.html')\""
+  },
+  "dependencies": {
+    "@azure/msal-browser": "^5.31.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vite": "^5.0.0",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}
