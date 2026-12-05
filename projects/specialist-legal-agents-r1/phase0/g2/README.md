@@ -3,7 +3,7 @@
 > **Before any run:** apply `../accelerator-findings.md` (accelerator findings, 2026-11-28): Part A is binding run preparation; Part B scoring proposals are decided by the owner before the first run.
 
 > **Program:** specialist-legal-agents-r1 (design.md §8 G2 and G7; spec FR-08, FR-01).
-> **Status:** kit written, not run. Nothing here is uploaded, installed or changed in the tenant.
+> **Status:** the Q1 package was uploaded and installed for the owner and `demo@` (task 020, 2026-11-30). Q2 is answered by the schema. Q1 runs with G5 in task 023; Q3 is proposed as moot (2026-12-04).
 > **Nature:** informational. It decides packaging, not the go/no-go. Each question is answered **yes, no or untestable**, with evidence (FR-08).
 > **Who does what:** the owner uploads, installs and removes packages and sends prompts; this session builds the package files and reads App Insights. Claude sessions never click tenant or admin actions.
 > **Content rule:** all test content is synthetic (NFR-02). Nothing in a package may name or quote the accelerator's reference material or any real agreement. Check each file with the accelerator's `FORBIDDEN_IN_PACKAGE` pattern (read only) before it goes in a package.
@@ -19,8 +19,10 @@
 | # | Question (FR-08) | Result (yes / no / untestable) | Evidence |
 |---|---|---|---|
 | **Q1** | Using the G5 test package, add one `SKILL.md`: do the agent and the skill both work in Chat? | | |
-| **Q2** | Can one package hold two agents? | | |
-| **Q3** | Can a practice plugin depend on the core plugin? | | |
+| **Q2** | Can one package hold two agents? | **No** (by schema; confirmed by task 023, 2026-12-04) | The Teams app manifest schema v1.30 defines `copilotAgents.declarativeAgents` with `maxItems: 1`: "Currently, only one declarative agent per application is supported." No package was built (desk finding under Q2) |
+| **Q3** | Can a practice plugin depend on the core plugin? | Proposed: **not tested, moot** (owner to confirm) | Platform decision 2026-12-04 (D4, platform model PR #3665): Spaarke ships **one** plugin, and role skills live inside it, so no practice plugin depends on a core plugin. Building and uploading two packages would answer a question the build no longer asks |
+
+**Task 023 plan for G2 (2026-12-04).** Q1 runs with the G5 run. Its agent (`spaarke-legal-g2-q1-test`) is installed and loaded for the owner and `demo@` (task 020). It matters more now: role skills in the one plugin will be `SKILL.md` skills, and the task 020 load check never named the marker skill. The prompts are Q1-1 to Q1-5 below, in new chats, by the same sender as G5. Q2 is answered. Q3 waits on the owner's confirmation that it is moot.
 
 Fill in the table above at the end. Each question has its own method and evidence sheet below.
 

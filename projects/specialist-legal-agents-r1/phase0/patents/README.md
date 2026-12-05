@@ -86,11 +86,11 @@ Can a Cowork skill plus an attorney's profile draft a usable patent section, and
 **Owner steps** (each one is yours; a Claude session clicks none of them):
 
 1. R4 row: recorded PLANNED 2026-11-28 (PAT-cw). Done.
-2. Microsoft 365 admin center, **Agents**, **Tools**, **Registry**: upload `phase0patentsspaarke-legal-pat-cowork-test-1.0.0.zip` as a new item. **Never upload it through Cowork, Customize, Plugins first**: the admin center then refuses that app id for good.
+2. Microsoft 365 admin center, **Agents**, **Tools**, **Registry**: upload `phase0\patents\spaarke-legal-pat-cowork-test-1.0.0.zip` (full path `C:\code_files\spaarke-wt-specialist-legal-agents-r1\projects\specialist-legal-agents-r1\phase0\patents\spaarke-legal-pat-cowork-test-1.0.0.zip`) as a new item. **Never upload it through Cowork, Customize, Plugins first**: the admin center then refuses that app id for good.
 3. Install it for **Specific users**: the owner and `demo@` only, never All users. If only All users is offered, stop and tell the session.
 4. Wait for it to appear (10 to 30 minutes last time), then each of the two users switches it on once in **Cowork, Customize**, and checks "Spaarke MCP" is switched on and connected.
 5. Load check, once per user, in a new Cowork task: `List every tool and source you can use in this conversation`. The reply must cover `spike_get_profile`. Do not run a draft yet.
-6. Then the prompt script below, each run in a new Cowork task. Attach `disclosuresdisclosure-02.md` (and `disclosure-01.md` for the optional runs) from this folder; attach nothing else.
+6. Then the prompt script below, each run in a new Cowork task. Attach `disclosures\disclosure-02.md` (and `disclosure-01.md` for the optional runs) from this folder; attach nothing else.
 
 ### Prompt script
 

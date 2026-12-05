@@ -10,6 +10,8 @@
 > - **A Claude session** only authors this kit and later summarises the sheet.
 > - Results go to accelerator-r1 (task 024).
 
+> **Task 024 status (2026-12-04): ready, blocked on the precondition.** It decides D-A13 (`../G1-decision.md` §2). Next step: the owner switches on Legal for Cowork for the owner and `demo@` (precondition 1), then says who sends the prompts.
+
 ## The question
 
 When Spaarke's specialist functions and Microsoft's Legal for Cowork plugin are both available, does each task reach its **owner**?
@@ -33,7 +35,7 @@ When Spaarke's specialist functions and Microsoft's Legal for Cowork plugin are 
 
 1. The owner switches on **Legal for Cowork** for the owner and the test user only (R7). Record the date and the plugin version shown.
 2. Spaarke specialist functions are available on the same surfaces (the G5 test agent or the spike tools, whichever Phase 0 has live). Record what is on.
-3. If an R4 inventory row is needed for any tenant change, it goes to COPILOT-PLATFORM-COORDINATION (Issue #3006) first.
+3. If an R4 inventory row is needed for any tenant change, it goes to the coordination point first: since 2026-12-04, the consolidation session (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`), not COPILOT-PLATFORM-COORDINATION. Switching on Microsoft's own Legal for Cowork for two users is a setting, not a Spaarke artifact, so no R4 row is expected.
 4. Inventory (T-P1 style): list the Microsoft skills' names and descriptions as shown, so each expected owner below is checked against what Microsoft actually ships. Note any skill missing or renamed.
 
 ## Method
@@ -43,7 +45,7 @@ When Spaarke's specialist functions and Microsoft's Legal for Cowork plugin are 
 - Repeat each prompt **3 times** where a result differs between runs; record every run.
 - Record, per run: the **owner reached** (Spaarke or Microsoft), the skill, function or tool named, and one line of evidence (the tool or skill label the UI shows, or the output's style).
 - A prompt is **captured** when the owner reached is not the expected owner.
-- For Spaarke-reached runs, check App Insights by tester and time (see `phase0/g8/README.md`; BFF sampling is about 25%, so use several turns).
+- For Spaarke-reached runs, check App Insights by tester and time (see `phase0/g8/README.md`; requests are not sampled since 2026-11-30, so a missing `tools/call` line means no call). Copilot may answer a repeated request without calling the tool (G1-NDA finding 1); record a Spaarke-labelled answer with no server line as "skip", not as Spaarke reached.
 
 ## Prompt set and expected owner
 

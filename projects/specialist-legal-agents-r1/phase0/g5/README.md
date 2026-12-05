@@ -4,7 +4,33 @@
 
 > **Program:** specialist-legal-agents-r1 (design.md §3.9 and §8 G5; spec FR-06, FR-01).
 > **Decides:** D-A12's delivery shape (one area agent, or one agent per function). It does **not** decide the go/no-go.
-> **Status:** kit written, not run. Nothing here is uploaded, installed or changed in the tenant.
+> **Status:** the agent was uploaded, installed for the owner and `demo@`, and passed its load check on both accounts (task 020, 2026-11-30). **Ready to run (task 023, prepared 2026-12-04); not run yet.** See "Run plan for task 023" below.
+
+## Run plan for task 023 (2026-12-04)
+
+**Why it still runs.** D-A7 is decided (server-side). D-A12, the delivery shape, is provisional until this test reports (`../G1-decision.md` §2). The platform plan re-scoped G5 to "does Copilot route to the right role skill inside the one Spaarke plugin". No such plugin exists yet, and the mechanism it would rely on is the one this area agent already tests: Copilot choosing the right capability among several in one package, and choosing none for out-of-scope requests. So the existing agent and prompt set run as built, and no new package or upload is needed. The result is read as evidence for the one-plugin shape. Limitation: role skills in the real plugin will be `SKILL.md` skills, not MCP tools; G2 Q1 (below, and `../g2/README.md`) tests whether an agent and a skill work together in one package.
+
+**What changed since the kit was written:**
+- App Insights requests are **not sampled** (since 2026-11-30, G1-NDA README). A prompt with no `tools/call` line made no call. It scores as a **miss** (or a pass, for a control), and is never re-run to find a hidden row. The "re-run for sampling" rule under "Results sheet" no longer applies.
+- G1-NDA found that Copilot often skips a tool on **repeated** requests and still answers as if it had called it (`../g1-nda/README.md` "Verdict", finding 1). Each G5 prompt is distinct, but the passages repeat (P1 appears five times). A skip on an in-scope prompt is a miss, and the results sheet notes it as "skip" so routing errors and skips can be told apart.
+- The coordination point is now the consolidation session (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`), not COPILOT-PLATFORM-COORDINATION. The G5 R4 row is already recorded (PLANNED, closing at task 031).
+- Dev BFF is `82100e5dfb` (since 2026-12-04 21:27Z), built on the spike. The two routing stubs should still be listed. The smoke prompt below confirms it.
+
+**Proposed scope (owner to confirm):**
+1. **Main run only:** 48 prompts (N, A, H and C sets) against `spaarke-legal-g5-area-test`, as `demo@`, in Copilot Chat.
+2. **Baseline skipped.** The *Spaarke Legal Review* baseline has no pass consequence ("Result and fallback") and needs the owner to copy its instructions first. Run it only if the main run fails, to tell a shape problem from an instructions problem.
+
+**Steps:**
+
+| # | Who | Step |
+|---|---|---|
+| 0 | Owner | Go in chat for this run, and say who sends the prompts: this session in the browser pane signed in as `demo@` (as in the G1 pilot), or you |
+| 1 | Sender | Clean slate for `demo@` (accelerator finding A1): in Copilot, delete the old G1 test chats from Recent, and check that saved memories and custom instructions are off |
+| 2 | Sender | Smoke prompt, new chat, G5 agent selected: `List every tool and source you can use in this conversation`. It must name the NDA, agreement and legal-hold review functions. If it does not, stop: the stubs are not on dev |
+| 3 | Sender | Run the 48 prompts in the run order below, one new chat each, agent selected, passages pasted from [`passages.md`](passages.md) exactly. About 3–4 minutes per prompt including the log check, so about 3 hours |
+| 4 | This session | After each prompt, check App Insights for the spike tool line (query in `../g8/README.md`; `traces \| where message startswith 'MCP spike tool'`) and fill one results row |
+| 5 | This session | Score with the pass rule, fill the summary, write the verdict, and update `../G1-decision.md` D-A12 |
+| 6 | Owner | At task 031: remove the agent in the admin center |
 > **Who does what:**
 > - **The owner** (or the test user) creates, uploads and removes agents, and sends the prompts. Claude sessions never click tenant or admin actions.
 > - **This session** builds the package files, checks App Insights per prompt, and fills the results sheet.
