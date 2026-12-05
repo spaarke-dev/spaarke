@@ -142,7 +142,7 @@ describe('the dirty-check responder (design E, page side)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Decide invoice', hidden: true });
     expect(dialog).toBeInTheDocument();
     expect(isDirty()).toBe(true);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close', hidden: true }));
+    fireEvent.click(within(dialog).getByLabelText('Close'));
     await waitFor(() => expect(isDirty()).toBe(false));
   });
 
@@ -171,7 +171,7 @@ describe('the dirty-check responder (design E, page side)', () => {
         <InvoiceReviewPage invoiceId={INVOICE_ID} api={api as never} pollIntervalMs={60_000} firmNeeded />
       </FluentProvider>
     );
-    fireEvent.click(await screen.findByRole('combobox', { name: 'Billing firm' }));
+    fireEvent.click(await screen.findByLabelText('Billing firm'));
     expect(isDirty()).toBe(false); // the list is open, nothing is chosen
     fireEvent.click(await screen.findByRole('option', { name: FIRM_A.name }));
     await waitFor(() => expect(isDirty()).toBe(true));
