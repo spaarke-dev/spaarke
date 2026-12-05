@@ -29,3 +29,11 @@ The form button also sat on `MainTab.Actions` at sequence 1. That group is the l
 
 - **Dev:** not applied. Applying it means re-running the generator on a fresh export and importing (owner's go). Then Publish All, Regenerate ribbon metadata, check the app feed, and commit the re-exported SpaarkeMaster copies. Wait until theme r3 reports its import done.
 - **Out of scope (owner question):** the wizard list buttons in `src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml` carry a text "+": Matter, Project, Event, Document ("+New X") and Work Assignment ("+Assign Work"). The SecureChild subgrid already reads "New {label}".
+
+## Wizard list buttons: owned by theme r3 (2026-12-04)
+
+Theme r3 reported that its `command-bar-standard.json` already holds rows for the five wizard list buttons, setting the label with no text "+", the add icon and `MainTab.Management` at sequence 5. The rows are held until an agreement comment is recorded on their owner issues: #3642 (the wizard ribbon family: Matter, Project, Event, Work Assignment) and #3644 (Document management, Document).
+
+So #3704 does not touch them; each button keeps one writer.
+
+There is no collision on `sprk_document`: this generator adds only the Form New there. Its grid New is added for To Do and Email only.
