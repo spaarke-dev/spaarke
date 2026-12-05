@@ -76,6 +76,9 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     /// <summary>The most recipients (To and Cc each) and suggested documents accepted.</summary>
     internal const int ListMaxItems = 50;
 
+    /// <summary>The longest single list item accepted, in characters: an email address is at most 320 (RFC 3696); a document id is 36.</summary>
+    internal const int ItemMaxLength = 320;
+
     private static readonly string[] Arguments =
         [MatterIdArgument, ToArgument, CcArgument, SubjectArgument, BodyArgument, SuggestedDocumentIdsArgument];
 
@@ -220,8 +223,9 @@ internal sealed class ComposeEmailTool : McpToolDefinition
 
     /// <summary>The fix for a draft whose result would reach the 64 KiB limit (names arguments only, never their values).</summary>
     internal const string DraftTooLong =
-        $"The draft is too long to open in one call. Shorten the {BodyArgument} (text in other alphabets and quote marks take more room "
-        + $"than plain English letters) or send fewer {ToArgument}/{CcArgument} recipients, then call {ToolName} again.";
+        $"The draft is too long to open in one call. A {BodyArgument} of plain English letters may be up to 20,000 characters, but "
+        + "text in other alphabets, accented letters and quote marks take several times more room: keep such a body to about 5,000 "
+        + $"characters, or send fewer {ToArgument}/{CcArgument} addresses, then call {ToolName} again.";
 
     /// <summary>The size of <paramref name="result"/> as the MCP wire writes it, in UTF-8 bytes.</summary>
     internal static int WireBytes(CallToolResult result) =>
@@ -296,7 +300,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
     {
         ["type"] = "array",
         ["maxItems"] = ListMaxItems,
-        ["items"] = new JsonObject { ["type"] = "string" },
+        ["items"] = new JsonObject { ["type"] = "string", ["maxLength"] = ItemMaxLength },
         ["description"] = description,
     };
 
@@ -330,7 +334,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
         input = null!;
         error = null;
         var fix = $"{ToolName} takes {MatterIdArgument} (required) and optionally {ToArgument}, {CcArgument} and {SuggestedDocumentIdsArgument} "
-                  + $"(lists of text, at most {ListMaxItems} each), {SubjectArgument} (at most {SubjectMaxLength} characters) and {BodyArgument} "
+                  + $"(lists of text, at most {ListMaxItems} items of at most {ItemMaxLength} characters each), {SubjectArgument} (at most {SubjectMaxLength} characters) and {BodyArgument} "
                   + $"(plain text, at most {BodyMaxLength} characters). Send the call again with just those.";
         if (arguments is null || arguments.Keys.Any(k => !Arguments.Contains(k, StringComparer.Ordinal)))
         {
@@ -397,7 +401,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
         var read = new List<string>();
         foreach (var item in element.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()) || item.GetString()!.Length > ItemMaxLength)
             {
                 return false;
             }
