@@ -455,6 +455,9 @@ public class RestrictedFilingShareBarOutcomeTests
     [InlineData(InheritedAccessPermission.Standard, null, false)]
     [InlineData(InheritedAccessPermission.Restricted, null, true)]
     [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Restricted, true)]
+    [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Standard, false)]
+    [InlineData(InheritedAccessPermission.Standard, InheritedAccessPermission.Limited, false)]
+    [InlineData(InheritedAccessPermission.Restricted, InheritedAccessPermission.Standard, true)]
     public async Task RestrictedForGrant_IsTheOwnValueOrTheInheritedOne(int filedUnder, int? ownValue, bool expected)
     {
         var (message, _) = Message(FiledUnder(Matter(filedUnder)));
@@ -464,6 +467,34 @@ public class RestrictedFilingShareBarOutcomeTests
         var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
 
         restricted.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Standard)]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    public async Task RestrictedForGrant_WhenTheOwnValueIsNoKnownLevel_IsUndecided_AndWarns(int filedUnder)
+    {
+        // An unknown own option was read as "not Restricted" and fell through to the filing, so under a Standard filing a user
+        // flagged external could be granted. It is undecided now, whatever the filing says.
+        var (message, _) = Message(FiledUnder(Matter(filedUnder)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
+
+        var restricted = await Bar().RestrictedForGrantAsync(message, CancellationToken.None);
+
+        restricted.Should().BeNull("an own value that is no known level is never read as 'not Restricted'");
+        _log.Single(LogLevel.Warning, message, ("Value", 100000099));
+    }
+
+    [Fact]
+    public async Task EligibleForGrant_AnExternalCandidate_WhenTheOwnValueIsNoKnownLevel_UnderAStandardRecord_IsNotEligible_AndIncomplete()
+    {
+        var (message, _) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(100000099));
+
+        var (eligible, complete) = await Bar().EligibleForGrantAsync(message, [Internal, External], CancellationToken.None);
+
+        eligible.Should().BeEquivalentTo(new[] { Internal }, "only the user flagged external is barred while the value is unknown");
+        complete.Should().BeFalse("an undecided target is retried, never settled as a grant");
     }
 
     [Theory]
