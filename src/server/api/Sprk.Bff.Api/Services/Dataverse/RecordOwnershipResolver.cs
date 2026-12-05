@@ -4793,8 +4793,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             var flag = row.GetAttributeValue<bool?>(IsSecureColumn);
             if (isRoot ? flag != false : flag == true)
                 return "is Secure";
-            if (row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value == InheritedAccessPermission.Restricted)
+            var permission = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            if (permission == InheritedAccessPermission.Restricted)
                 return "is Restricted";
+            // An Access Permission that is no known level is never read as "not Restricted": the row is held (fails closed).
+            if (InheritedAccessPermission.MostRestrictive([permission]) is null)
+                return "has an Access Permission that is not a known level";
             return null;
         }
     }

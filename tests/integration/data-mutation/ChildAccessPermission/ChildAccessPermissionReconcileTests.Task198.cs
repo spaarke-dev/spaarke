@@ -135,6 +135,50 @@ public partial class ChildAccessPermissionReconcileTests
         Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue();
     }
 
+    [Fact(DisplayName = "198 unknown own value (must-fire): a message filed under nothing whose own value is no known level is counted undetermined, never settled as clear")]
+    public async Task Run_AParentlessMessageWhoseOwnValueIsNoKnownLevel_IsUndetermined_AndNothingIsWritten()
+    {
+        var job = new Harness();
+        job.LinkColumns.Users[ExternalUser] = true;
+        var message = job.Child("sprk_communication", 100000099);
+        job.Shares.Seed("sprk_communication", message, DataversePrincipalRef.User(ExternalUser), 1);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("parentless").GetInt32().Should().Be(1);
+        report.GetProperty("undetermined").GetInt32().Should().Be(1, "an unknown own option is reported, not read as Standard");
+        report.GetProperty("restrictedBar").GetProperty("ran").GetInt32().Should().Be(0, "a share is removed only on a positive answer");
+        report.GetProperty("problems").EnumerateArray().Select(p => p.GetString()).Should()
+            .ContainSingle(p => p!.Contains(message.ToString("D")) && p.Contains("not a known level"));
+        job.World.AccessPermissionWrites.Should().BeEmpty("a parentless row's own value is never written");
+        Holds(job, "sprk_communication", message, ExternalUser).Should().BeTrue("an undecided answer removes nothing");
+    }
+
+    [Fact(DisplayName = "198 unknown own value (scope): a parentless To Do with an unknown own value is display-only and not reported")]
+    public async Task Run_AParentlessToDoWhoseOwnValueIsNoKnownLevel_IsNotUndetermined()
+    {
+        var job = new Harness();
+        job.Child("sprk_todo", 100000099);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("parentless").GetInt32().Should().Be(1);
+        report.GetProperty("undetermined").GetInt32().Should().Be(0);
+    }
+
+    [Fact(DisplayName = "198 unknown own value (must-not-fire): a parentless Standard or blank message is not undetermined")]
+    public async Task Run_AParentlessStandardOrBlankMessage_IsNotUndetermined()
+    {
+        var job = new Harness();
+        job.Child("sprk_communication", Standard);
+        job.Child("sprk_communication", null);
+
+        var report = (await job.RunAsync()).GetProperty("accessPermission");
+
+        report.GetProperty("parentless").GetInt32().Should().Be(2);
+        report.GetProperty("undetermined").GetInt32().Should().Be(0);
+    }
+
     [Fact(DisplayName = "198 R3 bounds: many Restricted messages — each run bars at most the write cap, logs the capped run, and carries the rest until all are barred")]
     public async Task Run_WithMoreRestrictedMessagesThanTheBudget_IsCapped_Carried_AndConverges()
     {
