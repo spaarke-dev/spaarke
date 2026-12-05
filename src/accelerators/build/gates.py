@@ -22,7 +22,7 @@ TRADEMARKS = re.compile(r"microsoft|copilot|claude|anthropic|ledes|openai|gpt", 
 # home-directory and drive paths; a drive path needs two segments so regexes like "topic:\s*" don't match
 HOST_PATHS = re.compile(r"~/\.claude|\.claude/|(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}[\w .-]+\\{1,2}[\w .-]+|/Users/|/home/")
 # every practice prefix we use or plan (design §8.3), so another practice's ids are checked too
-PRACTICE_PREFIXES = {"nda", "intake", "invoice", "cre", "employment", "patent"}
+PRACTICE_PREFIXES = {"nda", "lh", "msa", "svc", "lic", "dpa", "intake", "invoice", "cre", "employment", "patent"}
 FILE_EXT = r"docx|docm|dotx|md|json|ya?ml|pdf|html?|txt|py|zip|xlsx?|csv|pptx|png|jpe?g|eml|msg|rtf"
 REF_RE = re.compile(r"(?<![\w/-])((?:scripts|references|assets)/[A-Za-z0-9_.\-/]+[A-Za-z0-9_])")
 CMD_RE = re.compile(r"python\s+scripts/([A-Za-z0-9_]+\.py)([^\n`]*)")

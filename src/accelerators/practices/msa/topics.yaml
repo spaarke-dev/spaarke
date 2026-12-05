@@ -1,0 +1,198 @@
+# MSA topic catalogue: the join key between playbooks, house positions, review results, evals and Word playbooks.
+# IDs are stable: never rename or reuse one. Retire a topic by setting `status: retired`.
+# Status: TEST catalogue, not attorney-approved (design §8.4). Written for Phase 1 row 23 (D-A13, 2026-12-05).
+#
+# Fields:
+#   id                stable topic id (msa.<kebab>)
+#   title             short label used in summaries and the Word playbook
+#   question          what the reviewer decides for this topic
+#   look_for          clause signals that locate the topic in an agreement
+#   sides             sides for which the topic applies (from party_sides)
+#   default_priority  High | Medium | Low (a playbook may override)
+#   aliases           optional: other names playbooks use for this topic
+#   cuad              CUAD clause categories used to seed eval cases (check names against the dataset release
+#                     before scoring; empty when none applies)
+#
+# party_sides: the review sides for this practice. playbook_parse.py accepts only the NDA sides today; playbooks
+# for this practice need the per-practice sides change (task 2) before they parse.
+practice: msa
+version: '0.1.0'
+status: mvp-test
+party_sides: [customer, supplier]
+topics:
+  - id: msa.structure-precedence
+    title: Structure and order of precedence
+    question: How do the MSA, order forms and statements of work fit together, and which document wins on conflict?
+    look_for: ['order of precedence', 'Statement of Work', 'Order Form', 'in the event of a conflict', 'prevail']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: []
+  - id: msa.term-renewal
+    title: Term and renewal
+    question: How long does the agreement run, does it renew automatically, and how much notice stops renewal?
+    look_for: ['Initial Term', 'Renewal Term', 'automatically renew', 'non-renewal', 'days prior to']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Renewal Term', 'Notice Period To Terminate Renewal', 'Expiration Date']
+  - id: msa.termination-convenience
+    title: Termination for convenience
+    question: May either party end the agreement or an order without cause, on what notice and at what cost?
+    look_for: ['for convenience', 'without cause', 'for any reason', 'early termination fee']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Termination For Convenience']
+  - id: msa.termination-cause
+    title: Termination for cause
+    question: What breaches or events allow termination, and is there a fair cure period?
+    look_for: ['material breach', 'cure', 'insolvency', 'bankruptcy', 'terminate immediately']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: []
+  - id: msa.post-termination
+    title: Effects of termination and transition
+    question: What happens on exit - transition help, return of data, refunds of prepaid fees, surviving terms?
+    look_for: ['effect of termination', 'transition assistance', 'return of', 'prepaid', 'survive']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Post-Termination Services']
+  - id: msa.fees-payment
+    title: Fees and payment
+    question: When are invoices due, can disputed amounts be withheld, and what late charges apply?
+    look_for: ['invoice', 'net 30', 'payment terms', 'late payment', 'disputed amounts']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: []
+  - id: msa.price-changes
+    title: Price changes
+    question: Can the supplier raise prices during the term or on renewal, and is any increase capped?
+    look_for: ['increase', 'adjust the fees', 'CPI', 'price protection', 'then-current']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Price Restrictions']
+  - id: msa.taxes
+    title: Taxes
+    question: Who bears which taxes, and is withholding handled?
+    look_for: ['taxes', 'VAT', 'sales tax', 'withholding']
+    sides: [customer, supplier]
+    default_priority: Low
+    cuad: []
+  - id: msa.warranties
+    title: Warranties and disclaimer
+    question: What does the supplier warrant, for how long, with what remedy, and what is disclaimed?
+    look_for: ['warrants', 'warranty', 'professional and workmanlike', 'AS IS', 'disclaims']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Warranty Duration']
+  - id: msa.liability-cap
+    title: Limitation of liability (cap)
+    question: How is each party's total liability capped, and is the cap mutual and adequate?
+    look_for: ['aggregate liability', 'shall not exceed', 'fees paid or payable', 'twelve (12) months']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Cap On Liability']
+  - id: msa.liability-exclusions
+    title: Excluded damages and carve-outs
+    question: Which damages are excluded, and which claims sit outside the cap or under a higher cap?
+    look_for: ['consequential', 'indirect', 'lost profits', 'shall not apply to', 'super cap']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Uncapped Liability']
+  - id: msa.indemnity-ip
+    title: IP infringement indemnity
+    question: Does the supplier defend and indemnify against IP infringement claims, with fair exclusions and remedies?
+    look_for: ['infringe', 'misappropriat', 'defend', 'indemnify', 'modify or replace']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: []
+  - id: msa.indemnity-other
+    title: Other indemnities
+    question: Which other third-party claims are indemnified (injury, property, data breach, law), and by whom?
+    look_for: ['indemnify', 'hold harmless', 'bodily injury', 'third-party claim', 'gross negligence']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: []
+  - id: msa.ip-ownership
+    title: Intellectual property ownership
+    question: Who owns deliverables and improvements, and what licence covers pre-existing IP?
+    look_for: ['own all right, title', 'Deliverables', 'work made for hire', 'pre-existing', 'background IP']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Ip Ownership Assignment', 'Joint Ip Ownership']
+  - id: msa.confidentiality
+    title: Confidentiality
+    question: Is confidential information protected both ways, for long enough, with the usual exclusions?
+    look_for: ['Confidential Information', 'shall not disclose', 'need to know']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: []
+  - id: msa.data-protection
+    title: Data protection and security
+    question: Is personal data handled under a DPA, with security obligations and breach notice?
+    look_for: ['personal data', 'Data Processing Addendum', 'security', 'breach', 'privacy laws']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: []
+  - id: msa.insurance
+    title: Insurance
+    question: Must the supplier carry adequate insurance, and can the customer verify it?
+    look_for: ['insurance', 'certificate of insurance', 'general liability', 'cyber']
+    sides: [customer, supplier]
+    default_priority: Low
+    cuad: ['Insurance']
+  - id: msa.audit
+    title: Audit and records
+    question: Who may audit what, how often, on what notice and at whose cost?
+    look_for: ['audit', 'inspect', 'books and records', 'upon reasonable notice']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Audit Rights']
+  - id: msa.subcontracting
+    title: Subcontracting
+    question: May the supplier subcontract, and does it stay responsible for its subcontractors?
+    look_for: ['subcontract', 'subcontractor', 'responsible for the acts']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: []
+  - id: msa.assignment
+    title: Assignment and change of control
+    question: May either party assign the agreement or change control without consent?
+    look_for: ['assign', 'change of control', 'merger', 'successor']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Anti-Assignment', 'Change Of Control']
+  - id: msa.restrictive-covenants
+    title: Exclusivity, non-compete and non-solicit
+    question: Does the agreement restrict either party's business, customers or hiring, and is that acceptable?
+    look_for: ['exclusive', 'shall not compete', 'solicit', 'hire']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: ['Exclusivity', 'Non-Compete', 'No-Solicit Of Employees', 'No-Solicit Of Customers']
+  - id: msa.force-majeure
+    title: Force majeure
+    question: Which events excuse performance, and can the other party exit after a long outage?
+    look_for: ['force majeure', 'beyond its reasonable control', 'act of God']
+    sides: [customer, supplier]
+    default_priority: Medium
+    cuad: []
+  - id: msa.governing-law-disputes
+    title: Governing law and disputes
+    question: Which law governs, where are disputes heard, and is there escalation or arbitration first?
+    look_for: ['governed by', 'jurisdiction', 'venue', 'arbitration', 'escalat']
+    sides: [customer, supplier]
+    default_priority: High
+    cuad: ['Governing Law']
+  - id: msa.publicity
+    title: Publicity
+    question: May either party use the other's name or logo, or announce the relationship, without consent?
+    look_for: ['publicity', 'press release', 'logo', 'customer list']
+    sides: [customer, supplier]
+    default_priority: Low
+    cuad: []
+  - id: msa.housekeeping
+    title: Housekeeping
+    question: Are the effective date, party names, notices and signature blocks correct?
+    look_for: ['Effective Date', 'IN WITNESS WHEREOF', 'Notices', 'By:', 'Name:', 'Title:']
+    aliases: ['Execution', 'Signature block', 'Signing']
+    sides: [customer, supplier]
+    default_priority: Low
+    cuad: ['Parties', 'Agreement Date', 'Effective Date', 'Document Name']

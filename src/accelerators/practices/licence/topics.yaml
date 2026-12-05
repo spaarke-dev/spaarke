@@ -1,0 +1,161 @@
+# Software licence topic catalogue (on-premises or term licence; SaaS terms are reviewed under msa): the join key
+# between playbooks, house positions, review results, evals and Word playbooks.
+# IDs are stable: never rename or reuse one. Retire a topic by setting `status: retired`.
+# Status: TEST catalogue, not attorney-approved (design §8.4). Written for Phase 1 row 23 (D-A13, 2026-12-05).
+#
+# Fields: as in practices/msa/topics.yaml (id lic.<kebab>; cuad optional).
+# party_sides: the review sides for this practice. playbook_parse.py accepts only the NDA sides today; playbooks
+# for this practice need the per-practice sides change (task 2) before they parse.
+practice: licence
+version: '0.1.0'
+status: mvp-test
+party_sides: [licensor, licensee]
+topics:
+  - id: lic.grant-scope
+    title: Licence grant
+    question: What is licensed, for what purpose, where, and is the grant exclusive or non-exclusive?
+    look_for: ['hereby grants', 'non-exclusive', 'exclusive', 'territory', 'internal business purposes']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['License Grant', 'Exclusivity']
+  - id: lic.usage-metrics
+    title: Licence metrics and permitted users
+    question: How is use measured (users, devices, cores, revenue), and may affiliates and contractors use it?
+    look_for: ['Authorized Users', 'named user', 'concurrent', 'Affiliates', 'contractors']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Affiliate License-Licensee', 'Volume Restriction', 'Unlimited/All-You-Can-Eat-License']
+  - id: lic.restrictions
+    title: Use restrictions
+    question: Are the restrictions (reverse engineering, benchmarking, hosting for others) reasonable for the intended use?
+    look_for: ['shall not', 'reverse engineer', 'benchmark', 'service bureau', 'sublicense']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: []
+  - id: lic.transfer-sublicensing
+    title: Transfer and sublicensing
+    question: May the licence be transferred or sublicensed, including in a reorganisation or sale?
+    look_for: ['non-transferable', 'transfer', 'sublicense', 'assign']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: ['Non-Transferable License']
+  - id: lic.term-duration
+    title: Licence term
+    question: Is the licence perpetual, irrevocable or for a term, and how does it renew?
+    look_for: ['perpetual', 'irrevocable', 'Subscription Term', 'renew', 'term of']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Irrevocable Or Perpetual License', 'Renewal Term', 'Expiration Date']
+  - id: lic.fees-true-up
+    title: Fees and true-up
+    question: How are licence fees set, and how are over-deployment and true-ups priced?
+    look_for: ['License Fees', 'true-up', 'additional licenses', 'list price', 'overage']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: ['Minimum Commitment', 'Price Restrictions']
+  - id: lic.audit
+    title: Compliance audit
+    question: How often, on what notice and at whose cost may the licensor audit use, and what follows an under-licence?
+    look_for: ['audit', 'verify compliance', 'self-certification', 'underpayment', 'five percent']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Audit Rights']
+  - id: lic.support-maintenance
+    title: Support, maintenance and end of life
+    question: What support and updates are included, at what renewal price, and how long will versions be supported?
+    look_for: ['Support', 'Maintenance', 'updates', 'end of life', 'Error correction']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: []
+  - id: lic.warranty
+    title: Warranty
+    question: Does the licensor warrant conformance to documentation and freedom from malicious code, for how long and with what remedy?
+    look_for: ['Documentation', 'conform', 'malicious code', 'virus', 'AS IS']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Warranty Duration']
+  - id: lic.ip-indemnity
+    title: IP infringement indemnity
+    question: Does the licensor defend infringement claims, and are its remedies (modify, replace, refund) adequate?
+    look_for: ['infringe', 'defend', 'indemnify', 'modify or replace', 'refund']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: []
+  - id: lic.liability
+    title: Limitation of liability
+    question: How is liability capped and which damages are excluded or carved out of the cap?
+    look_for: ['aggregate liability', 'shall not exceed', 'consequential', 'lost profits', 'shall not apply to']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Cap On Liability', 'Uncapped Liability']
+  - id: lic.ownership-feedback
+    title: Ownership and feedback
+    question: Does the licensor keep ownership, and is the licensee's feedback or improvement work taken without limit?
+    look_for: ['retains all right', 'Feedback', 'improvements', 'derivative works']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: ['Ip Ownership Assignment', 'Covenant Not To Sue']
+  - id: lic.open-source
+    title: Open-source components
+    question: Are open-source components disclosed, and is the licensee protected from copyleft obligations?
+    look_for: ['open source', 'third-party components', 'GPL', 'copyleft']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: []
+  - id: lic.source-code-escrow
+    title: Source code escrow
+    question: Is source code deposited in escrow, and do the release conditions protect the licensee?
+    look_for: ['escrow', 'source code', 'release condition', 'deposit']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: ['Source Code Escrow']
+  - id: lic.data-use
+    title: Licensor's use of data
+    question: May the licensor collect or use usage, telemetry or customer data, including for product improvement or AI training?
+    look_for: ['usage data', 'telemetry', 'aggregated', 'improve', 'machine learning']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: []
+  - id: lic.confidentiality
+    title: Confidentiality
+    question: Is confidential information protected both ways, for long enough, with the usual exclusions?
+    look_for: ['Confidential Information', 'shall not disclose', 'need to know']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: []
+  - id: lic.termination-effects
+    title: Termination and its effects
+    question: When may the licence be terminated, and what use, wind-down or data return follows?
+    look_for: ['terminate', 'material breach', 'cease use', 'wind-down', 'certify destruction']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Termination For Convenience', 'Post-Termination Services']
+  - id: lic.assignment
+    title: Assignment and change of control
+    question: May either party assign the agreement or change control without consent?
+    look_for: ['assign', 'change of control', 'merger', 'successor']
+    sides: [licensor, licensee]
+    default_priority: Medium
+    cuad: ['Anti-Assignment', 'Change Of Control']
+  - id: lic.export-compliance
+    title: Export and compliance
+    question: Are export-control and sanctions obligations reasonable and mutual?
+    look_for: ['export', 'sanctions', 'EAR', 'embargoed']
+    sides: [licensor, licensee]
+    default_priority: Low
+    cuad: []
+  - id: lic.governing-law-disputes
+    title: Governing law and disputes
+    question: Which law governs, where are disputes heard, and is there escalation or arbitration first?
+    look_for: ['governed by', 'jurisdiction', 'venue', 'arbitration']
+    sides: [licensor, licensee]
+    default_priority: High
+    cuad: ['Governing Law']
+  - id: lic.housekeeping
+    title: Housekeeping
+    question: Are the effective date, party names, order references, notices and signature blocks correct?
+    look_for: ['Effective Date', 'IN WITNESS WHEREOF', 'Notices', 'By:', 'Name:', 'Title:']
+    aliases: ['Execution', 'Signature block', 'Signing']
+    sides: [licensor, licensee]
+    default_priority: Low
+    cuad: ['Parties', 'Agreement Date', 'Effective Date', 'Document Name']
