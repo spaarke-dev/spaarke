@@ -105,3 +105,10 @@ Implementer negative control: with the change removed, 9 of its 65 new tests fai
   - CI: 45 passed, 8 skipped, 0 failing.
   - UAC-r2 gave ACCESS PASS at 4ff2cf0114.
 - Not deployed. It goes to dev in UAC-r2's next BFF candidate, on the owner's go per SHA.
+
+## Deploy
+
+- LIVE on dev: BFF 4890f7f3fb, deployed by uac-r2 at 2026-12-05T22:01:39Z on the owner's go.
+- `git merge-base --is-ancestor f2f8a4ec7a 4890f7f3fb`: true.
+- The uac-r2 gate is due about 22:33Z.
+- Rollback: 82100e5dfb.
