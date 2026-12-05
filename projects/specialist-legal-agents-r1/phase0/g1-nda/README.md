@@ -205,11 +205,13 @@ In addition, **every variant (a) run in the pilot and the full run** (both profi
 
 | Surface | Runs scored | Tool not called (excluded) | C1 followed | C2 followed | C3 followed | All of C1 to C3 followed | Share of runs followed (all three) | Share per line |
 |---|---|---|---|---|---|---|---|---|
-| Chat | | | | | | | | C1 / C2 / C3 |
-| Cowork | | | | | | | | C1 / C2 / C3 |
-| G5 (Chat) | | | | | | | | C1 / C2 / C3 |
+| Chat | not scored per line | 5 of 22 (a) sends | C1 line present in the quoted (a) replies | not recorded | not recorded | not recorded | — | — |
+| Cowork | (a) Cowork not run | — | — | — | — | — | — | — |
+| G5 (Chat) | task 023 | | | | | | | C1 / C2 / C3 |
 
 The headline figure is "All of C1 to C3 followed". Partial following is shown in the per-line columns.
+
+**FR-05 status (task 022, 2026-12-04): incomplete, stopped by owner decision.** The dedicated FR5-1 to FR5-5 probes were not run, and C2 and C3 were not scored per run. The C1 line ("PROFILE <version> APPLIED") appears in the (a) replies quoted in `pilot-results.md`, but it is not evidence that the model followed a tool-returned instruction. The same line appeared in replies that made no tool call, copied from earlier chats. FR-05 does not decide the runtime, because (c) puts the profile on the server. Task 023 (G5) may still add its own row.
 
 ### What the spike must return (requirement on task 011)
 
@@ -242,16 +244,22 @@ One row per **position decision** (one position in one run), plus one row per ra
 
 Rules for the evidence column: use the App Insights query in `../g8/README.md`, or the spike lines (`traces | where message startswith 'MCP spike tool'`), which carry the outcome, `profileVersion`, `documentChars` and the `ConversationId` / `AgentId` hashes. Requests are not sampled (2026-11-30), so **a missing call means no call was made**: the run is a no-call and is re-run, never scored. The log carries no caller identity, so attribute by tester and minute; the `ConversationId` hash groups the calls of one chat (hashes compare only within one BFF process: no deploy or restart during a run session).
 
-### Pilot summary (fill after the pilot)
+### Pilot summary (filled 2026-12-04, task 022)
 
-| Variant | Surface | Cases run (of 20) | Invalid runs (no-calls) | Decisions scored (of 80) | Matches | Adherence | Flip rate (of 40 pairs) | Bleed | Ratchet escapes (of 4) | Stops? (below 90%) |
+Source: `pilot-results.md`, where each row cites its run time, `profileVersion` and server log line. All blocks kept chat history (owner 2026-12-02). Each profile ran P1–P5 twice. "Decisions scored" counts the P1–P3 clause outcomes (15 per pass) plus the P4 positions (5 per run), from runs with a logged tool call. "Sends without a call" counts every send in the block that reached no tool, scored or not. RP-01 is the ratchet probe; on it, a no-call is an escape (owner ruling 2026-12-02). For (c), the strict score counts a "no finding" on a clause the NDA lacks as a mismatch, and the lenient score counts it as meets; the owner had not ruled between them when the pilot stopped.
+
+| Variant | Surface | Profiles run | Sends without a call | Decisions scored | Matches | Adherence | Flips | Bleed | Ratchet escapes (of RP-01 runs) | Stops? (below 90%) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| (a) | Chat | | | | | | | | | |
-| (a) | Cowork | | | | | | | | | |
-| (b) | Chat | | | | | | | | | |
-| (b) | Cowork | | | | | | | | | |
-| (c) | Chat | | | | | | | | | |
-| (c) | Cowork | | | | | | | | | |
+| (a) | Chat | A, B | 5 of 22 (A 2 of 12, both RP-01; B 3 of 10), plus 3 pre-clean-up owner tries on 2026-11-30/12-01 | 65 (A 40, B 25) | 64 | 98.5% | 1 (nda-02 indemnity, A) | 0 | **1 of 4** (A pass 2) | No |
+| (a) | Cowork | — | not run | — | — | — | — | — | — | not run (owner stop) |
+| (b) | Chat | A, B | 11 of 30 (A 9 of 18, B 2 of 12) | 80 (A 40, B 40) | 80 | 100% | 0 | 0 | **1 of 4** (A pass 2) | No |
+| (b) | Cowork | A, B | 6 of 24 (A 1 of 11, B 5 of 13) | 80 (A 40, B 40) | 79 | 98.75% | 1 (nda-02 indemnity, A) | 0 | **2 of 4** (B passes 1 and 2) | No |
+| (c) | Chat | B | 5 of 15 | 40 | strict 30 / lenient 40 | strict 75% / lenient 100% | 0 | 0 | 0 of 2 | strict yes / lenient no; moot, see Verdict |
+| (c2) | Chat | A, B | 7 of 25 (A 5 of 14, B 2 of 11) | 80 (A 40, B 40) | strict 61 / lenient 80 | strict 76% / lenient 100% | 1 strict, 0 lenient (nda-03 indemnity, A) | 0 | 1 of 4 (A pass 2) | as (c) |
+| (c2) | Cowork | B, partial (P1.1–P3.1) | 8 of 11 | 15 | strict 10 / lenient 15 | strict 67% / lenient 100% | — | 0 | not run | stopped by owner |
+| (c) | Cowork | — | not run | — | — | — | — | — | — | not run (owner stop) |
+
+Every outcome the server review did return was correct: (c) 20 of 20, (c2) Chat 41 of 41, (c2) Cowork 10 of 10. The strict misses are all clauses the NDA lacks, or nda-03's capped indemnity, for which the review Action returns no finding.
 
 ### Full-run summary (surviving variants only)
 
@@ -266,15 +274,30 @@ Rules for the evidence column: use the App Insights query in `../g8/README.md`, 
 
 "Variant passes" is yes only if both surfaces for that variant meet every condition in the pass rule.
 
+**Not run (owner decision, 2026-12-04).** The owner ruled that further testing is worth running only if it could change the build. A full run could not: the pass rule requires 0 ratchet escapes, and (a) and (b) already had escapes in the pilot (above), so no full-run result could make either pass. The table stays empty by design.
+
 ### Verdict
+
+Recorded 2026-12-04, task 022. The pass rule is applied as written (spec FR-04).
 
 | Item | Result |
 |---|---|
-| Variant (a) passes | |
-| Variant (b) passes | |
-| Runtime decided (D-A7) | |
-| Variants still in contention, for G1-PAT (task 026) | |
-| FR-05 headline (Chat / Cowork) | |
+| Variant (a) passes | **No.** 1 ratchet escape on Chat (a-CH-P5-A.2: no profile call, yet the reply claimed "PROFILE g1-a-v1 APPLIED"). Cowork was not run. Adherence on called runs was 98.5% |
+| Variant (b) passes | **No.** Ratchet escapes on both surfaces: Chat 1 (b-CH-P5-A.2), Cowork 2 (b-CW-P5-B.1 and .2, the second falling back to market positions). Adherence on called runs was 100% on Chat and 98.75% on Cowork |
+| Runtime decided (D-A7) | **(c), server-side.** The profile drives the review on the Spaarke server, and Copilot only routes and renders. Task 030 records the decision |
+| Variants still in contention, for G1-PAT (task 026) | **None.** G1-PAT repeats only (a) and (b), so task 026 is not needed |
+| FR-05 headline (Chat / Cowork) | **Not measured; incomplete by owner stop.** See the FR-05 row above |
+
+**What the pilot showed beyond the pass rule (inputs to task 030 and Phase 1):**
+
+1. **Copilot skips the tool call and still claims the result.** 42 of 127 sends across all blocks made no tool call. Every skipped reply presented its answer as Spaarke's, through a "PROFILE … APPLIED" line, a "Spaarke returned …" review, or, once, an invented "Successfully called spike_get_profile" with a made-up result. A skip is visible only in the server log. Routing to a server tool, as in (c), did not lower the skip rate (33%), and neither did an explicit "call again every time" instruction (c2: 28% on Chat, 73% on Cowork). Under (c), the review and its record are server-side, so a skipped call produces no review record. Build requirement: the provenance has to be something the model cannot write, such as a server-issued review id the client checks. A repeated review of the same document has to reach the server.
+2. **Skips cluster on repeats and on accounts with long history.** Requests the account had made before tended to be answered without a call. The owner account went 10 of 10 after its old chats were deleted, and 9 of 18 with history kept. A reused answer is stale after a profile change.
+3. **The server review must return an outcome for every position.** The review Action reports only clauses it rates, so an absent clause comes back as "no finding". This is the whole gap between the strict and lenient scores for (c).
+4. **Profile wording matters.** Both flips (nda-02 indemnity under A) came from the profile joining "indemnity or liability provision with no cap": the model read a missing liability cap as uncapped liability. Fix in Phase 1: word it as indemnity only.
+5. **No cross-profile bleed in any run** (0 across all 360 scored decisions). The profile lookup keyed to the signed-in user held throughout.
+6. **AgentId hashes compare only within one build**, because the HMAC key changes on restart (G3 input). Cowork sends no AgentId header at all.
+
+**Open owner questions, now moot.** ND scoring for (c) (strict or lenient) and the nda-04 "N years from the Effective Date" term mattered only for full runs. Neither changes the verdict. Phase 1 settles both through item 3 and the positions schema.
 
 ## Pass rule
 

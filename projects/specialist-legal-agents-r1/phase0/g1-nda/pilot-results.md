@@ -1,5 +1,7 @@
 # G1-NDA pilot results (task 022)
 
+> **Verdict (2026-12-04): (a) and (b) fail, so (c), server-side, is the runtime.** (a) and (b) both had ratchet escapes, which the pass rule does not allow. The owner stopped the pilot because a full run could not change that. The summary tables, the verdict and the build findings are in `README.md`, sections "Pilot summary" and "Verdict". Task 030 records the decision.
+
 > Header and rules: `README.md` "Results sheet". Expected outcomes: `corpus/README.md` "Expected outcome per NDA" and scoring rules 1–5. A run is scored only if the BFF logged a spike `tools/call` for it (rule 5).
 > Conditions: dev BFF `e95ba7d7a8` for every 2026-12-02 run (= `32928f2e2d` + master `3ede489696`, spike unchanged; LIVE 15:25:28Z, gate passed 15:25:51–16:01:46Z, live until ~20:41Z; confirmed by uac-r2, the deploy was not announced to this session at the time). The demo@ block (21:20Z on) ran on dev BFF `e0d810b019` (LIVE ~20:41Z, gate passed 20:33–21:14Z, spike unchanged) with demo@'s earlier g1a chat "Retrieve Profile Version" deliberately KEPT (owner 2026-12-02: "see how often it's skipped and then we can rerun with chats removed"), so it is a history-kept block; a clean demo@ block follows (28 tools on the connector, spike `999b061224`); owner deleted the old g1a/g1b/g1c chats for owner and demo@ before the restart (2026-12-02). Runs are in per-account blocks (owner A runs, then demo@ B runs), owner-accepted 2026-11-30.
 
