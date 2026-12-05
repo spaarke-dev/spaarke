@@ -326,6 +326,9 @@ New questions for the owner before `design.md`:
    (§9). **Answered 2026-12-04: sanctioned** (decision D7; see §9).
 7. **Park r2 or fold it into accelerator-r1?** (Raised by the consolidation session, 2026-12-04.) **Answered
    2026-12-04: keep it separate** (§9).
+8. **Anthropic's legal plugins beside Spaarke's (added 2026-12-05, §10):** keep §7.2's "build on Anthropic's legal
+   plugins" as recommend-only, or hold that recommendation until collision test L8 shows Spaarke's skills still get
+   picked?
 
 ### 8.7 Live tests before the design is frozen
 
@@ -340,6 +343,7 @@ Consolidated from the reports (each report has the detail):
 | L5 | Re-upload of a self-uploaded plugin: update in place or duplicate; state kept? | Update procedure for zip users |
 | L6 | M365 connector: does `read_resource` return `.docx` bytes; does SharePoint search cover a team playbook folder? | Team-playbook-in-SharePoint option |
 | L7 | HTML dashboard file with inline script: does it render in Claude Desktop's and Microsoft Cowork's previews? | Library-dashboard format |
+| L8 | Collision test (the Claude-side twin of specialist's G6): with Anthropic's `legal` and `commercial-legal` plugins on beside `spaarke-legal`, send the G6 shared task set in chat and Cowork; count how many reach Spaarke's skills | Whether v1 can recommend Anthropic's legal plugins alongside Spaarke's, or must scope them like Legal for Cowork (§10) |
 
 Watch: the unified Chat + Cowork Desktop rollout (managed devices from 2026-11-10) may shift surfaces again; re-check
 before the design is frozen.
@@ -405,3 +409,35 @@ its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate 
 accelerator-r1. v1 stays inside the D7 standalone edition with the five single-sourced items and no output
 disclaimer. The consolidation project builds the drift checks; the content stays with its owners (r1 for
 `src/accelerators`, the NDA standard and review rules).
+
+## 10. Microsoft Legal for Cowork off (D-A13, 2026-12-05)
+
+Owner decision, relayed by `specialist-legal-agents-r1`: Microsoft's **Legal for Cowork** plugin is **off** for Spaarke
+users, and the **Word legal plugin stays on**. Binding text: `projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md`
+(branch `work/specialist-legal-agents-r1`); tracking issue #3737. r2's row: check for reliance on Legal for Cowork
+skills or names, and apply rules 4–5 to skills shared with the Copilot edition.
+
+**Check (2026-12-05): no reliance.**
+- No r2 plan calls, hands off to, or onboards through a Legal for Cowork skill (`create-playbook`, `review-contract`,
+  `summarize-redlines`, `compare-key-terms` and the others). r2's only Legal for Cowork reference is r1's internal
+  copy of the skill texts (§4), which is never shipped.
+- r2's skill names are `spaarke-*` and reuse no Microsoft skill name or primary trigger (rule 5). The `review-contract/`
+  folder in §2 is the owner's source example of an M365 package, not an r2 skill.
+- §7.2 ("build on … Microsoft's Legal plugin") now means the **Word** legal plugin only, on the Microsoft side.
+
+**How r2 applies rules 4–5:**
+- **Rule 4 (recommend, never compose)** also covers Anthropic's plugins in skills shared with the Copilot edition (D7
+  single-sources the package rules). A shared Spaarke skill names no Microsoft *or* Anthropic skill; the user may not
+  have either. §8.4's plan for prose hand-offs to `/commercial-legal:review` and other Anthropic skills is replaced: a
+  shared skill says the request is "outside this function". Recommendations of Anthropic's plugins go in the README
+  and `spaarke-start`, not in review skills.
+- **Rule 5 (notices):** any adapted text keeps its licence notice: Anthropic `claude-for-legal` and `knowledge-work-plugins`
+  are Apache-2.0 (LICENSE copy plus change notices); Legal for Cowork is MIT, Copyright (c) Microsoft Corporation.
+  Anthropic's generalist `legal` plugin uses `review-contract` too, the same name as Microsoft's skill, so that name is
+  doubly off-limits.
+
+**Claude-side risk the protocol suggests (not decided):** G6 found Cowork sent 0 of 8 Spaarke tasks to Spaarke while
+Legal for Cowork was on, because nothing ranks one plugin above another. Claude has the same shape: Anthropic's
+`legal` and `commercial-legal` plugins installed beside `spaarke-legal` could take Spaarke's NDA tasks. Live test L8
+(§8.7) measures it, and owner question §8.6 Q8 asks whether to hold the "install Anthropic's legal plugins"
+recommendation until L8 passes.
