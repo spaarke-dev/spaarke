@@ -61,6 +61,12 @@ $webResources = @(
     # See docs/architecture/LEGALWORKSPACE-RETIREMENT.md. Re-enable ONLY for emergency rollback.
     # @{ Name = 'sprk_corporateworkspace';             DisplayName = 'Corporate Workspace';            Type = 1; Path = 'src\solutions\LegalWorkspace\dist\corporateworkspace.html' }
     @{ Name = 'sprk_workspacelayoutwizard';          DisplayName = 'Workspace Layout Wizard';        Type = 1; Path = 'src\solutions\WorkspaceLayoutWizard\dist\sprk_workspacelayoutwizard.html' }
+    # #3691 (ISS-066): MSAL sign-in redirect pages used by @spaarke/auth inside Dataverse. Deploy them, and register
+    # both URLs as SPA redirect URIs on the environment's BFF app registration, BEFORE any page built with the new
+    # @spaarke/auth reaches the environment (src/client/shared/Spaarke.Auth/src/redirectPage.ts). Id = the SpaarkeMaster
+    # webresourceid (src/dataverse/solutions/SpaarkeMaster/WebResources/*.data.xml), so a later SpaarkeMaster import matches.
+    @{ Name = 'sprk_authredirect.html';              DisplayName = 'Spaarke sign-in (redirect)';     Type = 1; Path = 'src\solutions\webresources\sprk_authredirect.html'; Id = 'fac66699-a7cd-4f87-aa06-7a2efa1b8b06' }
+    @{ Name = 'sprk_authbridge.html';                DisplayName = 'Spaarke sign-in (bridge)';       Type = 1; Path = 'src\solutions\AuthRedirectBridge\dist\index.html'; Id = '1d7029cc-c57b-4cb1-a682-5c37334ff941' }
 
 )
 
@@ -100,7 +106,9 @@ foreach ($wr in $webResources) {
             displayname = $wr.DisplayName
             webresourcetype = $wr.Type
             content = $fileContent
-        } | ConvertTo-Json
+        }
+        if ($wr.Id) { $createBody.webresourceid = $wr.Id }
+        $createBody = $createBody | ConvertTo-Json
         $createHeaders = @{
             'Authorization' = "Bearer $accessToken"
             'Content-Type'  = 'application/json'

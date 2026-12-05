@@ -535,8 +535,13 @@ public sealed class H3EntraAppRegHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         var request = provisioner.LastProvisionRequest!;
-        request.SpaRedirectUris.Should().Equal(["https://spaarke-acme.crm.dynamics.com"],
-            "the code pages send window.location.origin — no trailing slash");
+        request.SpaRedirectUris.Should().Equal(
+            [
+                "https://spaarke-acme.crm.dynamics.com",
+                "https://spaarke-acme.crm.dynamics.com/WebResources/sprk_authredirect.html",
+                "https://spaarke-acme.crm.dynamics.com/WebResources/sprk_authbridge.html",
+            ],
+            "the origin (pages built before #3691 send window.location.origin, no trailing slash) and the two redirect pages");
         request.PreAuthorizedClientAppIds.Should().Equal([AddInClientId],
             "client ids are canonical (lowercase) and de-duplicated");
     }
@@ -554,7 +559,12 @@ public sealed class H3EntraAppRegHandlerTests
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
         result.Should().BeOfType<HandlerResult.Success>();
-        provisioner.LastProvisionRequest!.SpaRedirectUris.Should().Equal(["https://spaarke-acme-prod.crm4.dynamics.com"]);
+        provisioner.LastProvisionRequest!.SpaRedirectUris.Should().Equal(
+        [
+            "https://spaarke-acme-prod.crm4.dynamics.com",
+            "https://spaarke-acme-prod.crm4.dynamics.com/WebResources/sprk_authredirect.html",
+            "https://spaarke-acme-prod.crm4.dynamics.com/WebResources/sprk_authbridge.html",
+        ]);
         provisioner.LastProvisionRequest.PreAuthorizedClientAppIds.Should().BeEmpty("none configured");
     }
 
