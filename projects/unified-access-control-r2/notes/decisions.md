@@ -448,3 +448,19 @@ How it applies:
 - **Related records:** excluded only when the record itself is explicitly set to a level that excludes the user (Restricted, or Secure for those it does not name).
 - **#3721:** a message an internal user sets Restricted (internal use only) by hand must keep that, even when its parent is Standard, so external users are excluded. Today the reconciler overwrites it with the parent's value. The fix keeps the stricter own value (as documents already do) and enforces max(own, inherited) for external users. Internal users are unaffected.
 - **Open point:** what "private" covers for internal users who can see the record (Direct messages) will be checked against today's behaviour before anything changes.
+
+## #3721: a message's "internal" mark is Internal Only (owner, uac-r2, 2026-12-05: "Option 1: Internal Only")
+
+This replaces the "#3721" and "Open point" bullets of the governing principle above.
+
+The owner was asked whether a message's "internal" mark should be the existing Internal Only flag (option 1) or a new per-message Access Permission like documents have (option 2). They answered "Option 1: Internal Only".
+
+What mapping found (2026-12-05):
+- **Private:** a private Direct message can never be filed under a record (refused at write); internal non-participants cannot read it. No conflict with the principle.
+- **Internal:** `sprk_isinternalonly` already exists. Every BFF read hides a message from external callers (contacts, and systemusers flagged external) unless the flag reads exactly `false`. The parent's Access Permission does not affect this.
+- A filed message's own `sprk_accesspermission` cannot be hand-set: the form locks it, the update route reverts it and the reconciler rewrites it.
+
+The rule:
+- A filed message's `sprk_accesspermission` keeps following its record (unchanged). A message is made internal with Internal Only.
+- **The gap to close:** Dataverse shares can give a user flagged external Read on a message that is not explicitly shareable (Internal Only true or unset). One path: a secure record's shares are mirrored onto its messages. Such a user could then read the message outside the BFF. These shares are withheld and removed, failing closed like the Restricted bar. Direct messages with an external participant are checked before any change.
+- No schema change. Auth work: two full Opus adversarial passes. A deploy needs the owner's go.
