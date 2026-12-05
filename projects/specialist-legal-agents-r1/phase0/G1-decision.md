@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | **G1-NDA** (FR-04) | D-A7: where the profile is applied | ✅ Done 2026-12-04, pilot only (owner stopped the full run) | **(a) and (b) fail** on ratchet escapes: (a) Chat 1, (b) Chat 1, (b) Cowork 2. The pass rule allows none, so **(c), server-side, is the runtime**. Adherence on runs with a logged call: (a) 98.5%, (b) 100% Chat and 98.75% Cowork, (c)/(c2) 100% of the outcomes returned. Bleed 0 in 360 scored decisions | [g1-nda/README.md "Verdict"](g1-nda/README.md), [g1-nda/pilot-results.md](g1-nda/pilot-results.md) |
 | **FR-05** (tool-returned instructions) | Whether a tool result can steer the model | Incomplete (owner stop) | The dedicated probes were not run and C2/C3 were not scored. The C1 line also appeared in replies with no tool call (copied from history), so it is not evidence. Not needed for D-A7: under (c) the server applies the profile | [g1-nda/README.md "FR-05"](g1-nda/README.md) |
-| **G1-PAT** (FR-11) | Confirms G1 on patents | Not needed | It repeats only (a)/(b) still in contention, and none is. Recommend closing task 026 as not needed | [g1-pat/README.md](g1-pat/README.md) |
+| **G1-PAT** (FR-11) | Confirms G1 on patents | Closed as not needed (owner, 2026-12-04) | It repeats only (a)/(b) still in contention, and none is | [g1-pat/README.md](g1-pat/README.md) |
 | **G3** (FR-03) | Profile resolution, run key, agent identity | ✅ Done 2026-11-30 | The profile always followed the caller, never the agent. A run is keyed by `X-Microsoft-AI-ConversationId`; the agent by `X-Microsoft-AI-AgentId` (agent-action calls only; Cowork sends none). Fail-closed works (`CALLER_UNRESOLVED`, `NO_PROFILE`). Only 4 of 16 re-run sends reached the server (A7) | [g3/README.md "Answers", "Recommendation for Phase 1"](g3/README.md) |
 | **G5** (FR-06) | D-A12: delivery shape | 🔲 Not run (task 023). Re-scoped 2026-12-04 to "Copilot routes to the right role skill in the one Spaarke plugin" | — | [g5/README.md](g5/README.md) |
 | **G2** (FR-08) | Packaging (agent + skill in one package, two agents in one package, plugin dependency) | 🔲 Not run (task 023) | — | [g2/README.md](g2/README.md) |
@@ -96,5 +96,5 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 ## 4. What the owner decides
 
 1. ~~Record D-A7 in `../design.md` §12.~~ **Done 2026-12-04: the owner decided server-side (variant c).**
-2. **Close task 026 (G1-PAT) as not needed.** No (a)/(b) variant is in contention.
+2. ~~Close task 026 (G1-PAT) as not needed.~~ **Done 2026-12-04 (owner).**
 3. **Later:** D-A12 after task 023, and D-A13 after task 024. This record is updated with their results and the patent spike (025) first.

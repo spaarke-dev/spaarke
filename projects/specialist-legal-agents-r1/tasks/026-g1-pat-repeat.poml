@@ -4,7 +4,7 @@
     <title>G1-PAT repeat for variants still in contention</title>
     <phase>3 Test runs</phase>
     <gate>after 022 verdict</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 3 integration testing with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>

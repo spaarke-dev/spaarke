@@ -1,5 +1,7 @@
 # Phase 0 test G1-PAT: does an agent follow a patent attorney's drafting profile?
 
+> **Closed as not needed (owner, 2026-12-04).** G1-PAT repeats only the G1-NDA variants (a) and (b) still in contention. Both failed G1-NDA on ratchet escapes, and D-A7 is decided server-side (variant c), so nothing here was run. Kept as the patent kit for Phase 1 golden-set work. See `../G1-decision.md`.
+
 > **Program:** specialist-legal-agents-r1 (spec FR-11, repeating FR-04's measurement on patents; design §8 G1, OD-2).
 > **Built by:** task 006 (this kit). **Content:** `../patents/` (profiles, disclosures, drafting skill; task 006). **Spike tool:** task 011 (`spike_get_profile` serving the patent profiles). **Runs and verdict:** task 026, then task 030.
 > **Status:** test kit, not yet run. Every profile and disclosure is synthetic or from public patent records, labelled `status: test`, and not reviewed by a patent attorney.
