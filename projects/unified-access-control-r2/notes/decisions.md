@@ -464,3 +464,15 @@ The rule:
 - A filed message's `sprk_accesspermission` keeps following its record (unchanged). A message is made internal with Internal Only.
 - **The gap to close:** Dataverse shares can give a user flagged external Read on a message that is not explicitly shareable (Internal Only true or unset). One path: a secure record's shares are mirrored onto its messages. Such a user could then read the message outside the BFF. These shares are withheld and removed, failing closed like the Restricted bar. Direct messages with an external participant are checked before any change.
 - No schema change. Auth work: two full Opus adversarial passes. A deploy needs the owner's go.
+- **Finding (main session, 2026-12-05, after the ruling):** the Option 1 rule is already built (tasks 191c-191h, merged):
+  - The secure mirror, the Direct participant shares and the External-team pass all withhold shares to users flagged external on a message the external predicate hides. Internal Only true or unset counts as hidden.
+  - Revoking shares already held is gated by `ExternalAccess:ExternalTeamShare:WritesEnabled`.
+  - Moving flagged users out of customer business units (where role depth reaches non-secure rows) is gated by `ExternalAccess:FlaggedUserPlacement:WritesEnabled`. It also needs the External Collaborators unit and role (`Set-ExternalCollaboratorRole.ps1`).
+
+  On dev all three are off or missing: the unit does not exist, and neither setting is present.
+
+  Dev reports (24 h, 2026-12-05):
+  - The External-team pass plans flaggedUserRevokes=0.
+  - The placement job reports 1 flagged user it cannot place (unit missing).
+
+  So no code change is needed for #3721. What remains is task 191i, the dev rollout: a read-only inventory, then steps that each need the owner's go.
