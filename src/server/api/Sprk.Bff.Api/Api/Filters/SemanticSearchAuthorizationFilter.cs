@@ -634,7 +634,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         {
             case not null when Matches(scope, SearchScope.Entity):
                 return await AuthorizeEntityScopeAsync(
-                    request, callerObjectId, callerToken, ct);
+                    request, callerObjectId, callerToken, ClockOf(httpContext), ct);
 
             case not null when Matches(scope, SearchScope.DocumentIds):
                 return await AuthorizeDocumentIdsScopeAsync(
@@ -708,6 +708,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         SemanticSearchRequest request,
         string callerObjectId,
         string callerToken,
+        TimeProvider clock,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.EntityType) || string.IsNullOrWhiteSpace(request.EntityId))
@@ -743,10 +744,19 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 "entityId must be a non-empty GUID."));
         }
 
-        var snapshot = await _authorizationService.GetCallerRecordAccessAsync(
-            callerObjectId, entitySetName, parentId, callerToken, ct);
+        // GitHub #3494: the check has AccessStepTimeLimit. One that does not finish in time is denied, as one that faulted is.
+        var (inTime, snapshot) = await ReadWithinTimeLimitAsync(
+            token => _authorizationService.GetCallerRecordAccessAsync(callerObjectId, entitySetName, parentId, callerToken, token),
+            AccessStepTimeLimit, clock, ct);
 
-        if (!snapshot.AccessRights.HasFlag(AccessRights.Read))
+        if (!inTime)
+        {
+            _logger?.LogWarning(
+                "Semantic search: the parent-record check on {EntitySet} did not finish within {LimitMs} ms; denied (fail closed)",
+                entitySetName, (long)AccessStepTimeLimit.TotalMilliseconds);
+        }
+
+        if (snapshot is null || !snapshot.AccessRights.HasFlag(AccessRights.Read))
         {
             // Uniform 403 whether the record is unreadable or absent — distinguishing them would
             // confirm the existence of records the caller cannot see. The error CODE is uniform here
@@ -755,7 +765,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             _logger?.LogWarning(
                 "Semantic search DENIED: caller {CallerId} has no Read on {EntitySet}({ParentId}) "
                 + "(rights={Rights})",
-                callerObjectId, entitySetName, parentId, snapshot.AccessRights);
+                callerObjectId, entitySetName, parentId, snapshot?.AccessRights ?? AccessRights.None);
 
             return (null, SemanticSearchAccess.Refused(
                 SemanticSearchAccessOutcome.EntityAccessDenied,
@@ -946,6 +956,68 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// </remarks>
     private const int MaxParentAuthorizationChecks = 25;
 
+    /// <summary>
+    /// The longest each access step of one search waits on Dataverse (GitHub #3494): the parent-record check for
+    /// <c>scope=entity</c>, all the per-row parent checks of a <c>scope=all</c> page together, and the readable-document trim.
+    /// </summary>
+    /// <remarks>
+    /// <para>Without it, each step waited as long as its own HTTP clients allowed. During a Dataverse outage one parent check
+    /// alone can wait about 90 s (a caller lookup, the access question and a read probe, at 30 s each), and a page checks up to
+    /// <see cref="MaxParentAuthorizationChecks"/> parents, so a search ran past the App Service front end's limit (about 230 s)
+    /// and the caller got a 499.</para>
+    /// <para>Ten seconds is several times what a healthy step takes (one parent check is well under a second; the trim is one
+    /// to three reads). A step that runs out of time fails closed, exactly as one that faulted: a parent not checked in time
+    /// is not readable, rows not examined are not served, a trim that did not finish shows no rows. The three steps together
+    /// wait at most 30 s.</para>
+    /// </remarks>
+    internal static readonly TimeSpan AccessStepTimeLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Runs one access read with at most <paramref name="limit"/> to finish (GitHub #3494). Returns the read's answer when it
+    /// finished in time; <c>InTime = false</c> when it did not, or when no time was left to start it. The read's token is
+    /// cancelled at the limit, and the wait itself is bounded as well, because a read may not observe its token: an abandoned
+    /// read stops at its next check, and its later fault, if any, is observed. The caller's own cancellation propagates as
+    /// an <see cref="OperationCanceledException"/>; any other fault of the read propagates unchanged.
+    /// </summary>
+    /// <remarks>Same pattern as <c>SemanticSearchService.ReadDetailsWithTimeLimitAsync</c> (#3488). The timer is created before
+    /// the read starts, on <paramref name="clock"/>, so a test can drive it with a fake clock.</remarks>
+    internal static async Task<(bool InTime, T? Answer)> ReadWithinTimeLimitAsync<T>(
+        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (limit <= TimeSpan.Zero)
+        {
+            return (false, default);
+        }
+
+        using var timeLimit = new CancellationTokenSource(limit, clock);
+        using var readToken = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeLimit.Token);
+        var pending = read(readToken.Token);
+        try
+        {
+            return (true, await pending.WaitAsync(readToken.Token).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            ObserveFault(pending);
+            throw;
+        }
+        catch (OperationCanceledException) when (timeLimit.IsCancellationRequested)
+        {
+            // The limit passed, whether the wait or the read noticed first.
+            ObserveFault(pending);
+            return (false, default);
+        }
+
+        static void ObserveFault(Task task) =>
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>The clock the access steps' time limits run on: the request's registered <see cref="TimeProvider"/>.</summary>
+    private static TimeProvider ClockOf(HttpContext httpContext) =>
+        httpContext.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
+
 
     // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     // Result level (spaarkeai-mcp-bff-api-r2 task 027): moved here from SemanticSearchEndpoints, unchanged, so the request
@@ -1012,7 +1084,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
             response = await AuthorizeRowsByParentAsync(
                 response, callerLimit, searchRequest.Options?.Offset ?? 0, callerObjectId, callerToken,
-                authorizationService, logger, cancellationToken);
+                authorizationService, ClockOf(httpContext), logger, cancellationToken);
         }
         else
         {
@@ -1024,7 +1096,8 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         // every surviving row is also trimmed to documents the CALLER can read (one caller-scoped read per
         // page). Fail closed: a failed check returns no rows.
         response = await TrimToReadableDocumentsAsync(
-            response, accessTrim, CallerResolution.ResolveObjectId(httpContext.User), logger, cancellationToken);
+            response, accessTrim, CallerResolution.ResolveObjectId(httpContext.User), logger, cancellationToken,
+            ClockOf(httpContext));
 
         return SemanticSearchAccess.SearchAllowed(response);
     }
@@ -1076,9 +1149,24 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         Sprk.Bff.Api.Services.Ai.PublicContracts.IRetrievalAccessTrim accessTrim,
         string? callerObjectId,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null)
     {
-        var trim = await accessTrim.TrimAsync(response.Results, r => r.DocumentId, callerObjectId, cancellationToken);
+        // GitHub #3494: the trim has AccessStepTimeLimit. One that does not finish in time withholds every row, as a check that
+        // could not run does (#3496: the empty page is announced).
+        var (inTime, answer) = await ReadWithinTimeLimitAsync(
+            token => accessTrim.TrimAsync(response.Results, r => r.DocumentId, callerObjectId, token),
+            AccessStepTimeLimit, clock ?? TimeProvider.System, cancellationToken);
+        if (!inTime)
+        {
+            logger.LogWarning(
+                "Semantic search: the document access check did not finish within {LimitMs} ms",
+                (long)AccessStepTimeLimit.TotalMilliseconds);
+        }
+
+        var trim = inTime && answer is not null
+            ? answer
+            : new RetrievalTrimResult<SearchResult>(Array.Empty<SearchResult>(), RetrievalTrimOutcome.CheckFailed, response.Results.Count);
         if (trim.Withheld)
         {
             logger.LogWarning(
@@ -1300,6 +1388,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         string callerObjectId,
         string callerToken,
         AuthorizationService authorizationService,
+        TimeProvider clock,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -1310,6 +1399,13 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         var checksSpent = 0;
         var unresolvableParents = 0;
         var budgetExhausted = false;
+
+        // GitHub #3494: all the parent checks of this page share AccessStepTimeLimit. When it runs out, checking stops as when
+        // the check budget does. A parent whose check could not give an answer (out of time, or faulted) is counted, so the
+        // page can say the access check did not run rather than "nothing you can open matched".
+        var checksStarted = clock.GetTimestamp();
+        var outOfTime = false;
+        var unansweredChecks = 0;
 
         // GitHub #3422: rows are checked in INDEX order, so "where this page stopped" is a position in the index and the
         // next page can start exactly there. Score order can disagree with index order (the semantic ranker reranks only
@@ -1358,10 +1454,27 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
                 checksSpent++;
 
-                var snapshot = await authorizationService.GetCallerRecordAccessAsync(
-                    callerObjectId, entitySetName, parentId, callerToken, cancellationToken);
+                var (inTime, snapshot) = await ReadWithinTimeLimitAsync(
+                    token => authorizationService.GetCallerRecordAccessAsync(
+                        callerObjectId, entitySetName, parentId, callerToken, token),
+                    AccessStepTimeLimit - clock.GetElapsedTime(checksStarted), clock, cancellationToken);
 
-                readable = snapshot.AccessRights.HasFlag(AccessRights.Read);
+                if (!inTime)
+                {
+                    // Out of time: this row and everything after it stay unserved on this page, as when the budget runs out.
+                    outOfTime = true;
+                    unansweredChecks++;
+                    examined--;
+                    firstUnexamined = i;
+                    break;
+                }
+
+                readable = snapshot?.AccessRights.HasFlag(AccessRights.Read) == true;
+                if (!readable && (snapshot is null || snapshot.Faulted))
+                {
+                    unansweredChecks++;
+                }
+
                 decisions[key] = readable;
             }
 
@@ -1381,12 +1494,14 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
         var droppedForAccess = examined - permitted.Count;
 
-        // "This page may be missing documents you are entitled to see." True in exactly two cases:
+        // "This page may be missing documents you are entitled to see." True in exactly three cases:
         //
-        //   1. The parent-check budget ran out, so rows were left unevaluated. Always incomplete.
+        //   1. The parent-check budget or its time limit (GitHub #3494) ran out, so rows were left unevaluated.
+        //      Always incomplete.
         //   2. The candidate pool came back SATURATED — the index had at least as many rows as we were
         //      willing to draw — and we still could not fill the caller's page. The shortfall might have
         //      been fillable from rows we never fetched.
+        //   3. A parent check gave no answer (it faulted), so its rows were withheld without a decision.
         //
         // Deliberately NOT `droppedForAccess > 0`, which was the first cut: that fires whenever ANY row
         // was withheld, including the common case where the pool was not saturated and we therefore
@@ -1397,7 +1512,12 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         // A full page is not incomplete: the caller got what they asked for, and matches ranked below it
         // are a paging question, not an authorization one (see the paging contract, task 080 notes §1).
         var poolWasSaturated = response.Results.Count >= CrossRecordCandidatePoolSize(callerLimit);
-        var incomplete = budgetExhausted || (poolWasSaturated && sanitized.Count < callerLimit);
+        var stoppedChecking = budgetExhausted || outOfTime;
+        var incomplete = stoppedChecking || unansweredChecks > 0 || (poolWasSaturated && sanitized.Count < callerLimit);
+
+        // GitHub #3494, as #3496 does for the trim: a page left empty while some parent check gave no answer says the access
+        // check did not run, so it is not read as "nothing you can open matched". Still fail closed: no rows, no next page.
+        var accessCheckUnavailable = unansweredChecks > 0 && sanitized.Count == 0;
 
         var warnings = response.Metadata.Warnings is { } existing
             ? new List<SearchWarning>(existing)
@@ -1414,12 +1534,22 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             });
         }
 
+        if (accessCheckUnavailable)
+        {
+            warnings.Add(new SearchWarning
+            {
+                Code = SearchWarningCode.AccessCheckUnavailable,
+                Message = "Results were withheld because document access could not be checked right now. Try again.",
+            });
+        }
+
         logger.LogInformation(
             "Cross-record search authorized for caller {CallerId}: {Permitted} of {Examined} examined rows "
             + "permitted ({Checks} distinct parents evaluated, {Unresolvable} rows had unauthorizable "
-            + "parentage, budgetExhausted={BudgetExhausted}, incomplete={Incomplete})",
+            + "parentage, budgetExhausted={BudgetExhausted}, outOfTime={OutOfTime}, unanswered={Unanswered}, "
+            + "incomplete={Incomplete})",
             callerObjectId, sanitized.Count, examined, checksSpent, unresolvableParents,
-            budgetExhausted, incomplete);
+            budgetExhausted, outOfTime, unansweredChecks, incomplete);
 
         return response with
         {
@@ -1436,10 +1566,12 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 TotalResults = sanitized.Count,
                 ReturnedResults = sanitized.Count,
                 Warnings = warnings.Count > 0 ? warnings : null,
-                NextOffset = CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset),
+                NextOffset = accessCheckUnavailable
+                    ? null
+                    : CrossRecordNextOffset(response, inIndexOrder, firstUnexamined, requestOffset),
                 // GitHub #3422: nothing on this page because checking stopped before any result the caller can open
                 // was found. The client may stop rather than keep fetching empty pages.
-                StoppedEarly = budgetExhausted && sanitized.Count == 0,
+                StoppedEarly = stoppedChecking && sanitized.Count == 0,
             }
         };
     }

@@ -1,0 +1,237 @@
+// REGRESSION — GitHub #3494: during a Dataverse outage the access steps of a document search had no overall time limit. Each waited as
+// long as its HTTP clients allowed: the parent-record checks of a cross-record page (up to 25, about 90 s each) and the readable-document
+// trim. A search ran past the App Service front end's limit (about 230 s) and the caller got a 499.
+//
+// Now each step has SemanticSearchAuthorizationFilter.AccessStepTimeLimit (10 s): the scope=entity parent check, all parent checks of a
+// scope=all page together, and the trim. A step that runs out of time fails closed, as one that faulted:
+//   - a scope=all page whose parent checks gave no answer: 200, no rows, ACCESS_CHECK_UNAVAILABLE, no next page (MCP: 503);
+//   - a page whose time ran out after some rows were checked: those rows, PARTIAL_RESULTS;
+//   - a trim that does not finish, even one that ignores its token: 200, no rows, ACCESS_CHECK_UNAVAILABLE;
+//   - a scope=entity parent check that does not finish: denied (403), the search never runs.
+//
+// WHAT RUNS: the production search route and MCP tool over the real shared access method, substituted only at the module boundaries
+// (tests/integration/contract/Api/Mcp/Search/SearchToolsHost.cs). The time limits run on a FakeTimeProvider the test advances.
+
+using System.Net;
+using System.Text.Json;
+using System.Threading.Channels;
+using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Models.Ai.SemanticSearch;
+using Sprk.Bff.Api.Tests.Api.Mcp.Search;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Api.Mcp.Search.SearchToolsTestSupport;
+
+namespace Sprk.Bff.Api.Tests.Integration.Regression;
+
+public sealed class Issue3494_SearchAccessStepsTimeLimitTests
+{
+    private const string DocumentsTool = "spaarke_search_documents";
+
+    /// <summary>A guard against a test that hangs; it measures nothing.</summary>
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan Limit = SemanticSearchAuthorizationFilter.AccessStepTimeLimit;
+
+    [Fact]
+    public async Task RestSearchAll_WhenAParentCheckNeverAnswers_EndsAtTheTimeLimit_WithNoRowsAndTheAccessCheckUnavailableWarning()
+    {
+        var (host, clock, held) = await StartAsync();
+        await using var started = host;
+        host.DocumentIndex.Returns(Doc(Guid.NewGuid(), "SECRET-ONE"), Doc(Guid.NewGuid(), "SECRET-TWO"));
+
+        var search = host.RestDocumentsAsync(AllScope());
+        var check = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(Limit);
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0, "fail closed: a parent not checked in time is not readable");
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable);
+        HasNextPage(rest.Body).Should().BeFalse("no next page is offered when the access check did not run");
+        rest.Body.GetRawText().Should().NotContain("SECRET");
+        check.Task.IsCanceled.Should().BeTrue("the abandoned read's token is cancelled at the limit");
+        held.Reader.TryRead(out _).Should().BeFalse("checking stops at the limit; the second parent is never asked");
+    }
+
+    [Fact]
+    public async Task RestSearchAll_TheParentChecksShareOneTimeLimit_SoTheRowsCheckedInTimeAreServedAsAPartialPage()
+    {
+        var (host, clock, held) = await StartAsync();
+        await using var started = host;
+        var readable = Guid.NewGuid();
+        host.DocumentIndex.Returns(
+            Doc(readable, "Alpha") with { IndexPosition = 0 },
+            Doc(Guid.NewGuid(), "SECRET-LATE") with { IndexPosition = 1 });
+
+        var search = host.RestDocumentsAsync(AllScope());
+
+        // The first check answers after 6 s; the second then has only the 4 s left of the page's 10 s.
+        var first = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(TimeSpan.FromSeconds(6));
+        first.SetResult(Snapshot(readable, AccessRights.Read));
+        var second = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(TimeSpan.FromSeconds(4));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").EnumerateArray().Select(r => r.GetProperty("name").GetString())
+            .Should().Equal(["Alpha"]);
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.PartialResults)
+            .And.NotContain(SearchWarningCode.AccessCheckUnavailable, "rows were served: the check ran for them");
+        HasNextPage(rest.Body).Should().BeTrue("the next page starts at the first row not checked");
+        second.Task.IsCanceled.Should().BeTrue();
+        rest.Body.GetRawText().Should().NotContain("SECRET-LATE", "the row whose parent was not checked in time is not served");
+    }
+
+    [Fact]
+    public async Task RestSearchAll_WhenEveryParentCheckFaults_ReturnsNoRowsAndTheAccessCheckUnavailableWarning()
+    {
+        var (host, _, held) = await StartAsync();
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-ONE"));
+
+        var search = host.RestDocumentsAsync(AllScope());
+        var check = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        check.SetResult(Snapshot(parent, AccessRights.None, faulted: true));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0);
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable,
+            "a check that could not answer is not \"nothing you can open matched\"");
+        HasNextPage(rest.Body).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RestSearchAll_WhenTheCallerCannotReadTheParent_CarriesNoAccessCheckWarning()
+    {
+        var (host, _, held) = await StartAsync();
+        await using var started = host;
+        var parent = Guid.NewGuid();
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-ONE"));
+
+        var search = host.RestDocumentsAsync(AllScope());
+        var check = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        check.SetResult(Snapshot(parent, AccessRights.None));
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0);
+        WarningCodes(rest.Body).Should().NotContain(SearchWarningCode.AccessCheckUnavailable, "Dataverse answered: no access");
+    }
+
+    [Fact]
+    public async Task McpSearch_WhenAParentCheckNeverAnswers_IsAnErrorThatSaysTheCheckDidNotRun()
+    {
+        var (host, clock, held) = await StartAsync();
+        await using var started = host;
+        host.DocumentIndex.Returns(Doc(Guid.NewGuid(), "SECRET-ONE"));
+
+        var call = host.CallToolAsync(DocumentsTool, new { query = "agreement" });
+        await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(Limit);
+        var result = await call.WaitAsync(Guard);
+
+        IsError(result).Should().BeTrue(result.GetRawText());
+        Code(result).Should().Be(SearchWarningCode.AccessCheckUnavailable);
+        Status(result).Should().Be(503);
+        result.GetRawText().Should().NotContain("SECRET");
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_WhenTheDocumentCheckIgnoresItsToken_EndsAtTheTimeLimit_WithNoRows()
+    {
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var host = await SearchToolsHost.StartAsync(new SearchToolsWorld { Clock = clock });
+        var parent = Guid.NewGuid();
+        host.Access.Grant(SearchToolsHost.Matters, parent, AccessRights.Read);
+        host.DocumentIndex.Returns(Doc(parent, "SECRET-ONE"));
+        host.Trim.Hang = true;
+
+        var search = host.RestDocumentsAsync(EntityScope(parent));
+        await host.Trim.HangStarted.Task.WaitAsync(Guard);
+        clock.Advance(Limit);
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.OK);
+        rest.Body.GetProperty("results").GetArrayLength().Should().Be(0, "a trim that did not finish shows no rows");
+        WarningCodes(rest.Body).Should().Contain(SearchWarningCode.AccessCheckUnavailable);
+        HasNextPage(rest.Body).Should().BeFalse();
+        rest.Body.GetRawText().Should().NotContain("SECRET");
+    }
+
+    [Fact]
+    public async Task RestSearchEntity_WhenTheParentCheckNeverAnswers_IsDeniedAtTheTimeLimit_AndTheSearchNeverRuns()
+    {
+        var (host, clock, held) = await StartAsync();
+        await using var started = host;
+        host.DocumentIndex.Returns(Doc(Guid.NewGuid(), "SECRET-ONE"));
+
+        var search = host.RestDocumentsAsync(EntityScope(Guid.NewGuid()));
+        await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
+        clock.Advance(Limit);
+        var rest = await search.WaitAsync(Guard);
+
+        rest.Status.Should().Be(HttpStatusCode.Forbidden);
+        rest.Body.GetProperty("code").GetString().Should().Be(SearchErrorCodes.EntityAccessDenied);
+        host.DocumentIndex.Requests.Should().BeEmpty("the request was not authorized, so nothing was searched");
+    }
+
+    [Fact]
+    public async Task ReadWithinTimeLimit_WhenTheCallerCancels_PropagatesTheCancellation_NotATimeout()
+    {
+        using var caller = new CancellationTokenSource();
+        var read = SemanticSearchAuthorizationFilter.ReadWithinTimeLimitAsync(
+            _ => new TaskCompletionSource<int>().Task, Limit, new FakeTimeProvider(), caller.Token);
+
+        caller.Cancel();
+
+        await read.Awaiting(r => r.WaitAsync(Guard)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static async Task<(SearchToolsHost Host, FakeTimeProvider Clock, Channel<TaskCompletionSource<AccessSnapshot>> Held)> StartAsync()
+    {
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        var host = await SearchToolsHost.StartAsync(new SearchToolsWorld { Clock = clock });
+        var held = Channel.CreateUnbounded<TaskCompletionSource<AccessSnapshot>>();
+        host.Access.HeldRecordCalls = held;
+        return (host, clock, held);
+    }
+
+    private static AccessSnapshot Snapshot(Guid record, AccessRights rights, bool faulted = false) => new()
+    {
+        UserId = SearchToolsHost.CallerOid.ToString("D"),
+        ResourceId = record.ToString("D"),
+        AccessRights = rights,
+        Faulted = faulted,
+    };
+
+    private static object AllScope() => new { query = "agreement", scope = "all", options = new { limit = 20, offset = 0 } };
+
+    private static object EntityScope(Guid parent) => new
+    {
+        query = "agreement",
+        scope = "entity",
+        entityType = "matter",
+        entityId = parent.ToString("D"),
+        options = new { limit = 20, offset = 0 },
+    };
+
+    private static IEnumerable<string?> WarningCodes(JsonElement body) =>
+        body.GetProperty("metadata").TryGetProperty("warnings", out var warnings) && warnings.ValueKind == JsonValueKind.Array
+            ? warnings.EnumerateArray().Select(w => w.GetProperty("code").GetString()).ToList()
+            : [];
+
+    /// <summary>Whether the page offers a next page: the route returns it as an opaque cursor (GitHub #3422), or as an offset.</summary>
+    private static bool HasNextPage(JsonElement body)
+    {
+        var metadata = body.GetProperty("metadata");
+        return (metadata.TryGetProperty("nextCursor", out var cursor) && cursor.ValueKind == JsonValueKind.String
+                && !string.IsNullOrEmpty(cursor.GetString()))
+            || (metadata.TryGetProperty("nextOffset", out var offset) && offset.ValueKind == JsonValueKind.Number);
+    }
+}
