@@ -287,6 +287,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 refiledTable, recordId, wasIsolated, Sprk.Bff.Api.Services.Access.RefileThreadStep.Reconcile,
                 secureExitCaller, refiledBy, CancellationToken.None).ConfigureAwait(false);
         }
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the call AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract the callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                entityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
+        }
     }
 
     private async Task WriteAsync(

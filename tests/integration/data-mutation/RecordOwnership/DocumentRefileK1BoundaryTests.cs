@@ -1,0 +1,185 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 154 (uac-r2 review of #3708, K1, binding) — what a document re-file with
+//     no caller, or as an impersonated user, may change: refused before anything is read or written, because every later
+//     check skips a cleared lookup.
+//
+// Doubles are module boundaries only (ADR-038 §4): the REAL DocumentRefileCore, SecureChildReconciler and
+// CoreAncestorRestamper over task 148's world; the ownership resolver is the module double.
+
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Documents;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+public sealed class DocumentRefileK1BoundaryTests
+{
+    private static readonly Guid DocumentId = Guid.Parse("15415415-0000-4000-8000-0000000000b1");
+    private static readonly Guid Communication = Guid.Parse("15415415-0000-4000-8000-0000000000b2");
+    private static readonly Guid Eml = Guid.Parse("15415415-0000-4000-8000-0000000000b3");
+    private static readonly Guid OldMatter = Guid.Parse("15415415-0000-4000-8000-0000000000b4");
+    private static readonly Guid NewMatter = Guid.Parse("15415415-0000-4000-8000-0000000000b5");
+    private static readonly Guid ActingUser = Guid.Parse("15415415-0000-4000-8000-0000000000b6");
+
+    private static EntityReference Matter(Guid id) => new("sprk_matter", id);
+
+    /// <summary>The core over task 148's world. The document is an attachment of the communication's .eml; the communication is
+    /// filed to <see cref="NewMatter"/>.</summary>
+    private sealed class Rig
+    {
+        public SecureChildShareWorld Shares { get; } = SecureChildShareWorld.Standard();
+        public SecureChildShareWorld Stamps { get; } = SecureChildShareWorld.Standard();
+        public SecureChildShareWorld Filing { get; } = SecureChildShareWorld.Standard();
+        public RecordOwnershipResolverDouble Ownership { get; } = new();
+
+        /// <summary>STRICT: an impersonated user's AppendTo is asked only where a test sets it up.</summary>
+        public Mock<IDataverseRecordShareService> Access { get; } = new(MockBehavior.Strict);
+
+        public int Writes { get; private set; }
+
+        public Rig()
+        {
+            Shares.Add("sprk_document", DocumentId,
+                ("owningteam", new EntityReference("team", SecureChildShareWorld.GeneralTeam)),
+                ("sprk_matter", Matter(OldMatter)));
+            Stamps.Add("sprk_document", DocumentId, ("sprk_matter", Matter(OldMatter)));
+            Filing.Add("sprk_document", Eml,
+                ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
+                ("sprk_isemailarchive", true));
+            Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)));
+            Filing.Add("sprk_communication", Communication, ("sprk_regardingmatter", Matter(NewMatter)));
+        }
+
+        public DocumentRefileCaller NoCaller() =>
+            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object);
+
+        public DocumentRefileCaller Impersonated() => DocumentRefileCaller.ForImpersonatedUser(ActingUser, Access.Object);
+
+        public int Reads => Shares.Queries.Count + Shares.RowReads + Filing.Queries.Count + Filing.RowReads;
+
+        public Task<DocumentRefileOutcome> RefileAsync(DocumentRefileCaller caller, params (string Column, EntityReference? Target)[] changes) =>
+            new DocumentRefileCore(
+                    Ownership,
+                    SecureChildShareWorld.RestamperOver(() => Stamps),
+                    SecureChildShareWorld.ReconcilerOver(() => Shares, new FakeRecordShareTable(), null!),
+                    NullLogger.Instance)
+                .RefileAsync(
+                    new DocumentRefileRequest
+                    {
+                        DocumentId = DocumentId,
+                        ParentChanges = changes.ToDictionary(c => c.Column, c => c.Target),
+                        Caller = caller,
+                        WriteAsync = _ =>
+                        {
+                            Writes++;
+                            return Task.CompletedTask;
+                        },
+                        RestampColumns = changes.Select(c => c.Column).ToArray(),
+                    },
+                    CancellationToken.None);
+
+        public void ShouldHaveDoneNothing(DocumentRefileOutcome outcome)
+        {
+            outcome.IsWritten.Should().BeFalse();
+            outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode, "the refusal names no target");
+            Ownership.Reparents.Should().BeEmpty();
+            Writes.Should().Be(0);
+            Reads.Should().Be(0, "K1 refuses before anything is read");
+        }
+    }
+
+    public static TheoryData<string, EntityReference?> ChangesNoCallerMayNotMake => new()
+    {
+        // Not a column the communication's filing maps to.
+        { "sprk_relatedcommunication", null },
+        { "sprk_relatedcommunication", new EntityReference("sprk_communication", Guid.Parse("15415415-0000-4000-8000-0000000000b8")) },
+        { "sprk_relatedagreement", null },
+        { "sprk_email", null },
+        // A direct column is only ever cleared, even to the communication's own record.
+        { "sprk_matter", Matter(NewMatter) },
+        // A related column takes a record of its own table only.
+        { "sprk_relatedproject", Matter(NewMatter) },
+        // What makes the row an email document is never cleared; the Web API spelling is normalized.
+        { "sprk_parentdocument", null },
+        { "sprk_ParentDocument@odata.bind", null },
+        { "_sprk_parentdocument_value", null },
+    };
+
+    [Theory]
+    [MemberData(nameof(ChangesNoCallerMayNotMake))]
+    public async Task NoCaller_AChangeOutsideTheCommunicationsMapping_IsRefused_BeforeAnythingIsReadOrWritten(
+        string column, EntityReference? target)
+    {
+        var rig = new Rig();
+
+        // Paired with a change the mapping does allow, so the refusal is the one column's.
+        var outcome = await rig.RefileAsync(rig.NoCaller(), ("sprk_relatedmatter", Matter(NewMatter)), (column, target));
+
+        rig.ShouldHaveDoneNothing(outcome);
+    }
+
+    [Theory]
+    [InlineData("sprk_parentdocument")]
+    [InlineData("sprk_parentdocument@odata.bind")]
+    public async Task ImpersonatedUser_ClearingTheParentDocument_IsRefused_WithoutAskingTheirRights(string column)
+    {
+        var rig = new Rig();
+
+        var outcome = await rig.RefileAsync(rig.Impersonated(), (column, null));
+
+        rig.ShouldHaveDoneNothing(outcome);
+        rig.Access.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task NoCaller_TheMirrorsOwnShape_IsWritten()
+    {
+        // Must-not-fire: the communication's record into its related column, the direct column cleared.
+        var rig = new Rig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(), ("sprk_relatedmatter", Matter(NewMatter)), ("sprk_matter", null), ("sprk_relatedproject", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Writes.Should().Be(1);
+        rig.Ownership.Reparents.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task NoCaller_AChangeThatLeavesTheDocumentFiledUnderNothing_KeepsItsOwner()
+    {
+        // Task 154: the communication was unfiled, so the mirror clears the document's filing. There is no person whose team
+        // could own it: the reparent is asked to keep the owner it has (#2468's unfiled answer), not to refuse it.
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication);
+
+        var outcome = await rig.RefileAsync(rig.NoCaller(), ("sprk_relatedmatter", null), ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Ownership.Reparents.Should().ContainSingle().Which.WhenUnfiled.Should().Be(UnfiledOwnership.KeepCreator);
+    }
+
+    [Fact]
+    public async Task ImpersonatedUser_AChangeThatLeavesTheDocumentFiledUnderNothing_IsAskedAsBefore()
+    {
+        // Must-not-fire: only the no-caller kind keeps the owner; a person's unfile still takes their team (the default).
+        var rig = new Rig();
+
+        var outcome = await rig.RefileAsync(rig.Impersonated(), ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
+        rig.Ownership.Reparents.Should().ContainSingle().Which.WhenUnfiled.Should().Be(UnfiledOwnership.ActingUserTeam);
+    }
+}

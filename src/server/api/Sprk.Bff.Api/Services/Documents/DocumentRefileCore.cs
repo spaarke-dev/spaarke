@@ -81,6 +81,18 @@ public sealed class DocumentRefileCore
         RecordOwnerResolution? refiledBy = null;
         SecureRemovalCaller? secureExitCaller = null;
 
+        // uac-r2 review of #3708, K1 (binding on task 154): every check below skips a CLEARED lookup, so what a caller may clear
+        // is bounded here, before anything is read or written. No caller: only the columns the communication's filing maps to
+        // (EmailDocumentFilingMap), a set value only into its table's related column; a direct column only cleared. No caller and
+        // an impersonated user: never sprk_parentdocument cleared (it makes the row an email document of its communication).
+        if (RefuseUnmappedChange(request.Caller, request.ParentChanges) is { } k1Column)
+        {
+            _logger.LogWarning(
+                "Document re-file DENIED: document {DocumentId}: the change names {Column}, which a {Caller} re-file may not write (K1)",
+                documentId, k1Column, request.Caller.Kind);
+            return DocumentRefileOutcome.TargetDenied(FinanceAuthorizationFilter.NoTargetReasonCode);
+        }
+
         // Task 159 fix round (review F2): with no caller, the communication's filing is READ here, never taken from the
         // writer — and only a document of that communication may be re-filed without a person at all.
         IReadOnlyCollection<EntityReference> storedFiling = Array.Empty<EntityReference>();
@@ -134,6 +146,10 @@ public sealed class DocumentRefileCore
                     // Owner round 10 item 7 (task 146 c1): a change can move the document OUT of a secure root. The resolver
                     // asks THIS caller's F3 rights before anything is written; with no caller such a move is refused (held).
                     SecureExitCaller = secureExitCaller = request.Caller.SecureExitCaller(),
+                    // Task 154 (review R2-S5): a swap that only moves the record from a direct column to its related twin.
+                    ExpectParentsUnchanged = request.ExpectParentsUnchanged,
+                    // Task 154: what a change that leaves the document filed under nothing does (DocumentRefileCaller.WhenUnfiled).
+                    WhenUnfiled = request.Caller.WhenUnfiled,
                 },
                 request.WriteAsync,
                 ct);
@@ -346,6 +362,48 @@ public sealed class DocumentRefileCore
     private static bool LinksTo(Entity document, Guid communicationId) =>
         document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
 
+    /// <summary>
+    /// K1 (uac-r2 review of #3708, binding on task 154): the first change <paramref name="caller"/> may not make, or
+    /// <see langword="null"/>. With no caller, every column must be one the communication's filing maps to
+    /// (<see cref="EmailDocumentFilingMap.OwnedColumns"/>): a related column set only to a record of its own table (that the
+    /// record is in the communication's stored filing is asked later, <see cref="AuthorizeRefileTargetsAsync"/>), a direct
+    /// column only cleared. With no caller and with an impersonated user, <c>sprk_parentdocument</c> is never cleared. Keys are
+    /// compared as columns (<c>@odata.bind</c> and <c>_x_value</c> spellings normalized). A request caller is not bounded here:
+    /// the route's Write filter and AppendTo on each target decide it, as before.
+    /// </summary>
+    internal static string? RefuseUnmappedChange(
+        DocumentRefileCaller caller, IReadOnlyDictionary<string, EntityReference?> parentChanges)
+    {
+        if (caller.Kind == DocumentRefileCallerKind.Request)
+            return null;
+
+        foreach (var (key, target) in parentChanges)
+        {
+            var column = SecureRootInheritance.NormalizeColumn(key);
+            var clears = target is null || target.Id == Guid.Empty;
+            if (clears && string.Equals(column, ParentDocumentColumn, StringComparison.OrdinalIgnoreCase))
+                return column;
+
+            if (caller.Kind != DocumentRefileCallerKind.None)
+                continue;
+
+            if (!EmailDocumentFilingMap.OwnedColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                return column;
+
+            if (clears)
+                continue;
+
+            if (EmailDocumentFilingMap.IsDirectColumn(column)
+                || !string.Equals(EmailDocumentFilingMap.RelatedFieldFor(target!.LogicalName)?.LogicalName, column,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return column;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Whether <paramref name="target"/> is one of <paramref name="storedFiling"/>: same table, same id.</summary>
     private static bool IsStoredFiling(IReadOnlyCollection<EntityReference> storedFiling, EntityReference target) =>
         storedFiling.Any(r => r.Id == target.Id
@@ -379,6 +437,13 @@ public sealed class DocumentRefileRequest
 
     /// <summary>The columns the write sets, for <see cref="CoreAncestorRestamper.AfterWriteAsync"/>.</summary>
     public required IReadOnlyCollection<string> RestampColumns { get; init; }
+
+    /// <summary>
+    /// Task 154 (uac-r2 review R2-S5): the change only moves records from a direct column to their related twin, so it must
+    /// read as <see cref="RecordOwnerResolution.ParentsUnchanged"/>; the reparent refuses it (held, nothing written) when it
+    /// would move a parent (<see cref="RecordReparent.ExpectParentsUnchanged"/>). <c>false</c>: an ordinary re-file.
+    /// </summary>
+    public bool ExpectParentsUnchanged { get; init; }
 }
 
 /// <summary>Which of the three callers a re-file acts for (uac-r2 review R2-M1c).</summary>
@@ -402,10 +467,13 @@ public sealed class DocumentRefileCaller
 {
     private readonly CallerRecordAccessProbe? _probe;
 
+    private readonly SecureRemovalCaller? _communicationRefiler;
+
     private DocumentRefileCaller(
         DocumentRefileCallerKind kind, HttpContext? httpContext, Spaarke.Core.Auth.AuthorizationService? authorization,
         CallerRecordAccessProbe? probe, Guid? impersonatedSystemUserId, IDataverseRecordShareService? access,
-        Guid communicationId = default, IGenericEntityService? appOnlyDataverse = null)
+        Guid communicationId = default, IGenericEntityService? appOnlyDataverse = null,
+        SecureRemovalCaller? communicationRefiler = null)
     {
         Kind = kind;
         HttpContext = httpContext;
@@ -415,6 +483,7 @@ public sealed class DocumentRefileCaller
         Access = access;
         CommunicationId = communicationId;
         AppOnlyDataverse = appOnlyDataverse;
+        _communicationRefiler = communicationRefiler;
     }
 
     public DocumentRefileCallerKind Kind { get; }
@@ -470,7 +539,8 @@ public sealed class DocumentRefileCaller
     /// filing. The core reads both through <paramref name="appOnlyDataverse"/>, never from the writer: it refuses a document
     /// that is not an email document of the communication, and writes without an AppendTo check only a target that is one
     /// of the communication's stored regarding records (any other target is denied). A move out of a secure record is
-    /// refused by the resolver (held, nothing written) because there is nobody whose F3 rights could be checked.
+    /// refused by the resolver (held, nothing written) because there is nobody whose F3 rights could be checked, unless the
+    /// re-file follows a person's re-file of the communication (<see cref="FollowingRefileBy"/>).
     /// <b>Limit (K2):</b> this cannot check that <paramref name="appOnlyDataverse"/> is the app-only seam; the writer's wiring
     /// (task 154's mirror) must pass the app-only <see cref="IGenericEntityService"/>.
     /// </summary>
@@ -485,12 +555,40 @@ public sealed class DocumentRefileCaller
         return new(DocumentRefileCallerKind.None, null, null, null, null, null, communicationId, appOnlyDataverse);
     }
 
-    /// <summary>The F3 caller handed to the reparent and the step after it; <c>null</c> for no caller.</summary>
+    /// <summary>
+    /// Task 154: this no-caller re-file follows <paramref name="communicationRefiler"/>'s re-file of the communication (its
+    /// <see cref="RecordReparent.SecureExitCaller"/>). That person answers only the F3 question of a document that follows the
+    /// communication out of a secure record they were permitted to take the communication out of; nothing else changes — the
+    /// targets stay bounded by K1 and the communication's stored filing, and no AppendTo is asked (the communication's re-file
+    /// asked it before anything was written, review M5). <c>null</c>: nobody, and such a move is held. Only a
+    /// <see cref="DocumentRefileCallerKind.None"/> caller follows a re-file.
+    /// </summary>
+    public DocumentRefileCaller FollowingRefileBy(SecureRemovalCaller? communicationRefiler)
+    {
+        if (Kind != DocumentRefileCallerKind.None)
+        {
+            throw new InvalidOperationException("Only a re-file with no caller follows a communication's re-file.");
+        }
+
+        return new(DocumentRefileCallerKind.None, null, null, null, null, null, CommunicationId, AppOnlyDataverse, communicationRefiler);
+    }
+
+    /// <summary>
+    /// Task 154: what the reparent does when the change leaves the document filed under no record (its communication was
+    /// unfiled, so the mirror clears the document's filing). No caller: the document keeps the owner it has — the unfiled
+    /// answer of a writer with no person (#2468, as the reconciler's), because there is nobody whose team could own it, and a
+    /// re-file never loosens an owner. The other kinds keep the default, the acting user's team (unchanged).
+    /// </summary>
+    internal UnfiledOwnership WhenUnfiled =>
+        Kind == DocumentRefileCallerKind.None ? UnfiledOwnership.KeepCreator : UnfiledOwnership.ActingUserTeam;
+
+    /// <summary>The F3 caller handed to the reparent and the step after it; for no caller, the communication's re-filer
+    /// (<see cref="FollowingRefileBy"/>), else <c>null</c>.</summary>
     internal SecureRemovalCaller? SecureExitCaller() => Kind switch
     {
         DocumentRefileCallerKind.Request => SecureRemovalCaller.ForRequest(_probe!, HttpContext!),
         DocumentRefileCallerKind.ImpersonatedUser => SecureRemovalCaller.ForImpersonatedUser(ImpersonatedSystemUserId!.Value, Access),
-        _ => null,
+        _ => _communicationRefiler,
     };
 }
 

@@ -2466,7 +2466,9 @@ internal static class OwnedChildWrite
                 me.SystemUserId,
                 Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName),
                 record.RecordId,
-                token));
+                token),
+            // Task 154 (review M5): the same question on any record a re-filed communication's email documents would name.
+            (entitySet, recordId, token) => RightsOnAsync(user, me.SystemUserId, entitySet, recordId, token));
 
         try
         {
@@ -2521,6 +2523,10 @@ internal static class OwnedChildWrite
             return resolution switch
             {
                 { IsForbidden: true } => new RefileOutcome { Forbidden = resolution },
+                // Task 154 (review M5): a record the communication's email documents would be filed to that the caller may not
+                // read or append to is answered as a record that does not exist (nothing was written).
+                { IsRefused: true, MirrorTargetUnavailable: true } =>
+                    new RefileOutcome { Denied = NotAvailableToFileUnder, ParentUnavailable = true },
                 { IsRefused: true } => new RefileOutcome { OwnerRefusal = resolution },
                 _ => new RefileOutcome
                 {

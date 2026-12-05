@@ -498,6 +498,16 @@ internal sealed class UpdateRecordActionCore
             _scopeFactory, input.EntityLogicalName, input.RecordId, updatePayload.Keys, grantorOid: null, _logger,
             cancellationToken).ConfigureAwait(false);
 
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the node AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract its callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                input.EntityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
+        }
+
         return updatePayload.Keys.ToArray();
     }
 

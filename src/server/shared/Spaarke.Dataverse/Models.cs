@@ -420,6 +420,104 @@ public static class DocumentAssociationMap
 }
 
 /// <summary>
+/// THE mapping from an email communication's filing to its email documents' record lookups (spaarkeai-word-add-in-r1 task 154,
+/// invariant E-1: every email document of a communication carries the communication's filing). Keyed by the TABLE of each record
+/// the communication is filed to: a record of a mapped table goes to that table's <c>sprk_related{type}</c> column, the primary
+/// included (uac-r2 standing rule 2026-09-04, settled for this task 2026-12-04: no new direct-lookup writes). One mapping, read by
+/// the archive create's record link (<c>CommunicationService.StageArchiveRecordLink</c>, which supersedes D-218), the re-file
+/// mirror (<c>EmailDocumentFilingMirror</c>) and task 158's alignment pass; never a copy.
+/// </summary>
+/// <remarks>
+/// <para><b>Owned columns.</b> The eight <see cref="RelatedFields"/> are set to the communication's record of their table, or cleared
+/// when it holds none. The four direct columns (<see cref="DirectFields"/>) are only ever CLEARED: their tables are all mapped, so the
+/// related column holds the record and a direct value would be a second, stale copy. Every other document column is never touched:
+/// <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> (what makes the row an email document), <c>sprk_email</c>,
+/// <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c> and <c>sprk_relatedvendororg</c> (no regarding column of a communication
+/// derives them).</para>
+/// <para><b>Not derivable.</b> A communication filed to a budget, report card, analysis or account has no document column for that
+/// record (<c>sprk_document</c> has none), so that record is not mirrored.</para>
+/// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DocumentAssociationMap"/> chooses ONE column per type
+/// for a caller's association, the direct family first; <see cref="DocumentLinkFields"/> lists the columns with no choice.
+/// (2) Extension — this is the communication-side view over the same verified <see cref="DocumentLinkFields.All"/> entries
+/// (no column is named twice); <see cref="DocumentAssociationMap"/> keeps its direct-first choice for the save paths, which the
+/// related-only rule does not govern. (3) Cost of doing nothing — the mirror, the archive create and task 158 would each pick
+/// columns of their own, and an email document could carry a filing that differs between them.</para>
+/// </remarks>
+public static class EmailDocumentFilingMap
+{
+    /// <summary>Target table → the <c>sprk_related{type}</c> column a record of that table is written to.</summary>
+    private static readonly IReadOnlyDictionary<string, string> RelatedColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_relatedmatter",
+            ["sprk_project"] = "sprk_relatedproject",
+            ["sprk_invoice"] = "sprk_relatedinvoice",
+            ["sprk_servicerequest"] = "sprk_relatedservicerequest",
+            ["sprk_workassignment"] = "sprk_relatedworkassignment",
+            ["sprk_event"] = "sprk_relatedevent",
+            ["sprk_organization"] = "sprk_relatedorganization",
+            ["contact"] = "sprk_relatedcontact",
+        };
+
+    /// <summary>The direct columns the mapping only clears (each table's related column holds its record).</summary>
+    private static readonly IReadOnlyList<string> DirectColumns =
+        ["sprk_matter", "sprk_project", "sprk_invoice", "sprk_workassignment"];
+
+    /// <summary>The eight related columns the mapping sets or clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> RelatedFields = RelatedColumnByTable.Values
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>The four direct columns the mapping only clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> DirectFields = DirectColumns
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>Every column the mapping writes (<see cref="RelatedFields"/> then <see cref="DirectFields"/>), logical names.</summary>
+    public static readonly IReadOnlyList<string> OwnedColumns =
+        RelatedFields.Concat(DirectFields).Select(f => f.LogicalName).ToArray();
+
+    /// <summary>The related column a record of <paramref name="targetTable"/> is written to; <see langword="null"/> when the
+    /// table has no document column (not derivable).</summary>
+    public static DocumentLinkField? RelatedFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && RelatedColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? RelatedFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>Whether <paramref name="column"/> is a direct column the mapping only clears.</summary>
+    public static bool IsDirectColumn(string? column) =>
+        column is not null && DirectColumns.Contains(column.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What every email document of a communication filed to <paramref name="filing"/> holds in each owned column: the record of
+    /// that column's table (a related column), or <see langword="null"/> (a related column the filing names no record for, and
+    /// every direct column). Records of a table with no document column are left out. The filing names at most one record per
+    /// table (one regarding column each); should it name two, the first wins.
+    /// </summary>
+    /// <param name="filing">The communication's records, each an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> whose
+    /// <see cref="Microsoft.Xrm.Sdk.EntityReference.LogicalName"/> is the record's table.</param>
+    public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
+        IEnumerable<Microsoft.Xrm.Sdk.EntityReference> filing)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in OwnedColumns)
+            targets[column] = null;
+
+        foreach (var record in filing)
+        {
+            if (record is null || record.Id == Guid.Empty || RelatedFieldFor(record.LogicalName) is not { } field)
+                continue;
+
+            if (targets[field.LogicalName] is null)
+                targets[field.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(field.TargetEntityLogicalName, record.Id);
+        }
+
+        return targets;
+    }
+}
+
+/// <summary>
 /// One <c>sprk_document</c> record-link lookup. See <see cref="DocumentLinkFields.All"/>.
 /// </summary>
 /// <param name="LogicalName">

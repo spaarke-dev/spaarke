@@ -939,6 +939,17 @@ public static class ChildRecordEndpoints
                 CancellationToken.None).ConfigureAwait(false);
         }
 
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
+        // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it
+        // carries the retry marker for task 158's pass (EmailDocumentFilingMirror).
+        if (outcome.Resolution?.DocumentFilingUnfinished == true)
+        {
+            logger.LogWarning("[CHILD-RECORD] re-file of {Entity} {Id} written, but its email documents are not all re-filed with it",
+                entity, id);
+            return Problem(StatusCodes.Status409Conflict, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
+        }
+
         return Results.NoContent();
     }
 

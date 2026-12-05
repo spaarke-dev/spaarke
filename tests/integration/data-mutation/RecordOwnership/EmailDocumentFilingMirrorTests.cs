@@ -1,0 +1,816 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 154 — invariant E-1 on the re-file path: a re-file of an email communication
+//     that moves one of its own ownership-parent lookups re-files every email document of it to the communication's filing
+//     (EmailDocumentFilingMirror, run by RecordOwnershipResolver.ReparentAsync), with the caller check before the write (M5),
+//     the bounded re-align and the retry marker (M3, uac-r2 marker conditions 3 and 4).
+//
+// Doubles are module boundaries only (ADR-038 §4): the REAL RecordOwnershipResolver (the mirror resolved from a scope of its
+// own, as the host composes it) over OwnershipDirectory, the REAL task 159 document re-file core, and the REAL
+// SecureChildReconciler and CoreAncestorRestamper over task 148's worlds, as DocumentRefileCoreTests composes them.
+
+using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
+using Sprk.Bff.Api.Tests.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+public sealed class EmailDocumentFilingMirrorTests
+{
+    private static readonly Guid Communication = Guid.Parse("15415415-0000-4000-8000-000000000001");
+    private static readonly Guid OldMatter = Guid.Parse("15415415-0000-4000-8000-000000000002");
+    private static readonly Guid NewMatter = Guid.Parse("15415415-0000-4000-8000-000000000003");
+    private static readonly Guid OtherUnitMatter = Guid.Parse("15415415-0000-4000-8000-000000000004");
+    private static readonly Guid Project = Guid.Parse("15415415-0000-4000-8000-000000000005");
+    private static readonly Guid OtherProject = Guid.Parse("15415415-0000-4000-8000-000000000006");
+    private static readonly Guid Eml = Guid.Parse("15415415-0000-4000-8000-000000000011");
+    private static readonly Guid Attachment = Guid.Parse("15415415-0000-4000-8000-000000000012");
+    private static readonly Guid SavedAttachment = Guid.Parse("15415415-0000-4000-8000-000000000013");
+    private static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000014");
+    private static readonly Guid Organization = Guid.Parse("15415415-0000-4000-8000-000000000021");
+
+    private const string Marker = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+    private const int ChatType = 100000001;
+
+    private static EntityReference MatterRef(Guid id) => new("sprk_matter", id);
+
+    private static EntityReference ProjectRef(Guid id) => new("sprk_project", id);
+
+    /// <summary>
+    /// The world: an email communication filed to <see cref="OldMatter"/>, the records it can move to, and the REAL resolver
+    /// composed with the mirror (resolved from a scope of its own per re-file). The app-only reader answers from
+    /// <see cref="Directory"/>; the reconciler and the restamper read worlds of their own (<see cref="Shares"/>, <see cref="Stamps"/>).
+    /// </summary>
+    private sealed class Rig
+    {
+        public OwnershipDirectory Directory { get; } = OwnershipDirectory.Standard();
+        public SecureChildShareWorld Shares { get; } = SecureChildShareWorld.Standard();
+        public SecureChildShareWorld Stamps { get; } = SecureChildShareWorld.Standard();
+        public Mock<IPostUploadIndexingEnqueuer> Indexing { get; } = new(MockBehavior.Strict);
+        public CapturingLogger<EmailDocumentFilingMirror> MirrorLog { get; } = new();
+        public Mock<IGenericEntityService> AppOnly { get; } = new(MockBehavior.Strict);
+        public RecordOwnershipResolver Resolver { get; }
+
+        /// <summary>Every listing of a communication's email documents the mirror sent.</summary>
+        public List<QueryExpression> DocumentListings { get; } = new();
+
+        /// <summary>Every document filing write (the core's conditional write), with whether it was applied.</summary>
+        public List<(Guid Id, Dictionary<string, object> Fields, bool Applied)> DocumentWrites { get; } = new();
+
+        /// <summary>Every document re-file the mirror's core asked, with the resolver's answer (null: it threw).</summary>
+        public List<(RecordReparent Request, RecordOwnerResolution? Answer)> DocumentReparents { get; } = new();
+
+        /// <summary>Every marker write on a communication, with whether the stored Access Permission was refreshed first.</summary>
+        public List<(Guid Id, object Value, bool AccessRefreshedFirst)> MarkerWrites { get; } = new();
+
+        /// <summary>Every index refresh the mirror enqueued.</summary>
+        public List<PostUploadIndexingRequest> IndexRefreshes { get; } = new();
+
+        /// <summary>Every rights question the caller was asked (entity set, id).</summary>
+        public List<(string Set, Guid Id)> RightsAsked { get; } = new();
+
+        /// <summary>Runs before a document filing write reaches the row (so a test lands another writer's change first).</summary>
+        public Action<Guid>? BeforeDocumentWrite { get; set; }
+
+        public Exception? MarkerFault { get; set; }
+        public Exception? ListingFault { get; set; }
+
+        /// <summary>Owner writes to these rows are accepted and not applied (the owner read back is another writer's).</summary>
+        public HashSet<Guid> OwnerWritesIgnored { get; } = new();
+
+        private readonly List<Guid> _documents = new();
+
+        public Rig()
+        {
+            Directory
+                .WithOrdinaryRoot("sprk_matter", OldMatter)
+                .WithOrdinaryRoot("sprk_matter", NewMatter)
+                .WithOrdinaryRoot("sprk_project", Project)
+                .WithOrdinaryRoot("sprk_project", OtherProject)
+                .WithRecord("sprk_matter", OtherUnitMatter, OwnershipDirectory.CustomerChildBu, isSecure: false,
+                    owningTeam: OwnershipDirectory.CustomerChildTeam);
+            EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)));
+
+            AppOnly
+                .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression query, CancellationToken _) => Task.FromResult(Answer(query)));
+            AppOnly
+                .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string table, Guid id, string[] _, CancellationToken _) => Task.FromResult(Snapshot(Directory.Row(table, id))));
+            AppOnly
+                .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    Update(table, id, fields);
+                    return Task.CompletedTask;
+                });
+            AppOnly
+                .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    UpdateIfVersion(table, id, version, fields);
+                    return Task.CompletedTask;
+                });
+
+            Indexing
+                .Setup(i => i.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((PostUploadIndexingRequest request, CancellationToken _) =>
+                {
+                    IndexRefreshes.Add(request);
+                    return Task.FromResult(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+                });
+
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName,
+                ["SecureRecord:OwnerTeamName"] = OwnershipDirectory.SecureOwnerTeamName,
+                ["TENANT_ID"] = "00000000-0000-4000-8000-0000000000aa",
+            }).Build();
+            var restamper = SecureChildShareWorld.RestamperOver(() => Stamps);
+            var children = SecureChildShareWorld.ReconcilerOver(() => Shares, new FakeRecordShareTable(), null!);
+
+            // As the host composes it: the mirror is scoped and resolved by the resolver from a scope of its own (R2-S8 N1).
+            RecordOwnershipResolver? resolver = null;
+            var services = new ServiceCollection();
+            services.AddScoped(_ => new EmailDocumentFilingMirror(
+                new RecordingResolver(resolver!, this), restamper, children, AppOnly.Object, configuration, MirrorLog,
+                Indexing.Object));
+            var provider = services.BuildServiceProvider();
+            resolver = new RecordOwnershipResolver(
+                AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
+                scopes: provider.GetRequiredService<IServiceScopeFactory>());
+            Resolver = resolver;
+        }
+
+        /// <summary>The email communication, owned like its ordinary matter, with <paramref name="columns"/>.</summary>
+        public Rig EmailCommunication(params (string Column, object Value)[] columns)
+        {
+            var extra = new Dictionary<string, object> { ["sprk_communicationtype"] = new OptionSetValue(100000000) };
+            foreach (var (column, value) in columns)
+                extra[column] = value;
+            Directory.WithRecord("sprk_communication", Communication, OwnershipDirectory.ChildBu,
+                owningTeam: OwnershipDirectory.ChildTeam, extra: extra);
+            return this;
+        }
+
+        /// <summary>A document in every world, owned like the ordinary records, holding <paramref name="columns"/>.</summary>
+        public Rig Document(Guid id, params (string Column, object Value)[] columns)
+        {
+            Directory.WithRecord("sprk_document", id, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam,
+                extra: columns.ToDictionary(c => c.Column, c => c.Value));
+            Shares.Add("sprk_document", id, ("owningteam", new EntityReference("team", SecureChildShareWorld.GeneralTeam)));
+            Stamps.Add("sprk_document", id);
+            _documents.Add(id);
+            return this;
+        }
+
+        /// <summary>The .eml archive of the communication, holding <paramref name="filing"/>.</summary>
+        public Rig EmlArchive(params (string Column, object Value)[] filing) =>
+            Document(Eml, filing
+                .Append(("sprk_relatedcommunication", (object)new EntityReference("sprk_communication", Communication)))
+                .Append(("sprk_isemailarchive", (object)true))
+                .ToArray());
+
+        /// <summary>The standard set: the .eml (a direct matter, as the archive link wrote it before), an attachment linked to
+        /// the communication, an attachment saved under the .eml only, and a document hand-linked to the same matter.</summary>
+        public Rig StandardDocuments()
+        {
+            EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+            Document(Attachment,
+                ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
+                ("sprk_relatedmatter", MatterRef(OldMatter)));
+            Document(SavedAttachment,
+                ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
+                ("sprk_relatedmatter", MatterRef(OldMatter)));
+            Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
+            return this;
+        }
+
+        /// <summary>A caller holding <paramref name="rights"/> on every record (each question recorded), or one whose rights
+        /// question throws <paramref name="fault"/>.</summary>
+        public SecureRemovalCaller Caller(AccessRights rights, Exception? fault = null) => new(
+            _ => Task.FromResult<Guid?>(OwnershipDirectory.CallerUserId),
+            (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo),
+            (set, id, _) =>
+            {
+                RightsAsked.Add((set, id));
+                return fault is null ? Task.FromResult(rights) : Task.FromException<AccessRights>(fault);
+            });
+
+        /// <summary>The communication's re-file through the REAL resolver; the change lands on the row as a PATCH would.</summary>
+        public Task<RecordOwnerResolution> RefileAsync(RecordReparent request) =>
+            Resolver.ReparentAsync(
+                request,
+                _ =>
+                {
+                    var fields = request.ParentChanges.ToDictionary(c => c.Key, c => (object?)c.Value);
+                    foreach (var (column, link) in request.RegardingLinksSet)
+                        fields[column] = link;
+                    Directory.Write(request.EntityLogicalName, request.RecordId, fields);
+                    return Task.CompletedTask;
+                },
+                CancellationToken.None);
+
+        public Entity Row(Guid id) => Directory.Row("sprk_document", id);
+
+        public Entity CommunicationRow => Directory.Row("sprk_communication", Communication);
+
+        public IEnumerable<(Guid Id, Dictionary<string, object> Fields, bool Applied)> WritesTo(Guid id) =>
+            DocumentWrites.Where(w => w.Id == id);
+
+        private EntityCollection Answer(QueryExpression query)
+        {
+            if (query.EntityName == "sprk_document"
+                && query.Criteria.Conditions.Any(c => c.AttributeName is "sprk_relatedcommunication" or "sprk_parentdocument"))
+            {
+                DocumentListings.Add(query);
+                if (ListingFault is { } fault)
+                    throw fault;
+
+                var rows = _documents
+                    .Select(id => Directory.Row("sprk_document", id))
+                    .Where(row => query.Criteria.Conditions.All(c => Matches(row, c)))
+                    .Select(Snapshot)
+                    .ToList();
+                return new EntityCollection(rows);
+            }
+
+            return Directory.Answer(query);
+        }
+
+        private static bool Matches(Entity row, ConditionExpression condition)
+        {
+            var held = row.GetAttributeValue<EntityReference>(condition.AttributeName)?.Id;
+            return condition.Operator switch
+            {
+                ConditionOperator.Equal => held is { } id && condition.Values.Single() is Guid wanted && id == wanted,
+                ConditionOperator.In => held is { } id && condition.Values.OfType<Guid>().Contains(id),
+                _ => throw new NotSupportedException($"Test: the listing uses {condition.Operator}."),
+            };
+        }
+
+        private void Update(string table, Guid id, Dictionary<string, object> fields)
+        {
+            if (table == "sprk_communication" && fields.TryGetValue(Marker, out var value))
+            {
+                MarkerWrites.Add((id, value,
+                    Stamps.AccessPermissionWrites.Any(w => w.Table == "sprk_communication" && w.Id == id)));
+                if (MarkerFault is { } fault)
+                    throw fault;
+            }
+
+            if (fields.ContainsKey("ownerid") && OwnerWritesIgnored.Contains(id))
+                return;
+
+            Directory.Update(table, id, fields);
+        }
+
+        private void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields)
+        {
+            if (table == "sprk_document" && !fields.ContainsKey("ownerid"))
+            {
+                BeforeDocumentWrite?.Invoke(id);
+                try
+                {
+                    Directory.UpdateIfVersion(table, id, version, fields);
+                    DocumentWrites.Add((id, new Dictionary<string, object>(fields), true));
+                }
+                catch (System.Data.DBConcurrencyException)
+                {
+                    DocumentWrites.Add((id, new Dictionary<string, object>(fields), false));
+                    throw;
+                }
+
+                return;
+            }
+
+            if (fields.ContainsKey("ownerid") && OwnerWritesIgnored.Contains(id))
+            {
+                if (Directory.Version(table, id).ToString(System.Globalization.CultureInfo.InvariantCulture) != version)
+                    throw new System.Data.DBConcurrencyException("Test: the row moved.");
+                return;
+            }
+
+            Directory.UpdateIfVersion(table, id, version, fields);
+        }
+
+        /// <summary>A copy, as the SDK hands back: a later write never changes a row already read.</summary>
+        private static Entity Snapshot(Entity row)
+        {
+            var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+            foreach (var (column, value) in row.Attributes)
+                copy[column] = value;
+            return copy;
+        }
+    }
+
+    /// <summary>Records each document re-file the mirror's core asks, with the answer, then hands it to the real resolver.</summary>
+    private sealed class RecordingResolver(IRecordOwnershipResolver inner, Rig rig) : IRecordOwnershipResolver
+    {
+        public Task<Guid?> ResolveOwningTeamAsync(RecordOwnershipContext context, CancellationToken ct) =>
+            inner.ResolveOwningTeamAsync(context, ct);
+
+        public Task<RecordOwnerResolution> ResolveOwnerAsync(RecordOwnershipContext context, CancellationToken ct) =>
+            inner.ResolveOwnerAsync(context, ct);
+
+        public async Task<RecordOwnerResolution> ReparentAsync(
+            RecordReparent request, Func<CancellationToken, Task> applyChange, CancellationToken ct)
+        {
+            try
+            {
+                var answer = await inner.ReparentAsync(request, applyChange, ct);
+                rig.DocumentReparents.Add((request, answer));
+                return answer;
+            }
+            catch
+            {
+                rig.DocumentReparents.Add((request, null));
+                throw;
+            }
+        }
+    }
+
+    private static RecordReparent RefileOf(
+        SecureRemovalCaller? caller, params (string Column, EntityReference? Target)[] changes) => new()
+        {
+            EntityLogicalName = "sprk_communication",
+            RecordId = Communication,
+            ParentChanges = changes.ToDictionary(c => c.Column, c => c.Target),
+            WhenUnfiled = UnfiledOwnership.KeepCreator,
+            SecureExitCaller = caller,
+        };
+
+    private static RecordReparent MoveTo(Guid matter, SecureRemovalCaller? caller = null) =>
+        RefileOf(caller, ("sprk_regardingmatter", MatterRef(matter)));
+
+    private static Guid? Held(Entity row, string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
+
+    private static void ShouldBeFiledOnlyTo(Entity row, Guid matter)
+    {
+        Held(row, "sprk_relatedmatter").Should().Be(matter, "every record goes to its sprk_related{type} column");
+        row.Attributes.ContainsKey("sprk_matter").Should().BeFalse("a direct column an email document holds is cleared");
+    }
+
+    private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // What is mirrored
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task ReFilingAnEmail_FilesEveryEmailDocumentToTheNewRecord_InItsRelatedColumn_AndLeavesAHandLinkedDocumentAlone()
+    {
+        var rig = new Rig().StandardDocuments();
+        var handLinkedVersion = rig.Directory.Version("sprk_document", HandLinked);
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter);
+        ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
+        ShouldBeFiledOnlyTo(rig.Row(Attachment), NewMatter);
+        ShouldBeFiledOnlyTo(rig.Row(SavedAttachment), NewMatter);
+        Held(rig.Row(Eml), "sprk_relatedcommunication").Should().Be(Communication, "the communication link is never touched");
+        Held(rig.Row(SavedAttachment), "sprk_parentdocument").Should().Be(Eml, "the parent document link is never touched");
+
+        Held(rig.Row(HandLinked), "sprk_matter").Should().Be(OldMatter, "a document hand-linked to the record is not the email's");
+        rig.Directory.Version("sprk_document", HandLinked).Should().Be(handLinkedVersion);
+        rig.WritesTo(HandLinked).Should().BeEmpty();
+
+        rig.MarkerWrites.Should().BeEmpty();
+        rig.RightsAsked.Should().Equal(("sprk_matters", NewMatter));
+        rig.IndexRefreshes.Select(r => r.DocumentId).Should().BeEquivalentTo(
+            new[] { Eml, Attachment, SavedAttachment }.Select(id => id.ToString("D")), "one index refresh per changed document");
+        rig.IndexRefreshes.Should().OnlyContain(r => r.Source == EmailDocumentFilingMirror.IndexSourceTag);
+    }
+
+    [Fact]
+    public async Task ReFilingAnEmailToSeveralRecords_FilesItsDocumentsToEveryOne()
+    {
+        var rig = new Rig().StandardDocuments();
+
+        var answer = await rig.RefileAsync(RefileOf(
+            rig.Caller(ReadAndAppendTo), ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            ShouldBeFiledOnlyTo(rig.Row(document), NewMatter);
+            Held(rig.Row(document), "sprk_relatedproject").Should().Be(Project);
+        }
+
+        rig.RightsAsked.Should().BeEquivalentTo(new[] { ("sprk_matters", NewMatter), ("sprk_projects", Project) });
+    }
+
+    [Fact]
+    public async Task UnfilingAnEmail_ClearsItsDocumentsFiling()
+    {
+        var rig = new Rig().StandardDocuments();
+
+        var answer = await rig.RefileAsync(RefileOf(null, ("sprk_regardingmatter", null)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            rig.Row(document).Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse();
+            rig.Row(document).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
+        }
+
+        // Filed under nothing, with no person to own them: the documents keep the owner they have (#2468's unfiled answer).
+        rig.Directory.Assignments.Should().NotContain(a => a.Id == Eml || a.Id == Attachment || a.Id == SavedAttachment);
+        Held(rig.Row(HandLinked), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task AChangeThatMovesNoOwnParentLookup_RunsNoMirror_EvenWithItsDocumentsMisaligned()
+    {
+        // Owner 2026-12-05, option B: the mirror runs only after a move of the communication's own ownership-parent lookups. An
+        // organization link files nothing (no ownership parent), so the documents wait for task 158's pass.
+        var rig = new Rig().StandardDocuments();
+
+        var answer = await rig.RefileAsync(new RecordReparent
+        {
+            EntityLogicalName = "sprk_communication",
+            RecordId = Communication,
+            ParentChanges = new Dictionary<string, EntityReference?>(),
+            RegardingLinksSet = new Dictionary<string, EntityReference>
+            {
+                ["sprk_regardingorganization"] = new("sprk_organization", Organization),
+            },
+            WhenUnfiled = UnfiledOwnership.KeepCreator,
+            SecureExitCaller = rig.Caller(ReadAndAppendTo),
+        });
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(rig.CommunicationRow, "sprk_regardingorganization").Should().Be(Organization, "the change itself was written");
+        rig.DocumentListings.Should().BeEmpty("no mirror ran: its documents were not even listed");
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.RightsAsked.Should().BeEmpty();
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task AfterANonParentOnlyChange_TheNextParentMove_MirrorsEveryOneOfTheCommunicationsRecords()
+    {
+        // Option B, second half (owner 2026-12-05, Q2): when the mirror runs it files ALL of C's records, so the organization
+        // the earlier change linked reaches the documents with the next parent move.
+        var rig = new Rig().StandardDocuments();
+        await rig.RefileAsync(new RecordReparent
+        {
+            EntityLogicalName = "sprk_communication",
+            RecordId = Communication,
+            ParentChanges = new Dictionary<string, EntityReference?>(),
+            RegardingLinksSet = new Dictionary<string, EntityReference>
+            {
+                ["sprk_regardingorganization"] = new("sprk_organization", Organization),
+            },
+            WhenUnfiled = UnfiledOwnership.KeepCreator,
+        });
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            ShouldBeFiledOnlyTo(rig.Row(document), NewMatter);
+            Held(rig.Row(document), "sprk_relatedorganization").Should().Be(Organization);
+        }
+
+        rig.RightsAsked.Select(r => r.Id).Should().BeEquivalentTo(new[] { NewMatter, Organization });
+        Held(rig.Row(HandLinked), "sprk_relatedorganization").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AReFileThatLandsWhileTheDocumentsMove_IsReadAgain_AndTheDocumentsEndOnTheCommunicationsFinalFiling()
+    {
+        // Concurrency (M1, R2-S6): a second re-file of C (to Z) lands after this one's change and before its documents are all
+        // written. The documents end on C's FINAL filing, re-read, not on what this re-file wrote.
+        var rig = new Rig().StandardDocuments();
+        var landed = false;
+        rig.BeforeDocumentWrite = _ =>
+        {
+            if (landed)
+                return;
+            landed = true;
+            rig.Directory.Write("sprk_communication", Communication,
+                new Dictionary<string, object?> { ["sprk_regardingmatter"] = MatterRef(OtherUnitMatter) });
+        };
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OtherUnitMatter);
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+            ShouldBeFiledOnlyTo(rig.Row(document), OtherUnitMatter);
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheMirrorNeverReEnters_ADocumentsReFileListsNothing_AndEveryListingIsKeyedOnTheCommunication()
+    {
+        // Idempotent (review N2): a document's own re-file runs through the same resolver, but runs no mirror of its own.
+        var rig = new Rig().StandardDocuments();
+
+        await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        rig.DocumentReparents.Should().NotBeEmpty().And.OnlyContain(r => r.Request.EntityLogicalName == "sprk_document");
+        rig.DocumentListings.Should().NotBeEmpty().And.OnlyContain(q => q.Criteria.Conditions.All(
+            c => c.Values.OfType<Guid>().All(id => id == Communication || id == Eml)));
+        rig.WritesTo(Eml).Should().ContainSingle("an aligned document is not written again");
+        rig.WritesTo(Attachment).Should().ContainSingle();
+        rig.WritesTo(SavedAttachment).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ReFilingASuggestedEmail_WritesNothingToItsDocuments()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse("an unconfirmed filing is not mirrored, so nothing is unfinished");
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.MarkerWrites.Should().BeEmpty();
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task ReFilingAnInvoiceSubmissionEmail_LeavesItsDocumentsAlone()
+    {
+        var rig = new Rig();
+        rig.EmlArchive(("sprk_matter", MatterRef(OldMatter)), (InheritedAccessPermission.SubmissionMarkerColumn, true));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.RightsAsked.Should().BeEmpty("nothing would be filed, so nothing is checked");
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task ReFilingAChatMessage_LeavesItsDocumentsAlone()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), ("sprk_communicationtype", new OptionSetValue(ChatType)));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        rig.DocumentListings.Should().BeEmpty("only an email's documents are mirrored");
+        rig.DocumentWrites.Should().BeEmpty();
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task ReFilingAnEmailWhoseDocumentsAlreadyHoldItsFiling_WritesNothing_IndexesNothing_AndAsksNothing()
+    {
+        var rig = new Rig();
+        rig.EmlArchive(("sprk_relatedmatter", MatterRef(NewMatter)));
+        var version = rig.Directory.Version("sprk_document", Eml);
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.IndexRefreshes.Should().BeEmpty();
+        rig.RightsAsked.Should().BeEmpty("no document would change");
+        rig.Directory.Version("sprk_document", Eml).Should().Be(version);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Review M5: the caller's Read and AppendTo on every target, before the communication's change is written
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData(AccessRights.Read)]
+    [InlineData(AccessRights.AppendTo)]
+    [InlineData(AccessRights.None)]
+    public async Task ACallerWithoutReadAndAppendToOnTheNewRecord_IsRefused_AndNothingIsWritten_TheCommunicationIncluded(
+        AccessRights rights)
+    {
+        var rig = new Rig().StandardDocuments();
+        var communicationVersion = rig.Directory.Version("sprk_communication", Communication);
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(rights)));
+
+        answer.IsRefused.Should().BeTrue();
+        answer.MirrorTargetUnavailable.Should().BeTrue();
+        answer.Reason.Should().NotContain(NewMatter.ToString("D"), "the refusal names nothing");
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        rig.Directory.Version("sprk_communication", Communication).Should().Be(communicationVersion, "the communication was not written");
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.IndexRefreshes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenTheCallersRightsCannotBeRead_TheReFileIsRefused_AndNothingIsWritten()
+    {
+        var rig = new Rig().StandardDocuments();
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo, new HttpRequestException("unreachable"))));
+
+        answer.IsRefused.Should().BeTrue();
+        answer.MirrorTargetUnavailable.Should().BeFalse("could not be checked is not the same answer as a no");
+        answer.Reason.Should().Be(EmailDocumentFilingMirror.TargetUncheckedReason);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        rig.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenTheDocumentsCannotBeListedBeforeTheWrite_TheReFileIsRefused_AndNothingIsWritten()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.ListingFault = new TimeoutException("Dataverse timed out.");
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeTrue();
+        answer.Reason.Should().Be(EmailDocumentFilingMirror.TargetUncheckedReason);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        rig.DocumentWrites.Should().BeEmpty();
+        rig.RightsAsked.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Review M3: a change that does not settle, the bounded re-align and the retry marker
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task WhenTheCommunicationsOwnerDoesNotSettle_ItsDocumentsFollowItsFilingAsReadThen_AndTheFailureIsRethrown()
+    {
+        // A move into another business unit's matter; the owner write is accepted but another owner is read back, so the
+        // resolver throws "unsettled" after the change was written. The documents follow the communication as re-read then.
+        var rig = new Rig().StandardDocuments();
+        rig.OwnerWritesIgnored.Add(Communication);
+
+        var act = () => rig.RefileAsync(MoveTo(OtherUnitMatter));
+
+        await act.Should().ThrowAsync<RecordOwnerUnsettledException>();
+        var filing = Held(rig.CommunicationRow, "sprk_regardingmatter");
+        filing.Should().NotBeNull();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+            ShouldBeFiledOnlyTo(rig.Row(document), filing!.Value);
+    }
+
+    [Fact]
+    public async Task WhenTheCommunicationsChangeIsPutBack_ItsDocumentsAreNotTouched()
+    {
+        var rig = new Rig().StandardDocuments();
+        var failure = new InvalidOperationException("missing prvAssignsprk_communication");
+        rig.Directory.AssignmentFault = failure;
+
+        var act = () => rig.RefileAsync(MoveTo(OtherUnitMatter));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
+        rig.DocumentListings.Should().BeEmpty();
+        rig.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AConcurrentChangeToADocument_IsReadAgain_AndTheNextPassFilesIt()
+    {
+        var rig = new Rig().StandardDocuments();
+        var landed = false;
+        rig.BeforeDocumentWrite = id =>
+        {
+            if (id != Eml || landed)
+                return;
+            landed = true;
+            rig.Directory.Write("sprk_document", Eml, new() { ["sprk_documentdescription"] = "edited meanwhile" });
+        };
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        rig.WritesTo(Eml).Select(w => w.Applied).Should().Equal(false, true);
+        ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
+        rig.Row(Eml).GetAttributeValue<string>("sprk_documentdescription").Should().Be("edited meanwhile", "never overwritten");
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADocumentThatKeepsChanging_IsTriedAtMostTheCap_ThenTheReFileIsUnfinished_TheCommunicationIsMarked_AndItsChangeStands()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.Stamps
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(InheritedAccessPermission.Restricted)))
+            .Add("sprk_communication", Communication,
+                ("sprk_regardingmatter", MatterRef(NewMatter)),
+                ("sprk_accesspermission", new OptionSetValue(InheritedAccessPermission.Standard)));
+        rig.BeforeDocumentWrite = id =>
+        {
+            if (id == Eml)
+                rig.Directory.Write("sprk_document", Eml, new() { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+        };
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse();
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "the communication's change stands");
+        rig.WritesTo(Eml).Should().HaveCount(EmailDocumentFilingMirror.MaxAlignAttempts).And.OnlyContain(w => !w.Applied);
+        ShouldBeFiledOnlyTo(rig.Row(Attachment), NewMatter);
+
+        // The marker: one UTC time on the communication, after its stored Access Permission was refreshed (marker condition 3).
+        var marker = rig.MarkerWrites.Should().ContainSingle().Subject;
+        marker.Id.Should().Be(Communication);
+        marker.Value.Should().BeOfType<DateTime>().Which.Kind.Should().Be(DateTimeKind.Utc);
+        marker.AccessRefreshedFirst.Should().BeTrue("the communication's inherited value is refreshed before it is marked");
+        rig.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().NotBeNull();
+
+        // Marker condition 4: one Warning, naming the communication by its id only.
+        var warning = rig.MirrorLog.Entries.Should().ContainSingle(e =>
+            e.Level == LogLevel.Warning && e.Message.Contains("marked for the alignment pass")).Subject;
+        warning.Message.Should().Contain(Communication.ToString())
+            .And.NotContain(NewMatter.ToString()).And.NotContain(Eml.ToString());
+    }
+
+    [Fact]
+    public async Task WhenTheMarkerCannotBeWritten_ItIsLoggedCritical_AndTheReFileIsStillUnfinished()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.MarkerFault = new InvalidOperationException("'sprk_communication' entity doesn't contain attribute.");
+        rig.BeforeDocumentWrite = id =>
+        {
+            if (id == Eml)
+                rig.Directory.Write("sprk_document", Eml, new() { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+        };
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        rig.MirrorLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Critical)
+            .Which.Message.Should().Contain(Communication.ToString());
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Review R2-S5: a change that only moves records between columns
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task ADirectColumnSwappedForItsRelatedTwin_OnTheSameRecord_IsWrittenAsMovingNoParent()
+    {
+        var rig = new Rig();
+        rig.EmlArchive(("sprk_matter", MatterRef(NewMatter)));
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
+        var (request, reparent) = rig.DocumentReparents.Should().ContainSingle().Subject;
+        request.ExpectParentsUnchanged.Should().BeTrue();
+        reparent.Should().NotBeNull();
+        reparent!.ParentsUnchanged.Should().BeTrue("the same parent, in the same primary order");
+        rig.Directory.Assignments.Should().NotContain(a => a.Id == Eml);
+    }
+
+    [Fact]
+    public async Task TheSameRecordsInAnotherPrimaryOrder_AreHeld_NothingIsWritten_AndTheReFileIsUnfinished()
+    {
+        // The .eml holds the project in its direct column (primary rank 1) and the matter in a related one; the communication's
+        // filing puts both in related columns, matter first. The same records, another primary order: held (R2-S5).
+        var rig = new Rig();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+        rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(NewMatter)));
+
+        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        rig.DocumentWrites.Should().BeEmpty("a held change writes nothing");
+        rig.DocumentReparents.Should().HaveCount(EmailDocumentFilingMirror.MaxAlignAttempts)
+            .And.OnlyContain(r => r.Request.ExpectParentsUnchanged && r.Answer != null && r.Answer.IsRefused
+                                  && r.Answer.Reason == RecordOwnershipResolver.ExpectedParentsUnchangedHeldReason);
+        Held(rig.Row(Eml), "sprk_project").Should().Be(Project);
+        rig.MarkerWrites.Should().ContainSingle();
+    }
+}

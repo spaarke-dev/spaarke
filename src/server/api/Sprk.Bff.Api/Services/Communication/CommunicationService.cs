@@ -4156,34 +4156,32 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private const int SentEmailDirection = 100000001;
 
     /// <summary>
-    /// Ontology task 177 A3 (D-218, uac-r2 Option A): stages the archived .eml's record link onto its create row from the
-    /// communication as written: the primary regarding (the typed lookup whose id is <c>sprk_regardingrecordid</c>) when the
-    /// document association map maps its table, otherwise the first typed regarding lookup, in
-    /// <see cref="Engine.RegardingFieldMap.All"/> order, that it maps (a budget inquiry filed to a service request and its matter
-    /// links to the matter). <see cref="Spaarke.Dataverse.DocumentAssociationMap.TryApply(Microsoft.Xrm.Sdk.Entity, string?, Guid?)"/>
-    /// alone chooses the column and its target. No mappable regarding: nothing is written.
+    /// Stages the archived .eml's record links onto its create row from the communication as written. spaarkeai-word-add-in-r1
+    /// task 154 supersedes ontology task 177 A3 (D-218) by name: D-218 wrote ONE link, the primary into its direct column; the
+    /// archive now carries the communication's whole filing through THE shared mapping
+    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>), the
+    /// same one the re-file mirror and task 158 write: every record of a mapped table, the primary included, to its
+    /// <c>sprk_related{type}</c> column, and no direct column. A Suggested (unconfirmed) filing, and one with no mapped record,
+    /// write nothing.
     /// </summary>
     /// <returns>Whether a link was written.</returns>
     internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (communication is null)
+        if (communication is null || EmailDocumentFilingMirror.TargetsOf(communication) is not { } targets)
             return false;
 
-        var filed = Engine.RegardingFieldMap.All
-            .Select(m => (Table: m.EntityLogicalName, Id: communication.GetAttributeValue<EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
-            .Where(r => r.Id != Guid.Empty)
-            .ToList();
-        var primaryId = communication.GetAttributeValue<string>("sprk_regardingrecordid");
-        var primaryFirst = filed.Where(r => SameRecord(primaryId, r.Id.ToString())).Concat(filed);
-
-        foreach (var (table, id) in primaryFirst)
+        var linked = false;
+        foreach (var (column, target) in targets)
         {
-            if (Spaarke.Dataverse.DocumentAssociationMap.TryApply(document, table, id))
-                return true;
+            if (target is null)
+                continue; // a create writes only what the filing names
+
+            document[column] = target;
+            linked = true;
         }
 
-        return false;
+        return linked;
     }
 
     /// <summary>

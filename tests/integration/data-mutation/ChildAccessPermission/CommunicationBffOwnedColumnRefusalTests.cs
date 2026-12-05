@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission;
 /// (app-only and caller), the one update-side check <see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/> (every
 /// update path, a confirmed proposal written as its user included), the create service's caller column policy
 /// (<see cref="RecordCreationService.CallerBlockedColumnRefusal"/>, except the "for" person the server stamps itself), and the
-/// field-mapping push (the rule is skipped). <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> secures the same eight columns (task 056b added the three private-context references).
+/// field-mapping push (the rule is skipped). <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> secures the same nine columns (task 056b added the three private-context references; word-add-in-r1 task 154 the email-document filing retry marker).
 /// Must fire: each column, in its plain, case-variant, <c>@odata.bind</c> and <c>_{column}_value</c> forms. Must not fire:
 /// neighbouring names, the same names on other tables, a server-stamped "for" person, and the typed thread-filing writer.
 /// </summary>
@@ -50,6 +50,7 @@ public class CommunicationBffOwnedColumnRefusalTests
         ("sprk_communication", PrivateContextColumns.Matter),
         ("sprk_communication", PrivateContextColumns.Project),
         ("sprk_communication", PrivateContextColumns.WorkAssignment),
+        ("sprk_communication", Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMarkerColumn),
     ];
 
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
@@ -376,11 +377,13 @@ public class CommunicationBffOwnedColumnRefusalTests
 
     /// <summary>
     /// Exist only live, not in the solution source: <c>sprk_directrecipient</c> (added by <c>scripts/Set-DirectRecipientSchema.ps1</c>)
-    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b).
+    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b), and the
+    /// email-document filing retry marker (created live after its schema review, word-add-in-r1 task 154).
     /// </summary>
     private static readonly IReadOnlySet<string> LiveOnlyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_directrecipient", PrivateContextColumns.Matter, PrivateContextColumns.Project, PrivateContextColumns.WorkAssignment,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMarkerColumn,
     };
 
     [Fact]

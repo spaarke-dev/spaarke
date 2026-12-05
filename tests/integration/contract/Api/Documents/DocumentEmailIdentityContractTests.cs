@@ -239,15 +239,18 @@ public class DocumentEmailIdentityContractTests
         IdentityJson.RelatedRecordWithheld(body).Should().BeNull();
     }
 
+    /// <remarks>Task 154 (R1) changed this contract: an email document's own slot is its communication's filing, so it is
+    /// shown only on the caller's own Read (the withheld case: <c>DocumentEmailOwnSlotReadCheckContractTests</c>). The
+    /// communication is still not read.</remarks>
     [Fact]
-    public async Task ResolveEmail_ForADocumentWithItsOwnSlot_KeepsIt_NeitherReadsTheCommunicationNorAsksTheProbe()
+    public async Task ResolveEmail_ForAnEmailDocumentWithItsOwnSlot_ShowsIt_OnTheCallersRead_WithoutReadingTheCommunication()
     {
         var documentId = Guid.NewGuid();
         var matterId = Guid.NewGuid();
         var row = DocumentEmailIdentityResolutionTests.Row(
             documentId, ("sprk_matter", new EntityReference("sprk_matter", matterId) { Name = "MAT-000042" }));
         row["sprk_relatedcommunication"] = new EntityReference("sprk_communication", Guid.NewGuid());
-        // STRICT: no sprk_communication read is set up, and the probe is STRICT and EMPTY.
+        // STRICT: no sprk_communication read is set up; the STRICT probe answers only the slot's record.
         var entityService = SavedCopy(row);
         entityService
             .Setup(e => e.RetrieveAsync(
@@ -255,6 +258,8 @@ public class DocumentEmailIdentityContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_matter", matterId) { ["sprk_mattername"] = "Acme v Globex" });
         var probe = Probe();
+        probe.Setup(p => p.GetCallerRightsAsync("test-token", "sprk_matters", matterId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read);
 
         using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
@@ -262,7 +267,9 @@ public class DocumentEmailIdentityContractTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         body.GetProperty("relatedRecord").GetProperty("id").GetString().Should().Be(matterId.ToString("D"));
-        IdentityJson.RelatedRecordWithheld(body).Should().BeNull("a direct slot is shown, never withheld");
+        IdentityJson.RelatedRecordWithheld(body).Should().BeNull("a shown card is never also reported as withheld");
+        probe.Verify(
+            p => p.GetCallerRightsAsync("test-token", "sprk_matters", matterId, It.IsAny<CancellationToken>()), Times.Once);
         entityService.Verify(
             e => e.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()),
             Times.Never);
