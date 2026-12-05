@@ -98,14 +98,31 @@ public sealed class RestrictedCommunicationLegTests
         result.IsVisible(shown).Should().BeTrue();
     }
 
-    [Fact]
-    public async Task TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg()
+    [Theory]
+    [InlineData("restricted", false)]
+    [InlineData("standard", true)]
+    public async Task TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg(string communicationValue, bool visible)
     {
-        var doc = Row(communication: _api.Communication(Access("restricted")));
+        // A marked submission .eml (ebilling-r1 task 098): own value Restricted, sprk_isemailarchive and the submission marker
+        // both JSON true, read through the marker-reading overload. The marker skips its OWN leg (the Standard control is
+        // visible, so the skip really ran); it never skips the communication leg (the Restricted case is hidden).
+        var id = Guid.NewGuid();
+        var doc = ExternalDocumentNarrowing.FromWebApi(id, new Dictionary<string, JsonElement>
+        {
+            ["sprk_documentid"] = JsonSerializer.SerializeToElement(id.ToString()),
+            [ExternalDocumentNarrowing.AccessPermissionField] = JsonSerializer.SerializeToElement(Restricted),
+            [ExternalDocumentNarrowing.RelatedCommunicationValue] =
+                JsonSerializer.SerializeToElement(_api.Communication(Access(communicationValue)).ToString()),
+            [ExternalDocumentNarrowing.ParentDocumentValue] = JsonSerializer.SerializeToElement<object?>(null),
+            [ExternalDocumentNarrowing.EmailArchiveField] = JsonSerializer.SerializeToElement(true),
+            [ExternalDocumentNarrowing.SubmissionMarkerField] = JsonSerializer.SerializeToElement(true),
+        }, readSubmissionMarker: true);
+        doc.SubmissionMarked.Should().BeTrue("the row carries both marker columns as JSON true");
 
         var result = await ExternalDocumentNarrowing.DecideAsync(new[] { doc }, _api.Query, CancellationToken.None, honourSubmissionMarker: true);
 
-        result.ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        result.ReasonFor(doc).Should().Be(
+            visible ? DocumentNarrowingReason.Visible : DocumentNarrowingReason.CommunicationHidden, communicationValue);
     }
 
     // ── R2-M2d: the value rides in the same request ────────────────────────────────────────────────────────────────

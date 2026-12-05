@@ -16,8 +16,10 @@ namespace Sprk.Bff.Api.Tests.AccessControl;
 /// <summary>
 /// spaarkeai-word-add-in-r1 task 160 (uac-r2 review M4, R2-M2a/c/f): a document filed to a record an external caller reads,
 /// whose FIRST communication link is a communication whose own Access Permission reads Restricted or unreadable, is hidden from
-/// that caller. Driven through the REAL external routes (list, download, versions), the REAL <see cref="ExternalDataService"/>
-/// (so the REAL <see cref="ExternalMultiRootRule"/> and <see cref="ExternalDocumentNarrowing"/>) over the in-memory Web API of
+/// that caller. A contact is driven through the REAL external routes (list, download, versions); an external-flagged or internal
+/// systemuser through <see cref="ExternalDataService.GetDocumentsAsync"/> directly, on a REAL data service whose identity
+/// resolver answers the flag (the route host's own service has no resolver). Either way the REAL
+/// <see cref="ExternalMultiRootRule"/> and <see cref="ExternalDocumentNarrowing"/> decide, over the in-memory Web API of
 /// <see cref="ExternalRootEventReadTests.FakeDataverse"/>.
 /// </summary>
 /// <remarks>
@@ -90,15 +92,20 @@ public sealed class RestrictedCommunicationDocumentNarrowingTests : IClassFixtur
         (await List()).Value.Select(d => d.SprkDocumentid).Should().BeEquivalentTo(new[] { plain, visible }, @case);
     }
 
+    /// <summary>The single-document routes (download and SPE version history), each with every case.</summary>
+    public static TheoryData<string, string> HiddenCasesOnEachRoute => OnEachRoute(HiddenCases);
+
+    public static TheoryData<string, string> VisibleCasesOnEachRoute => OnEachRoute(VisibleCases);
+
     [Theory]
-    [MemberData(nameof(HiddenCases))]
-    public async Task Contact_Download_RefusesTheDocument_AsNotUnderTheParent_AndReadsNothingFromSpe(string @case)
+    [MemberData(nameof(HiddenCasesOnEachRoute))]
+    public async Task Contact_SingleDocumentRoute_RefusesTheDocument_AsNotUnderTheParent_AndReadsNothingFromSpe(string route, string @case)
     {
-        var reference = await RefusalOfContent();
+        var reference = await RefusalOf(route);
         var id = Seed(@case);
         _fixture.ResetCalls();
 
-        using var response = await Get(id, "content");
+        using var response = await Get(id, route);
 
         (await Summarise(response)).Should().Be(reference, @case);
         _fixture.PointerResolutions.Should().Be(0, "nothing is read from SPE");
@@ -106,14 +113,23 @@ public sealed class RestrictedCommunicationDocumentNarrowingTests : IClassFixtur
     }
 
     [Theory]
-    [MemberData(nameof(VisibleCases))]
-    public async Task Contact_Download_ServesTheDocument(string @case)
+    [MemberData(nameof(VisibleCasesOnEachRoute))]
+    public async Task Contact_SingleDocumentRoute_ServesTheDocument(string route, string @case)
     {
         var id = Seed(@case);
 
-        using var response = await Get(id, "content");
+        using var response = await Get(id, route);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, @case);
+    }
+
+    private static TheoryData<string, string> OnEachRoute(TheoryData<string> cases)
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var route in new[] { "content", "versions" })
+            foreach (var @case in cases)
+                data.Add(route, (string)@case[0]);
+        return data;
     }
 
     // ── System users: an external-flagged one gets the same answers; an internal one is not narrowed ──────────────
@@ -244,11 +260,11 @@ public sealed class RestrictedCommunicationDocumentNarrowingTests : IClassFixtur
         return await client.GetAsync($"/api/v1/external/projects/{P}/documents/{documentId}/{route}");
     }
 
-    /// <summary>The download route's answer for a document that is not under the parent at all (the reference refusal).</summary>
-    private async Task<string> RefusalOfContent()
+    /// <summary>The route's answer for a document that is not under the parent at all (the reference refusal).</summary>
+    private async Task<string> RefusalOf(string route)
     {
         var elsewhere = _fixture.Data.AddDocument("projects", Guid.NewGuid(), "Another record's");
-        using var response = await Get(elsewhere, "content");
+        using var response = await Get(elsewhere, route);
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         return await Summarise(response);
     }
