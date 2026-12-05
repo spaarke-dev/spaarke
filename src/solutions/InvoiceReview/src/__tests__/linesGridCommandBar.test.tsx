@@ -35,8 +35,16 @@ const commandIds = () =>
     .map(b => b.getAttribute('data-testid'));
 
 async function openColumnMenu(name: string) {
-  // A filtered column is named "<label> column options, filtered": match the start.
-  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+  // A filtered column is named "<label> column options, filtered": match the start. The menu triggers are found by test id and told apart
+  // by their aria-label (their accessible name), not by a role query over the whole page, which is slow here (#1906; see openFilter).
+  const trigger = await waitFor(() => {
+    const found = screen
+      .getAllByTestId(/^header-cell-content-trigger/)
+      .find(b => b.getAttribute('aria-label')?.startsWith(name));
+    if (!found) throw new Error(`no column menu named "${name}"`);
+    return found;
+  });
+  fireEvent.click(trigger);
 }
 
 async function sortBy(column: string, direction: 'asc' | 'desc') {
@@ -44,14 +52,19 @@ async function sortBy(column: string, direction: 'asc' | 'desc') {
   fireEvent.click(await screen.findByTestId(`header-cell-content-menu-sort-${direction}`));
 }
 
-/** Opens a column's "Filter by" form (the shared menu opens it after a short delay). */
-async function openFilter(column: string, attribute: string) {
-  await openColumnMenu(`${column} column options`);
+/**
+ * Opens a column's "Filter by" form (the shared menu opens it after a short delay) and returns it, so the test queries the form, not the
+ * whole page. #1906: a role query by name over the whole page computes the accessible name of every element; with the full review page
+ * mounted, the menu lookup and "Apply" took about 2 s each locally, and a test of this block ran past its 20 s limit on CI.
+ */
+async function openFilter(attribute: string): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByTestId(`header-cell-content-trigger-${attribute}`));
   fireEvent.click(await screen.findByTestId(`header-cell-content-menu-filter-${attribute}`));
-  return screen.findByTestId(`header-cell-content-filter-close-${attribute}`);
+  const close = await screen.findByTestId(`header-cell-content-filter-close-${attribute}`);
+  return close.closest('.fui-PopoverSurface') as HTMLElement;
 }
 
-const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+const apply = (form: HTMLElement) => fireEvent.click(within(form).getByRole('button', { name: 'Apply' }));
 
 describe('command bar and record header (DEF-074 task 3)', () => {
   const three = () => review([line(1), flagged(2), flagged(3)]);
@@ -246,12 +259,12 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
   it('Indicators filter: "Added by reviewer" is an option; the grid shows those lines, says so, and Show all restores them', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
-    await openFilter('Indicators', 'indicators');
-    expect(screen.getByRole('checkbox', { name: 'Low confidence' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Not on roster' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'AI observation' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Added by reviewer' }));
-    apply();
+    const form = await openFilter('indicators');
+    expect(within(form).getByRole('checkbox', { name: 'Low confidence' })).toBeInTheDocument();
+    expect(within(form).getByRole('checkbox', { name: 'Not on roster' })).toBeInTheDocument();
+    expect(within(form).getByRole('checkbox', { name: 'AI observation' })).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Added by reviewer' }));
+    apply(form);
     await waitFor(() => expect(shownSequences()).toEqual([2, 3]));
     expect(screen.getByTestId('showing-count')).toHaveTextContent('Showing 2 of 4');
     fireEvent.click(within(screen.getByTestId('showing-count')).getByText('Show all'));
@@ -262,9 +275,9 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
   it('a text filter on Narrative narrows the rows', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
-    await openFilter('Narrative', 'narrative');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'delta' } });
-    apply();
+    const form = await openFilter('narrative');
+    fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'delta' } });
+    apply(form);
     await waitFor(() => expect(shownSequences()).toEqual([4]));
     expect(screen.getByTestId('showing-count')).toHaveTextContent('Showing 1 of 4');
   });
@@ -274,18 +287,18 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
     await screen.findByTestId('review-title');
     fireEvent.click(screen.getByRole('button', { name: /To decide, 2 lines/ }));
     await waitFor(() => expect(shownSequences()).toEqual([2, 4]));
-    await openFilter('Narrative', 'narrative');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'delta' } });
-    apply();
+    const form = await openFilter('narrative');
+    fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'delta' } });
+    apply(form);
     await waitFor(() => expect(shownSequences()).toEqual([4]));
   });
 
   it('a filter that shows nothing keeps the headers (so it can be cleared) and says so', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
-    await openFilter('Narrative', 'narrative');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'no such words' } });
-    apply();
+    const form = await openFilter('narrative');
+    fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'no such words' } });
+    apply(form);
     await waitFor(() => expect(screen.getByTestId('no-lines')).toBeInTheDocument());
     expect(shownSequences()).toEqual([]);
     expect(screen.getByRole('button', { name: /Narrative column options, filtered/ })).toBeInTheDocument();
@@ -297,9 +310,9 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
   it('select all ticks only the shown, decidable lines; ticks survive a filter change and the bulk label counts them all', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
-    await openFilter('Indicators', 'indicators');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Added by reviewer' }));
-    apply();
+    const form = await openFilter('indicators');
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Added by reviewer' }));
+    apply(form);
     await waitFor(() => expect(shownSequences()).toEqual([2, 3]));
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all lines that can be decided' }));
@@ -321,9 +334,9 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
     await screen.findByTestId('review-title');
     // Tick line 4 first, then filter to the reviewer-added lines and select all there.
     fireEvent.click(within(row(4)).getByRole('checkbox'));
-    await openFilter('Indicators', 'indicators');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Added by reviewer' }));
-    apply();
+    const form = await openFilter('indicators');
+    fireEvent.click(within(form).getByRole('checkbox', { name: 'Added by reviewer' }));
+    apply(form);
     await waitFor(() => expect(shownSequences()).toEqual([2, 3]));
     const all = screen.getByRole('checkbox', { name: 'Select all lines that can be decided' });
     fireEvent.click(all);
