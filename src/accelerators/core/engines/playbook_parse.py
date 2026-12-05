@@ -180,7 +180,7 @@ LIST_MARKER_RE = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
 HOUSE_NONE = {"(none)", "none", "n/a", "-", "[pending]", "[default]"}
 # Every practice the accelerator ships (topics.yaml id prefixes). A line whose prefix is one of these but not this
 # review's belongs to another practice and is skipped quietly; any other prefix is a typo and is reported.
-PRACTICE_PREFIXES = {"nda", "lh"}
+PRACTICE_PREFIXES = {"nda", "lh", "msa", "svc", "lic", "dpa"}
 
 
 def house_positions(profile_text, catalogue_ids):
