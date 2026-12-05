@@ -23,6 +23,7 @@
 - **word-add-in-r1 task 154**: owner chose **Option A** (primary → direct lookup, others → related; supersedes S13; decisions.md). My 5 conditions + marker hide (shared narrowing read, document half only, fail closed) in their POML. Gate their PR. **Deploy order: `sprk_documentfilingunfinishedon` column (+ field-security script) must exist on dev BEFORE a BFF with 154 deploys** (else the narrowing read faults → all communication-linked docs hidden from externals). Owner go for the column is theirs to ask.
 - **intake-pipeline-r1 task 022 (PR #3671)**: access PASS (owner via resolver incl. flagged-external rule; census Waived right; ConsoleReturn = 021b shape; refactors parity). Door stays off; enabling = app setting → owner.
 - **theme-r3**: second ribbon pass imported (11 tables). Next: field-mapping-r1 imports #3704 (own go) → owner Regenerate → theme-r3 runs our 3 -Verify ×3 + Set-CreatePrivilegeRibbon -BeforeList → results to me. Intended: PlaybookLibrary Command present, Button absent (Matter/Project/Event).
+- **Next dev BFF candidate must include** 1d1f0c481e (#3743), 7be9152a2d (#3702), 582fa06fa7 (intake 022, door OFF; later owner go for IntakePipeline__Doors__Console=true with BEFORE notice → their write+UTC → my gate). Owner decides: build now from master, or wait for #3730/#3731.
 - **provisioning-r1**: send candidate-63 SHA after GATE PASS; later gate SpaarkeMaster 1.3.6.0 (#3729).
 - word-add-in-r1 159/160 running; 154 PR to come.
 
