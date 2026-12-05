@@ -310,31 +310,51 @@ describe('Path B review records once', () => {
     expect(maybeButton('Record decision')).toBeNull();
   });
 
-  it('the last item recorded ends in a primary Close that closes the wizard; Back still works', async () => {
+  it('the last item recorded shows the finish screen: Done closes the wizard, no step content, no Back', async () => {
     const u = user();
     const { service, onClose } = setup([thresholdItem]);
     service.commit.mockResolvedValueOnce(commitResult());
     await thresholdToConfirm(u);
     await u.click(button('Record decision'));
-    await screen.findByTestId('status-bar');
-    // No other open item: Close is the primary action and there is no Next open item.
+    const finish = await screen.findByTestId('decision-finish');
+    expect(screen.getByText('Decision recorded')).toBeInTheDocument();
+    expect(finish).toHaveTextContent('The decision is in the Decision Record and the item is closed.');
+    expect(screen.queryByTestId('step-confirm')).toBeNull();
+    expect(maybeButton('Back')).toBeNull();
     expect(maybeButton('Next open item')).toBeNull();
-    const done = screen.getByTestId('decision-done-close');
-    expect(done).toHaveTextContent('Close');
-    expect(button('Back')).toBeInTheDocument();
-    await u.click(done);
+    await u.click(screen.getByTestId('decision-done'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('with another open item, Next open item is primary and Close is not', async () => {
+  it('Review decision goes back to the read-only steps, which end in a primary Close; Back works there', async () => {
     const u = user();
-    const { service } = setup([thresholdItem, otherItem]);
+    const { service, onClose } = setup([thresholdItem]);
     service.commit.mockResolvedValueOnce(commitResult());
     await thresholdToConfirm(u);
     await u.click(button('Record decision'));
-    await screen.findByTestId('status-bar');
+    await screen.findByTestId('decision-finish');
+    await u.click(button('Review decision'));
+    await screen.findByTestId('step-confirm');
+    expect(screen.queryByTestId('decision-finish')).toBeNull();
+    expect(maybeButton('Record decision')).toBeNull();
+    await u.click(button('Back'));
+    expect(screen.queryByTestId('step-confirm')).toBeNull();
+    await u.click(screen.getByTestId('decision-done-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('with another open item, the finish screen offers Next open item (primary), Review decision and Close; no Done', async () => {
+    const u = user();
+    const { service, onClose } = setup([thresholdItem, otherItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('decision-finish');
     expect(button('Next open item')).toBeInTheDocument();
-    expect(screen.queryByTestId('decision-done-close')).toBeNull();
+    expect(button('Review decision')).toBeInTheDocument();
+    expect(screen.queryByTestId('decision-done')).toBeNull();
+    await u.click(screen.getAllByRole('button', { name: /^close$/i }).find(b => b.textContent === 'Close')!);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1211,8 +1231,8 @@ describe('a pinned review is posted exactly as first sent', () => {
   }, 30000);
 });
 
-describe('recording lands on Confirm', () => {
-  it('after Record the closed item is on its Confirm step', async () => {
+describe('recording lands on the finish screen, and Review decision on Confirm', () => {
+  it('after Record the finish screen shows; Review decision puts the closed item on its Confirm step', async () => {
     const u = user();
     const { service } = setup([thresholdItem]);
     await thresholdToConfirm(u);
@@ -1220,6 +1240,8 @@ describe('recording lands on Confirm', () => {
     const bar = await screen.findByTestId('status-bar');
     expect(service.commit).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(bar).toHaveFocus());
+    await screen.findByTestId('decision-finish');
+    await u.click(button('Review decision'));
     const confirm = await screen.findByTestId('step-confirm');
     expect(within(confirm).getByTestId('offered-actions')).toHaveTextContent('Approve variance');
     expect(screen.queryByTestId('step-action-send-budget-inquiry')).toBeNull();
@@ -1299,7 +1321,10 @@ describe('what the route says it closed', () => {
     const bar = await screen.findByTestId('status-bar');
     expect(bar).toHaveAttribute('data-state', 'Open');
     expect(bar).toHaveTextContent('Inquiry sent, still open');
-    expect(screen.getByTestId('left-open')).toBeInTheDocument();
+    // The finish screen says the item stays open, and so does the Confirm step behind Review decision.
+    expect(await screen.findByTestId('decision-finish')).toHaveTextContent(/open/i);
+    await u.click(button('Review decision'));
+    expect(await screen.findByTestId('left-open')).toBeInTheDocument();
   });
 
   it('an item recorded here is no longer listed as another open item on the item that named it', async () => {

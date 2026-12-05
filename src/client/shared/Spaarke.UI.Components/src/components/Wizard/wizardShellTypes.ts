@@ -456,4 +456,13 @@ export interface IWizardShellProps {
    * Absent (the default): nothing changes, and `steps` / `initialStepId` keep being captured once on mount.
    */
   resetKey?: string | number;
+  /**
+   * Opt-in, additive. A success screen the host shows and takes away itself, for a wizard whose save does not end in
+   * `onFinish`'s return value (the decision wizard records through `resetKey`, which clears the shell's own success
+   * screen). While it is set, it is shown exactly like the one `onFinish` returns: it replaces the step content, and its
+   * `actions` are the whole footer. Set back to null or undefined, the steps and the footer are shown again where they were.
+   *
+   * Absent (the default): only the success screen `onFinish` returns is ever shown, as before.
+   */
+  successScreen?: IWizardSuccessConfig | null;
 }
