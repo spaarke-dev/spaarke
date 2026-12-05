@@ -292,3 +292,13 @@ Task 042's plan was 50 live calls per tool as the test user. The owner chose ins
 - **Source:** owner decision D-A13 in specialist-legal-agents-r1, relayed by that session. Binding text: `projects/specialist-legal-agents-r1/notes/legal-for-cowork-off-protocol.md` on `work/specialist-legal-agents-r1`. Tracking: #3737.
 - **What it means for r2:** the Spaarke replacements (general contract review + edit, redline summary, key-term compare, obligations/deadlines, document checks) arrive as MCP tools on `/mcp/legal-operations`, built by specialist-legal-agents-r1. Before it changes `spaarke_run_playbook` arguments or `sprk_playbookrun` columns, it tells r2, and the tool names are agreed with r2. Every new tool follows this project's tool rules (§2 of the project CLAUDE.md).
 - **Rule 4 check (2026-12-05):** no r2 surface calls or depends on a Legal for Cowork skill: `Api/Mcp/**`, `src/solutions/CopilotPlugins/spaarke/` and `src/client/widgets/**` have no mention of it. The only mentions in the repo are under `src/accelerators/`, which r2 does not own.
+
+## D-042-briefing-bound — `spaarke_get_briefing` gets its own NFR-01 bound (2026-12-05, #3715)
+- **Delegation:** at ~22:40Z the owner answered "you can proceed with these" to a list of open decisions that included the briefing time limit. mcp-r2 chose among #3715's three options. The owner can still override.
+- **Decision:** `spaarke_get_briefing` is an AI-narrated read with a bound of its own: **p95 ≤ 20 s**, and every call stays under FR-14's 30 s. The plain-read bound of 3 s does not apply to it. It is not re-classed to start + status, and the narration is not cached.
+- **Why:**
+  - The tool returns what the Console's Daily Briefing Refresh returns. That route is AI-narrated over about 150 rows and is not cached (`GetBriefingTool.cs:40-42`), so a 3 s bound would hold the tool to a standard its own REST route does not meet.
+  - A start + status shape would make Copilot take two calls for a briefing that finishes in 3–6 s in most calls.
+  - A cached narration would differ from the Console's live one.
+  - The measured calls (n=6) were 3.3–16.1 s, inside 20 s.
+- **Follow-up:** none filed. Cutting the narration cost (fewer rows, a smaller model) is a Daily Briefing platform question, not an r2 defect. If any call exceeds 20 s, reopen #3715.

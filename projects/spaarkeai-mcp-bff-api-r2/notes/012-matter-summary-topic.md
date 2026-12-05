@@ -39,3 +39,13 @@ Owner go: **GIVEN 2026-11-26** ("yes go ahead to update", notes/decisions.md D-o
 - Solution export: confirm `sprk_recordsummary` and the registry row are in the exported Dataverse solution so other environments get them (dataverse-deploy; not done here).
 
 rework: none task 012
+
+## 7. Acceptance criterion 3, exercised on dev (2026-12-05, dev BFF 4890f7f3fb)
+
+On the test matter `a95d1835-61ee-f111-84ea-00224829aef9` (MCP-R2-049-TEST), no matter on dev had a `sprk_recordsummary` value before this check.
+- I called `spaarke_get_matter_summary` over MCP as the owner's account. It started run `cd39b901-6cd5-48e3-9414-08f30982c3a0` and answered in 2,601 ms.
+- `spaarke_get_playbook_run` reported the run completed: 1 node, 22:55:52–22:55:58Z.
+- `sprk_matter.sprk_recordsummary` on the test matter is now filled, with modifiedon 22:55:58Z. The persister wrote the envelope through the registry row.
+- A second `spaarke_get_matter_summary` call returned the cached summary ("generated 2026-12-05") in 830 ms. That meets FR-10's limit of 3 s for a cached read, and it also exercises task 039's start-then-status path for the matter summary.
+
+Task 012 is complete.

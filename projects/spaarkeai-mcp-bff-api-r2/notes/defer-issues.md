@@ -443,6 +443,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-05, task 042.
 - **Failure:** p95 16,138 ms (n=6). Every call took 3.3 s or more, because the briefing is AI-narrated over about 150 rows.
 - **Fix:** owner decision. Re-class it (start + status, or a cached narration), give the briefing its own NFR-01 bound, or cut the narration cost.
+- **Resolved 2026-12-05:** the briefing gets its own bound, p95 ≤ 20 s (decisions.md D-042-briefing-bound). #3715 closed.
 
 ## D-042-3 — spaarke_run_playbook start over the 5 s start bound → #3716
 - **Breakdown + review (2026-12-05):** ~0.3 s of 6.5 s is r2 runner work. uac-r2's Fable review found three issues, none fail-open:

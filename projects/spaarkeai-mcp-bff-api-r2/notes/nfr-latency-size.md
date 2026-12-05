@@ -154,7 +154,7 @@ Disposition:
 | # | Breach | Disposition |
 |---|---|---|
 | 1 | `search_documents` | D-042-1, #3714: re-measure after #3679, fix if still over. |
-| 2 | `get_briefing` | D-042-2, #3715: owner decision on the bound or the shape. |
+| 2 | `get_briefing` | D-042-2, #3715: decided 2026-12-05 (D-042-briefing-bound). AI-narrated read, p95 ≤ 20 s, under 30 s; the measured calls are within it. Closed. |
 | 3 | `run_playbook` | D-042-3, #3716: find the start-path cost. |
 | 4 | `send_email` | Covered by the owner's D-040-3 exception (send may take up to 5 min, an irreversible user Send with up to 150 attachments). Not filed. |
 | 5 | `compose_email` size | Fixed (above). |
