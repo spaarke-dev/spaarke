@@ -459,3 +459,10 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** routing-eval run C, finding F4 (2026-12-03). Reproduced 2026-12-05 on dev `4890f7f3fb`.
 - **Failure:** 7 `spaarke_search_documents` calls (22:05–22:11Z, one instance) all returned 200. Only one left a `requests` row and a trace (22:05:22Z, 1,950 ms). The other six left nothing, while the instance's other telemetry kept arriving and every row has `itemCount` 1. Latency figures from App Insights therefore undercount, and the server-side timing for #3714 can't be measured.
 - **Fix:** find where these items are dropped (the end of the SSE response, the channel or processor, or sampling). Done when N calls give N request rows and N `MCP tool … completed` lines.
+
+## D-039-1 — Playbook run results are never saved → #3757
+- **Found:** 2026-12-05, task 039 live checks on dev `4890f7f3fb`. All six Copilot playbook-run analyses are still Draft with no working document, so `spaarke_get_playbook_run_results` always says "could not be saved".
+- **Causes:**
+  - (1) `WorkingDocumentService.FinalizeAnalysisAsync` writes `statuscode` as an int, so Dataverse throws `InvalidCastException`; the error is swallowed, and no analysis has ever reached status 2 (shared code, since 2025-12).
+  - (2) `NodeRunResultCollector` ignores a non-streaming completion node's `TextContent`.
+- **Fix:** write an `OptionSetValue` and report the failure; fall back to the last node's text (owner approval, because it changes what the Console shows); don't finalize an empty run. A regression test goes under `tests/integration/regression/`.

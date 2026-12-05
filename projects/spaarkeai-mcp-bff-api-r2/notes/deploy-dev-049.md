@@ -210,7 +210,7 @@ The calls ran over MCP and REST from mcp-r2's workstation, as the owner's accoun
 
 Test data: task `8c31a495-…`, created and then completed. Analyses `8c903ff1-…` and `73a59297-…` are both named TEST / "Copilot playbook run", on the test document.
 
-**Defect (being diagnosed): no Copilot playbook run's results are ever saved.** All six `sprk_analysis` rows named "Copilot playbook run …" on dev (2026-12-03 to 2026-12-05) are still Draft, with `modifiedon` equal to `createdon` and no working document. So `spaarke_get_playbook_run_results` can never show results. Root cause is in progress.
+**Defect #3757 (D-039-1): no Copilot playbook run's results are ever saved.** All six `sprk_analysis` rows named "Copilot playbook run …" on dev (2026-12-03 to 2026-12-05) are still Draft, with `modifiedon` equal to `createdon` and no working document. So `spaarke_get_playbook_run_results` can never show results. Root cause in #3757.
 
 **FR-13 restart check (owner go): PASS.**
 - `az webapp restart` on spaarke-bff-dev at 23:02:09Z; `/healthz` was 200 again at 23:02:21Z. uac-r2 was told first.
