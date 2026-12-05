@@ -1,7 +1,7 @@
 # Phase 0 go/no-go record (G1 decision)
 
-> **Task:** 030 (spec FR-13). **Version 1, 2026-12-04.**
-> **Status:** **D-A7 decided by the owner, 2026-12-04: server-side (variant c)**, recorded in `../design.md` §12. The D-A12 and D-A13 recommendations are provisional: the tests that decide them (G5/G2 in task 023, G6 in task 024) have not run. This record is updated when they and the patent spike (025) report.
+> **Task:** 030 (spec FR-13). **Version 2, 2026-12-05** (v1 2026-12-04; v2 adds the G5 and G2 Q1 results from task 023).
+> **Status:** **D-A7 decided by the owner, 2026-12-04: server-side (variant c)**, recorded in `../design.md` §12. **D-A12: G5 ran 2026-12-05 and failed its routing bar (72.2%) with no mis-routing; the recommendation (keep one plugin) now needs the owner's call against the written fallback.** D-A13 stays provisional until G6 (task 024) runs. This record is updated again when G6 and the patent spike (025) report.
 > **This record recommends; it does not decide.** The owner records D-A7 (and later D-A12 and D-A13) in `../design.md` §12. This file does not edit design.md.
 
 ## 1. Results of every Phase 0 test
@@ -12,8 +12,8 @@
 | **FR-05** (tool-returned instructions) | Whether a tool result can steer the model | Incomplete (owner stop) | The dedicated probes were not run and C2/C3 were not scored. The C1 line also appeared in replies with no tool call (copied from history), so it is not evidence. Not needed for D-A7: under (c) the server applies the profile | [g1-nda/README.md "FR-05"](g1-nda/README.md) |
 | **G1-PAT** (FR-11) | Confirms G1 on patents | Closed as not needed (owner, 2026-12-04) | It repeats only (a)/(b) still in contention, and none is | [g1-pat/README.md](g1-pat/README.md) |
 | **G3** (FR-03) | Profile resolution, run key, agent identity | ✅ Done 2026-11-30 | The profile always followed the caller, never the agent. A run is keyed by `X-Microsoft-AI-ConversationId`; the agent by `X-Microsoft-AI-AgentId` (agent-action calls only; Cowork sends none). Fail-closed works (`CALLER_UNRESOLVED`, `NO_PROFILE`). Only 4 of 16 re-run sends reached the server (A7) | [g3/README.md "Answers", "Recommendation for Phase 1"](g3/README.md) |
-| **G5** (FR-06) | D-A12: delivery shape | 🔲 Not run (task 023). Re-scoped 2026-12-04 to "Copilot routes to the right role skill in the one Spaarke plugin" | — | [g5/README.md](g5/README.md) |
-| **G2** (FR-08) | Packaging (agent + skill in one package, two agents in one package, plugin dependency) | 🔲 Not run (task 023) | — | [g2/README.md](g2/README.md) |
+| **G5** (FR-06) | D-A12: delivery shape | ❌ Main run done 2026-12-05 (demo@, area agent, 48 prompts). Baseline not run | **Fails the routing bar: 26 of 36 = 72.2%** (bar ≥95%). **Controls pass: 0 of 12 called a function.** **0 wrong-tool calls.** All 10 misses are non-calls: 6 skips (discover/list, no call: N-01, N-02, N-04, N-08, A-06, H-06) and 4 refusals with no server contact (A-01, H-03, A-09, A-12). By function: NDA 8/12, agreement 8/12, legal hold 10/12. Caveat: the G1 chats were not deleted first; NDA skip replies quoted G1 positions | [g5/README.md "Main run", "Verdict"](g5/README.md) |
+| **G2** (FR-08) | Packaging (agent + skill in one package, two agents in one package, plugin dependency) | ✅ Q1 run 2026-12-05; Q2 answered from docs; Q3 proposed moot | **Q1: yes, with a qualifier.** The packaged skill loads, but at the Chat level: plain Chat returned `G2-SKILL-OK`, while inside the agent Q1-3 did not. **Q2: no.** **Q3: proposed moot** (owner to confirm) | [g2/README.md](g2/README.md) |
 | **G6** (FR-07) | D-A13: compose or recommend Microsoft's legal skills | 🔲 Not run (task 024; needs the owner to switch on Legal for Cowork) | — | [g6/README.md](g6/README.md) |
 | **Patent drafting spike** (FR-10) | Whether Cowork drafts claims to a profile | 🔄 Package built; waiting on the owner's upload and runs (task 025) | — | [patents/README.md "Spike result"](patents/README.md) |
 | **Desk items I-1 to I-4** (FR-12) | Gate surface, ratchet input, run record, knowledge trim | ✅ Done | I-1: the profile governs the MCP catalogue; `SideEffectGateAIFunction` does not apply on the MCP path. I-2: the ratchet fits the one gate as an escalate-only data input to `RiskTierResolver`. I-3: `sprk_playbookrun` through `PlaybookRunRecordStore` (owner 2026-11-25). I-4: Action-path grounding has no per-user trim | [../notes/phase0-desk-items.md](../notes/phase0-desk-items.md) |
@@ -42,7 +42,7 @@
 3. The review returns an outcome for every position, including clauses the document lacks.
 4. The ratchet is enforced on the server, never by instruction text.
 
-### D-A12: delivery shape (function, persona, or both). Recommendation: **both, in layers** (provisional until G5)
+### D-A12: delivery shape (function, persona, or both). Recommendation: **both, in layers, in one plugin** (G5 ran 2026-12-05; the owner decides against the fallback)
 
 **Recommendation.**
 - Functions are the machinery: a skill plus an Action, each with a positions schema and a golden set.
@@ -57,7 +57,15 @@
 - G8-P2: one coded declarative agent with its own action works in Chat and Word.
 - G9: a runtime agent cannot reach Word or Cowork.
 
-**Missing evidence.** G5 (task 023, re-scoped): whether Copilot routes requests to the right role skill inside the one plugin, at ≥95% with 0 functions on the controls. If routing fails, the fallback is separate role agents in one package, which G2 Q2 tests. Until 023 reports, this stays a recommendation.
+**G5 result (2026-12-05).** Routing reached 26 of 36 (72.2%) against a ≥95% bar, so G5 fails as written. The controls passed (0 of 12), and **no prompt reached the wrong function**. Every miss was a missing call: 6 skips, where Copilot listed the tools and then answered without calling one, and 4 refusals that never reached the server. Latency caused no miss.
+
+**Why the written fallback does not follow.** The README's fallback for a routing failure is one agent per function. That fallback assumes the misses are mis-routes, and none were. The G1 agents each had one function and still skipped about 33% of sends; the one-plugin area agent skipped or refused about 28%. Splitting into separate agents would not remove the skips. The skip problem is the one D-A7 already handles: count calls from server telemetry and render only replies that carry a server-issued review id (Phase 1 input 6). G2 Q2 also answered no: a package holds only one agent, so the fallback would need one package per function.
+
+**Recommendation.** Keep the one Spaarke plugin with role skills (as above). Treat the invocation gap as a Phase 1 requirement (input 6), not a packaging question. **This is the owner's call**, because it departs from the fallback written in g5/README.md before the run.
+
+**Open, optional (owner's go needed).** A clean-slate re-run of G5 after deleting demo@'s G1 chats (NDA skip replies quoted G1 positions, so history may have suppressed calls). The baseline run (the Spaarke Legal Review agent) was not run. Task 023 proposed skipping it unless the main run failed; the main run failed, so whether to run it is the owner's call. It would show whether a single-purpose agent routes better, but the G1 skip rates already suggest not.
+
+**G2 Q1 note for packaging.** A `SKILL.md` packaged with an agent is exposed at the Chat level, not scoped to the agent. Plain Chat used it; the agent did not. Role skills therefore cannot rely on agent scoping to stay out of plain Chat; the collision gate in D-A13 has to cover them.
 
 ### D-A13: Microsoft's legal skills (compose or recommend). Recommendation: **Microsoft-first, Spaarke owns only what Microsoft lacks** (provisional until G6)
 
@@ -97,4 +105,7 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 
 1. ~~Record D-A7 in `../design.md` §12.~~ **Done 2026-12-04: the owner decided server-side (variant c).**
 2. ~~Close task 026 (G1-PAT) as not needed.~~ **Done 2026-12-04 (owner).**
-3. **Later:** D-A12 after task 023, and D-A13 after task 024. This record is updated with their results and the patent spike (025) first.
+3. **Now: D-A12.** Keep one plugin with role skills (recommended), or follow the pre-run fallback of one agent per function. G5 found no mis-routing, only missing calls (§2).
+4. **Now: G5 extras.** Say whether to run the baseline (proposed skip unless the main run failed, and it did fail) and whether to run a clean-slate G5 re-run (it needs your go to delete demo@'s G1 chats).
+5. **Now: G2 Q3.** Confirm it as moot.
+6. **Later:** D-A13 after task 024. This record is updated with G6 and the patent spike (025) first.

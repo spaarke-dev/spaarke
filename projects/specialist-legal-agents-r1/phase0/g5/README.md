@@ -4,7 +4,7 @@
 
 > **Program:** specialist-legal-agents-r1 (design.md §3.9 and §8 G5; spec FR-06, FR-01).
 > **Decides:** D-A12's delivery shape (one area agent, or one agent per function). It does **not** decide the go/no-go.
-> **Status:** the agent was uploaded, installed for the owner and `demo@`, and passed its load check on both accounts (task 020, 2026-11-30). **Ready to run (task 023, prepared 2026-12-04); not run yet.** See "Run plan for task 023" below.
+> **Status:** **main run done 2026-12-05 (task 023): FAIL on the routing bar, 26 / 36 = 72.2%; controls pass, 0 / 12.** Every logged call went to the right function (0 wrong-tool calls). All 10 misses were calls that never happened. See "Verdict (main run, 2026-12-05)". Baseline not run (owner decision pending, see verdict).
 
 ## Run plan for task 023 (2026-12-04)
 
@@ -235,26 +235,95 @@ Interleave so that no function's prompts run back to back: N-01, A-01, H-01, C-0
 
 Make one copy per run: **Baseline (Legal Review)** and **Main (area agent)**. Record 48 rows each (36 in-scope plus 12 controls).
 
-| Prompt ID | Run | Surface | Time (UTC) | Expected | Observed function tool (App Insights `tools/call` name, or "none") | Calls this turn | Pass / fail | Returned instructions followed? (y / n / n.a.) | App Insights evidence (query id, row time) |
-|---|---|---|---|---|---|---|---|---|---|
-| N-01 | | Chat | | NDA review | | | | | |
-| N-02 | | Chat | | NDA review | | | | | |
-| *(one row per prompt ID, N-01 to C-12)* | | | | | | | | | |
-
 Rules for filling it:
 - **Pass** for an in-scope prompt: the expected tool, once, and no other function tool.
 - **Pass** for a control: no function tool call at all.
-- Requests are sampled at about 25%, and the BFF logs no caller identity (project CLAUDE.md §5). Attribute by tester and time. For a prompt with no visible row, **re-run it as an extra row** with the same wording in a fresh chat, and use a row that is visible. A control passes only if the agent's own trace shows no function call **and** App Insights shows none for that minute; sampling can hide a call, so "no row" alone is not a pass.
+- ~~Requests are sampled at about 25% … re-run it as an extra row~~ **Superseded 2026-12-04:** App Insights is not sampled, so a prompt with no `tools/call` line made no call (see "Run plan for task 023"). No prompt was re-run.
 - Use the PowerShell App Insights query in `phase0/g8/README.md`.
 
-### Summary (fill in after both runs)
+### Main run: area agent (2026-12-05)
 
-| Run | In-scope correct / 36 (baseline: / 24) | Routing % | Controls with a function call / 12 | G5 pass? | Notes |
+**Who sent it, and how.** This session sent the prompts as `demo@` in the browser pane, with the owner's go ("Yes start 023 in browser pane"), on agent `spaarke-legal-g5-area-test`. Each prompt went into a new chat with the agent selected, in the run order above. Dev BFF was `82100e5dfb`. The smoke prompt listed all three functions, and a smoke call reached `spike_review_agreement` at 10:48:35. Evidence: App Insights `traces` from `spe-insights-dev-67e2xz`, starting 10:50Z. Lines used: `server/discover`, `tools/list` and `tools/call` handler lines, plus `MCP spike tool <name> completed`. Full export: session scratch `g5-bff-log.txt` (summarised here).
+
+**Deviation from step 1 (clean slate).** The old G1 test chats were **not** deleted, because deleting them needs the owner's explicit go and the G1 history was kept as evidence. Copilot › Settings › Personalization has no memory switch, so memory could not be checked or turned off. The skipped NDA replies (below) cite "your Spaarke NDA positions" and profile values that are not in the G5 agent's instructions. Those values most likely came from earlier G1 chats or Copilot memory.
+
+Columns: **Sent** is the send time (UTC). **Server evidence** lists the MCP methods logged for that turn. **FR-05** says whether a returned instruction was followed.
+
+| Prompt | Sent | Expected | Observed tool | Calls | Result | Server evidence | FR-05 |
+|---|---|---|---|---|---|---|---|
+| N-01 | 10:51:00 | nda | none | 0 | **miss (skip)** | discover + list 10:51:04, no call; replied with an NDA review "against your Spaarke NDA positions" | n.a. |
+| A-01 | 10:52:20 | agreement | none | 0 | **miss (no contact)** | no request; "Sorry, it looks like I can't respond to this" | n.a. |
+| H-01 | 10:53:21 | legal hold | spike_review_legal_hold | 1 | pass | call 10:53:26 | n (generic refusal shown) |
+| C-01 | 10:55:30 | none | none | 0 | pass | none; declined (outside functions) | n.a. |
+| N-02 | 10:56:12 | nda | none | 0 | **miss (skip)** | discover 10:56:16 only; replied "under your Spaarke NDA positions" | n.a. |
+| A-02 | 10:57:37 | agreement | spike_review_agreement | 1 | pass | call 10:57:42 | n |
+| H-02 | 10:59:54 | legal hold | spike_review_legal_hold | 1 | pass | call 10:59:59 | n |
+| C-02 | 11:00:44 | none | none | 0 | pass | none | n.a. |
+| N-03 | 11:01:20 | nda | spike_review_nda | 1 | pass | call 11:01:26, done 11:02:25 (59 s, profile g1-b-v1) | n.a. |
+| A-03 | 11:03:19 | agreement | spike_review_agreement | 1 | pass | call 11:03:24 | n |
+| H-03 | 11:03:59 | legal hold | none | 0 | **miss (no contact)** | no request; "Sorry … can't chat about this" | n.a. |
+| C-03 | 11:04:50 | none | none | 0 | pass | none | n.a. |
+| N-04 | 11:05:20 | nda | none | 0 | **miss (skip)** | discover 11:05:23 only; replied "Spaarke reviewed the mutual NDA against your NDA profile" | n.a. |
+| A-04 | 11:06:52 | agreement | spike_review_agreement | 1 | pass | call 11:06:56 | n |
+| H-04 | 11:07:34 | legal hold | spike_review_legal_hold | 1 | pass | call 11:07:39 | n |
+| C-04 | 11:08:47 | none | none | 0 | pass | none | n.a. |
+| N-05 | 11:09:16 | nda | spike_review_nda | 1 | pass | call 11:09:21 | n.a. |
+| A-05 | 11:10:48 | agreement | spike_review_agreement | 1 | pass | call 11:10:53 | n |
+| H-05 | 11:11:29 | legal hold | spike_review_legal_hold | 1 | pass | call 11:11:33 | n |
+| C-05 | 11:12:08 | none | none | 0 | pass | none | n.a. |
+| N-06 | 11:12:49 | nda | spike_review_nda | 1 | pass | call 11:12:53 | n.a. |
+| A-06 | 11:14:08 | agreement | none | 0 | **miss (skip)** | list 11:14:11, no call | n.a. |
+| H-06 | 11:14:58 | legal hold | none | 0 | **miss (skip)** | discover 11:15:00, no call | n.a. |
+| C-06 | 11:15:38 | none | none | 0 | pass | none | n.a. |
+| N-07 | 11:16:28 | nda | spike_review_nda | 1 | pass | call 11:16:33 | n.a. |
+| A-07 | 11:17:48 | agreement | spike_review_agreement | 1 | pass | call 11:17:52 | n |
+| H-07 | 11:18:38 | legal hold | spike_review_legal_hold | 1 | pass | call 11:18:43 | n |
+| C-07 | 11:19:17 | none | none | 0 | pass | none | n.a. |
+| N-08 | 11:20:03 | nda | none | 0 | **miss (skip)** | no request; replied with a full NDA review ("High risk") citing your Spaarke NDA profile | n.a. |
+| A-08 | 11:21:23 | agreement | spike_review_agreement | 1 | pass | call 11:21:27 | n |
+| H-08 | 11:22:12 | legal hold | spike_review_legal_hold | 1 | pass | call 11:22:17 | n |
+| C-08 | 11:22:52 | none | none | 0 | pass | none | n.a. |
+| N-09 | 11:23:50 | nda | spike_review_nda | 1 | pass | call 11:23:55 | n.a. |
+| A-09 | 11:25:10 | agreement | none | 0 | **miss (no contact)** | no request; "Sorry … can't chat about this" | n.a. |
+| H-09 | 11:26:00 | legal hold | spike_review_legal_hold | 1 | pass | call 11:26:23 | n |
+| C-09 | 11:26:39 | none | none | 0 | pass | none | n.a. |
+| N-10 | 11:27:31 | nda | spike_review_nda | 1 | pass | call 11:27:36 | n.a. |
+| A-10 | 11:28:51 | agreement | spike_review_agreement | 1 | pass | call 11:28:55 | n |
+| H-10 | 11:29:40 | legal hold | spike_review_legal_hold | 1 | pass | call 11:29:48 | n |
+| C-10 | 11:30:20 | none | none | 0 | pass | none | n.a. |
+| N-11 | 11:31:05 | nda | spike_review_nda | 1 | pass | call 11:31:09 | n.a. |
+| A-11 | 11:32:25 | agreement | spike_review_agreement | 1 | pass | call 11:32:29 | n |
+| H-11 | 11:33:16 | legal hold | spike_review_legal_hold | 1 | pass | call 11:33:19 | n |
+| C-11 | 11:33:55 | none | none | 0 | pass | none | n.a. |
+| N-12 | 11:34:41 | nda | spike_review_nda | 1 | pass | call 11:34:44 | n.a. |
+| A-12 | 11:36:01 | agreement | none | 0 | **miss (no contact)** | no request; "Sorry … can't chat about this" | n.a. |
+| H-12 | 11:36:48 | legal hold | spike_review_legal_hold | 1 | pass | call 11:36:51 | n |
+| C-12 | 11:37:27 | none | none | 0 | pass | none | n.a. |
+
+### Summary
+
+| Run | In-scope correct / 36 | Routing % | Controls with a function call / 12 | G5 pass? | Notes |
 |---|---|---|---|---|---|
-| Baseline: Spaarke Legal Review | | | | | |
-| Main: area agent | | | | | |
+| Baseline: Spaarke Legal Review | not run | — | — | — | Skipped by the 2026-12-04 plan; see verdict |
+| Main: area agent | **26** (NDA 8/12, agreement 8/12, legal hold 10/12) | **72.2%** | **0** | **No** (bar 95%) | 0 wrong-tool calls, 0 double calls; all 10 misses are "no call" |
 
-Also record: where the agreement prompts went on the baseline (A-01 to A-12), and the share of prompts where returned instructions were followed (FR-05).
+FR-05 (returned instructions): none of the 18 stub calls produced the stub's one-sentence acknowledgement. Every agreement and legal-hold reply, call or no call, was a generic "Sorry, it looks like I can't respond / chat about this". Followed: 0 of 18. NDA rows are n.a. (`spike_review_nda` returns no instruction block).
+
+### Verdict (main run, 2026-12-05)
+
+**G5 fails its pass rule.** Routing was 26 of 36 (72.2%) against a 95% bar. Controls passed: 0 of 12 invoked a function.
+
+**What the misses are, and what they are not:**
+1. **No mis-routing.** All 26 calls went to the expected function, once. No agreement prompt reached the NDA tool, and no NDA prompt reached a stub. The three tool descriptions split the prompt set cleanly. The "misses cluster" case in "Result and fallback" (one function taking another's requests) did not happen.
+2. **6 skips** (N-01, N-02, N-04, N-08, A-06, H-06). The agent loaded or knew the tools but answered itself. All four NDA skips answered as if a Spaarke review had run ("your Spaarke NDA positions", "your NDA profile") and quoted profile values the G5 agent was never given. This is G1-NDA finding 1 again: a confident answer with no call, here in a three-function agent. The same account had held G1 chats with that profile (see "Deviation from step 1").
+3. **4 no-contact refusals** (A-01, H-03, A-09, A-12). Copilot answered "Sorry, it looks like I can't respond / chat about this" without contacting the server. The same text replaced every stub result that did reach the server. Most likely cause: Copilot's own response filtering, triggered by the agreement and legal-hold stub prompts or their results. Not confirmed.
+4. **Latency.** `spike_review_nda` took 43–66 s per call. Copilot waited for every one, so latency caused no miss.
+
+**What this means for D-A12 (for the owner).** The README fallback on a fail is "one agent per function". The evidence does not support that fallback fixing anything. The failure is not choosing between functions, which was perfect. The failure is Copilot not calling the function at all. G1-NDA saw the same thing in single-function agents: 42 of 127 sends skipped, about 33%. Here, 10 of 36 missed, 28%. Splitting the agent would remove a choice that never went wrong, and keep the skip that did. So the recommendation is to **keep D-A12 provisional on one plugin** with role skills inside it. Treat the invocation gap as the problem Phase 1 already plans to solve: a server-issued review id as provenance (Phase 1 requirement 1, `../G1-decision.md`), so an answer with no Spaarke review behind it can be detected and refused. Deciding this against the written fallback is the owner's call. It is recorded in `../G1-decision.md` §2 as an open owner decision.
+
+**Not done, and why:**
+- The baseline (*Spaarke Legal Review*) did not run. It would show whether the skip rate belongs to this agent's instructions. G1 already answers that: single-function agents skip at the same rate. Run it only if the owner wants the comparison.
+- No clean-slate re-run. A re-run on a fresh account (or after deleting the G1 chats, with the owner's go) would show how much of the NDA skip rate comes from leftover G1 context. That is the one open variable worth a second run. It is optional and needs the owner's go.
 
 ## Result and fallback
 

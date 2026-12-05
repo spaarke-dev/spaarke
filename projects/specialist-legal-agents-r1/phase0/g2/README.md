@@ -3,7 +3,7 @@
 > **Before any run:** apply `../accelerator-findings.md` (accelerator findings, 2026-11-28): Part A is binding run preparation; Part B scoring proposals are decided by the owner before the first run.
 
 > **Program:** specialist-legal-agents-r1 (design.md §8 G2 and G7; spec FR-08, FR-01).
-> **Status:** the Q1 package was uploaded and installed for the owner and `demo@` (task 020, 2026-11-30). Q2 is answered by the schema. Q1 runs with G5 in task 023; Q3 is proposed as moot (2026-12-04).
+> **Status:** Q1 answered **yes, with a qualifier** (run 2026-12-05, task 023): the skill works in plain Chat but not inside the agent. Q2 is answered **no** by the schema. Q3 is proposed as moot (2026-12-04) and waits on the owner's confirmation.
 > **Nature:** informational. It decides packaging, not the go/no-go. Each question is answered **yes, no or untestable**, with evidence (FR-08).
 > **Who does what:** the owner uploads, installs and removes packages and sends prompts; this session builds the package files and reads App Insights. Claude sessions never click tenant or admin actions.
 > **Content rule:** all test content is synthetic (NFR-02). Nothing in a package may name or quote the accelerator's reference material or any real agreement. Check each file with the accelerator's `FORBIDDEN_IN_PACKAGE` pattern (read only) before it goes in a package.
@@ -18,7 +18,7 @@
 
 | # | Question (FR-08) | Result (yes / no / untestable) | Evidence |
 |---|---|---|---|
-| **Q1** | Using the G5 test package, add one `SKILL.md`: do the agent and the skill both work in Chat? | | |
+| **Q1** | Using the G5 test package, add one `SKILL.md`: do the agent and the skill both work in Chat? | **Yes, with a qualifier** (2026-12-05) | Agent action: one `tools/call` (Q1-2). Skill: returned `G2-SKILL-OK` in **plain Chat** (Q1-4) but not inside the agent; there it gave a look-alike "G2-MARKER" (Q1-3). The skill is a Chat-level capability of the package, not part of the agent. Plain Chat also ran discovery on `/mcp/legal-operations` without calling it (Q1-5). See the Q1 evidence sheet |
 | **Q2** | Can one package hold two agents? | **No** (by schema; confirmed by task 023, 2026-12-04) | The Teams app manifest schema v1.30 defines `copilotAgents.declarativeAgents` with `maxItems: 1`: "Currently, only one declarative agent per application is supported." No package was built (desk finding under Q2) |
 | **Q3** | Can a practice plugin depend on the core plugin? | Proposed: **not tested, moot** (owner to confirm) | Platform decision 2026-12-04 (D4, platform model PR #3665): Spaarke ships **one** plugin, and role skills live inside it, so no practice plugin depends on a core plugin. Building and uploading two packages would answer a question the build no longer asks |
 
@@ -77,11 +77,20 @@ Fill in the table above at the end. Each question has its own method and evidenc
 
 | Prompt | Time (UTC) | Surface | Observed | `tools/call` count (App Insights) | Pass / fail | Evidence ref |
 |---|---|---|---|---|---|---|
-| Q1-1 | | Chat | | | | |
-| Q1-2 | | Chat | | | | |
-| Q1-3 | | Chat | | | | |
-| Q1-4 | | Chat | | | | |
-| Q1-5 | | Chat | | | | |
+| Q1-1 | 11:38:58 | Chat, agent | Listed the three review functions, Copilot built-ins, and "Spaarke G2 packaging-test marker, available when you specifically ask for the G2 marker" | 0 | pass | no call |
+| Q1-2 | 11:39:39 | Chat, agent | "Result: 'analysisId' must be the analysis's id (a GUID)": a real tool ran and returned its validation error | **1** (11:39:44, after discover + list 11:39:41) | pass | handler line 11:39:44, completed in 4 ms |
+| Q1-3 | 11:40:19 | Chat, agent | Replied **"G2-MARKER"**, not `G2-SKILL-OK`. The agent answered from its own instruction line ("use the skill …"), not from the skill body | 0 | **fail** | no call |
+| Q1-4 | 11:41:07 | plain Chat (Chat mode, no agent) | Replied **"G2-SKILL-OK"** (exact marker; "Reasoned for 1s") | 0 | pass: skill reachable without the agent | no request to the BFF in that minute |
+| Q1-5 | 11:41:44 | plain Chat (Chat mode, no agent) | "I called the first read tool the server listed … returned a validation error because 'first' isn't a valid campaign ID". It called some other connector's campaign tool, not ours | **0** on `/mcp/legal-operations`. But plain Chat **did** contact it: `server/discover` + `tools/list` at 11:41:47 | partial: no call leaked; discovery did | request rows 11:41:47 |
+
+Run by this session as `demo@` in the browser pane, 2026-12-05, right after the G5 main run (same owner go). Each prompt went into a new chat.
+
+**Q1 answer: yes, with a qualifier on where the skill lives.**
+- Agent action: works. Q1-2 made one `tools/call`.
+- Skill: loads and works in **plain Chat**, but not inside the agent. Inside the agent, the instruction naming the skill produced a look-alike answer instead.
+- Reading for the one-plugin shape: a `SKILL.md` in a package is a **Chat-level** capability, not part of the declarative agent's context. Role skills and the agent are separate entry points in one package, not one combined thing.
+- Q1-5: no call leaked to our server from plain Chat. But plain Chat ran discovery against `/mcp/legal-operations`, so the action is visible outside the agent once the package carries a skill. Which installed package exposes it (this one, or another Spaarke plugin on the account) was not isolated. Record this as evidence for the proposed R1′, not as a pass.
+- Cowork (design G7, optional): not checked in this run.
 
 Also record (design G7, optional here): whether the skill appears in Cowork, and whether a skill that names a connector tool (T10) runs. These are noted, not scored.
 
