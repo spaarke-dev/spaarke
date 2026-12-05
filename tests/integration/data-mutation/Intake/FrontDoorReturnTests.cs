@@ -436,6 +436,66 @@ public class FrontDoorReturnTests
             "neither subject's internal redline is ever visible to the requester");
     }
 
+    // ── The Console door's Return (task 022, FR-14): the same release, no message ───────────────────────────────
+
+    [Fact]
+    public async Task ConsoleReturnAsync_ApprovedRun_ReleasesExternalAndClean_KeepsTheRedlineHeld_AndPostsNoMessage()
+    {
+        var door = ConsoleDoor();
+
+        var outcome = await door.ReturnAsync(Context(), default);
+
+        door.Channel.Should().Be(IntakeChannels.Console);
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Clean).Should().Be(Standard);
+        StoredLevel(Redline).Should().Be(Restricted, "the Console shares the Front Door's rule: the internal redline is never released");
+        RecordOf(Redline).OwnUntilReturn.Should().BeTrue();
+        _posts.Should().BeEmpty("the Console submitter watches the request in the Console; no message is posted");
+        _markers.Should().BeEmpty("with no message there is no message marker");
+        _events.Should().Equal("transaction");
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_WhenTheRedeliveryComesAfterTheRelease_ReturnsAgain_WithoutAnotherTransaction()
+    {
+        var door = ConsoleDoor();
+        await door.ReturnAsync(Context(), default);
+        _transactions.Clear();
+
+        var again = await door.ReturnAsync(Context(), default);
+
+        again.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _transactions.Should().BeEmpty("rows already released count as done");
+    }
+
+    [Theory]
+    [InlineData("an approved version changed", "output_version_changed")]
+    [InlineData("an output not at the harness's id", "output_id_mismatch")]
+    public async Task ConsoleReturnAsync_AnOutputThatFailsItsChecks_HoldsAndReleasesNothing(string shape, string detail)
+    {
+        var door = ConsoleDoor();
+        var context = Context();
+        if (shape == "an approved version changed")
+        {
+            door.Versions[Clean] = "v2";
+        }
+        else
+        {
+            context = context with
+            {
+                DocumentIdsByRole = new Dictionary<string, Guid>(context.DocumentIdsByRole) { [NdaIntakeHarness.CleanRole] = SourceDocument },
+            };
+        }
+
+        var outcome = await door.ReturnAsync(context, default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(detail);
+        _transactions.Should().BeEmpty();
+        NothingReleasedAndNothingPosted();
+    }
+
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
 
     [Fact]
@@ -510,6 +570,19 @@ public class FrontDoorReturnTests
         }
     }
 
+    /// <summary>Task 022: the Console door, with the same SPE-version and provenance seams answered by the test.</summary>
+    private sealed class ConsoleTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : ConsoleReturn(null!, null!, release, null!, entities, test._logs.CreateLogger<ConsoleReturn>())
+    {
+        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
+
+        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
+            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
+
+        internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
+            Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
+    }
+
     /// <summary>A door that writes the message marker through the handler's fenced write, then holds once.</summary>
     private sealed class MarkerWritingDoor : IIntakeDoorReturn
     {
@@ -532,6 +605,12 @@ public class FrontDoorReturnTests
     {
         var entities = Entities();
         return new TestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+    }
+
+    private ConsoleTestDoor ConsoleDoor()
+    {
+        var entities = Entities();
+        return new ConsoleTestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
     }
 
     /// <summary>The Return context the handler builds for an approved run whose outputs the harness filed.</summary>

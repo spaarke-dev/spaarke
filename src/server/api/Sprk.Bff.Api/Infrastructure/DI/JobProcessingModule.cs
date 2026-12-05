@@ -92,6 +92,18 @@ public static class JobProcessingModule
         // that resolves it; a run reaches Return only after approval.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.FrontDoorReturn>();
 
+        // Task 022 (FR-14): the Console door. The run start is shared with the Front Door (IntakeRunStarter; it takes the plain ILogger, so a
+        // factory), the submit service is the internal door's one writer of request, document and run (also for tasks 041 and 044), and the
+        // Console's Return releases the outputs through the same code as the Front Door's (IntakeDoorReturnBase) with no message. All
+        // unconditional (the route maps unconditionally); the door ships off: IntakePipeline:Doors:Console (ADR-032).
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Intake.IntakeRunStarter(
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Intake.IntakeRunStore>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Intake.IntakeRunStarter>>()));
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.ConsoleReturn>();
+
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging
         // gateway is built on first use and the dispatcher holds the run when no staging endpoint is configured.

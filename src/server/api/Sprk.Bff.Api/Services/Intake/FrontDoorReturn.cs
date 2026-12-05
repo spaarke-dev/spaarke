@@ -45,13 +45,14 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (it excludes only the requester's own posts). No author resolves: the message is held, never posted as someone else.</para>
 /// <para><b>Text and logs (ADR-015).</b> A fixed sentence plus the request number; no document or clause text. Logs carry ids and
 /// codes only.</para>
+/// <para><b>Task 022:</b> steps 1 and 2 (which documents, the release) are <see cref="IntakeDoorReturnBase"/>'s, shared with <see cref="ConsoleReturn"/>; this door adds the message.</para>
 /// <para>§11: <i>Existing</i> - the per-door Return slot (<see cref="IIntakeDoorReturn"/>, task 013), the document decision
 /// (<see cref="InheritedAccessPermission.DecideDocument"/>) and the thread post. <i>Extension</i> - 013 left the door body to each door;
 /// the release decision and writer sit beside <see cref="CoreAncestorResolver"/>'s document decision, not here. <i>Cost of doing
 /// nothing</i> - an approved Front Door run is held <c>intake.return_unavailable</c>, and the requester never sees the review or gets a
 /// bell (FR-13 b).</para>
 /// </remarks>
-public class FrontDoorReturn : IIntakeDoorReturn
+public class FrontDoorReturn : IntakeDoorReturnBase
 {
     /// <summary>The run marker of the return message (<c>intake-return-msg:{runId}</c>).</summary>
     public const string MessageMarker = "return-msg";
@@ -60,12 +61,8 @@ public class FrontDoorReturn : IIntakeDoorReturn
     internal const string MessageText = "Your request has been reviewed; the documents are on the request.";
 
     private const string RequestNumberColumn = "sprk_servicerequestnumber";
-    private const string CreatedByColumn = "createdby";
 
     private readonly IntakeRunStore _store;
-    private readonly ISpeFileOperations _files;
-    private readonly CoreAncestorResolver _release;
-    private readonly RecordContainerResolver _containers;
     private readonly ContactUserRepresentation _people;
     private readonly CommunicationService _communication;
     private readonly IGenericEntityService _entities;
@@ -80,11 +77,9 @@ public class FrontDoorReturn : IIntakeDoorReturn
         CommunicationService communication,
         IGenericEntityService entities,
         ILogger<FrontDoorReturn> logger)
+        : base("Front Door", store, files, release, containers, entities, logger)
     {
         _store = store;
-        _files = files;
-        _release = release;
-        _containers = containers;
         _people = people;
         _communication = communication;
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -92,13 +87,13 @@ public class FrontDoorReturn : IIntakeDoorReturn
     }
 
     /// <inheritdoc />
-    public int Channel => IntakeChannels.FrontDoor;
+    public override int Channel => IntakeChannels.FrontDoor;
 
     /// <summary>The message marker's key for <paramref name="runId"/>: <c>intake-return-msg:{runId:N}</c>.</summary>
     internal static string MessageKey(Guid runId) => IntakeRunJobHandler.MarkerKey(MessageMarker, runId);
 
     /// <inheritdoc />
-    public async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
+    public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.Markers.ContainsKey(MessageMarker))
@@ -108,35 +103,11 @@ public class FrontDoorReturn : IIntakeDoorReturn
             return IntakeDoorReturnOutcome.Returned;
         }
 
-        var selected = await SelectOutputsAsync(context, cancellationToken).ConfigureAwait(false);
-        if (selected.Refusal is { } refusal)
+        // Task 022: the release (all or nothing) is shared with the Console door (IntakeDoorReturnBase).
+        if (await ReleaseOutputsAsync(context, cancellationToken).ConfigureAwait(false) is { } held)
         {
-            return HoldRelease(context, refusal);
+            return held;
         }
-
-        var plan = await _release.PlanReturnReleaseAsync(selected.DocumentIds, cancellationToken).ConfigureAwait(false);
-        if (plan.Held is { } held)
-        {
-            return HoldRelease(context, held);
-        }
-
-        int released;
-        try
-        {
-            released = await _release.ExecuteReturnReleaseAsync(plan, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogWarning("Front Door return of run {RunId}: the release write failed ({ExceptionType}); nothing was released",
-                context.RunId, ex.GetType().Name);
-            return HoldRelease(context, "release_write_failed");
-        }
-
-        _logger.LogInformation(
-            "Front Door return of run {RunId}: {Released} output(s) released, {Done} already released, {Kept} kept narrowed by hand",
-            context.RunId, released,
-            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased),
-            plan.Rows.Count(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.KeptByHand));
 
         return await PostMessageOnceAsync(context, cancellationToken).ConfigureAwait(false);
     }
@@ -210,97 +181,6 @@ public class FrontDoorReturn : IIntakeDoorReturn
             context.RunId, context.RequestId);
         return IntakeDoorReturnOutcome.Returned;
     }
-
-    private sealed record Selection(IReadOnlyList<Guid> DocumentIds, string? Refusal);
-
-    /// <summary>The run's approved ReturnRoles outputs, by deterministic id, with the harness's provenance; or the closed reason why not.</summary>
-    private async Task<Selection> SelectOutputsAsync(IntakeReturnContext context, CancellationToken ct)
-    {
-        if (context.ReturnDocumentRoles.Count == 0)
-        {
-            return new Selection([], "no_return_outputs");
-        }
-
-        var ids = new List<Guid>();
-        foreach (var (subject, role) in ReturnSlots(context))
-        {
-            // Owner 2026-12-02: external + clean only. A role outside the harness's ReturnRoles (the internal redline) is never released.
-            if (!NdaIntakeHarness.ReturnRoles.Contains(role, StringComparer.Ordinal))
-            {
-                return new Selection([], "role_not_returnable");
-            }
-
-            if (!context.DocumentIdsByRole.TryGetValue(IntakeSubjectKeys.Scope(role, subject), out var documentId)
-                || documentId != NdaIntakeHarness.OutputDocumentIdFor(context.RunId, role, subject))
-            {
-                _logger.LogWarning("Front Door return of run {RunId}: subject {Subject}'s {Role} output is not at the harness's id",
-                    context.RunId, subject, role);
-                return new Selection([], "output_id_mismatch");
-            }
-
-            if (!context.ApprovedVersions.TryGetValue(documentId, out var approved) || string.IsNullOrWhiteSpace(approved))
-            {
-                return new Selection([], "output_not_approved");
-            }
-
-            try
-            {
-                var row = await _entities.RetrieveAsync(
-                    IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest, CreatedByColumn], ct).ConfigureAwait(false);
-                if (row.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != context.RequestId
-                    || !await IsCreatedByTheBffIdentityAsync(row, ct).ConfigureAwait(false))
-                {
-                    return new Selection([], "output_provenance");
-                }
-
-                var current = await ReadCurrentVersionAsync(documentId, ct).ConfigureAwait(false);
-                if (!string.Equals(current, approved, StringComparison.Ordinal))
-                {
-                    return new Selection([], current is null ? "output_version_unreadable" : "output_version_changed");
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning("Front Door return of run {RunId}: output {DocumentId} could not be checked ({ExceptionType})",
-                    context.RunId, documentId, ex.GetType().Name);
-                return new Selection([], "output_unreadable");
-            }
-
-            ids.Add(documentId);
-        }
-
-        return new Selection(ids, null);
-    }
-
-    /// <summary>
-    /// Task 021c-3: every (subject, role) the release must cover, subject by subject. The subjects are 0 to
-    /// <see cref="IntakeReturnContext.SubjectCount"/> - 1, the run's own subject count (task 021 review: never derived from the stored keys,
-    /// so a subject with no stored output at all holds the whole run as <c>output_id_mismatch</c> instead of being missed); each subject's
-    /// roles are the run's <see cref="IntakeReturnContext.ReturnDocumentRoles"/>. One subject: exactly the roles, in order, at today's keys
-    /// and ids.
-    /// </summary>
-    private static IEnumerable<(int Subject, string Role)> ReturnSlots(IntakeReturnContext context)
-    {
-        var roles = context.ReturnDocumentRoles.Distinct(StringComparer.Ordinal).ToList();
-        return Enumerable.Range(0, Math.Max(1, context.SubjectCount)).SelectMany(subject => roles.Select(role => (subject, role)));
-    }
-
-    private IntakeDoorReturnOutcome HoldRelease(IntakeReturnContext context, string reason)
-    {
-        _logger.LogWarning("Front Door return of run {RunId}: nothing released ({ReasonCode}); the run is held", context.RunId, reason);
-        return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnReleaseFailed, reason);
-    }
-
-    /// <summary>The output's current SPE version id (the one task 017 recorded at approval), or null when it has none.</summary>
-    internal virtual async Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct)
-    {
-        var location = await _store.ReadDocumentLocationAsync(documentId, ct).ConfigureAwait(false);
-        return location is { } at ? await _files.GetCurrentVersionIdAsync(at.DriveId, at.ItemId, ct).ConfigureAwait(false) : null;
-    }
-
-    /// <summary>The harness's provenance: the row was created by the BFF identity.</summary>
-    internal virtual Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
-        _containers.IsRowCreatedByTheBffIdentityAsync(row, ct);
 
     /// <summary>
     /// The approving attorney as a systemuser: the request's claimer contact (task 017 approves only with a claim, by a contact that

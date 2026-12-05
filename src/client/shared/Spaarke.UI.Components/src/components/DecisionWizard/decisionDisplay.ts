@@ -272,3 +272,26 @@ export function describeWarning(warning: string): string {
     (/^[a-z0-9_.]+$/.test(warning) ? 'The decision was recorded, but one follow-up step needs a look.' : warning)
   );
 }
+
+/**
+ * The next steps a recorded decision created, by the plan's label (the code when the plan does not name it). One place for the
+ * Confirm step's recorded view and the finish screen.
+ */
+export function createdNextStepLabels(
+  followOns: ReadonlyArray<{ code: string }> | null | undefined,
+  nextSteps: ReadonlyArray<{ code: string; label: string }>
+): string[] {
+  return (followOns ?? []).map(f => nextSteps.find(n => n.code === f.code)?.label ?? f.code);
+}
+
+/**
+ * What the route said while closing, as sentences: its own warnings and each Signal's (an item it could not close is named, not
+ * hidden), each said once. One place for the Confirm step's recorded view and the finish screen.
+ */
+export function recordWarnings(
+  recordResult: { warnings: readonly string[]; signals: ReadonlyArray<{ warning?: string | null }> } | null
+): string[] {
+  if (!recordResult) return [];
+  const codes = [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)];
+  return Array.from(new Set(codes.map(describeWarning)));
+}

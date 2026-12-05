@@ -152,7 +152,7 @@ describe('one dialog from launch to close', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 
-  it('(d) recording keeps the same dialog node and shows the read-only Confirm step', async () => {
+  it('(d) recording keeps the same dialog node: the finish screen, then Review decision shows the read-only Confirm step', async () => {
     const { service } = renderOpen({ items: [thresholdItem] });
     await found();
     const first = dialog();
@@ -168,6 +168,9 @@ describe('one dialog from launch to close', () => {
     await waitFor(() => expect(service.commit).toHaveBeenCalledTimes(1));
     const bar = await screen.findByTestId('status-bar');
     await waitFor(() => expect(bar).toHaveFocus());
+    expect(await screen.findByTestId('decision-finish')).toBeInTheDocument();
+    expect(dialog()).toBe(first);
+    click(button('Review decision'));
     expect(await screen.findByTestId('step-confirm')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: exact('Record decision') })).toBeNull();
     expect(dialog()).toBe(first);

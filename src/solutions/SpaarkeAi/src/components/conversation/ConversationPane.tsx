@@ -105,6 +105,7 @@ import { useEmailPerItemCards } from "./EmailPerItemCards";
 // task 026 (FR-11) — document per-item action cards (Summarize/Draft response/Draft memo), wired
 // to the task-022 perItemCards contract; each card arms the one-shot documentId seam below.
 import { useDocumentPerItemCards } from "./DocumentPerItemCards";
+import { SubmitAsRequestAction, selectSubmitTarget, type ChatUploadedFile } from "./SubmitAsRequestAction";
 // task 041 (FR-14) — the deterministic card-vs-chip follow-on resolver (reads task-022
 // perItemCards + task-040 getWidgetInteractionPattern; NO message text, NO keyword heuristic)
 // plus the stack-collapse wrapper for multiple simultaneous proactive card slots.
@@ -452,6 +453,8 @@ export function ConversationPane(): React.JSX.Element {
   const handleSessionFileUploaded = React.useCallback(
     ({ sessionFileId, fileName }: { sessionFileId: string; fileName: string }): void => {
       activeSourceDocRef.current = { sessionFileId, fileName };
+      // task 022: remember it as a chat upload of THIS session (the "Submit as a request" action is offered for these only).
+      if (chatSessionIdRef.current) setChatUploadedFile({ sessionId: chatSessionIdRef.current, sessionFileId, fileName });
       // #2 double-classify fix: record the chat-promoted id by filename so the Compose auto-load's
       // `registerComposeActiveDocument` reuses it instead of re-uploading (+ re-classifying) the file.
       if (fileName) promotedFileIdsByNameRef.current.set(fileName, sessionFileId);
@@ -686,6 +689,8 @@ export function ConversationPane(): React.JSX.Element {
     namedIntent: RevisionIntent | null;
   } | null>(null);
   const [sourceDocReadyToken, setSourceDocReadyToken] = React.useState(0);
+  // task 022: the latest file the user uploaded INTO THE CHAT of a session; set ONLY by handleSessionFileUploaded (never by a Compose-opened document).
+  const [chatUploadedFile, setChatUploadedFile] = React.useState<ChatUploadedFile | null>(null);
   // task 021 — the SAME race-safe buffer, for a natural-language "review this document" (agreement
   // review-intent) that arrives BEFORE the upload's registration has back-filled
   // `activeSourceDocRef.sessionFileId`. Reuses the SAME `sourceDocReadyToken` bump (a generic
@@ -2634,6 +2639,7 @@ export function ConversationPane(): React.JSX.Element {
       resetEventBatch();
       // Wave 3: a fresh session has no active source document and no cached uploads.
       activeSourceDocRef.current = null;
+      setChatUploadedFile(null);
       activeDocUploadCacheRef.current.clear();
       activeDocUploadInFlightRef.current.clear();
       // #2 double-classify fix: the cross-path promoted-id registry is session-scoped.
@@ -3092,6 +3098,7 @@ export function ConversationPane(): React.JSX.Element {
     [agendaFollowOnArmed, openLayoutIds, handleSurfaceLaunch]
   );
 
+  const submitTarget = selectSubmitTarget(chatUploadedFile, chatSessionId);
   const transcriptFooter = React.useMemo(
     () => (
       <>
@@ -3136,6 +3143,8 @@ export function ConversationPane(): React.JSX.Element {
             ...agendaFollowOnSlots,
           ]}
         />
+        {/* spaarke-intake-pipeline-r1 task 022 (FR-14): Submit as a request, offered ONLY for the current session's chat upload (never a Compose-opened document); a local action beside (not inside) the frozen document cards. */}
+        {submitTarget ? <SubmitAsRequestAction key={submitTarget.sessionFileId} authenticatedFetch={authenticatedFetch} bffBaseUrl={bffBaseUrl} sessionId={submitTarget.sessionId} sessionFileId={submitTarget.sessionFileId} fileName={submitTarget.fileName} /> : null}
         {reviseChipsPending ? (
           <ComposeDocActionChips onAction={handleDocAction} />
         ) : (
@@ -3165,6 +3174,9 @@ export function ConversationPane(): React.JSX.Element {
       emailPerItemCards.cardSlot,
       documentPerItemCards.cardSlot,
       activeItemFollowOnType,
+      submitTarget,
+      authenticatedFetch,
+      bffBaseUrl,
       reviseChipsPending,
       handleDocAction,
       chips.consumerChipsSlot,
