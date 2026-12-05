@@ -669,7 +669,7 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
 
-**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: In progress (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (board Type=Bug).
+**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: **Done** in code: PR #3720 merged (f610f1e252, 2026-12-05); reaches dev with the next SPA deploy from a tag (owner's go). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (closed; board Type=Bug).
 
 ## D-56 — External SPA: OutsideCounselDashboard truncated-list test fails intermittently (https://github.com/spaarke-dev/spaarke/issues/3719)
 

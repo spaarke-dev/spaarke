@@ -8,15 +8,15 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). Active: **#3713** (D-55, a service request's document listed but cannot be opened; handed over by intake-pipeline-r1 with the owner's go). |
-| **Active PR** | **#3720** `work/spa-r4-request-document-open` (bound), this worktree. SPA only: a request's document is read through the request's Documents list (`readDocumentFromList`), Download/Preview use that request's route (`__listedUnder` first in `documentParentCandidates`), Copy link hidden (`linkable`). uac-r2 agreed: no scope dimension; route used as is. Review pass done (no F); 3 commits + D-56 test fix. |
-| **Open owner question** | Merge #3720 when green? Then an SPA deploy from tag `external-spa-dev-<sha>` on the owner's go (rollback tag first; tell the owner what master carries). |
-| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-request-document-open` (PR #3720). |
+| **Active PR** | none. **#3720 merged f610f1e252** (#3713 closed), not yet on dev. SPA only: a request's document is read through the request's Documents list (`readDocumentFromList`), Download/Preview use that request's route (`__listedUnder` first in `documentParentCandidates`), Copy link hidden (`linkable`). uac-r2 agreed: no scope dimension; route used as is. Review pass done (no F); 3 commits + D-56 test fix. |
+| **Open owner question** | An SPA deploy (carries #3720) from tag `external-spa-dev-<sha>` on the owner's go (rollback tag first; tell the owner what master carries). |
+| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205` (notes only, unpushed PR). |
 | **Done 2026-12-04/05** | #3630 merged (608b7b7cb9; #3576 + #3159 closed), live on dev BFF + SPA 95d29b8643. **#3709 merged 1dc4ebb110** (auth architecture doc on master; #2534 closed). |
 | **Next** | #1840 (remove `sprk_communication_send`; repo removal, live removal needs the owner's go), #3149 (owner picks the browser checks), D-56 #3719 (dashboard test flake, next-round), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562). |
 
 ## Open owner questions
 - #3149: which of the three live browser checks to run (answer given: Chrome site-data block or simulate in the pane / one email with a remote image / a Windows contrast theme).
-- Merge #3720 (#3713) once its checks are green?
+- SPA dev deploy carrying #3720 (#3713): from tag `external-spa-dev-<sha>`, on the owner's go.
 ## #3159 + #3576 state (DONE: #3630 merged, live on dev BFF + SPA)
 - Design approved with conditions by uac-r2 and ebilling-r1:
   - one extracted definition;
