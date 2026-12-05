@@ -63,6 +63,12 @@ internal static class McpSizeMeasurement
     /// <summary>A row note that starts with this marks a case whose correct answer is a refusal (an isError result).</summary>
     private const string ExpectedRefusal = "expected refusal: ";
 
+    /// <summary>Whether <paramref name="result"/> is compose's too-long refusal, not another wrong-argument error that would also be isError.</summary>
+    private static bool IsDraftTooLong(JsonElement result) =>
+        result.TryGetProperty("structuredContent", out var body)
+        && body.TryGetProperty("reasonCode", out var code) && code.GetString() == DocumentToolSupport.InvalidArgumentReasonCode
+        && body.TryGetProperty("message", out var message) && message.GetString() == ComposeEmailTool.DraftTooLong;
+
     private sealed record Row(string Tool, string Case, string Via, int Bytes, string Note);
 
     public static async Task RunAsync(StringBuilder output, List<string> failures)
@@ -95,6 +101,10 @@ internal static class McpSizeMeasurement
             else if (!isError && refusalExpected)
             {
                 failures.Add($"size / {tool} / {@case}: expected a refusal, got a {bytes}-byte result");
+            }
+            else if (isError && refusalExpected && !IsDraftTooLong(result))
+            {
+                failures.Add($"size / {tool} / {@case}: refused for another reason: {result.GetRawText()[..Math.Min(300, result.GetRawText().Length)]}");
             }
             else if (bytes >= McpResult.MaxBytes)
             {
