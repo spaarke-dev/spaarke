@@ -92,6 +92,12 @@ public class AuthorizationService : IAuthorizationService
     /// (it answers <see langword="null"/>) is asked per id through <see cref="AuthorizeAsync"/>: one read per id, as before
     /// #3730, and an exception that escapes <see cref="AuthorizeAsync"/> escapes here without a second read. No partial
     /// answer is ever an allow: the result has exactly one entry per id.</para>
+    /// <para><b>Every id is read, decided and audit-logged, even after a deny (#3730 review pass 2, K2).</b> Unlike a
+    /// per-id loop that stops at the first deny, this method reads the whole set in one batch and runs the rule chain for
+    /// every id, so each id gets its own GRANTED / DENIED / ERROR audit line (and its own activity), including the ids after
+    /// the first deny. Callers that need one answer for the set keep the aggregate unchanged: the first deny in input
+    /// order, else the first allow (<c>InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync</c>). Only the audit
+    /// volume differs from the loop, never a decision.</para>
     /// <para>Not on <see cref="IAuthorizationService"/>: a test double of that interface would not run a default member,
     /// and the one BFF consumer (<c>InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync</c>) keeps the per-id loop for
     /// any other implementation.</para>
@@ -352,11 +358,18 @@ public class AuthorizationService : IAuthorizationService
     /// function task 004 applied to <see cref="AuthorizationContext.UserAccessToken"/> via
     /// <c>required</c>, in the shape available to a method signature.</para>
     ///
-    /// <para><b>Single source of truth.</b> The document snapshot is read from <see cref="IAccessDataSource"/>
-    /// only here and in its batch sibling <see cref="GetCallerAccessManyAsync"/> (#3730), which applies the same
-    /// no-token rule; <see cref="AuthorizeAsync"/> and <see cref="AuthorizeManyAsync"/> route through them. That makes
-    /// "capabilities derive from the same snapshot as enforcement" (FR-05 acceptance) verifiable by
-    /// grepping for <c>_accessDataSource</c> rather than something a reviewer has to take on trust.</para>
+    /// <para><b>Single source of truth.</b> The document snapshot is read from <see cref="IAccessDataSource"/> in
+    /// exactly THREE places, each of which repeats the no-token deny before it reads: here (one id), its batch sibling
+    /// <see cref="GetCallerAccessManyAsync"/> (#3730, through <see cref="AccessDataSourceBatch.ReadAsync"/>), and
+    /// <see cref="AuthorizeManyAsync"/>, which reads <c>_accessDataSource</c> DIRECTLY through
+    /// <see cref="AccessDataSourceBatch.ReadBatchAsync"/> (it needs the "no batch read" answer, which
+    /// <see cref="GetCallerAccessManyAsync"/> hides by falling back per id) and denies every id with
+    /// <c>sdap.access.deny.no_caller_token</c> before reading. <see cref="AuthorizeAsync"/> routes through this method,
+    /// as do <see cref="AuthorizeManyAsync"/>'s per-id fallbacks. All three hand the data source the same caller token
+    /// and receive the same snapshot type, so "capabilities derive from the same snapshot as enforcement" (FR-05
+    /// acceptance) stays verifiable by grepping for <c>_accessDataSource</c> (the fourth hit,
+    /// <see cref="GetCallerRecordAccessAsync"/>, is the record-scoped read, which has its own no-token deny) rather than
+    /// something a reviewer has to take on trust.</para>
     ///
     /// <para><b>Fail closed.</b> An absent token yields <see cref="AccessRights.None"/> and the data
     /// source is not consulted at all. Passing the null through would be strictly worse than denying:

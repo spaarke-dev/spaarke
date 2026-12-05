@@ -22,6 +22,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Caching;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.AccessControl;
@@ -314,6 +315,29 @@ public sealed class AccessBatchReadTests
         (await world.EntryAsync(ids[1])).Should().BeNull();
     }
 
+    [Fact]
+    public async Task CachedBatch_AMissReadLongBeforeTheBatchEnds_IsReturned_ButNotStored_WhileAFreshMissIs()
+    {
+        // #3730 review pass 2 (K1): the batch writes its misses only when the whole inner batch ends. A revocation whose
+        // eviction ran between the early document's read and that write would be undone by storing the early answer, so
+        // an answer older than MaxBatchMissAgeToCache is returned to this request but never stored.
+        await using var world = await CacheWorld.StartAsync();
+        var early = Documents[0];
+        var late = Documents[1];
+        world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
+
+        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken))!;
+        var batchEnded = DateTimeOffset.UtcNow;
+
+        snapshots[0].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write, "the early answer is still this request's answer");
+        snapshots[0].Faulted.Should().BeFalse();
+        (batchEnded - snapshots[0].CachedAt).Should().BeGreaterThan(CachedAccessDataSource.MaxBatchMissAgeToCache,
+            "the early read finished well before the batch ended (the instrument's precondition)");
+        snapshots[1].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write);
+        (await world.EntryAsync(early)).Should().BeNull("an answer read long before the batch ended is never stored");
+        (await world.EntryAsync(late)).Should().NotBeNull("an answer read as the batch ended is stored, as by the single read");
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
     // AccessDataSourceBatch.ReadAsync — a source with no complete batch reply is asked per id
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -368,6 +392,39 @@ public sealed class AccessBatchReadTests
         snapshots[1].AccessRights.Should().Be(AccessRights.None);
         snapshots[2].Faulted.Should().BeFalse("the same id in another spelling is the same document");
         snapshots[2].AccessRights.Should().Be(AccessRights.Read);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-a-guid")]
+    [InlineData(null)]
+    public async Task BatchReply_SlotWithNoGuidId_ForAGuidAsk_IsAFault(string? answeredId)
+    {
+        // #3730 review pass 2 (K3): when the asked id is a GUID, a slot naming no GUID at all names no document, so it is
+        // never taken as the asked document's answer.
+        var ids = Documents.Take(2).ToList();
+        var source = new ScriptedSource { BatchReply = asked => new[] { Allow(answeredId!), Allow(asked[1]) } };
+
+        var snapshots = await AccessDataSourceBatch.ReadAsync(source, Oid, ids, CallerToken, CancellationToken.None);
+
+        snapshots[0].ResourceId.Should().Be(ids[0], "the fault is recorded for the id that was asked");
+        snapshots[0].Faulted.Should().BeTrue();
+        snapshots[0].AccessRights.Should().Be(AccessRights.None);
+        snapshots[1].Faulted.Should().BeFalse("a slot naming its own document is still its answer");
+        snapshots[1].AccessRights.Should().Be(AccessRights.Read);
+    }
+
+    [Fact]
+    public async Task BatchReply_ANonGuidAsk_IsStillTakenByPosition()
+    {
+        // Must-not-fire control for K3: an asked id that is not a GUID cannot be compared, so its slot is taken by position.
+        var source = new ScriptedSource { BatchReply = _ => new[] { Allow("") } };
+
+        var snapshots = await AccessDataSourceBatch.ReadAsync(source, Oid, new[] { "doc-a" }, CallerToken, CancellationToken.None);
+
+        snapshots[0].Faulted.Should().BeFalse();
+        snapshots[0].AccessRights.Should().Be(AccessRights.Read);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -590,6 +647,64 @@ public sealed class AccessBatchReadTests
             ? AuthorizationResult.SystemFailureReasonCode
             : $"{expected.Split(':')[0]}:{Documents[int.Parse(expected.Split(':')[1])]}";
         batch.ReasonCode.Should().Be(expectedCode);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // SemanticSearchAuthorizationFilter — the scope=documentIds pre-check, end to end over the production stack
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task SearchDocumentIds_PreCheck_OneInnerBatch_AuthorizesOnlyReadableIds_AndNeverCachesTheFault()
+    {
+        // #3730 review pass 2 (test gap): the filter's documentIds pre-check through the REAL AuthorizationService over
+        // CachedAccessDataSource over the production DataverseAccessDataSource (FakeDataverse behind it).
+        await using var world = await CacheWorld.StartAsync();
+        var allowed = Documents[0];
+        var denied = Documents[1];
+        var faulted = Documents[2];
+        world.Dataverse.Rights[denied] = "";
+        world.Dataverse.RpaStatusFor[faulted] = 500;
+        world.Dataverse.ProbeStatusFor[faulted] = 500;
+
+        var filter = new SemanticSearchAuthorizationFilter(world.Authorization());
+        var http = SearchRequestShowingEveryDocument();
+        var request = new SemanticSearchRequest
+        {
+            Query = "contract",
+            Scope = SearchScope.DocumentIds,
+            DocumentIds = [allowed, denied, faulted],
+        };
+        var nextCalled = false;
+
+        await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(http, request), _ =>
+        {
+            nextCalled = true;
+            return ValueTask.FromResult<object?>(Results.Ok());
+        });
+
+        nextCalled.Should().BeTrue("one id is readable, so the request is allowed");
+        var authorization = http.Items[SemanticSearchAuthorization.HttpContextItemsKey].Should()
+            .BeOfType<SemanticSearchAuthorization>().Subject;
+        authorization.AuthorizedDocumentIds.Should().BeEquivalentTo(new[] { allowed },
+            "only the readable id is authorized; the denied and the faulted id are not");
+        world.Source.BatchCalls.Should().Be(1, "the three misses go to the data source as ONE batch");
+        world.Dataverse.LookupCalls.Should().Be(1, "one oid → systemuser lookup for the set");
+        world.Source.OboCalls.Should().Be(1);
+        (await world.EntryAsync(faulted)).Should().BeNull("a faulted answer is never stored (task 132)");
+        (await world.EntryAsync(allowed)).Should().NotBeNull();
+        (await world.EntryAsync(denied)).Should().NotBeNull("a legitimate None is an answer and is stored");
+    }
+
+    /// <summary>
+    /// An authenticated caller with <c>oid</c>, <c>tid</c> and a bearer token, whose external flag cannot be read (no
+    /// resolver), so the narrowing applies (fail closed) and shows every id.
+    /// </summary>
+    private static HttpContext SearchRequestShowingEveryDocument()
+    {
+        var http = RequestShowingEveryDocument();
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("oid", Oid), new Claim("tid", Tenant) }, "Test"));
+        http.Request.Headers.Authorization = $"Bearer {CallerToken}";
+        return http;
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════

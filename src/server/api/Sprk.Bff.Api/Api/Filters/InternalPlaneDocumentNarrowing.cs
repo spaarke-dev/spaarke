@@ -86,7 +86,9 @@ internal static class InternalPlaneDocumentNarrowing
     /// <remarks>Enforced by the ArchTest <c>EveryDocumentResourceGrant_GoesThroughTheNarrowingHelper</c>: a direct
     /// document-resource <c>AuthorizeAsync</c> or <c>AuthorizeManyAsync</c> anywhere else in the BFF fails it. #3730: with
     /// the production <see cref="AuthorizationService"/> the root grants are read as ONE batch
-    /// (<see cref="AuthorizationService.AuthorizeManyAsync"/>); the answer is unchanged.</remarks>
+    /// (<see cref="AuthorizationService.AuthorizeManyAsync"/>); the answer is unchanged. On that path every id is read,
+    /// decided and audit-logged, including the ids after the first deny (the per-id loop below stops at the first deny);
+    /// the aggregate is the same either way: the first deny in input order, else the first allow.</remarks>
     internal static async Task<AuthorizationResult> AuthorizeDocumentsAsync(
         HttpContext httpContext,
         IAuthorizationService authorizationService,

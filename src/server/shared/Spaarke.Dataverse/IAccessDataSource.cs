@@ -162,9 +162,9 @@ public static class AccessDataSourceBatch
     }
 
     /// <summary>
-    /// The source's batch reply, checked: one snapshot per id in input order (a null slot is a faulted
-    /// <see cref="AccessRights.None"/>), or <see langword="null"/> when the source gives no complete batch reply and the
-    /// caller must ask per id. Exceptions from the batch propagate.
+    /// The source's batch reply, checked: one snapshot per id in input order (a null slot, and for a GUID id a slot naming
+    /// another document or no GUID at all, is a faulted <see cref="AccessRights.None"/>), or <see langword="null"/> when
+    /// the source gives no complete batch reply and the caller must ask per id. Exceptions from the batch propagate.
     /// </summary>
     public static async Task<IReadOnlyList<AccessSnapshot>?> ReadBatchAsync(
         IAccessDataSource source,
@@ -192,12 +192,12 @@ public static class AccessDataSourceBatch
         {
             // A slot is the answer for the id at the same position. A slot that names another document is never taken as
             // this one's answer: it is a fault (denies, is not cached). Compared as GUIDs, since a cache hit keeps the id's
-            // own spelling; ids that are not GUIDs are taken by position, as before.
+            // own spelling; ids that are not GUIDs are taken by position, as before. When the ASKED id is a GUID, a slot
+            // whose id is blank or not a GUID names no document at all, so it is a fault too (#3730 review pass 2, K3).
             var slot = reply[i];
             if (slot is not null
-                && Guid.TryParse(slot.ResourceId, out var answered)
                 && Guid.TryParse(resourceIds[i], out var asked)
-                && answered != asked)
+                && (!Guid.TryParse(slot.ResourceId, out var answered) || answered != asked))
             {
                 slot = null;
             }

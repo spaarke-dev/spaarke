@@ -607,22 +607,32 @@ For OBO to work, the BFF API app registration **must** have:
 
 ### Debugging OBO Issues
 
-**Application Insights Query** (successful OBO):
+**A successful OBO read logs nothing at Warning or above.** Since #3730 the `[UAC-DIAG]` success lines
+(`Using OBO authentication for user context`, the `GetUserAccessManyAsync START` line, the response bodies) are
+`Debug`, so they do not reach Application Insights at the default level. Look for the failure markers instead,
+which `DataverseAccessDataSource` still logs at `Warning` (or `Error`):
+
 ```kusto
 traces
-| where message contains "UAC-DIAG"
 | where timestamp > ago(1h)
-| project timestamp, message
+| where severityLevel >= 2
+| where message has_any ("[UAC-DIAG]", "Could not find Dataverse user", "Failed to fetch access data", "OBO failed")
+| project timestamp, severityLevel, message
 | order by timestamp desc
 ```
 
-Expected log sequence:
-```
-[UAC-DIAG] Using OBO authentication for user context
-[UAC-DIAG] Set OBO token on HttpClient authorization header
-[UAC-DIAG] Dataverse user lookup successful: {systemuserid}
-[UAC-DIAG] Direct query GRANTED for user {userId} on document {documentId}
-```
+| Marker (message starts with / contains) | Level | Meaning |
+|---|---|---|
+| `[UAC-DIAG] systemuser lookup failed: {StatusCode}` / `[UAC-DIAG] systemuser lookup threw` | Warning | The oid → systemuser lookup faulted (every document of the request denies, not cached) |
+| `Could not find Dataverse user for Azure AD OID` | Warning | The lookup found no systemuser (`lookup faulted: False`) or faulted (`True`) |
+| `[UAC-DIAG] RPA-FALLBACK: RetrievePrincipalAccess returned {StatusCode}` / `returned an unparseable body` / `threw` | Warning | No RPA answer; fell back to the read probe (rights capped at Read, not cached) |
+| `[UAC-DIAG] Document query FAILED: StatusCode=` | Warning | The read probe did not return 2xx |
+| `[UAC-DIAG] Access denied: {FailureReason}` | Warning | The probe was refused (403) or the document was not found (404) |
+| `Failed to fetch access data for user` | Error | A document read (or the whole batch) threw; fail closed with None |
+| `OBO failed - ...` | Error | The MSAL on-behalf-of exchange failed |
+
+To see the success sequence, raise the `Spaarke.Dataverse.DataverseAccessDataSource` category to `Debug` on the
+App Service temporarily.
 
 **Common OBO Errors**:
 
