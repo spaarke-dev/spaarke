@@ -123,3 +123,10 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
   2. uac-r2 imports its Access icon pass.
   3. The owner runs ONE Regenerate ribbon metadata.
   4. Then the UI check, and commit the re-exported SpaarkeMaster RibbonDiff copies.
+
+## Side effect: a whole-SpaarkeMaster import carries every web resource
+
+- intake-pipeline-r1 found `sprk_spaarkeai` overwritten on dev at about 22:50Z by an older build (6,574,757 bytes). CI had uploaded master 582fa06fa7 at 21:21Z.
+- The 22:50Z write was not ours.
+- But our 21:13–22:16Z import carried `sprk_spaarkeai` from the 21:10Z export (6,581,077 bytes, the pre-21:21Z build). It was still running at 21:21Z, so it may have rewritten that content after CI's upload. It published no web resources. Facts sent to intake-pipeline-r1.
+- **Rule for later imports:** before a SpaarkeMaster import on dev, tell the sessions that deploy web resources (intake-pipeline-r1, CI's `deploy-spaarke-ai.yml`). Or import a narrower solution that holds only the tables' ribbons.
