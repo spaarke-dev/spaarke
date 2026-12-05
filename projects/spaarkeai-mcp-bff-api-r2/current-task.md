@@ -8,6 +8,7 @@
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
 > **#3206: PR #3712 MERGED 2026-12-05** (uac-r2 PASS; zip +756 B); C:\wt3206 removed. Not deployed to dev (next dev deploy from master carries it).
 > **Exact next action:**
+> - Dev deploy: owner "Yes, deploy to dev" (2026-12-05). Requested from uac-r2 for master 4dd3153167 (#3712 + #3717), on the spike base unless the owner says otherwise; the owner confirms the SHA in uac-r2's session. After LIVE: check the compose schema (to/cc maxLength 320), list_documents newest 50 + hasMore, and time a search for #3714 (owner signed in).
 > - #3717 MERGED 2026-12-05 10:31Z; C:\wt042 removed. Not on dev yet (next dev deploy from master).
 > - #3716 breakdown posted (2026-12-05): ~0.3 s of 6.5 s is r2 runner work. The rest is access checks (unified-access-control, ~1.9 s), playbook load twice and analysis create (AI platform, ~3.7 s), and the accept wait (0.65 s). Owner 2026-12-05: "have uac-r2 look in to it with a Fable level code review", including related access checks (performance or potential issues). Relayed to uac-r2 with the evidence (queued). Review DONE: #3730 (uac-r2, ~−1.5 s), #3731 (AI platform, ~−1 s), #3732 (external flag TTL, owner decision); no fail-open. uac-r2 asks the owner which to fix.
 > - #3714: no search calls on dev since 82100e5dfb; needs a fresh call (run D has no search rows).
