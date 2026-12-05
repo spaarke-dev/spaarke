@@ -127,6 +127,6 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
 ## Side effect: a whole-SpaarkeMaster import carries every web resource
 
 - intake-pipeline-r1 found `sprk_spaarkeai` overwritten on dev at about 22:50Z by an older build (6,574,757 bytes). CI had uploaded master 582fa06fa7 at 21:21Z.
-- The 22:50Z write was not ours.
+- **Confirmed by intake-pipeline-r1:** our import caused it. The live copy is exactly our 21:10Z export copy (6,581,077 bytes). The order was: CI uploaded at 21:21Z, our import (ending 22:16Z) put the older copy back, and intake's own 22:50Z publish pushed that copy live. intake-pipeline-r1 is redeploying from master; nothing is needed from us.
 - But our 21:13–22:16Z import carried `sprk_spaarkeai` from the 21:10Z export (6,581,077 bytes, the pre-21:21Z build). It was still running at 21:21Z, so it may have rewritten that content after CI's upload. It published no web resources. Facts sent to intake-pipeline-r1.
 - **Rule for later imports:** before a SpaarkeMaster import on dev, tell the sessions that deploy web resources (intake-pipeline-r1, CI's `deploy-spaarke-ai.yml`). Or import a narrower solution that holds only the tables' ribbons.
