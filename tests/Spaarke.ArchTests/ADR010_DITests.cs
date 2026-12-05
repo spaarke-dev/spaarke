@@ -465,7 +465,10 @@ public class ADR010_DITests
         // has one implementation today (Console 022, email 043 and Copilot 044 each add a door). Doubled in tests (IntakeRunTestBed
         // RecordingDoor, FrontDoorReturnTests MarkerWritingDoor). Accepted. Falsifiable: if no second door is planned any more, the
         // handler takes the concrete FrontDoorReturn and the ceiling drops by 1.
-        const int knownOneToOneCeiling = 177;
+        // ───────── Ceiling 177 → 176, 2026-12-05 (spaarke-intake-pipeline-r1 task 022) ─────────
+        // IIntakeDoorReturn now has two implementations (FrontDoorReturn and the Console door's ConsoleReturn, both over
+        // IntakeDoorReturnBase), so it is no longer a 1:1 mapping: 177 - 1 = 176. This is the second door the task 021b entry above planned for.
+        const int knownOneToOneCeiling = 176;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

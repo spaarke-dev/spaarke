@@ -109,3 +109,26 @@
 ## UI element choice
 
 A per-item action (ASSISTANT-UI-ELEMENT-CRITERIA §2, Q3), rendered locally beside the contract cards, because the contract is frozen (escalation trigger 1). The action opens a confirm dialog rather than sending a chat turn, so it is not a contract card.
+
+## Outcome (2026-12-05)
+
+- **Built as designed**, with these further deviations:
+  - **UI mount:** decision 12's fallback. The document-viewer tab id cannot be tied to a session upload, so the action mounts in the `ConversationPane` transcript footer. It is offered only for the current session's chat upload (`chatUploadedFile`, set only by `handleSessionFileUploaded`; `selectSubmitTarget`) and keyed on `sessionFileId`. Chat attachments are local files only, so no Spaarke document reaches it.
+  - **Upload:** `ConflictBehavior.Replace` on the per-request path `intake-{requestId:N}_{name}`, so a retry completes.
+  - **Error codes:** added `INTAKE_UNAVAILABLE` (transient fault, retry with the same key). A malformed id answers 404, not 400.
+  - **Retry key:** the UI keeps the key after `INTAKE_CONTAINER_REFUSED` or a post-create `INTAKE_OWNER_UNRESOLVED`, so a retry resumes the same draft request and does not create another. The type dropdown locks while the key is held.
+  - **Shared code (one copy for both doors):** `IntakeRunStarter`, `IntakeDoorReturnBase` (`FrontDoorReturn` + `ConsoleReturn`), `PostUploadFollowUp` (Front Door upload + Console) and `SessionOwnershipFilter.FindOwnedSessionAsync`. Front Door behaviour is unchanged.
+  - **Owner:** the request is owned by the acting user's business-unit default team (the resolver's `ActingUserTeam` rule, the same platform rule as the Front Door request).
+  - **ArchTest census:** `RecordOwnerAssignmentCensusTests` lists `IntakeRequestSubmitService.cs` / `sprk_servicerequest` as Waived/Permanent (a root that names no parent). The requester is recorded on the run (`sprk_initiatedby`) and the document (`sprk_createdbyperson`); no new column. **Owner and uac-r2 to confirm.**
+- **Review:**
+  - One adversarial pass (Opus) found one F1 security finding: the action was offered for Compose-opened documents too. It also found an F4 (silent 503) and three F1/F2 defects: a stale success bar, a duplicate document create under a concurrent same key, and an orphan request per retry. Two further F2s: an unlogged cache fault, and the ADR-010 ceiling (177 → 176).
+  - All of these are fixed, with tests that fail before and pass after (except the two UI-only fixes, 2 and 5).
+  - ADRs 002, 004, 008, 012, 015, 019, 021 and 032 were checked clean by the same pass.
+- **Known limits (K):**
+  - A non-.docx file submitted for NDA review is accepted, then the run holds `source_not_docx` (fails closed). A retry after the document row exists skips index and profile. A repeat more than 4 h later gets 404 (the bytes have expired). A malformed body gets the framework 400 before the door check. The filter's 401 has no `errorCode`.
+- **Tests:**
+  - ArchTests full: 2998/2998.
+  - BFF Intake/FrontDoor/SessionOwnership/ConsoleReturn: 1319 pass, 4 skipped.
+  - ADR010 + RouteAuthorizationGuard: 122.
+  - jest `src/components/conversation`: 781 (25 new action, 3 new mount).
+  - The full BFF suite hit its 50-min timeout and the host crashed under machine load. All 17 tests it reported failing pass on their own (252 + 226). The remainder of the suite runs in CI on the PR.

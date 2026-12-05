@@ -64,27 +64,25 @@ public class FrontDoorIntake
     /// </summary>
     public const int MaxAssertionReasonLength = IntakeRunState.MaxStoredAssertionReasonLength;
 
-    /// <summary>How long the hold write may take after a fault (its own budget: the caller's token may be the one that ran out).</summary>
-    private static readonly TimeSpan HoldBudget = TimeSpan.FromSeconds(15);
+    /// <summary>The door's run pass (task 022: the run-start code is <see cref="IntakeRunStarter"/>'s, shared with the Console door).</summary>
+    private static readonly IntakeRunPass Pass = new("Front Door", PassKey, EnqueuedMarker);
 
     private readonly IntakeRunStore _store;
-    private readonly JobSubmissionService _jobs;
+    private readonly IntakeRunStarter _starter;
     private readonly IntakeSubjectClassifier _classifier;
-    private readonly TimeProvider _time;
     private readonly ILogger<FrontDoorIntake> _logger;
 
     public FrontDoorIntake(
         IntakeRunStore store, JobSubmissionService jobs, IntakeSubjectClassifier classifier, TimeProvider time, ILogger<FrontDoorIntake> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _classifier = classifier ?? throw new ArgumentNullException(nameof(classifier));
-        _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _starter = new IntakeRunStarter(store, jobs, time, logger);
     }
 
     /// <summary>The deterministic key of the door's enqueue (ADR-004): the job's idempotency key and the marker's value.</summary>
-    public static string EnqueueKey(Guid requestId) => $"intake-run:{requestId:N}:{PassKey}";
+    public static string EnqueueKey(Guid requestId) => IntakeRunStarter.EnqueueKey(requestId, PassKey);
 
     /// <summary>
     /// Starts (or, for the same subject set, confirms) the request's Front Door run with <paramref name="subjectIds"/> as its subjects.
@@ -109,7 +107,6 @@ public class FrontDoorIntake
 
         var runId = IntakeRunStore.RunIdFor(requestId, PassKey);
         var correlation = string.IsNullOrWhiteSpace(correlationId) ? runId.ToString("D") : correlationId;
-        var createAttempted = false;
         try
         {
             var existing = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
@@ -191,254 +188,48 @@ public class FrontDoorIntake
             }
 
             var seed = new IntakeRunSeed(subjectIds.ToList(), classifications, asserted, reasons);
-            createAttempted = true;
-            IntakeRunCreation creation;
-            try
+            var started = await _starter.CreateAndSendAsync(
+                Pass, requestId, [.. subjectIds, .. listed], seed, initiatedBy: null, run => SameSubjects(run, subjectIds), correlation, ct)
+                .ConfigureAwait(false);
+            if (started.Outcome == IntakeRunStartOutcome.Accepted)
             {
-                creation = await _store.TryCreateRunAsync(requestId, PassKey, [.. subjectIds, .. listed], correlation, initiatedBy: null, ct, seed)
-                    .ConfigureAwait(false);
-            }
-            catch (IntakeRunOwnerRefusedException ex)
-            {
-                // Nothing was written for the run: the request stays Submitted with no run (an administrator sees it in the request list).
-                _logger.LogWarning("Front Door submit: request {RequestId} run {RunId} not created: no owner resolved ({ReasonCode})",
-                    requestId, runId, ex.RefusalCode);
-                return FrontDoorSubmitResult.OwnerUnresolved(runId);
+                _logger.LogInformation(
+                    "Front Door submit: request {RequestId} run {RunId} started with {SubjectCount} subjects, {ListedCount} listed, {CachedCount} classified, {AssertedCount} asserted, {NoteCount} notes",
+                    requestId, runId, subjectIds.Count, listed.Count, classifications.Count, asserted.Count, reasons.Count);
             }
 
-            if (!creation.Created)
-            {
-                // Task 021 review: a concurrent submit created the run first. It holds THAT submit's subjects, so it is this submit's run only
-                // when the sets match (the same rule as a resubmit); otherwise nothing is sent for this one.
-                _logger.LogInformation("Front Door submit: request {RequestId} run {RunId} was created by a concurrent submit", requestId, runId);
-                var created = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
-                if (created is null)
-                {
-                    return FrontDoorSubmitResult.Unavailable(runId);
-                }
-
-                createAttempted = false;
-                return await ResubmitAsync(requestId, runId, created, subjectIds, correlation, ct).ConfigureAwait(false);
-            }
-
-            _logger.LogInformation(
-                "Front Door submit: request {RequestId} run {RunId} created with {SubjectCount} subjects, {ListedCount} listed, {CachedCount} classified, {AssertedCount} asserted, {NoteCount} notes",
-                requestId, runId, subjectIds.Count, listed.Count, classifications.Count, asserted.Count, reasons.Count);
-
-            // 3. Current from the create on, best effort (task 021 review): a fault here must not hold a run whose send can still go. The
-            // Receive stage makes the run current anyway; until it does, the classify route can still classify (no write but its cache)
-            // and a repeated submit makes it current.
-            await MakeCurrentAfterCreateAsync(requestId, runId, ct).ConfigureAwait(false);
-
-            // 4–5. Send, then mark.
-            return await SendAsync(requestId, runId, correlation, ct).ConfigureAwait(false);
+            return FromStart(started);
         }
         catch (Exception ex)
         {
-            // Ids and the exception type only (ADR-015). 021a finding 2: a create that landed and then threw (the budget ran out after
-            // Dataverse committed it) must not leave a Pending run nobody sends and nobody can re-drive: hold it.
+            // Ids and the exception type only (ADR-015). A fault before the run's create was attempted holds nothing (the starter holds a
+            // run whose create was attempted, 021a finding 2).
             _logger.LogWarning("Front Door submit: request {RequestId} run {RunId}: the submit faulted ({ExceptionType})",
                 requestId, runId, ex.GetType().Name);
-            if (createAttempted && await HoldUnsentRunAsync(requestId, runId).ConfigureAwait(false))
-            {
-                await MakeCurrentAfterFaultAsync(requestId, runId).ConfigureAwait(false);
-                return FrontDoorSubmitResult.Accepted(runId);
-            }
-
             return FrontDoorSubmitResult.Unavailable(runId);
         }
     }
 
     /// <summary>
-    /// The same request submitted again: the same subject set returns the same run (making it current and sending it if it still awaits its
-    /// first send); any other set is refused.
+    /// The same request submitted again: the same subject set returns the same run (the starter makes it current and sends it if it still
+    /// awaits its first send); any other set is refused.
     /// </summary>
     private async Task<FrontDoorSubmitResult> ResubmitAsync(
-        Guid requestId, Guid runId, IntakeRunSnapshot existing, IReadOnlyList<Guid> subjectIds, string correlation, CancellationToken ct)
-    {
-        if (existing.RequestId != requestId || existing.JobType != (int)ProcessingJobType.IntakeRun)
-        {
-            _logger.LogWarning("Front Door submit: run {RunId} exists but is not request {RequestId}'s intake run", runId, requestId);
-            return FrontDoorSubmitResult.Unavailable(runId);
-        }
+        Guid requestId, Guid runId, IntakeRunSnapshot existing, IReadOnlyList<Guid> subjectIds, string correlation, CancellationToken ct) =>
+        FromStart(await _starter.ResubmitAsync(Pass, requestId, runId, existing, run => SameSubjects(run, subjectIds), correlation, ct).ConfigureAwait(false));
 
-        if (existing.State.SubjectDocumentIds is not { } stored || !stored.ToHashSet().SetEquals(subjectIds))
-        {
-            _logger.LogInformation("Front Door submit: request {RequestId} run {RunId} was submitted with other documents", requestId, runId);
-            return FrontDoorSubmitResult.AlreadySubmitted(runId);
-        }
+    /// <summary>True when the run was started with exactly this subject set (order-insensitive).</summary>
+    private static bool SameSubjects(IntakeRunSnapshot run, IReadOnlyList<Guid> subjectIds) =>
+        run.State.SubjectDocumentIds is { } stored && stored.ToHashSet().SetEquals(subjectIds);
 
-        await MakeCurrentAsync(requestId, runId, ct).ConfigureAwait(false);
-        if (!AwaitsItsFirstSend(existing, requestId))
+    private static FrontDoorSubmitResult FromStart(IntakeRunStartResult started) =>
+        started.Outcome switch
         {
-            _logger.LogInformation("Front Door submit: request {RequestId} run {RunId} was already submitted; nothing new is sent", requestId, runId);
-            return FrontDoorSubmitResult.Accepted(runId);
-        }
-
-        return await SendAsync(requestId, runId, correlation, ct).ConfigureAwait(false);
-    }
-
-    private async Task MakeCurrentAsync(Guid requestId, Guid runId, CancellationToken ct)
-    {
-        if (!await _store.MakeCurrentRunAsync(requestId, runId, ct).ConfigureAwait(false))
-        {
-            _logger.LogWarning("Front Door submit: run {RunId} could not become request {RequestId}'s current run", runId, requestId);
-        }
-    }
-
-    /// <summary>
-    /// Right after the create, best effort (task 021 review): a fault is logged (ids and the exception type) and the submit goes on to send.
-    /// The caller's own cancellation still propagates.
-    /// </summary>
-    private async Task MakeCurrentAfterCreateAsync(Guid requestId, Guid runId, CancellationToken ct)
-    {
-        try
-        {
-            await MakeCurrentAsync(requestId, runId, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Front Door submit: run {RunId} of request {RequestId} not made current after its create ({ExceptionType}); sending it anyway",
-                runId, requestId, ex.GetType().Name);
-        }
-    }
-
-    /// <summary>After a fault, best effort and under its own budget: the held run becomes current, so the request reads as submitted.</summary>
-    private async Task MakeCurrentAfterFaultAsync(Guid requestId, Guid runId)
-    {
-        using var budget = new CancellationTokenSource(HoldBudget);
-        try
-        {
-            await _store.MakeCurrentRunAsync(requestId, runId, budget.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Front Door submit: run {RunId}: not made current after a fault ({ExceptionType})", runId, ex.GetType().Name);
-        }
-    }
-
-    private async Task<FrontDoorSubmitResult> SendAsync(Guid requestId, Guid runId, string correlation, CancellationToken ct)
-    {
-        var key = EnqueueKey(requestId);
-        var job = IntakeRunJobHandler.CreateJob(requestId, runId, correlation);
-        job.IdempotencyKey = key;
-        try
-        {
-            await _jobs.SubmitJobAsync(job, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Front Door submit: request {RequestId} run {RunId}: the job could not be sent ({ExceptionType}); holding the run ({ReasonCode})",
-                requestId, runId, ex.GetType().Name, IntakeRunCodes.EnqueueFailed);
-            return await HoldUnsentRunAsync(requestId, runId).ConfigureAwait(false)
-                ? FrontDoorSubmitResult.Accepted(runId)
-                : FrontDoorSubmitResult.Unavailable(runId);
-        }
-
-        try
-        {
-            await _store.MarkContinuationEnqueuedAsync(runId, EnqueuedMarker, key, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // The job was sent: a missing marker costs at most one harmless extra job on a repeated submit (the run is idempotent).
-            _logger.LogWarning("Front Door submit: request {RequestId} run {RunId}: enqueued, but the marker was not written ({ExceptionType})",
-                requestId, runId, ex.GetType().Name);
-            return FrontDoorSubmitResult.Accepted(runId);
-        }
-
-        _logger.LogInformation("Front Door submit: request {RequestId} run {RunId} enqueued", requestId, runId);
-        return FrontDoorSubmitResult.Accepted(runId);
-    }
-
-    /// <summary>
-    /// True when the existing run is this request's intake run and no job of it is known to have been sent or worked on: Pending, no
-    /// stage completed, not held, no live claim, no marker. Only such a run is sent (again). A claim older than
-    /// <see cref="IntakeRunStore.ClaimLease"/> counts as absent (task 021 review): it is the claim of a hold whose write and release both
-    /// failed (or of a delivery that died), and <see cref="IntakeRunStore.TryClaimAsync"/> takes such a claim over too.
-    /// </summary>
-    private bool AwaitsItsFirstSend(IntakeRunSnapshot run, Guid requestId) =>
-        run.RequestId == requestId
-        && run.JobType == (int)ProcessingJobType.IntakeRun
-        && run.Status == (int)ProcessingJobStatus.Pending
-        && run.State.Completed.Count == 0
-        && run.State.Held is null
-        && (run.State.Claim is null || _time.GetUtcNow() - run.State.Claim.At >= IntakeRunStore.ClaimLease)
-        && !run.State.Markers.ContainsKey(EnqueuedMarker);
-
-    /// <summary>
-    /// The hold of a run whose first send failed or is unknown: through the store's own claim and fenced write, as the orchestrator holds a
-    /// run. Never throws.
-    /// </summary>
-    /// <returns>
-    /// True when the run is accounted for: held now, or no longer waiting for its first send (a delivery claimed it or worked on it). False
-    /// when there is no run, or the hold was not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
-    /// </returns>
-    private async Task<bool> HoldUnsentRunAsync(Guid requestId, Guid runId)
-    {
-        using var budget = new CancellationTokenSource(HoldBudget);
-        string? owner = null;
-        try
-        {
-            var run = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
-            if (run is null)
-            {
-                return false;
-            }
-
-            if (!AwaitsItsFirstSend(run, requestId))
-            {
-                return true;
-            }
-
-            var claimOwner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
-            if (await _store.TryClaimAsync(run, claimOwner, budget.Token).ConfigureAwait(false) is null)
-            {
-                _logger.LogInformation("Front Door submit: run {RunId} was claimed by a delivery; not held", runId);
-                return true;
-            }
-
-            owner = claimOwner;
-            await _store.WriteRunAsync(
-                runId,
-                claimOwner,
-                s => s.Held = new IntakeRunHold(IntakeRunStage.Receive.ToString(), IntakeRunCodes.EnqueueFailed, _time.GetUtcNow()),
-                new Dictionary<string, object>
-                {
-                    [IntakeRunStore.RunCurrentStage] = IntakeRunStage.Receive.ToString(),
-                    [IntakeRunStore.RunErrorCode] = IntakeRunCodes.EnqueueFailed,
-                    [IntakeRunStore.RunErrorMessage] = IntakeRunJobHandler.AttentionText(runId, IntakeRunStage.Receive, IntakeRunCodes.EnqueueFailed, null),
-                },
-                release: true,
-                budget.Token).ConfigureAwait(false);
-            _logger.LogWarning("Front Door submit: run {RunId} held at {Stage} ({ReasonCode})", runId, IntakeRunStage.Receive, IntakeRunCodes.EnqueueFailed);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning("Front Door submit: run {RunId}: the hold after a failed send was not written ({ExceptionType})", runId, ex.GetType().Name);
-            if (owner is not null)
-            {
-                // 021a finding 1: the hold took the claim and its write failed. Left in place, the claim keeps every later submit from
-                // sending the run, and the re-drive answers NOT_HELD, until IntakeRunStore.ClaimLease has passed. Best effort: if this release
-                // fails too, the first submit after the lease sends the run (AwaitsItsFirstSend treats an older claim as absent).
-                try
-                {
-                    await _store.ReleaseClaimAsync(runId, owner, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception release)
-                {
-                    _logger.LogWarning("Front Door submit: run {RunId}: the hold's claim was not released ({ExceptionType})", runId, release.GetType().Name);
-                }
-            }
-
-            return false;
-        }
-    }
+            IntakeRunStartOutcome.Accepted => FrontDoorSubmitResult.Accepted(started.RunId),
+            IntakeRunStartOutcome.AlreadySubmitted => FrontDoorSubmitResult.AlreadySubmitted(started.RunId),
+            IntakeRunStartOutcome.OwnerUnresolved => FrontDoorSubmitResult.OwnerUnresolved(started.RunId),
+            _ => FrontDoorSubmitResult.Unavailable(started.RunId),
+        };
 }
 
 /// <summary>The requester's note on one ticked document (design §8). The reason is data: never logged, never shown, never prompted with.</summary>

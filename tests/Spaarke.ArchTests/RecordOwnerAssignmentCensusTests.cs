@@ -280,6 +280,16 @@ public class RecordOwnerAssignmentCensusTests
             "A Direct (two-party) thread has no regarding record and is private by per-participant shares — per-user by "
             + "design (task 146 constraint 'per-user artifacts'; escalation E2).",
             WaiverKind.Permanent),
+        new CensusEntry("IntakeRequestSubmitService.cs", "sprk_servicerequest", 1, Disposition.Waived,
+            "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's request is a ROOT that names no parent record at create (the "
+            + "chat-session upload is the only input; the file is filed on the request afterwards, not the request on a record). Like "
+            + "ExternalIntakeEndpoints (UnscannedWriters: the Front Door's own request, owned by the requester's business unit default "
+            + "team) it is owned by the acting user's default team, resolved by the one owner question BEFORE the create "
+            + "(RecordOwnershipContext WhenUnfiled = ActingUserTeam; OwnerWriteEntry below); a refusal creates nothing (403 / 500). It is "
+            + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
+            + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
+            + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns.",
+            WaiverKind.Permanent),
         new CensusEntry("MessagingThreadKeyStrategy.cs", "sprk_communicationchannelref", 1, Disposition.Waived,
             "The ACS thread-key mapping row: a transport key (ACS thread id → thread), no record content or "
             + "participants; read only by the BFF app-only.",
@@ -679,6 +689,9 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
             + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
+            + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("DocumentCheckoutService.cs", "CreateFileVersionAsync", 1, OwnerWriteKind.Routed,
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,

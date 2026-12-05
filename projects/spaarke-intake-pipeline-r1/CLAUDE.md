@@ -119,6 +119,7 @@ All dated 2026-11-25; rationale in `design.md` §13/§10.1, `spec.md` "Owner Cla
     - Changes are additive only: new methods or optional fields, and no change to the four existing methods or to `AgreementEditPlan`.
     - Specialist writes the code; we review the facade diff.
     - **Tell specialist if our Phase 1 close date moves, or if anything we ship changes `AgreementEditPlan`.**
+  - Owner D-A13 (2026-12-05, relayed by specialist; #3737): Microsoft's Legal for Cowork is off for Spaarke users, so Spaarke owns general contract review (MSA, services, licence, DPA…), not only NDAs. Specialist's Wave C `IAgreementAi` proposal therefore adds a contract-type profile, still additive only, specialist writes and we review. Intake's own scope is unchanged.
   - Agree any `IAgreementAi` change with specialist before either side codes it. The intake NDA harness is the existing consumer, so its tests must stay green. A change to the facade's contract goes to the owner (root §6, API contract).
 - **`spaarke-ai-platform-consolidation-r1`** (session local_eb6b8a72-956c-4807-9ba2-543f707c39e9; owner decision 2026-12-04, its design §5/§12):
   - it will extract the request-agnostic core of `IntakeRunJobHandler`/`IntakeRunStore` as the durable run mode for coded workflows;

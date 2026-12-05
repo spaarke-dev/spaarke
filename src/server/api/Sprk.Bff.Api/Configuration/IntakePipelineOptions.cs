@@ -90,9 +90,9 @@ public sealed class IntakePipelineOptions
     /// <summary>
     /// The doors that are OFF when <see cref="Doors"/> has no entry for them (task 021a review finding 3, main-session decision
     /// 2026-12-02): the Front Door writes the task 010 request columns, which exist only on stamps that have them, so it ships off and a
-    /// stamp turns it on explicitly (<c>IntakePipeline__Doors__FrontDoor=true</c>). Every other door keeps "absent means enabled".
+    /// stamp turns it on explicitly (<c>IntakePipeline__Doors__FrontDoor=true</c>). Task 022 (owner-approved note 022-console-door.md, decision 11): the Console door ships off the same way (<c>IntakePipeline__Doors__Console=true</c>), because it writes the same request columns. Every other door keeps "absent means enabled".
     /// </summary>
-    public static readonly IReadOnlySet<string> DoorsOffUnlessEnabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FrontDoor" };
+    public static readonly IReadOnlySet<string> DoorsOffUnlessEnabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FrontDoor", "Console" };
 
     /// <summary>
     /// The door's switch in <see cref="Doors"/>; with no entry, true, except for a door in <see cref="DoorsOffUnlessEnabled"/>.

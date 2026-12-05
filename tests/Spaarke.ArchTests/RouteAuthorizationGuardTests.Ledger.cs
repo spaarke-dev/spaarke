@@ -363,6 +363,15 @@ public partial class RouteAuthorizationGuardTests
             + "fault are one 404 with no data. The read is app-only (IntakeRunStore, intake job type only, status columns only); a read "
             + "fault after authorization is 503; an output document id is shown only when it is filed on the request and the caller can "
             + "read it (IntakeRunStatusService.CallerReadableOutputs, asked as the caller; an unknown answer is 503)."),
+        new GovernedFile("Api/Intake/IntakeSubmitEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/intake/requests (spaarke-intake-pipeline-r1 task 022, FR-14) -- the Console door: submit ONE file the caller uploaded "
+            + "into their own chat session as one service request. The route carries the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>: "
+            + "the door switch (503), the idempotency key and request type (400), then the session named in the body must be the caller's own "
+            + "(SessionOwnershipFilterExtensions.FindOwnedSessionAsync, the SessionOwnershipFilter lookup; a missing, unowned or another "
+            + "user's session is the one 404, and so is a file not in that session's upload manifest). The bytes are read from the session's "
+            + "own upload cache, never from a caller-named id. The request is owned by the caller's default team through the owner "
+            + "resolver (ActingUserTeam; a refusal creates nothing: 403 / 500); the container is the resolver's fallback container only "
+            + "(a secure or fail-closed answer is 422)."),
         new GovernedFile("Api/FieldMappings/FieldMappingEndpoints.cs", Scope.RouteLevelGate,
             "field-mapping configuration reads, type validation, and the push route: Read on the source as the caller, children "
             + "read and written impersonated (task 166; sweep S-67)."),
@@ -1369,7 +1378,10 @@ public partial class RouteAuthorizationGuardTests
     // 160 -> 161 (2026-12-02, spaarke-intake-pipeline-r1 task 021c-4). Net +1: Api/ExternalAccess/ExternalIntakeClassificationEndpoints.cs
     // ADDED -- POST /api/v1/external/servicerequests/{id:guid}/documents/{documentId:guid}/classification (GroupGated; the decision is
     // in the handler: HandlerDecisions below, the upload route's RightsForDocumentParentAsync). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 161;
+    // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
+    // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
+    // chat session). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 162;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1537,6 +1549,12 @@ public partial class RouteAuthorizationGuardTests
             + "CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync (IntakeRunStatusService.cs:126) and answers None for no "
             + "token, an empty id and any fault (:121, :132); the filter itself requires Read in AccessRights (IntakeRunStatusEndpoints.cs:128); "
             + "a refusal, a missing service or an unparsable id is the one 404 (:124, :130)."),
+        new CreditedForm("AddEndpointFilter<IntakeSubmitAuthorizationFilter>", "Api/Intake/IntakeSubmitAuthorizationFilter.cs",
+            "spaarke-intake-pipeline-r1 task 022: the route acts only on a session the caller owns: the one lookup of "
+            + "SessionOwnershipFilterExtensions.FindOwnedSessionAsync (OwnerOid equals the caller; the same rule as AddSessionOwnershipFilter, "
+            + "SessionOwnershipFilter.cs:217) answers the one 404 for a missing, unowned or foreign session or a missing chat store "
+            + "(IntakeSubmitAuthorizationFilter.cs:61-64, :71-74); a caller with no identity is 401 (:55-58); the door switch off is 503 before "
+            + "anything is read (:30-34). It creates nothing itself."),
         new CreditedForm("AddEndpointFilter<ExternalIntakeRunStatusAuthorizationFilter>", "Api/ExternalAccess/ExternalIntakeRunStatusEndpoints.cs",
             "spaarke-intake-pipeline-r1 task 024: the caller must be the route's service request's requester, from the message routes' "
             + "servicerequests requester scope (ExternalMessageEndpoints.GetRecordRightsDecisionAsync, "
@@ -2919,6 +2937,12 @@ public partial class RouteAuthorizationGuardTests
                 + "ICommunicationAccessFilter's job') false for twelve routes (S-07, S-33..S-35, S-58..S-62). Since task 161 the "
                 + "per-record decision is CommunicationRecordAuthorizationFilter, attached AFTER this filter in each such route's "
                 + "chain and credited in its own right; routes carrying ONLY this filter must scope their reads in the handler.",
+            ["IntakeSubmitAuthorizationFilter"] =
+                "spaarke-intake-pipeline-r1 task 022: decides from an OWNER COMPARISON, not a decision service: the session named in the "
+                + "body must be the caller's own (SessionOwnershipFilterExtensions.FindOwnedSessionAsync, OwnerOid equals the caller; "
+                + "the SessionOwnershipFilter lookup), else the one 404; plus the door switch and the body validation. It reads no record "
+                + "right because the route names no record: the request it creates is the caller's own, owned by their default team "
+                + "through the owner resolver.",
             ["WorkspaceAuthorizationFilter"] =
                 "Resolves the caller's oid, denies 401 when absent, and stashes it in HttpContext.Items. A claim-resolution "
                 + "precondition by construction; it earns no Rule A credit.",
