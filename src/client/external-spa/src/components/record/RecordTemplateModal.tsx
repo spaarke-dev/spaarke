@@ -155,6 +155,12 @@ export interface RecordTemplateModalProps {
   seed?: DetailRecord;
   /** Task 015. How this opening reads its record again (a child opened from a list re-reads that list). Absent = the entity's reader. */
   readRecord?: (id: string) => Promise<DetailRecord>;
+  /**
+   * #3713. False when a link to this record could not open it: the record was read through the list it was opened from (a
+   * service request's document) and a `?record=` link reads it on its own, which the caller may not do. Copy link is then
+   * hidden, not offered to fail. Absent = offered (every other opening).
+   */
+  linkable?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +290,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   nested = false,
   seed,
   readRecord,
+  linkable = true,
 }) => {
   const styles = useStyles();
   const isPhone = useIsPhoneWidth();
@@ -468,7 +475,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   // shown while its owner offers it; the rest are hidden, not disabled.
   const handlers: Partial<Record<RecordToolbarActionId, () => void | Promise<void>>> = {
     ...(holdNavigation ? {} : { refresh: handleRefresh }),
-    copyLink: handleCopyLink,
+    ...(linkable ? { copyLink: handleCopyLink } : {}),
   };
   // Every action this record's config lists, in the toolbar or in a section's header (task 009).
   const actionIds = recordActionIdsOf(config);

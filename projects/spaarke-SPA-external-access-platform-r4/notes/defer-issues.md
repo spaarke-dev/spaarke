@@ -659,4 +659,14 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
 
-**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (board Type=Bug).
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: **Done** — `/me` per-entry `canInvite` (with `canListIssuedGrants`, `canRevokeIssuedGrants`, `canSubmitInvoice`) shipped in #3630 (merged 608b7b7cb9, 2026-12-04), live on dev BFF and SPA. Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (closed; board Type=Bug).
+
+## D-55 — External SPA: a document filed only on a service request is listed but cannot be opened (https://github.com/spaarke-dev/spaarke/issues/3713)
+
+**Found.** 2026-12-04, by intake-pipeline-r1 on dev (a service request, signed in as its requester); handed to spa-r4 with the owner's go. uac-r2 agreed the approach.
+
+**What.** The request's Documents section lists the document (the list comes from the request's own documents route). Selecting the name opens the document record, which reads itself through the module fetch seam. The documents module reaches a document only through a project, matter or work assignment, so a request-only document is not in the caller's set and the view says "You don't have access to this record". Download and Preview inside the opened document also try only the project, matter and work-assignment routes (`documentParentCandidates`). The failure is closed: nothing is exposed.
+
+**Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
+
+**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: In progress (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (board Type=Bug).

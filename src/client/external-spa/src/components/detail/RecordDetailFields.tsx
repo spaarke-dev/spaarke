@@ -338,6 +338,32 @@ const DOCUMENT_PARENT_LINKS: ReadonlyArray<{ attribute: string; root: DocumentRo
 const LINK_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMPTY_LINK_GUID = '00000000-0000-0000-0000-000000000000';
 
+/**
+ * The record whose Documents list a document was opened from (#3713). Set only by the SPA (`documentRecordFromListRow`,
+ * DocumentsSection.tsx), never read from a server row: a Dataverse column name cannot start with `__`. It names the record
+ * the user already has open, so its documents route is asked first; that route checks the record and the document for the
+ * caller exactly as it does for the list's own Download (no id or flag skips the check, and no URL is taken from a response).
+ * A service request's documents are reachable ONLY through its own route, so for them this is the one candidate.
+ */
+export const DOCUMENT_LISTED_UNDER = '__listedUnder';
+
+const DOCUMENT_ROOTS: ReadonlySet<string> = new Set<DocumentRoot>([
+  'projects',
+  'matters',
+  'workassignments',
+  'servicerequests',
+]);
+
+/** The `DOCUMENT_LISTED_UNDER` value of a record, or null when absent or malformed. */
+function listedUnderOf(record: DetailRecord): DocumentParentCandidate | null {
+  const raw = record[DOCUMENT_LISTED_UNDER];
+  if (!raw || typeof raw !== 'object') return null;
+  const { root, id } = raw as { root?: unknown; id?: unknown };
+  if (typeof root !== 'string' || !DOCUMENT_ROOTS.has(root)) return null;
+  if (typeof id !== 'string' || !LINK_GUID.test(id) || id === EMPTY_LINK_GUID) return null;
+  return { root: root as DocumentRoot, id };
+}
+
 /** The id out of a lookup value: an entity reference (`{ id }`, as the module fetch serialises it) or a bare id string. */
 function lookupId(raw: unknown): string | null {
   let id: unknown = raw;
@@ -357,9 +383,14 @@ function lookupId(raw: unknown): string | null {
  */
 export function documentParentCandidates(record: DetailRecord): DocumentParentCandidate[] {
   const candidates: DocumentParentCandidate[] = [];
+  // #3713: the record the document was listed under comes first (the route that listed it); the typed links follow.
+  const listedUnder = listedUnderOf(record);
+  if (listedUnder) candidates.push(listedUnder);
   for (const { attribute, root } of DOCUMENT_PARENT_LINKS) {
     const id = lookupId(record[attribute] ?? record[`_${attribute}_value`]);
-    if (id) candidates.push({ root, id });
+    if (id && !candidates.some(c => c.root === root && c.id.toLowerCase() === id.toLowerCase())) {
+      candidates.push({ root, id });
+    }
   }
   return candidates;
 }
