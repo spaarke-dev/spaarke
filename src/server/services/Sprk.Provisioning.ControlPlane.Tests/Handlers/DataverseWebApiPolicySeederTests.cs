@@ -17,6 +17,9 @@
 //   - Rule domain: an existing policy row of another rule domain (Billing, Docketing, an unknown value, a value of the wrong type) is
 //     Failed before any write for it; an empty, null or Ontology domain is ours (RuleDomains, the port of the BFF allowlist).
 //   - Read-back mismatch, HTTP errors, token failure -> Failed.
+//   - ISS-065, unevaluable rules: a NEW policy whose rule reads a table or column the stamp lacks is created DISABLED and named in the
+//     result; with every column present it is created enabled; an attribute-metadata read failure other than 404 is Failed; an existing row
+//     is neither read against the metadata nor written.
 //   - DI: registered in H12b right after the worklist seeder.
 //
 // ADR-038: a real HttpClient over a hand-rolled, stateful HttpMessageHandler (an in-memory Dataverse; no Mock<HttpMessageHandler>) and a
@@ -986,6 +989,131 @@ public sealed partial class DataverseWebApiPolicySeederTests
         return id;
     }
 
+    // ======================= ISS-065: a rule the stamp cannot evaluate is created disabled =======================
+
+    private static readonly Guid IntakeTriage = EmbeddedDefinition("intake-approval.policies.json").Policies.Single(p => p.Code == "POL-INTAKE-TRIAGE").PolicyId;
+    private static readonly Guid IntakeApproval = EmbeddedDefinition("intake-approval.policies.json").Policies.Single(p => p.Code == "POL-INTAKE-APPROVAL").PolicyId;
+
+    [Fact]
+    public async Task AMissingColumn_CreatesThePolicyDisabled_AndNamesIt()
+    {
+        var fake = new FakeDataverse();
+        fake.MissingColumns.Add("sprk_servicerequest.sprk_intakestage");
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("POL-INTAKE-TRIAGE created disabled: sprk_servicerequest.sprk_intakestage missing")
+            .And.Contain("POL-INTAKE-APPROVAL created disabled: sprk_servicerequest.sprk_intakestage missing")
+            .And.Contain("DISABLED");
+        PolicyPost(fake, IntakeTriage).GetProperty("sprk_enabled").GetBoolean().Should().BeFalse();
+        PolicyPost(fake, IntakeApproval).GetProperty("sprk_enabled").GetBoolean().Should().BeFalse();
+        fake.Policies[IntakeTriage]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse();
+        // Only the unevaluable policies are disabled; the rest stay on by default.
+        PolicyPost(fake, TaskOverdue).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
+        PolicyPost(fake, MatterNoBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
+        // The policy and its versions are still created (an administrator enables it once the column exists).
+        fake.Policies.Should().HaveCount(7);
+        fake.Versions.Should().HaveCount(9);
+    }
+
+    [Fact]
+    public async Task AMissingTable_OrAMissingJoinOrFilterColumn_OfAClause_CreatesThePolicyDisabled()
+    {
+        var fake = new FakeDataverse();
+        fake.MissingTables.Add("sprk_servicerequest");        // the subject table: 404
+        fake.MissingColumns.Add("sprk_budget.sprk_matter");   // the notExists clause's join path
+        fake.MissingColumns.Add("sprk_event.sprk_duedate");   // a `when` column of the subject
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("POL-INTAKE-TRIAGE created disabled: sprk_servicerequest missing")
+            .And.Contain("POL-MATTER-NOBUDGET created disabled: sprk_budget.sprk_matter missing")
+            .And.Contain("POL-TASK-OVERDUE created disabled: sprk_event.sprk_duedate missing")
+            .And.Contain("POL-TASK-DUESOON created disabled: sprk_event.sprk_duedate missing");
+        var disabled = new[] { IntakeTriage, IntakeApproval, MatterNoBudget, TaskOverdue }.Concat(
+            EmbeddedDefinition("do-lane.policies.json").Policies.Where(p => p.Code == "POL-TASK-DUESOON").Select(p => p.PolicyId));
+        foreach (var id in disabled)
+        {
+            fake.Policies[id]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse(id.ToString());
+        }
+
+        // The other two do-lane policies read nothing that is missing.
+        fake.Policies.Values.Count(p => p["sprk_enabled"]!.GetValue<bool>()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task EveryColumnPresent_CreatesEveryPolicyEnabled_AndReadsEachTableOnce()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().NotContain("DISABLED").And.NotContain("created disabled");
+        fake.Policies.Values.Should().OnlyContain(p => p["sprk_enabled"]!.GetValue<bool>());
+        var reads = fake.Requests.Where(r => r.Method == "GET" && r.Path.EndsWith("/Attributes", StringComparison.Ordinal)).Select(r => r.Path).ToList();
+        reads.Should().OnlyHaveUniqueItems("each table's attributes are read once per run, whatever number of policies read it")
+            .And.HaveCount(6, "sprk_event, sprk_workassignment, sprk_todo, sprk_servicerequest, sprk_matter, sprk_budget");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task AnAttributeMetadataReadFailure_OtherThan404_FailsTheSeed_NeverASilentDisable(HttpStatusCode status)
+    {
+        var fake = new FakeDataverse();
+        fake.FailGets["EntityDefinitions(LogicalName='sprk_servicerequest')"] = status;
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain(((int)status).ToString()).And.Contain("EntityDefinitions(LogicalName='sprk_servicerequest')/Attributes");
+        fake.Policies.Should().NotContainKey(IntakeTriage, "no intake policy is written when its metadata cannot be read")
+            .And.NotContainKey(IntakeApproval);
+    }
+
+    [Fact]
+    public async Task AnAttributeListThatIsEmptyOrAbsent_FailsTheSeed_NeverEveryColumnMissing()
+    {
+        foreach (var raw in new[] { "{\"value\":[]}", "{}" })
+        {
+            var fake = new FakeDataverse();
+            fake.RawGets["EntityDefinitions(LogicalName='sprk_servicerequest')/Attributes"] = raw;
+            var seeder = BuildSeeder(fake, out _);
+
+            var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+            result.Status.Should().Be(AppConfigSeederStatus.Failed, raw);
+            result.Diagnostic.Should().Contain("sprk_servicerequest").And.Contain("unknown");
+            fake.Policies.Should().NotContainKey(IntakeTriage, raw);
+        }
+    }
+
+    [Fact]
+    public async Task AnExistingRow_IsNeverJudgedAgainstTheMetadata_AndItsEnabledIsNeverWritten()
+    {
+        var fake = new FakeDataverse();
+        (await BuildSeeder(fake, out _).SeedAsync(Input(), CancellationToken.None)).Status.Should().Be(AppConfigSeederStatus.Ok);
+        fake.Policies[IntakeTriage]["sprk_enabled"].Should().NotBeNull();
+        fake.Policies[IntakeTriage]["sprk_enabled"]!.GetValue<bool>().Should().BeTrue();
+        fake.MissingColumns.Add("sprk_servicerequest.sprk_intakestage");   // the column is gone from the stamp on the second run
+        fake.Requests.Clear();
+
+        var result = await BuildSeeder(fake, out _).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Writes.Should().BeEmpty("an existing row's sprk_enabled is never written");
+        fake.Requests.Should().NotContain(r => r.Path.EndsWith("/Attributes", StringComparison.Ordinal), "an existing row is not judged against the metadata");
+        result.Diagnostic.Should().NotContain("created disabled");
+        fake.Policies[IntakeTriage]["sprk_enabled"]!.GetValue<bool>().Should().BeTrue();
+    }
+
     // ======================= DI =======================
 
     [Fact]
@@ -1073,6 +1201,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
         public Dictionary<Guid, JsonObject> Versions { get; } = new();
 
         public bool DropOwnerBind { get; set; }
+
+        /// <summary>"table.column" the stamp's solution lacks (removed from that table's attribute list).</summary>
+        public HashSet<string> MissingColumns { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Tables the stamp lacks: their attribute metadata answers 404.</summary>
+        public HashSet<string> MissingTables { get; } = new(StringComparer.Ordinal);
 
         /// <summary>When set, a created sprk_policy row stores this sprk_enabled whatever the POST said (a service default overriding it).</summary>
         public bool? EnabledOnCreateOverride { get; set; }
@@ -1164,6 +1298,19 @@ public sealed partial class DataverseWebApiPolicySeederTests
             if (path.EndsWith("/WhoAmI", StringComparison.Ordinal))
             {
                 return Ok(new JsonObject { ["UserId"] = UserId.ToString("D") }.ToJsonString());
+            }
+
+            var attributes = AttributesPath().Match(path);
+            if (attributes.Success)
+            {
+                var table = attributes.Groups[1].Value;
+                if (MissingTables.Contains(table))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{\"error\":{\"message\":\"Could not find an entity\"}}") };
+                }
+
+                var present = RuleReads().GetValueOrDefault(table, []).Concat([table + "id"]).Where(c => !MissingColumns.Contains($"{table}.{c}"));
+                return Ok(new JsonObject { ["value"] = new JsonArray(present.Select(c => (JsonNode)new JsonObject { ["LogicalName"] = c }).ToArray()) }.ToJsonString());
             }
 
             var metadata = MetadataPath().Match(path);
@@ -1318,6 +1465,47 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         [GeneratedRegex(@"EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)")]
         private static partial Regex MetadataPath();
+
+        [GeneratedRegex(@"EntityDefinitions\(LogicalName='(\w+)'\)/Attributes$")]
+        private static partial Regex AttributesPath();
+
+        /// <summary>table -> every column the embedded rule bodies read of it (the stamp that carries the whole solution).</summary>
+        private static Dictionary<string, HashSet<string>> RuleReads()
+        {
+            var reads = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            void Add(string table, string column)
+            {
+                if (!reads.TryGetValue(table, out var set))
+                {
+                    reads[table] = set = new HashSet<string>(StringComparer.Ordinal);
+                }
+
+                set.Add(column);
+            }
+
+            foreach (var version in PolicyDefinition.Embedded.SelectMany(d => d.Policies).SelectMany(p => p.Versions))
+            {
+                var body = version.RuleBody.AsObject();
+                var subject = body["subject"]!.GetValue<string>();
+                Add(subject, subject + "id");
+                foreach (var field in body["when"]!.AsObject())
+                {
+                    Add(subject, field.Key);
+                }
+
+                foreach (var clause in body["all"]!.AsArray().Select(c => c!.AsObject()))
+                {
+                    var related = (clause["exists"] ?? clause["notExists"])!.GetValue<string>();
+                    Add(related, clause["path"]!.GetValue<string>());
+                    foreach (var field in clause["filter"]!.AsObject())
+                    {
+                        Add(related, field.Key);
+                    }
+                }
+            }
+
+            return reads;
+        }
 
         [GeneratedRegex(@"eq ([0-9a-fA-F-]{36})")]
         private static partial Regex FilterId();
