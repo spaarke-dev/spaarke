@@ -56,6 +56,10 @@ public class AccessModelSourceColumnsGuardTests
         ["sprk_communication.sprk_createdbycontact"] = "the creator's contact (descriptive; the target side is copy-invariant)",
         ["sprk_communication.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
         ["sprk_communication.sprk_sentby"] = "who sent the message (descriptive)",
+        ["sprk_communication.sprk_directrecipient"] = "who a Direct message is to (descriptive; the other participant, as sprk_sentby)",
+        ["sprk_communication.sprk_privatecontextmatter"] = "the matter a private message is about (a display reference, never a filing; PrivateContextColumns)",
+        ["sprk_communication.sprk_privatecontextproject"] = "the project a private message is about (a display reference, never a filing; PrivateContextColumns)",
+        ["sprk_communication.sprk_privatecontextworkassignment"] = "the work assignment a private message is about (a display reference, never a filing; PrivateContextColumns)",
     };
 
     /// <summary>The access-model list as UAC-r2 condition C3 states it. A change to <see cref="AccessModelSourceColumns"/> must
