@@ -390,6 +390,57 @@ Describe 'Get-ButtonPlacement (the -Verify read of an effective ribbon)' {
     It 'returns nothing for text that is not XML' {
         (Get-ButtonPlacement -Text 'not xml <' -Ids 'x').Count | Should -Be 0
     }
+
+    It 'accepts an empty id list (a table with no owned New button) and returns nothing, without throwing' {
+        { Get-ButtonPlacement -Text $ribbonText -Ids @() } | Should -Not -Throw
+        (Get-ButtonPlacement -Text $ribbonText -Ids @()).Count | Should -Be 0
+    }
+
+    It 'resolves a $LocLabels reference through -Labels when the ribbon carries no LocLabels (the live effective ribbon)' {
+        $live = $ribbonText -replace '(?s)<LocLabels>.*</LocLabels>', ''
+        $unresolved = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New'
+        $unresolved['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText'
+        $labels = @{ 'sprk.NativeCreate.sprk_todo.New.LabelText' = '+New To Do'; 'sprk.NativeCreate.sprk_todo.New.Alt' = 'New To Do' }
+        $p = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New' -Labels $labels
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '+New To Do'
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].alt | Should -Be 'New To Do'
+    }
+}
+
+Describe 'ConvertFrom-LocLabelDiff (label text from the stored ribbon diff)' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($verify, [ref] $null, [ref] $null)
+        $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-LocLabelDiff' }, $true) | Select-Object -First 1
+        $fn | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+
+    It 'maps each LocLabel row (the shape a ribbondiffs rdx has on dev) to its language-1033 text' {
+        $rdx = @(
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.LabelText"><Titles><Title description="+New To Do" languagecode="1033" /></Titles></LocLabel>',
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.Alt"><Titles><Title description="Neu" languagecode="1031" /><Title description="New To Do" languagecode="1033" /></Titles></LocLabel>'
+        )
+        $l = ConvertFrom-LocLabelDiff -Rdx $rdx
+        $l['sprk.NativeCreate.sprk_todo.New.LabelText'] | Should -Be '+New To Do'
+        $l['sprk.NativeCreate.sprk_todo.New.Alt'] | Should -Be 'New To Do'
+    }
+
+    It 'skips a CustomAction row, a label with no 1033 title, text that is not XML and an empty list' {
+        $rdx = @(
+            '<CustomAction Id="sprk.NativeCreate.sprk_todo.Form.New.CustomAction" Location="x" Sequence="11" />',
+            '<LocLabel Id="only.german"><Titles><Title description="Neu" languagecode="1031" /></Titles></LocLabel>',
+            'not xml <', ''
+        )
+        (ConvertFrom-LocLabelDiff -Rdx $rdx).Count | Should -Be 0
+        (ConvertFrom-LocLabelDiff -Rdx @()).Count | Should -Be 0
+    }
+
+    It 'is what the live read uses: -Verify reads ribbondiffs for an owned button and passes the labels to Get-ButtonPlacement' {
+        $src = Get-Content -Raw -LiteralPath $verify
+        $src | Should -Match "ribbondiffs\?"
+        $src | Should -Match 'ConvertFrom-LocLabelDiff -Rdx'
+        $src | Should -Match 'Get-ButtonPlacement -Text \$text -Ids @\(\$ownedIds\) -Labels \$labels'
+    }
 }
 
 Describe 'native-create-surfaces.json' {
