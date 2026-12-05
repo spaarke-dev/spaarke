@@ -487,3 +487,7 @@ Conditions:
 - The secure-root refusal covers the direct target too.
 - Owner, access-permission floor, secure-child status and container follow the new governing parent through the existing write path (a move never lowers an explicit level), or the move is refused.
 - External lists: the document follows the primary record under the usual per-row narrowing.
+
+## #3732 external-flag cache: option (a) (owner, 2026-12-05 ~23:10Z, in the uac-r2 session)
+
+The owner chose **(a)**: `SystemUserIdentityResolver.IsExternalAsync` caches only a `true` (external) answer. A user who is not flagged is re-read from Dataverse on every check, so a newly flagged external user is never treated as internal by the BFF. The cost is one read per check for internal users. The cache moves from raw `IDistributedCache` to `ITenantCache`, with the tenant in the key (ADR-009). Rejected: (b) a 60 s TTL, which shrinks the window but keeps it; (c) accept 10 minutes.
