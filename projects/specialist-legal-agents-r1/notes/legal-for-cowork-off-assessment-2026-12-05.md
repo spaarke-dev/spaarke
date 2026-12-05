@@ -1,6 +1,6 @@
 # Should Spaarke users run without Microsoft's Legal for Cowork? (assessment, 2026-12-05)
 
-> **Status:** recommendation for the owner; nothing decided, nothing changed. It answers the owner's questions of 2026-12-05: are we getting anything from Microsoft's legal plugin, what must Spaarke cover if it is off, what do Harvey and Legora document, should it be the accelerator's setup, and what can we do in Word.
+> **Status:** **adopted by the owner 2026-12-05** as D-A13; the binding text is `legal-for-cowork-off-protocol.md`. This note is the analysis behind it. It answers the owner's questions of 2026-12-05: are we getting anything from Microsoft's legal plugin, what must Spaarke cover if it is off, what do Harvey and Legora document, should it be the accelerator's setup, and what can we do in Word.
 > **Sources:**
 > - G6: `../phase0/g6/README.md` "Verdict".
 > - Design §3.10 and §3.11.

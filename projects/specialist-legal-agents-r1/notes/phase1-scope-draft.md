@@ -31,6 +31,7 @@ Phase 1 gives an attorney a Spaarke specialist in Copilot that reviews (and, for
 - Hard routing rules plus a measured call rate, with no automatic switch-off (D-A12 change 1).
 - The admin diagnostic report in Copilot (input 15), subject to the §11 check in §6.
 - Clean-up of the Phase 0 spike before any Phase 1 code (input 13, task 031).
+- **Legal for Cowork off (D-A13, 2026-12-05):** Spaarke covers general contract review and redline summary (required before switching off), then key-term compare, obligations and document checks (rows 23–28). The Word legal plugin stays on; exporting positions to its four-column playbook moves into scope.
 
 **Out of scope (sources say so):**
 - The frozen node-graph engine (`PlaybookOrchestrationService`) and any new caller of it (G1 §3 preamble; #3663).
@@ -47,7 +48,7 @@ Phase 1 gives an attorney a Spaarke specialist in Copilot that reviews (and, for
 - The profile tables, layer compiler and profile Code Page (Q4).
 - Any direct path, such as a Console or Word button (Q9). Intake owns Console submit (its task 022); the accelerator owns the Word review skill.
 - A new `/mcp/patents` route (Q10).
-- The export of positions to Microsoft's four-column playbook format (design §3.10 rule 4). No source places it in a phase.
+- ~~The export of positions to Microsoft's four-column playbook format~~: in scope since D-A13 (2026-12-05), because the Word legal plugin stays on and reads it.
 - `sprk_technologyarea` solution work **[patents]** (design §3.14).
 
 ## 3. Requirement candidates
@@ -76,6 +77,12 @@ Phase 1 gives an attorney a Spaarke specialist in Copilot that reviews (and, for
 | 20 *(mine)* | The role skills and starters packaged with the area agent pass the collision gate against Microsoft's legal skills. Packaged skills are visible in plain Chat, not only in the agent | The gate runs on the package against the shared Microsoft catalogue snapshot | G2 Q1 note; design §3.10 rule 2 | accelerator / consolidation (shared snapshot, Q7 of A0) |
 | 21 *(mine)* | A stale answer does not pass as a current review. A reply drawn from chat history has no valid code, so it shows as not Spaarke | A replayed old reply fails the code check | project CLAUDE.md §3 (2026-12-02 "no clean user state"); G3 A7 | — |
 | 22 *(implied)* **[patents]** | A patent attorney's drafting and review standards produce usable Word output in Cowork and in the area agent's session | The patent golden set passes for two attorney profiles (design §4 gate). It is reviewed by a patent attorney | design §4, §3.14; OD-4 | — (waits on 025 and on a reviewer) |
+| 23 *(D-A13, 2026-12-05)* | **General contract review against the attorney's playbook** (non-NDA: MSA, services, licence, DPA, consulting) runs as the same server-side review with a contract-type profile, and proposes edits. It replaces `review-contract` + `edit-contract` for Spaarke users | G6 T2/X2/X5/X8/X12 reach the Spaarke function with Legal for Cowork off. Every position gets an outcome | D-A13; `legal-for-cowork-off-protocol.md` | intake-r1 (`IAgreementAi`); accelerator (content) |
+| 24 *(D-A13)* | **Redline summary**: read a counterparty's tracked changes (or `[-…-]/[+…+]` markup) and summarise each change against the positions. It replaces `summarize-redlines` | G6 T3/X3/X9 and the R1 passage are summarised by section, and each change is rated against the positions | D-A13 | accelerator (its engine writes redlines; reading them is new) |
+| 25 *(D-A13)* | **Key-term compare** across several agreements (general fields), generalised from `spaarke-nda-library-review`. It replaces `compare-key-terms` | A batch of 3 agreements gives a field table with a rating against the playbook | D-A13 | accelerator |
+| 26 *(D-A13)* | **Obligations and deadlines extraction**, written to Spaarke matter/event data when a matter is known. It replaces `extract-obligations-and-deadlines` | Extracted dates and obligations match the golden set; events created only after confirmation (the existing gate) | D-A13 | — |
+| 27 *(D-A13)* | **Document checks** (defined terms, cross-references, execution readiness) as deterministic BFF engines, called by the review functions and on their own | Seeded defects are all found; 0 false positives on clean documents | D-A13; design §3.10 "Document checks" | — |
+| 28 *(D-A13)* | Adapted Microsoft (MIT) or Anthropic (Apache 2.0) skill texts keep their licence notices. Spaarke descriptions do not use Microsoft's skill names | A licence/notice check runs in the package build. The name and trigger gate runs against the Microsoft catalogue snapshot | D-A13; design §3.10 rule 2 | accelerator (shared gate) |
 
 ## 4. Delivery shape (D-A12 as it applies to Phase 1)
 

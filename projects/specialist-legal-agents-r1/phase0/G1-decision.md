@@ -81,7 +81,7 @@
 
 **G2 Q1 note for packaging.** A `SKILL.md` packaged with an agent is exposed at the Chat level, not scoped to the agent. Plain Chat used it; the agent did not. Role skills therefore cannot rely on agent scoping to stay out of plain Chat; the collision gate in D-A13 has to cover them.
 
-### D-A13: Microsoft's legal skills (compose or recommend). Recommendation: **Microsoft-first, Spaarke owns only what Microsoft lacks; recommend, never compose; Spaarke's front door is the agent and the direct paths, not a Cowork skill** (G6 run 2026-12-05; the owner decides)
+### D-A13: Microsoft's legal skills (compose or recommend). **DECIDED by the owner 2026-12-05: Legal for Cowork off for Spaarke users; Word legal plugin kept; Spaarke covers general review and redline summary first; recommend, never compose** (`../notes/legal-for-cowork-off-protocol.md`; design.md §12). The G6 analysis below is the basis
 
 **Recommendation.** Keep the design's default (§3.10):
 - where Microsoft owns a function, Spaarke adds content (exported positions), data (the connector) and governance;
