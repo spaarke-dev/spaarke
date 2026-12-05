@@ -476,3 +476,14 @@ The rule:
   - The placement job reports 1 flagged user it cannot place (unit missing).
 
   So no code change is needed for #3721. What remains is task 191i, the dev rollout: a read-only inventory, then steps that each need the owner's go.
+
+## word-add-in-r1 task 154 S13 re-ruled: the email-document mirror writes the create-path shape (uac-r2, 2026-12-05)
+
+The earlier rule ("the mirror writes only `sprk_related{type}`") rested on the premise that every reader follows both link families. That is false on master: form subgrids, semantic search "associated only", the external record document lists, MCP list/get document, the relationship graph and the add-in record card read the direct lookup only. Ruling: **Option A**. The mirror writes the communication's primary record to the direct lookup and the others to `sprk_related{type}`, and clears stale values. That is the shape the create paths already write. Retiring the direct lookups stays one later migration that moves readers and rows together.
+
+Conditions:
+- The mirror is the only writer of both families on an email document. Field mapping keeps refusing every filing lookup. The guard widens only for the mirror's direct column of the primary type, with the id taken server-side.
+- One If-Match write, never a half state.
+- The secure-root refusal covers the direct target too.
+- Owner, access-permission floor, secure-child status and container follow the new governing parent through the existing write path (a move never lowers an explicit level), or the move is refused.
+- External lists: the document follows the primary record under the usual per-row narrowing.
