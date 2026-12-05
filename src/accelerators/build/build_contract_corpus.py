@@ -43,9 +43,59 @@ def q(tag):
     return "{%s}%s" % (W, tag)
 
 
+# Keys each markup item must have (required) and may have (optional). An unquoted comma in a YAML flow mapping
+# silently splits a value into a shorter value plus a stray key, so unknown keys are refused.
+CHANGE_KEYS = {
+    "insert": ({"id", "kind", "section", "after", "new"}, {"comment"}),
+    "delete": ({"id", "kind", "section", "text"}, {"comment"}),
+    "replace": ({"id", "kind", "section", "text", "new"}, {"comment"}),
+    "move": ({"id", "kind", "section", "to_section", "text"}, {"comment"}),
+    "format": ({"id", "kind", "section", "text"}, {"comment"}),
+}
+COMMENT_KEYS = {"id", "section", "at", "text"}
+EXPECTED_KEYS = ({"topic", "clause", "status", "action"}, {"escalate"})
+
+
+def _keys(item, required, optional, what):
+    keys = set(item)
+    if not required <= keys or not keys <= required | optional:
+        raise ValueError(f"{what}: keys {sorted(keys)}; required {sorted(required)}, optional {sorted(optional)}")
+    for k in keys:
+        if k != "escalate" and not isinstance(item[k], str):
+            raise ValueError(f"{what}: {k} must be a string, got {item[k]!r}")
+
+
+def check_spec(spec):
+    """Refuse a malformed spec: unknown or missing keys, non-string values, unknown kinds or statuses, duplicate
+    ids, or a change that names a section the contract does not have."""
+    nums = [s["num"] for s in spec["sections"]]
+    if len(set(nums)) != len(nums):
+        raise ValueError(f"{spec['id']}: duplicate section numbers")
+    for e in spec["expected"]:
+        _keys(e, *EXPECTED_KEYS, f"{spec['id']} expected {e.get('topic')}")
+        if e["status"] not in STATUSES:
+            raise ValueError(f"{spec['id']} {e['topic']}: unknown status {e['status']!r}")
+    markup = spec.get("markup") or {}
+    ids = set()
+    for c in markup.get("changes", []):
+        if c.get("kind") not in KINDS:
+            raise ValueError(f"{spec['id']} {c.get('id')}: unknown kind {c.get('kind')!r}")
+        _keys(c, *CHANGE_KEYS[c["kind"]], f"{spec['id']} {c.get('id')}")
+        targets = [c["section"]] + ([c["to_section"]] if c["kind"] == "move" else [])
+        if any(t not in nums for t in targets) or c["id"] in ids:
+            raise ValueError(f"{spec['id']} {c['id']}: unknown section or duplicate id")
+        ids.add(c["id"])
+    for k in markup.get("comments", []):
+        _keys(k, COMMENT_KEYS, set(), f"{spec['id']} {k.get('id')}")
+        if k["section"] not in nums or k["id"] in ids:
+            raise ValueError(f"{spec['id']} {k['id']}: unknown section or duplicate id")
+        ids.add(k["id"])
+    return spec
+
+
 def load_spec(path):
     with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        return check_spec(yaml.safe_load(f))
 
 
 def golden_specs(practice):
@@ -83,8 +133,8 @@ def section_events(spec, num):
             events.append((len(body), len(body), "move-to", c))
     for k in markup.get("comments", []):
         if k["section"] == num:
-            at = _once(body, k["on"], k["id"])
-            events.append((at, at + len(k["on"]), "comment", k))
+            at = _once(body, k["at"], k["id"])
+            events.append((at, at + len(k["at"]), "comment", k))
     events.sort(key=lambda e: (e[0], e[1] != e[0]))
     for a, b in zip(events, events[1:]):
         if a[1] > b[0] and a[1] != a[0]:
@@ -262,9 +312,10 @@ def text_markup(spec):
     return "\n".join(out)
 
 
-def build(spec_path):
+def build(spec_path, out=None):
+    """Write the three corpus files for one spec into `out` (default: the spec's evals/corpus/)."""
     spec = load_spec(spec_path)
-    out = os.path.join(os.path.dirname(spec_path), "corpus")
+    out = out or os.path.join(os.path.dirname(spec_path), "corpus")
     os.makedirs(out, exist_ok=True)
     written = []
     for suffix, redline in (("clean", False), ("redline", True)):
