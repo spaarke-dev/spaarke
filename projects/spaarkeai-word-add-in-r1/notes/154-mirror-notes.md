@@ -124,3 +124,23 @@ Known limits:
 | `scripts/Set-ThreadFlagFieldSecurity.ps1` change | The script already secures the thread flag with the two BFF-managed profiles | It adds the marker to the same script and profiles | A user could clear or set the marker from a form or Xrm.WebApi, defeating the retry and the external hide |
 | 409 `refile_unfinished` | Existing 409 owner-refusal codes mean "nothing saved" | Those codes cannot say "saved, but documents not moved" | A partial re-file would answer 2xx while the documents differ from C (review M3) |
 | Resolver and caller seams (`RecordReparent.ExpectParentsUnchanged`, `RecordOwnerResolution.DocumentFilingUnfinished` / `MirrorTargetUnavailable`, `SecureRemovalCaller.RecordRightsAsync`, `DocumentRefileCaller` `FilingGoverning` / `WhenUnfiled` / `FollowingRefileBy`, `DocumentUrlIdentityResolution.RelatedRecordIsDerived`) | `RecordOwnershipResolver` / `DocumentRefileCore` results and callers | Each is a field or flag on an existing type, carrying one review requirement (R2-S5, M3, M5, K1, R1) | Without them the review's must-fixes (no-op detection, unfinished outcome, caller rights, K1 bound, own-slot Read check) cannot be expressed |
+## 9. Fix round 2 (aa1375a9de) and its scoped re-check
+
+Fix round 2 is aa1375a9de, on top of 1ef1515d36. It fixes all seven pass-2 items:
+
+1. The governing record now follows master's rule exactly, through `DocumentAssociationMap.AssociationFieldFor`. Event and contact go to their related columns only, with nothing direct. Service request, budget and organisation primaries fall through to the next mapped record.
+2. The identity check now also reads `sprk_parentdocument`.
+3. `ParentMoveAttempted` is set before `applyChange`.
+4. The mirror is resolved with `GetRequiredService`.
+5. The 409 has its own title, "Documents not moved". The field-mapping push reports the case per record inside its 200 response, which has no ProblemDetails title.
+6. There is one `EmailDocumentFilingMap.FilingOf`, with a drift theory over seven shapes.
+7. Archives are processed first.
+
+Seeding proofs: set A gave 11 expected failures and set B gave 10. Both were restored. Tests: broad 4446/4446, ArchTests 3011/3011. `OutgoingFiledEmailArchiveTests` is unchanged from master and passes.
+
+The scoped re-check (Sonnet) of 1ef1515d36..aa1375a9de found **no fix-now findings**. Known limits it recorded:
+
+- **K: the invoice card is withheld.** An invoice-submission attachment (the only other writer of `sprk_parentdocument` on master) now hides the related invoice card from a user without Read on the invoice ("filed, not shown"). The document itself still opens. This is the same treatment as other derived records, and it fails closed.
+- **K: a spurious marker.** If the write fails before it lands (an exception in the delegate, or a 412) and C's existing documents cannot be aligned, `MarkUnfinishedAsync` marks an unchanged communication. 158 clears it, and the original exception still propagates. Benign.
+- **By design: the archive writes more than master did.** When the governing record is an event, the archive now also writes the matter into `sprk_relatedmatter`. Under option A the archive and the mirror agree.
+- **Latent: `sprk_todo`.** It is mapped but absent from `RegardingFieldMap.All` and `RelatedColumnByTable`. It cannot occur today.
