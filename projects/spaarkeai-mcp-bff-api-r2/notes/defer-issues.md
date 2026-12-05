@@ -453,3 +453,8 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-05, task 042.
 - **Failure:** 6,259 and 6,541 ms (n=2) to start a detached run.
 - **Fix:** find what the start awaits before returning. Move anything the start answer does not need onto the run's own path, then re-time it.
+
+## D-042-4 — Some MCP tool calls leave no App Insights telemetry → #3752
+- **Found:** routing-eval run C, finding F4 (2026-12-03). Reproduced 2026-12-05 on dev `4890f7f3fb`.
+- **Failure:** 7 `spaarke_search_documents` calls (22:05–22:11Z, one instance) all returned 200. Only one left a `requests` row and a trace (22:05:22Z, 1,950 ms). The other six left nothing, while the instance's other telemetry kept arriving and every row has `itemCount` 1. Latency figures from App Insights therefore undercount, and the server-side timing for #3714 can't be measured.
+- **Fix:** find where these items are dropped (the end of the SSE response, the channel or processor, or sampling). Done when N calls give N request rows and N `MCP tool … completed` lines.

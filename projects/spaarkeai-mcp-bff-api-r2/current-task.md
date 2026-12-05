@@ -1,17 +1,17 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-05 ~11:00Z
+> **Last Updated**: 2026-12-05 ~22:25Z
 > **Phase**: Phases 0–3 on master and live on dev; 049 and **042 closed**. **041 in progress**: owner has the run D sheet (`notes/routing-eval-D.md`, 59 prompts) and will run it.
 > **Task 042 DONE 2026-12-05.**
 > - Report: `notes/nfr-latency-size.md`.
 > - NFR-02 compose fix: **PR #3717** (branch `work/spaarkeai-mcp-bff-api-r2-042`, worktree **C:\wt042**; commits d360300c65, c513a5c2c7, 1bdc7eae8b). Zip +78 B; 918 MCP tests and 2,996 ArchTests pass. Adversarial review and ADR check: no F1–F3; fixes in 1bdc7eae8b. uac-r2 caller-path review requested.
 > - NFR-01 breaches filed: #3714 search (re-measure after #3679), #3715 briefing (owner decision on the bound), #3716 run_playbook start. send is covered by D-040-3.
-> **#3206: PR #3712 MERGED 2026-12-05** (uac-r2 PASS; zip +756 B); C:\wt3206 removed. Not deployed to dev (next dev deploy from master carries it).
+> **#3206 (PR #3712) and #3717 MERGED 2026-12-05 and LIVE on dev in `4890f7f3fb`** (the spike base + master 4dd3153167, LIVE 22:01:39Z; uac-r2's GATE window runs to about 22:33Z).
 > **Exact next action:**
-> - Dev deploy: owner "Yes, deploy to dev" (2026-12-05). Requested from uac-r2 for master 4dd3153167 (#3712 + #3717), on the spike base unless the owner says otherwise; the owner confirms the SHA in uac-r2's session. After LIVE: check the compose schema (to/cc maxLength 320), list_documents newest 50 + hasMore, and time a search for #3714 (owner signed in).
-> - #3717 MERGED 2026-12-05 10:31Z; C:\wt042 removed. Not on dev yet (next dev deploy from master).
+> - Wait for uac-r2's GATE notice for `4890f7f3fb`. My checks passed: the compose schema has to/cc maxLength 320, and list_documents returns newest first with hasMore (`notes/deploy-dev-049.md`).
+> - #3714: re-timed on `4890f7f3fb` at 1.1–7.3 s, with indemnity at limit 50 (43 hits) taking 7.3 s. Posted on the issue, which stays open. #3730 should cut the per-hit cost.
+> - **#3752 (D-042-4)**, filed 2026-12-05: 6 of 7 dev search calls left no App Insights telemetry (F4 reproduced).
 > - #3716 breakdown posted (2026-12-05): ~0.3 s of 6.5 s is r2 runner work. The rest is access checks (unified-access-control, ~1.9 s), playbook load twice and analysis create (AI platform, ~3.7 s), and the accept wait (0.65 s). Owner 2026-12-05: "have uac-r2 look in to it with a Fable level code review", including related access checks (performance or potential issues). Relayed to uac-r2 with the evidence (queued). Review DONE: #3730 (uac-r2, ~−1.5 s), #3731 (AI platform, ~−1 s), #3732 (external flag TTL, owner decision); no fail-open. uac-r2 asks the owner which to fix.
-> - #3714: no search calls on dev since 82100e5dfb; needs a fresh call (run D has no search rows).
 > - Run D results from the owner → score 041.
 > - Report T1 to consolidation-r1 when dev deploys from master without the spike branch.
 
@@ -21,10 +21,10 @@
 | **Active work** | **041 routing eval.** Run C ran 2026-12-03 (mcp-r2 drove Copilot Chat as the owner's account). Results: `notes/routing-eval-summary.md` (commit 12f3242137 / cbd5e1b03e / 57126e8b0c). Three tools met 80% (show_decisions, find_records, list_documents); controls 0/12. Main confounds: the Dataverse connector is on for the owner's account (create_record, reads sprk_ tables); the sibling project's spike tools are on dev `f4fb293635` (not master); native M365 grounding catches prompts that don't name Spaarke. |
 | **D1 (#3616)** | Description-only routing fixes (GetBriefing, ListTasks, CreateTask, ListPlaybooks, GetMatterFinance). Merged; live on dev since 8bd9d9aa4f. |
 | **Search open buttons (DONE)** | Owner 2026-12-04 asked to search and open Spaarke documents from Copilot and chose the small option. #3636 added "Open in browser" + "Open in Word/Excel/PowerPoint" to each document hit (via `spaarke_get_document` → host `openLink`). The dev check showed Copilot blocks `ms-word:` links ("This link was blocked for safety"). Owner: remove the desktop button, keep Open in browser (Word Online → Open in Desktop App edits in place), no download (a copy doesn't save back). #3649 did that (widget-only; 171 + 49 tests; 908,161 B). Live on dev 2c7a4879e3; Copilot check PASS (only Open in browser, Doc.aspx dialog); uac-r2 GATE PASS 17:21–17:59Z. Notes: `notes/deploy-dev-049.md`. |
-| **Findings filed** | D-041-1 #3614: dev playbook "Quick Document Review" AI node has no Action → every run fails (data). D-041-2 #3615: get_playbook_run gives no failure category. F3 finance not_found with no snapshot = REST parity (D1 describes it). F4 App Insights misses some tool-call lines. |
+| **Findings filed** | D-041-1 #3614: dev playbook "Quick Document Review" AI node has no Action → every run fails (data). D-041-2 #3615: get_playbook_run gives no failure category. F3 finance not_found with no snapshot = REST parity (D1 describes it). F4 App Insights misses some tool-call lines → #3752 (D-042-4). |
 | **Re-run (owner)** | After D1 is on dev: non-admin test user, Dataverse connector off. Spike tools stay on dev (owner's call), so count `spike_*` picks as a confound in the re-run. Rows: B1–B4, P+Q, R+S, J, T1–T4, C3, H, I2, I8, K+L (after #3614). |
 | **PR #3595 footer** | Merged 16:48Z (8fdccb377a); live on dev in 8bd9d9aa4f; footer check PASS. |
-| **Dev BFF** | **`82100e5dfb` LIVE since 21:27Z 2026-12-04** (= 2c7a4879e3 + master 93627bc134: #3681, #3668, #3648, #3679; widgets unchanged; tools/list 30 incl. spike_*; GATE PASS 21:27–22:03Z, gated master 93627bc134). Before it: 2c7a4879e3 (GATE PASS 17:21–17:59Z). Base ace5b6e053 carries the specialist spike branch (owner: "Keep the spike"). IntakePipeline FrontDoor door setting on (intake-pipeline-r1, owner go). |
+| **Dev BFF** | **`4890f7f3fb` LIVE since 22:01:39Z 2026-12-05** (the spike base + master 4dd3153167: #3712, #3717; still carries the spike, so T1 stays open). Before it: **`82100e5dfb`, LIVE from 21:27Z 2026-12-04** (= 2c7a4879e3 + master 93627bc134: #3681, #3668, #3648, #3679; widgets unchanged; tools/list 30 incl. spike_*; GATE PASS 21:27–22:03Z, gated master 93627bc134). Before it: 2c7a4879e3 (GATE PASS 17:21–17:59Z). Base ace5b6e053 carries the specialist spike branch (owner: "Keep the spike"). IntakePipeline FrontDoor door setting on (intake-pipeline-r1, owner go). |
 | **Cleanup** | DONE 2026-12-04: C:\wtso, C:\wtrd1, C:\wtmail, C:\wtfm, C:\wtfoot removed with `Remove-WorktreeSafe.ps1` (all branches merged; only `pub/` build output discarded). X6 put "Buy printer paper" in the owner's Microsoft To Do (owner may delete). |
 
 ## Remaining project work

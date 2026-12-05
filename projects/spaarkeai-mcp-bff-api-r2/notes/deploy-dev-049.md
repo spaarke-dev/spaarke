@@ -169,3 +169,11 @@ The owner chose to remove the "Open in Word / Excel / PowerPoint" button and kee
 uac-r2 deployed 2c7a4879e3 (ace5b6e053 + master 7ef5d4f70d) on the owner's per-SHA go. The served search-results widget hash 1351B24A…C19C4 equals the build. Copilot Cowork, browser pane, owner's account, prompt "Search Spaarke documents for Brightwater":
 - The widget rendered, and every hit shows only "Open in browser", including the .docx hit "Brightwater Mutual NDA WP3 - Redline with Comments (internal).docx". No Word button.
 - Open in browser on that .docx → Copilot's "Open external link?" dialog with the spaarke.sharepoint.com contentstorage Doc.aspx URL. I pressed Cancel; the link itself was proved in the #3636 check.
+
+### Master 4dd3153167 on dev (`4890f7f3fb`, LIVE 2026-12-05 22:01:39Z): checks
+
+uac-r2 deployed `4890f7f3fb` (the spike base + master 4dd3153167, which carries #3712 and #3717) on the owner's per-SHA go. uac-r2's GATE window runs until about 22:33Z. These calls were made over MCP from mcp-r2's workstation:
+- **Compose schema (#3717): PASS.** In `tools/list`, the `to` and `cc` items of `spaarke_compose_email` carry `maxLength` 320.
+- **list_documents order (#3206 / #3712): PASS.** Documents come newest first, ordered by `modifiedon` and then id, and `hasMore` is set when there is another page. No dev matter has more than 50 documents, so a full 50-row page could not be checked.
+- **Search timing (#3714):** improved, but not consistently under 5 s at limit 50. Times are 1.1 to 7.3 s; indemnity at limit 50 (43 hits) took 7.3 s. Posted on #3714, which stays open.
+- **Telemetry gap:** only 1 of the 7 searches reached App Insights. Filed as #3752 (D-042-4).
