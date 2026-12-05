@@ -3,7 +3,7 @@
   <metadata>
     <title>Email-document record lookups, sprk_relatedcommunication and sprk_parentdocument are refused field-mapping targets (create, push, Repair)</title>
     <phase>Follow-up (owner go 2026-12-04 "Yes, start 080"; word-add-in-r1 task 144 option A)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>BFF C# on the create, push and Repair write paths; filing-integrity rule (a mapping must not re-file a record).</rigor-reason>
     <model-tier>opus</model-tier>

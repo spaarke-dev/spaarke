@@ -97,3 +97,11 @@ Implementer negative control: with the change removed, 9 of its 65 new tests fai
   - ArchTests: 2996/2996 passed;
   - format clean.
 - Sent to UAC-r2 for confirmation; the owner merges after that.
+
+## Merge
+
+- #3685 was MERGED on 2026-12-04 as f2f8a4ec7a.
+  - The owner said "continue" in reply to "Merge PR #3685 once CI is green?".
+  - CI: 45 passed, 8 skipped, 0 failing.
+  - UAC-r2 gave ACCESS PASS at 4ff2cf0114.
+- Not deployed. It goes to dev in UAC-r2's next BFF candidate, on the owner's go per SHA.
