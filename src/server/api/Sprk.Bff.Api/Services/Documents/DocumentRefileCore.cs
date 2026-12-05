@@ -462,6 +462,8 @@ public sealed class DocumentRefileCaller
     /// that is not an email document of the communication, and writes without an AppendTo check only a target that is one
     /// of the communication's stored regarding records (any other target is denied). A move out of a secure record is
     /// refused by the resolver (held, nothing written) because there is nobody whose F3 rights could be checked.
+    /// <b>Limit (K2):</b> this cannot check that <paramref name="appOnlyDataverse"/> is the app-only seam; the writer's wiring
+    /// (task 154's mirror) must pass the app-only <see cref="IGenericEntityService"/>.
     /// </summary>
     public static DocumentRefileCaller None(Guid communicationId, IGenericEntityService appOnlyDataverse)
     {

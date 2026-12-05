@@ -438,6 +438,39 @@ public sealed class DocumentRefileCoreTests
     }
 
     [Fact]
+    public async Task RefileAsync_NoCaller_AnAttachmentOfAnotherCommunicationsEml_IsRefused_AndNothingIsWritten()
+    {
+        var rig = new Rig().FiledTo(("sprk_regardingmatter", Matter(NewMatter)));
+        rig.Filing.Add("sprk_document", EmlDocument,
+            ("sprk_relatedcommunication", CommunicationRef(OtherCommunication)), ("sprk_isemailarchive", true));
+        rig.Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
+
+        var outcome = await rig.Core().RefileAsync(
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RefileAsync_NoCaller_WhenTheParentEmlReadFaults_IsDenied_AndNothingIsWritten()
+    {
+        var rig = new Rig().FiledTo(("sprk_regardingmatter", Matter(NewMatter)));
+        rig.Filing.Add("sprk_document", EmlDocument,
+            ("sprk_relatedcommunication", CommunicationRef(Communication)), ("sprk_isemailarchive", true));
+        rig.Filing.Add("sprk_document", DocumentId, ("sprk_parentdocument", new EntityReference("sprk_document", EmlDocument)));
+        rig.Filing.FailingRowReadsOf("sprk_document", EmlDocument);
+
+        var outcome = await rig.Core().RefileAsync(
+            rig.Request(Changes(("sprk_matter", Matter(NewMatter))), rig.NoCaller()), CancellationToken.None);
+
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode, "fails closed");
+        rig.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
+    [Fact]
     public async Task RefileAsync_NoCaller_MovingASecureDocumentOutOfItsSecureRecord_IsHeld_AndNothingIsWritten()
     {
         // The REAL resolver: a secure document, filed under the secure project, moved to its communication's ordinary matter.

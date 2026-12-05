@@ -215,6 +215,12 @@ UNSEEN compiled reference: Sprk.Bff.Api.Services.Documents.Seed159MethodGroup re
 Compiled callers: Sprk.Bff.Api.Services.Documents.Seed159MethodGroup, Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver, Sprk.Bff.Api.Services.Documents.DocumentRefileCore, Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler, Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite, Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver, Sprk.Bff.Api.Services.Communication.ThreadResolver, Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore, Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints
 ```
 
+**Scoped re-check (2026-12-04).**
+
+- **F4, fixed:** the guard took any `?` before a bare `ReparentAsync(` as a nullable type, so a ternary (`flag ? ReparentAsync(…)`) and `x ?? ReparentAsync(…)` were missed. Now a `?` marks a declaration only when written right after `>`, `]` or a name (`Task<X>?`, `T?`); a `?` after a space and `??` are calls. Must-fire seeds for both forms and a must-not-fire `Task<RecordOwnerResolution>? ReparentAsync(` declaration were added.
+- **K1 (known limit):** the IL companion is file-granular: a method-group `ReparentAsync` added to a type whose file already has a seen call (e.g. the four baseline files) evades both scans; there it can only be one more generic caller, since no table is visible.
+- **K2 (known limit):** `DocumentRefileCaller.None` cannot check that the `IGenericEntityService` it is given is app-only; task 154's wiring must pass the app-only seam (stated on `None`'s doc comment).
+- **Optional tests added:** an attachment whose parent .eml is linked to another communication is refused (NoTarget); a fault on the parent-.eml read denies (SystemFailure).
 **Suites after the fix (before commit):** the five affected ArchTest classes 119/119 (guard 7/7); the affected unit tests 97/97 (core 13/13). Counts on the committed tree are in the commit report.
 
 rework: none task 159

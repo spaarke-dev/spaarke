@@ -31,7 +31,9 @@ namespace Spaarke.ArchTests;
 /// <see cref="EveryCompiledReparentAsyncReference_IsACallTheSourceScanSees"/> reads the COMPILED BFF through
 /// <see cref="IlCallScan"/>: every type whose IL references <c>ReparentAsync</c> on an <see cref="IRecordOwnershipResolver"/>
 /// must be a type the source scan saw a call in (matched by file name), so a reference the text cannot see fails it.
-/// <b>Limit:</b> a method chosen at run time (reflection) is beyond both scans.</para>
+/// <b>Limits:</b> a method chosen at run time (reflection) is beyond both scans. (K1) The companion is FILE-granular: a
+/// method-group <c>ReparentAsync</c> added to a type whose file already has a seen call (the four baseline files, for
+/// example) evades both scans; there it can only be one more generic caller, because no table is visible.</para>
 /// <para><b>Controls.</b> <see cref="Guard_MustFire_ASeededDocumentReparentOutsideTheCore_IsReported"/>,
 /// <see cref="Guard_MustFire_ABareDocumentReparentInTheResolver_IsReported"/> and
 /// <see cref="Guard_MustFire_AFifthGenericCaller_IsReported"/> run the detector over seeded source;
@@ -104,8 +106,10 @@ public class DocumentReparentSingleCoreGuardTests
 
     /// <summary>
     /// Whether the bare name at <paramref name="index"/> is DECLARED rather than called: the token before it is a type or a
-    /// modifier (a name other than <see cref="WordsBeforeACall"/>, or a type ending in <c>&gt;</c>, <c>]</c> or <c>?</c>).
-    /// <c>=&gt; ReparentAsync(</c> is a call.
+    /// modifier (a name other than <see cref="WordsBeforeACall"/>, or a type ending in <c>&gt;</c> or <c>]</c>, or a nullable
+    /// type: a <c>?</c> written right after <c>&gt;</c>, <c>]</c> or a name, <c>Task&lt;X&gt;?</c>, <c>T?</c>).
+    /// <c>=&gt; ReparentAsync(</c>, a ternary <c>flag ? ReparentAsync(</c> (a <c>?</c> after a space) and <c>x ?? ReparentAsync(</c>
+    /// are calls.
     /// </summary>
     private static bool IsDeclaration(string code, int index)
     {
@@ -118,8 +122,14 @@ public class DocumentReparentSingleCoreGuardTests
         var before = code[i];
         if (before == '>')
             return i == 0 || code[i - 1] != '=';
-        if (before is ']' or '?')
+        if (before == ']')
             return true;
+        if (before == '?')
+        {
+            // A nullable type marker is written with no space after the type; ?? and a ternary ? are operators (calls).
+            var previous = i > 0 ? code[i - 1] : ' ';
+            return previous != '?' && (previous is '>' or ']' || char.IsLetterOrDigit(previous) || previous == '_');
+        }
         if (!char.IsLetterOrDigit(before) && before != '_')
             return false;
 
@@ -275,8 +285,8 @@ public class DocumentReparentSingleCoreGuardTests
 
         var problems = Problems(calls, []);
 
-        Assert.True(problems.Count == 2 && problems.All(p => p.StartsWith("DOCUMENT re-file outside the core", StringComparison.Ordinal)),
-            "must fire: a bare ReparentAsync( for sprk_document (an awaited call and an expression-bodied one). Got: " +
+        Assert.True(problems.Count == 4 && problems.All(p => p.StartsWith("DOCUMENT re-file outside the core", StringComparison.Ordinal)),
+            "must fire: a bare ReparentAsync( for sprk_document (awaited, expression-bodied, a ternary branch, a ?? fallback). Got: " +
             string.Join(" | ", problems));
     }
 
@@ -389,12 +399,15 @@ public class DocumentReparentSingleCoreGuardTests
         "    write, ct).ConfigureAwait(false);",
         "private Task<RecordOwnerResolution> MirrorOne(Guid id, Func<CancellationToken, Task> write, CancellationToken ct) =>",
         "    ReparentAsync(new RecordReparent { EntityLogicalName = \"sprk_document\", RecordId = id }, write, ct);",
+        "var maybe = mirror ? ReparentAsync(new RecordReparent { EntityLogicalName = \"sprk_document\", RecordId = id }, write, ct) : null;",
+        "var settledOr = pending ?? ReparentAsync(new RecordReparent { EntityLogicalName = \"sprk_document\", RecordId = id }, write, ct);",
     ];
 
     private static readonly IReadOnlyList<string> SeededDeclarations =
     [
         "Task<RecordOwnerResolution> ReparentAsync(",
         "    RecordReparent request, Func<CancellationToken, Task> applyChange, CancellationToken ct);",
+        "Task<RecordOwnerResolution>? ReparentAsync(RecordReparent request, Func<CancellationToken, Task> apply, CancellationToken ct);",
         "public async Task<RecordOwnerResolution> ReparentAsync(RecordReparent request, Func<CancellationToken, Task> apply, CancellationToken ct)",
         "{",
         "    await directOwner.AfterReparentAsync(id, reparent, CancellationToken.None);",
