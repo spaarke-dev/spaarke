@@ -41,3 +41,4 @@ There is no collision on `sprk_document`: this generator adds only the Form New 
 ## Merge
 
 Owner, 2026-12-04: "Merge when green". GitHub auto-merge is on for #3704 (merge commit). Not applied on dev.
+Merged 2026-12-05 as a383ab6c36.

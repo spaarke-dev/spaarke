@@ -3,7 +3,7 @@
   <metadata>
     <title>Native-create New buttons: label "New X" (no text "+"), the + icon, first after Save on forms and first in list views (#3643)</title>
     <phase>Follow-up (owner 2026-12-04: "yes proceed with the fix"; a text "+" was never intended)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Ribbon generator script, its config text and its three checks; no BFF or client code. Modifies tests, so code-review + adr-check run (root CLAUDE.md §8).</rigor-reason>
     <model-tier>sonnet</model-tier>
