@@ -24,11 +24,14 @@
  * change this list and a re-read would remount the library and lose the grid's sort. Inside a child record there is no
  * opener (one child level only; no child template lists a Documents section, so this does not arise), and a name's click
  * would do nothing: the shared grid always draws the name as a link. The Project page, outside any template, opens the
- * document through the shell's opener (`useOpenRecord`) instead.
+ * document through the shell's opener (`useOpenRecord`) instead. A service request's document is read through this list,
+ * not the module fetch (#3713; `LIST_READ_DOCUMENT_ROOTS` below).
  */
 import * as React from 'react';
 import type { CallerIdentity } from '../../../api/delete-own';
-import type { DocumentRoot } from '../../../api/web-api-client';
+import { getRecordDocuments, type DocumentRoot, type ODataDocument } from '../../../api/web-api-client';
+import { DOCUMENT_LISTED_UNDER, type DetailRecord } from '../../detail/RecordDetailFields';
+import { RecordNotFoundError, type RecordReader } from '../recordReads';
 import type { ExternalUserContextResponse } from '../../../auth/bff-client';
 import { canUpload as levelCanUpload } from '../../../hooks/useAccessLevel';
 import { decidingLevelOf } from '../recordAccess';
@@ -97,6 +100,49 @@ export const RecordDocumentList: React.FC<RecordDocumentListProps> = ({
   </div>
 );
 
+/**
+ * The roots whose documents the opened document record reads through this list (#3713). The document record otherwise reads
+ * itself through the module fetch seam, and the documents module reaches a document only through a project, matter or work
+ * assignment (its scope dimensions). A document filed only on a service request is therefore listed here (the request's own
+ * route) but would open as "no access". A service request is a core record and never a contact access root (uac-r2 task 028),
+ * so the fix is this per-opening read (R4 task 015's pattern), not a new scope dimension. The other roots keep the module
+ * read, which also gives the parent links and the file type.
+ */
+export const LIST_READ_DOCUMENT_ROOTS: ReadonlySet<DocumentRoot> = new Set<DocumentRoot>(['servicerequests']);
+
+/**
+ * A document record built from a row of a record's document list (#3713): the columns the document template shows that the
+ * list carries (name, type, created, `hasFile`), and the record it was listed under (`DOCUMENT_LISTED_UNDER`), so Download and
+ * Preview go through that record's documents route. The project, matter and work-assignment links are not on the list row,
+ * so those Information rows show "—"; Preview decides by the name's extension (no `sprk_filetype` on the row).
+ */
+export function documentRecordFromListRow(row: ODataDocument, root: DocumentRoot, recordId: string): DetailRecord {
+  return {
+    sprk_documentid: row.sprk_documentid,
+    sprk_documentname: row.sprk_name,
+    sprk_documenttype: row.sprk_documenttype ?? null,
+    createdon: row.createdon ?? null,
+    ...(typeof row.hasFile === 'boolean' ? { hasFile: row.hasFile } : {}),
+    [DOCUMENT_LISTED_UNDER]: { root, id: recordId },
+  };
+}
+
+/**
+ * Reads one document again through the record's document list (Refresh, and the first opening): the row with that id, or
+ * "not found" when the list no longer has it. A refused list (403) is "no access", as any record read. A list cut at the
+ * BFF's row cap (`truncated`) that lacks the row says nothing about whether the document still exists, so that is a
+ * retryable "could not be loaded", never "not found".
+ */
+export function readDocumentFromList(root: DocumentRoot, recordId: string): RecordReader {
+  return async (documentId: string) => {
+    const list = await getRecordDocuments(root, recordId);
+    const row = list.items.find(d => d.sprk_documentid.toLowerCase() === documentId.toLowerCase());
+    if (!row && list.truncated) throw new Error('document not in a truncated list');
+    if (!row) throw new RecordNotFoundError('document not in the list');
+    return documentRecordFromListRow(row, root, recordId);
+  };
+}
+
 export const DocumentsSection: React.FC<RecordSectionContext> = ({
   detail,
   recordId,
@@ -109,13 +155,17 @@ export const DocumentsSection: React.FC<RecordSectionContext> = ({
   readOnlyNote,
 }) => {
   const openChild = useChildRecordOpener();
-  const openDocument = React.useMemo(
-    () =>
-      openChild
-        ? (documentId: string, trigger: HTMLElement | null): void => openChild('sprk_document', documentId, trigger)
-        : undefined,
-    [openChild]
-  );
+  const root = detail.documentsRoot;
+  const openDocument = React.useMemo(() => {
+    if (!openChild) return undefined;
+    // A `?record=document:` link reads the document on its own, which these roots cannot: no Copy link is offered for it.
+    const source =
+      root && LIST_READ_DOCUMENT_ROOTS.has(root)
+        ? { read: readDocumentFromList(root, recordId), linkable: false }
+        : undefined;
+    return (documentId: string, trigger: HTMLElement | null): void =>
+      openChild('sprk_document', documentId, trigger, undefined, source);
+  }, [openChild, root, recordId]);
   // A record with no documents route has no Documents section (no config lists one; this keeps a wrong config inert).
   if (!detail.documentsRoot) return null;
   return (
