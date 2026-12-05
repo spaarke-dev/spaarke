@@ -254,6 +254,10 @@ function Test-ThemeSwitchFragment([xml] $Fragment, [string] $Table) {
         if (-not $rule -or $rule.GetAttribute('FunctionName') -ne 'Spaarke.Theme.isEnabled' -or $rule.GetAttribute('Library') -ne '$webresource:sprk_ThemeMenu.js') {
             $failures.Add("flyout $($flyout.GetAttribute('Id')) has no Spaarke.Theme.isEnabled enable rule")
         }
+        # The modern command bar draws only ModernImage; without one it shows a puzzle-piece placeholder (041, 2026-12-05).
+        foreach ($c in @($flyout) + $buttons) {
+            if (-not $c.GetAttribute('ModernImage').StartsWith('$webresource:', [StringComparison]::Ordinal)) { $failures.Add("$($c.GetAttribute('Id')) has no `$webresource: ModernImage; the modern command bar would show a placeholder icon") }
+        }
     }
     foreach ($f in @($root.SelectNodes('//*[local-name()="JavaScriptFunction"]'))) {
         $value = $f.SelectSingleNode('*[local-name()="StringParameter"]').GetAttribute('Value')
@@ -966,6 +970,9 @@ function Test-LiveTable([string] $Table, [System.Xml.XmlNode] $Ribbon, [string[]
         $ruleId = if ($enableRef) { $enableRef.GetAttribute('Id') }
         $rule = if ($ruleId) { $Ribbon.SelectSingleNode("//*[local-name()='RuleDefinitions']//*[local-name()='EnableRule' and @Id='$ruleId']/*[local-name()='CustomRule']") }
         if (-not $rule -or $rule.GetAttribute('FunctionName') -ne 'Spaarke.Theme.isEnabled') { $failures.Add("$($f.GetAttribute('Id')): the switch command has no Spaarke.Theme.isEnabled enable rule") }
+        foreach ($c in @($f) + @($f.SelectNodes('.//*[local-name()="Button"]'))) {
+            if (-not $c.GetAttribute('ModernImage').StartsWith('$webresource:', [StringComparison]::Ordinal)) { $failures.Add("$($c.GetAttribute('Id')): no `$webresource: ModernImage, so the modern command bar shows a placeholder icon") }
+        }
         foreach ($b in @($f.SelectNodes('.//*[local-name()="Button"]'))) {
             if (-not $Ribbon.SelectSingleNode("//*[local-name()='CommandDefinition' and @Id='$($b.GetAttribute('Command'))']//*[@FunctionName='Spaarke.Theme.setTheme']")) {
                 $failures.Add("$($b.GetAttribute('Id')): its command does not call Spaarke.Theme.setTheme")

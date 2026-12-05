@@ -143,6 +143,9 @@ Describe 'the Theme switch definition (acceptance: two locations, Light and Dark
         @{ Name = 'a new function'; Old = 'FunctionName="Spaarke.Theme.setTheme"'; New = 'FunctionName="Spaarke.Theme.somethingNew"'; Expect = 'only Spaarke.Theme.setTheme' }
         @{ Name = 'a new web resource'; Old = 'sprk_ThemeDark16.svg'; New = 'sprk_ThemeBrandNew16.svg'; Expect = 'not an existing Theme asset' }
         @{ Name = 'no enable rule'; Old = '<EnableRule Id="sprk.ThemeSwitch.{table}.EnableRule" />'; New = ''; Expect = 'Spaarke.Theme.isEnabled' }
+        @{ Name = 'a switch with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeMenu16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
+        @{ Name = 'a menu choice with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeDark16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
+        @{ Name = 'a named modern icon'; Old = 'ModernImage="$webresource:sprk_ThemeLight16.svg"'; New = 'ModernImage="Permissions"'; Expect = 'no $webresource: ModernImage' }
     ) {
         $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.xml')
         $text = (Get-Content -Raw -LiteralPath $script:Template)
@@ -1479,6 +1482,17 @@ Describe '-Verify checks (offline live-ribbon fixtures)' {
         $ribbon = New-LiveRibbon 'sprk_matter'
         foreach ($rule in @($ribbon.SelectNodes('//*[local-name()="RuleDefinitions"]//*[local-name()="EnableRule"]'))) { [void] $rule.ParentNode.RemoveChild($rule) }
         ((Test-LiveTable 'sprk_matter' $ribbon) -join '|') | Should -Match 'no Spaarke\.Theme\.isEnabled enable rule'
+    }
+
+    It 'fails a live switch or menu choice with no $webresource: modern icon, naming it' {
+        $ribbon = New-LiveRibbon 'sprk_matter'
+        $flyout = $ribbon.SelectSingleNode('//*[local-name()="FlyoutAnchor" and starts-with(@Id, "sprk.ThemeSwitch.sprk_matter.Form")]')
+        $flyout.SetAttribute('ModernImage', '$webresource:sprk_ThemeMenu16.svg')
+        foreach ($b in @($flyout.SelectNodes('.//*[local-name()="Button"]'))) { $b.SetAttribute('ModernImage', '$webresource:x.svg') }
+        $flyout.RemoveAttribute('ModernImage')
+        $failures = (Test-LiveTable 'sprk_matter' $ribbon) -join '|'
+        $failures | Should -Match "$([regex]::Escape($flyout.GetAttribute('Id'))): no \`$webresource: ModernImage"
+        $failures | Should -Not -Match 'Form\.Light: no|Form\.Dark: no'
     }
 
     It 'fails a ribbon that could not be read' {
