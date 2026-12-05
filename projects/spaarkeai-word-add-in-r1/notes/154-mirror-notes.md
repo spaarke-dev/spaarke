@@ -85,3 +85,19 @@ uac-r2: their premise was wrong. A is the shape every create path already writes
 3. **The secure-root refusal** checks the full set of records the write names (direct plus related), before the write.
 4. **What follows from the parent** follows it through the existing write path: owner (ForRow), the access floor (rises to a more restrictive record; an explicit level is never lowered), secure-child status and the container. If the core does not already do this for direct moves, hold or refuse the move. Tests: Standard → Restricted (floor rises); Restricted → Standard (level stays); a business-unit move (owner follows).
 5. **External lists.** The document appears on the new primary record's external list and leaves the old one, through the normal per-row narrowing. One test on each side.
+## 5. Adversarial review, pass 1 (Opus, at 5f9f3a5db6)
+
+Fix now:
+- **R1-1 (F2)** `RecordOwnershipResolver.cs:2740`: only `RecordOwnerUnsettledException` triggers align + marker. Any other fault after C's parent write (an owner-write fault with a failed read-back, a failed put-back) leaves the documents on the old record, with no marker and no Warning. Fix: catch every exception `when (session.ParentMoveWritten)`, align, then rethrow.
+- **R1-2 (F4)** The marker window is not a no-op for a Standard new record with C's thread Open: `CommunicationOpenThreadGate.cs:139-185` never checks C's current filing. Proposed: the narrowing hides a C that carries the marker. This is an ExternalAccess edit, so it was asked of uac-r2 first.
+- **R1-3 (F1)** Direct-only readers lose email documents (also `LegalWorkspace queryHelpers.ts:404`, `DataverseService.ts:339`, `MatterSummaryWorkflow.cs:361`). See §4; option A/B/C is with the owner.
+- **R1-4 (F1)** `EmailDocumentFilingMirror.cs:62-64`: the 409 text promises an automatic retry, but nothing retries until 158 ships. Reword it to promise nothing; 154 and 158 go to dev together.
+- **R1-5 (F1, medium-low)** `EmailDocumentFilingMirror.cs:470-473`: `RefuseBeforeWriteAsync` ignores a Suggested C, so it asks for rights on records the mirror will not write. Return null when the resulting row is Suggested.
+
+Known limits:
+- **R1-K1** Confirming a Suggested filing is status-only, so the mirror does not run, and documents follow only via 158 (Q1). Added to 158's scope.
+- **R1-K2** The M5 refusal on the AI and generic-update paths uses `TargetUnavailableReason`. Map it to `RecordNotFoundPhrase`, as `FieldMappingEndpoints.cs:1993` does (being fixed).
+- **R1-K3** Documents may stay over-restricted until the reconciler sweep. Refresh C's value at the start of `AlignAsync` (being fixed).
+- **R1-K4** Clears skip the stored-filing check, so a concurrent unfile can clear after another mirror aligned. The next pass corrects it, but a crash in between leaves no marker.
+- **R1-K5** A deleted C logs a false CRITICAL.
+- **Tests (F3):** the gaps are being closed by the test agent. The external-plane test proves `StripToReadableColumns` only. The route tests substitute the mirror's answer.
