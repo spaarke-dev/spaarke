@@ -34,6 +34,10 @@
                      form New in any other group (the old MainTab.Actions group is the LAST form group) or outside 11-29, a grid New outside
                      the Management group or at 10 or more, or a placement that could not be read, FAILS and is named. The wizard grid
                      buttons the merge does not own (gridButton = existing) are not judged here.
+                     The effective ribbon keeps a label as a $LocLabels:<id> reference and carries no LocLabels, so the label text is
+                     read from the table's stored ribbon diff: GET ribbondiffs (entity = <t>, diffid starting sprk.NativeCreate.), the
+                     LocLabel in each row's rdx, language 1033. ICON: each owned New button's ModernImage must be "Add" (the + the
+                     Create menu shows); another name, such as CommandBarNewIcon, is drawn as the fallback puzzle and FAILS.
       ALSO PRESENT   A table whose config entry has alsoPresent (the Event form's Add Memo, which creates through the BFF) must show
                      those buttons; a missing one FAILS and is named.
       RETIRED        A table whose config entry has mustBeAbsent (the KPI subgrid's "Add KPI Assessment" button, removed in task 066: the subgrid's
@@ -144,10 +148,16 @@ function Get-OwnedButtonExpectation {
 
 function Get-ButtonPlacement {
     # Pure: reads one ribbon XML document's text and returns, for each requested button id found in it, the Group it sits in, its
-    # Sequence and its Alt / LabelText as shown ($LocLabels:<id> references are resolved through the document's LocLabels, language
-    # 1033). A text that is not XML, or a button that is not in it, yields nothing for that id.
-    param([Parameter(Mandatory)] [string] $Text, [Parameter(Mandatory)] [string[]] $Ids)
+    # Sequence and its Alt / LabelText as shown ($LocLabels:<id> references are resolved through the document's LocLabels, else
+    # through -Labels (label id -> text, from the stored ribbon diff), language 1033). A text that is not XML, or a button that is not
+    # in it, yields nothing for that id. An empty -Ids (a table with no owned button) yields nothing.
+    param(
+        [Parameter(Mandatory)] [string] $Text,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Ids,
+        [hashtable] $Labels = @{}
+    )
     $found = @{}
+    if ($Ids.Count -eq 0) { return $found }
     try { [xml] $doc = $Text } catch { return $found }
     $resolve = {
         param([string] $value)
@@ -155,6 +165,7 @@ function Get-ButtonPlacement {
             $labelId = $value.Substring('$LocLabels:'.Length)
             $title = $doc.SelectSingleNode("//*[local-name()='LocLabel' and @Id='$labelId']//*[local-name()='Title' and @languagecode='1033']")
             if ($title) { return $title.GetAttribute('description') }
+            if ($Labels.ContainsKey($labelId)) { return [string]$Labels[$labelId] }
             return $value
         }
         return $value
@@ -171,9 +182,26 @@ function Get-ButtonPlacement {
             sequence = $button.GetAttribute('Sequence')
             label = (& $resolve $button.GetAttribute('LabelText'))
             alt = (& $resolve $button.GetAttribute('Alt'))
+            icon = $button.GetAttribute('ModernImage')
         }
     }
     return $found
+}
+
+function ConvertFrom-LocLabelDiff {
+    # Pure: the rdx texts of stored ribbon-diff rows -> label id -> its language-1033 text. A text that is not a LocLabel, or has no
+    # 1033 title, is skipped.
+    param([AllowEmptyCollection()] [string[]] $Rdx = @())
+    $labels = @{}
+    foreach ($text in $Rdx) {
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        try { [xml] $x = $text } catch { continue }
+        $root = $x.DocumentElement
+        if ($root.LocalName -ne 'LocLabel') { continue }
+        $title = $root.SelectSingleNode(".//*[local-name()='Title' and @languagecode='1033']")
+        if ($title) { $labels[$root.GetAttribute('Id')] = $title.GetAttribute('description') }
+    }
+    return $labels
 }
 
 function Get-TableVerdict {
@@ -215,6 +243,10 @@ function Get-TableVerdict {
             elseif ($shown.TrimStart().StartsWith('+')) { $problems += "$($owned.Id) $($pair[0]) is '$shown': a text '+' repeats the + icon (expected '$($owned.Label)')" }
             elseif ($shown -cne $owned.Label) { $problems += "$($owned.Id) $($pair[0]) is '$shown' (expected '$($owned.Label)')" }
         }
+        # The + icon: ModernImage "Add" (the Create menu's +). Another name, e.g. CommandBarNewIcon, is drawn as the fallback puzzle.
+        $icon = if ($p.PSObject.Properties['icon']) { [string]$p.icon } else { '' }
+        if ([string]::IsNullOrWhiteSpace($icon)) { $problems += "$($owned.Id) icon was not read (expected 'Add')" }
+        elseif ($icon -cne 'Add') { $problems += "$($owned.Id) icon is '$icon' (expected 'Add': another name is drawn as the fallback puzzle icon)" }
         $seq = 0
         $seqOk = [int]::TryParse([string]$p.sequence, [ref] $seq)
         if ([string]$p.group -ne $owned.Group) {
@@ -268,6 +300,12 @@ else {
     Add-Type -AssemblyName System.IO.Compression
 
     function Get-RibbonIds([string] $table, [string[]] $ownedIds) {
+        $ownedIds = @($ownedIds | Where-Object { $_ })
+        $labels = @{}
+        if ($ownedIds.Count -gt 0) {
+            $diffs = Invoke-RestMethod -Headers $headers -Method Get -Uri "$api/ribbondiffs?`$select=diffid,rdx&`$filter=entity eq '$table' and startswith(diffid,'sprk.NativeCreate.')"
+            $labels = ConvertFrom-LocLabelDiff -Rdx @($diffs.value | ForEach-Object { [string]$_.rdx })
+        }
         $r = Invoke-RestMethod -Headers $headers -Method Get -Uri "$api/RetrieveEntityRibbon(EntityName='$table',RibbonLocationFilter=Microsoft.Dynamics.CRM.RibbonLocationFilters'All')"
         $bytes = [Convert]::FromBase64String($r.CompressedEntityXml)
         $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new($bytes))
@@ -280,7 +318,7 @@ else {
                 try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($text.TrimStart().StartsWith('<')) {
                     foreach ($m in [regex]::Matches($text, 'Id="([^"]+)"')) { [void] $found.Add($m.Groups[1].Value) }
-                    foreach ($kv in (Get-ButtonPlacement -Text $text -Ids $ownedIds).GetEnumerator()) { $placement[$kv.Key] = $kv.Value }
+                    foreach ($kv in (Get-ButtonPlacement -Text $text -Ids @($ownedIds) -Labels $labels).GetEnumerator()) { $placement[$kv.Key] = $kv.Value }
                     # The subgrid New rule's definition (not the self-closing reference on the command): does it pass the table?
                     $rule = [regex]::Match($text, '<EnableRule Id="sprk\.SecureChild\.' + [regex]::Escape($table) + '\.NativeNewAllowed\.EnableRule">(?<body>.*?)</EnableRule>', 'Singleline')
                     if ($rule.Success) {
