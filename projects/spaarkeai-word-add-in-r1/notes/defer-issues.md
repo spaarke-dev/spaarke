@@ -1392,3 +1392,18 @@ A mailbox-captured email auto-filed to a matter showed its primary Related-to ca
 **Entry-points**: `src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts` (`flattenPrimaryCandidates`, `candidateDisplayName`, `derivePrimaryReview`); `src/server/api/Sprk.Bff.Api/Services/Communication/Engine/Rungs/AttachmentDocumentAssociationRung.cs` (provenance string).
 **Suggested fix**: carry the record's display name as the candidate's `targetName` (or resolve it for the card); never title the card with an evidence token.
 **Related**: #3194 (ISS-043). The same check found the communication and its saved email disagreeing after a clear in the panel; that is task 144's scope, not this issue.
+
+## ISS-046 — Refiling a communication's documents checks only the destination records
+
+| Field | Value |
+|---|---|
+| **Status** | Open (follow-up; known limit accepted for task 154 by uac-r2, 2026-12-05) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-05 (task 154 adversarial review pass 2, K3) |
+| **Source** | Static read of `EmailDocumentFilingMirror` and `DocumentRefileCore` |
+| **GitHub Issue** | [#3750](https://github.com/spaarke-dev/spaarke/issues/3750) |
+
+When a communication is re-filed, its email documents follow it. The caller's Read and AppendTo are asked on the destination records. On the records being left, only the existing secure-exit (F3) check is asked, the same as `DocumentRefileCore` does for every document re-file. Write on the documents is not asked. Failure: a user with Write on a communication can remove its email documents from a non-secure record they cannot read. That is an availability effect: nothing new becomes readable, because the content is that communication's own email.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Documents/DocumentRefileCore.cs` (`AuthorizeRefileTargetsAsync`, `FollowingRefileBy`); `src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs` (the caller check before the write).
+**Question**: should a document re-file (the following path and the direct path alike) also require AppendTo or Read on the source records, or Write on the documents? Owner: uac-r2 to propose; the rule applies to both paths.

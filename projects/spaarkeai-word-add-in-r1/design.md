@@ -297,6 +297,7 @@ Also in Phase 0: **T-6 typecheck cleanup**, so new errors are visible during fea
 | Create-completeness (T-1, §7) | **BFF**, extending `QuickCreateAsync` + a shared creation service | Fixes every create path at once; the alternative duplicates wizard logic client-side |
 | Version-save (S-6) | **BFF**, extending `/api/office/save` | `ExistingDocumentId` hook already present |
 | Find (T-4) | **No new BFF code** if existing trimmed search endpoints suffice | `/api/office/search/*` and `/api/ai/search` exist |
+| Email filing mirror (task 154: `EmailDocumentFilingMirror`, the shared `EmailDocumentFilingMap`, the `refile_unfinished` outcome, the retry marker `sprk_documentfilingunfinishedon`) | **BFF**, extending the existing re-file path (`RecordOwnershipResolver.ReparentAsync` → task 159's `DocumentRefileCore`) | In-request work under the communication re-file it belongs to, so no ADR-052 host decision; the index refresh uses the existing job enqueuer (ADR-004). A client-side or plugin mirror is ruled out by ADR-002 (one server-side owner per invariant). No new route, no package. Publish delta +46,620 B (`notes/154-publish-size.md`). |
 | Tabs, views, cards | **Add-in only** (`shared/taskpane/`) | Pure client |
 
 Publish-size measured per §10 bullet 4 on every BFF-touching task.
