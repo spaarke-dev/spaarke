@@ -731,6 +731,11 @@ Describe 'request order and resume command' {
         $err | Should -Match 'pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://org.crm.dynamics.com -SolutionUniqueName MySol -PublishOnly'
         $err | Should -Match 'WITHOUT re-importing'
     }
+    It 'bounds every PublishXml request with a timeout, so a dropped connection fails instead of waiting forever (2026-12-05: 6.5 h hang)' {
+        Mock Invoke-RestMethod { }
+        Invoke-PublishXml -Context @{ Api = 'https://org.crm.dynamics.com/api/data/v9.2'; Headers = @{} } -ParameterXml '<importexportxml><entities><entity>sprk_a</entity></entities></importexportxml>'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { "$Uri" -like '*/PublishXml' -and $TimeoutSec -gt 0 -and $TimeoutSec -le 1800 }
+    }
 }
 
 Describe 'workflows (type 29)' {

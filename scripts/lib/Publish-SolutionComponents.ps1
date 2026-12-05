@@ -604,7 +604,11 @@ function Invoke-PublishXml {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ParameterXml)
     if ($ParameterXml -notmatch '^<importexportxml>.+</importexportxml>$') { throw 'ParameterXml must be an <importexportxml> document.' }
-    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) | Out-Null
+    # Bounded wait. Invoke-RestMethod's default is no timeout at all, and on 2026-12-05 one PublishXml request (25 entities)
+    # never returned: the client waited 6.5 h on an open connection while the server had moved on. A chunk normally takes
+    # about 2 minutes, so 15 minutes only fires on a dropped or stuck request; the caller then throws with the -PublishOnly
+    # resume command (a publish is idempotent, so the resume repeats this request safely).
+    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) -TimeoutSec 900 | Out-Null
 }
 
 function Test-PublishedReadBack {
