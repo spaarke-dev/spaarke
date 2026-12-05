@@ -5,7 +5,7 @@
 > - **History:** git log of this file. **Earlier checkpoints:** `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md` (last archived 2026-12-05 ~18:30Z).
 > - **NOTE:** master is ahead of this work branch on project files. Read master's TASK-INDEX and README for task status.
 
-> **Last Updated**: 2026-12-05 ~18:30Z (desktop session `uac-r2`). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
+> **Last Updated**: 2026-12-05 ~21:20Z (desktop session `uac-r2`). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -42,6 +42,7 @@
 4. Owner exact-SHA go → `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` (background, from the candidate worktree; t0-NN.txt, deployNN.log) → afterNN.ps1 → LIVE → gateNN.sh (sleep 1860, gate-now; its jobs line has a quoting bug, so run qNN.ps1 for jobs/failures/exceptions/external) → GATE → checkpoint.
 
 ## My next fix round (wrap-up rule)
+- **Access flyout icon — PR #3749** (C:/wticon, branch fix/uac-access-ribbon-icons, 3df8a0b152, pushed): flyout → `Share` (renders, per theme-r3), Make Secure → `$webresource:sprk_AccessLock.svg` (new src/client/assets/icons/sprk_AccessLock.svg). SpaarkeMaster RibbonDiffs left to theme-r3's re-export. NEXT: merge on green (merge-tree check); tell theme-r3 to batch; live apply on owner go in theme-r3's slot: Deploy-WebResourceInline sprk_AccessLock.svg + AddSolutionComponent(61, SpaarkeMaster) + read back, then Set-AccessRibbon -Apply/-Verify FROM MASTER, one Regenerate.
 - **#3747** document primary rank: direct sprk_invoice ranks with related links (SecureChildLineage.DocumentPrimaryRank). Fix = rank 1; first count affected dev rows; re-own pass needs owner go.
 - **Run ribbon/secure-child verifiers from a MASTER checkout** (this worktree's copies are stale; theme-r3 false FAIL 2026-12-05; master's Deploy-SecureChildNewCommands -Verify passed on dev).
 - #3444 part 1; #3264 D-43; #3265 D-44 + #3315 D-47; secure-child `record_owner_parent_unresolved` should not fail the run.
