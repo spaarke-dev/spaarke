@@ -1608,8 +1608,14 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
     /// <summary>The parity cases whose empty answer is a DECISION, so the list must not say "may be incomplete".</summary>
     private static readonly HashSet<string> RequestPathDecidedEmpty = new()
     {
-        "another-contacts-request", "partner-switch-off", "below-the-ceiling", "linked-systemuser-role-below-the-route-ceiling",
+        "another-contacts-request", "partner-switch-off", "below-the-ceiling",
     };
+
+    /// <summary>
+    /// D-57 gate K (uac-r2): the parity cases whose empty answer may hide rows the route would list, so the list says "may be
+    /// incomplete": the request path dropped for a linked systemuser (its route binding would drop the linked contact's term).
+    /// </summary>
+    private static readonly HashSet<string> RequestPathTruncatedEmpty = new() { "linked-systemuser-role-below-the-route-ceiling" };
 
     [Theory]
     [MemberData(nameof(RequestPathCases))]
@@ -1632,6 +1638,8 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
                 moduleIds.Should().BeEmpty($"must not fire: {@case}");
             if (RequestPathDecidedEmpty.Contains(@case))
                 body.Truncated.Should().BeFalse($"{@case} is a decision, not a fault");
+            if (RequestPathTruncatedEmpty.Contains(@case))
+                body.Truncated.Should().BeTrue($"{@case} drops the request path: the list must say it may be incomplete");
         }
         finally
         {
@@ -1808,6 +1816,139 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
             executed.Should().Contain(id.ToString());
     }
 
+    // =====================================================================
+    // D-57 gate F4 (uac-r2): a row admitted ONLY through the request dimension carries no column value GET
+    // /servicerequests/{id}/documents would not show that caller: no link to an internal record the caller does not hold, no root
+    // name, no creator name (the route returns the creator ids only), no file type or modified date. A row also admitted through
+    // a project, matter or work assignment is unchanged.
+    // =====================================================================
+
+    private static readonly Guid InternalRoot = Guid.Parse("d5700000-0000-4000-8000-0000000000b1");
+    private static readonly Guid InternalUploader = Guid.Parse("d5700000-0000-4000-8000-0000000000b2");
+    private const string InternalRootName = "Internal root record F4-name";
+    private const string InternalUploaderName = "Internal uploader F4-name";
+
+    /// <summary>Grid 3af4102c's columns with the creator stamps, file type and modified date the module also returns.</summary>
+    private const string DocumentsGridFetchWithCreators =
+        "<fetch><entity name='sprk_document'><attribute name='sprk_documentid'/><attribute name='sprk_documentname'/>"
+        + "<attribute name='sprk_documenttype'/><attribute name='createdon'/><attribute name='modifiedon'/><attribute name='sprk_filetype'/>"
+        + "<attribute name='sprk_project'/><attribute name='sprk_matter'/><attribute name='sprk_workassignment'/>"
+        + "<attribute name='sprk_createdbyperson'/><attribute name='sprk_createdbycontact'/></entity></fetch>";
+
+    public static TheoryData<string> RequestOnlyRootColumns => new() { "sprk_matter", "sprk_project", "sprk_workassignment" };
+
+    [Theory]
+    [MemberData(nameof(RequestOnlyRootColumns))]
+    public async Task DocumentsModuleFetch_ARequestOnlyRowAlsoFiledUnderAnUnheldInternalRoot_ReturnsNoRootLinkAndNoName(string rootColumn)
+    {
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var row = SeedRequestDocumentFiledUnder(rootColumn);
+        var caller = WorkforceRequester();
+        _fixture.Principal = caller;
+        var routeIds = await ServiceRequestRouteIdsAsync(OwnRequest);
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            caller, new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle("the route lists it too").Subject;
+        routeIds.Select(Guid.Parse).Should().Equal((Guid)returned["sprk_documentid"]!);
+        returned.Keys.Should().NotContain(k => k == rootColumn || k == "sprk_filetype" || k == "modifiedon", "the route returns none of them");
+        returned["sprk_relatedservicerequest"].Should().Be(OwnRequest);
+        var creator = returned["sprk_createdbyperson"].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Subject;
+        creator.Id.Should().Be(InternalUploader, "the route returns the creator ids");
+        creator.Name.Should().BeNull("the route never returns a creator name");
+        var formatted = returned.TryGetValue("@formattedValues", out var raw) ? (IReadOnlyDictionary<string, string>)raw! : new Dictionary<string, string>();
+        formatted.Keys.Should().NotContain(k => k == rootColumn || k == "sprk_createdbyperson" || k == "sprk_createdbycontact" || k == "modifiedon" || k == "sprk_filetype");
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        payload.Should().NotContain(InternalRootName).And.NotContain(InternalUploaderName).And.NotContain(InternalRoot.ToString());
+    }
+
+    [Theory]
+    [MemberData(nameof(RequestOnlyRootColumns))]
+    public async Task DocumentsModuleFetch_TheSameRowForACallerWhoHoldsTheRoot_IsReturnedUnchanged(string rootColumn)
+    {
+        // Must not fire: the row is admitted through the root's own dimension too, so it keeps today's columns and names.
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        var row = SeedRequestDocumentFiledUnder(rootColumn);
+        var caller = rootColumn switch
+        {
+            "sprk_matter" => WorkforceRequester(matter: InternalRoot),
+            "sprk_project" => WorkforceRequester(project: InternalRoot),
+            _ => WorkforceRequester(workAssignment: InternalRoot),
+        };
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            caller, new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned[rootColumn].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Which.Name.Should().Be(InternalRootName);
+        returned["sprk_createdbyperson"].Should().BeOfType<Microsoft.Xrm.Sdk.EntityReference>().Which.Name.Should().Be(InternalUploaderName);
+        returned["sprk_filetype"].Should().Be("PDF");
+        ((IReadOnlyDictionary<string, string>)returned["@formattedValues"]!)[rootColumn].Should().Be(InternalRootName);
+    }
+
+    [Fact]
+    public async Task DocumentsModuleFetch_ARowWithNoRequestLink_IsReturnedUnchanged()
+    {
+        // Must not fire: an ordinary matter document of a caller who holds the matter (no request dimension involved).
+        _fixture.Data.AddServiceRequest(OwnRequest, CallerContact);
+        _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, RecordB);
+        var row = (Dictionary<string, object?>)DocRow("Matter document", matter: RecordB);
+        row["sprk_documentid"] = Guid.NewGuid();
+        row["sprk_matter"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", RecordB) { Name = InternalRootName };
+        row["sprk_createdbyperson"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", InternalUploader) { Name = InternalUploaderName };
+        row["sprk_filetype"] = "PDF";
+        row["@formattedValues"] = new Dictionary<string, string> { ["sprk_matter"] = InternalRootName, ["sprk_createdbyperson"] = InternalUploaderName };
+
+        var (body, _) = await RunRequestDocumentsFetchAsync(
+            WorkforceRequester(matter: RecordB), new[] { row }, InvoiceHidingStub.NoneHidden().Seam, fetchXml: DocumentsGridFetchWithCreators);
+
+        var returned = body.Entities.Should().ContainSingle().Subject;
+        returned["sprk_matter"].Should().BeSameAs(row["sprk_matter"]);
+        returned["sprk_createdbyperson"].Should().BeSameAs(row["sprk_createdbyperson"]);
+        returned["sprk_filetype"].Should().Be("PDF");
+        ((IReadOnlyDictionary<string, string>)returned["@formattedValues"]!).Should().BeEquivalentTo(
+            new Dictionary<string, string> { ["sprk_matter"] = InternalRootName, ["sprk_createdbyperson"] = InternalUploaderName });
+    }
+
+    /// <summary>
+    /// A document on <see cref="OwnRequest"/> that staff also filed under the ordinary (not secure) internal record
+    /// <see cref="InternalRoot"/> through <paramref name="rootColumn"/>, uploaded by <see cref="InternalUploader"/>; the module row
+    /// carries the lookups as the SDK does (entity references with names, and their display values).
+    /// </summary>
+    private IReadOnlyDictionary<string, object?> SeedRequestDocumentFiledUnder(string rootColumn)
+    {
+        var (rootType, entity) = rootColumn switch
+        {
+            "sprk_matter" => (ExternalGrantRootType.Matter, "sprk_matter"),
+            "sprk_project" => (ExternalGrantRootType.Project, "sprk_project"),
+            _ => (ExternalGrantRootType.WorkAssignment, "sprk_workassignment"),
+        };
+        _fixture.Data.AddOpenRoot(rootType, InternalRoot);
+        var (_, seeded) = rootColumn switch
+        {
+            "sprk_matter" => SeedRequestDocument(OwnRequest, "Request document F4", matter: InternalRoot, createdByPerson: InternalUploader),
+            "sprk_project" => SeedRequestDocument(OwnRequest, "Request document F4", project: InternalRoot, createdByPerson: InternalUploader),
+            _ => SeedRequestDocument(OwnRequest, "Request document F4", workAssignment: InternalRoot, createdByPerson: InternalUploader),
+        };
+        var row = new Dictionary<string, object?>(seeded, StringComparer.OrdinalIgnoreCase)
+        {
+            [rootColumn] = new Microsoft.Xrm.Sdk.EntityReference(entity, InternalRoot) { Name = InternalRootName },
+            ["sprk_createdbyperson"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", InternalUploader) { Name = InternalUploaderName },
+            ["sprk_filetype"] = "PDF",
+            ["modifiedon"] = new DateTime(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc),
+            ["@formattedValues"] = new Dictionary<string, string>
+            {
+                [rootColumn] = InternalRootName,
+                ["sprk_createdbyperson"] = InternalUploaderName,
+                ["sprk_filetype"] = "PDF",
+                ["modifiedon"] = "11/30/2026 9:00 AM",
+            },
+        };
+        return row;
+    }
+
     private static readonly Guid LinkedMatter = Guid.Parse("d5700000-0000-4000-8000-0000000000e1");
     private static readonly Guid SecureEvent = Guid.Parse("d5700000-0000-4000-8000-0000000000e2");
 
@@ -1860,10 +2001,14 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
     /// </summary>
     private (string Id, IReadOnlyDictionary<string, object?> Row) SeedRequestDocument(
         Guid request, string name, Guid? matter = null, Guid? parentDocument = null, int? accessPermission = null,
-        Guid? relatedMatter = null, Guid? relatedEvent = null)
+        Guid? relatedMatter = null, Guid? relatedEvent = null, Guid? project = null, Guid? workAssignment = null,
+        Guid? createdByPerson = null)
     {
         var extra = new List<(string Column, Guid Value)>();
         if (matter is { } m) extra.Add(("_sprk_matter_value", m));
+        if (project is { } pr) extra.Add(("_sprk_project_value", pr));
+        if (workAssignment is { } wa) extra.Add(("_sprk_workassignment_value", wa));
+        if (createdByPerson is { } cp) extra.Add(("_sprk_createdbyperson_value", cp));
         if (parentDocument is { } p) extra.Add(("_sprk_parentdocument_value", p));
         if (relatedMatter is { } rm) extra.Add(("_sprk_relatedmatter_value", rm));
         if (relatedEvent is { } ev) extra.Add(("_sprk_relatedevent_value", ev));
@@ -1915,7 +2060,7 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
     private async Task<(FetchResponseDto Body, string Executed)> RunRequestDocumentsFetchAsync(
         CallerPrincipal caller, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, ExternalInvoiceHiding? hiding,
         ExternalModuleRegistry? registry = null, PerRequestScopeResolver? resolver = null, ILogger? logger = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? fetchXml = null)
     {
         registry ??= Registry();
         var service = _fixture.Data.NewService();
@@ -1927,7 +2072,7 @@ public sealed class ExternalMultiRootListReadTests : IClassFixture<ExternalRootE
         var result = await ExternalModuleDataEndpoints.WithWorkforceCeilingAsync(
             "sprk_document", handlerPrincipal, registry, _fixture.WorkforceCeiling, NullLogger.Instance, ct,
             bound => ExternalModuleDataEndpoints.ExecuteScopedFetchCoreAsync(
-                new FetchRequestDto("sprk_document", DocumentsGridFetch, PagingCookie: null), bound, registry, new FetchXmlEntityExtractor(),
+                new FetchRequestDto("sprk_document", fetchXml ?? DocumentsGridFetch, PagingCookie: null), bound, registry, new FetchXmlEntityExtractor(),
                 (request, _) =>
                 {
                     executed = request.FetchXml;

@@ -236,7 +236,7 @@ public static class ExternalModuleDataEndpoints
     ///   <c>ReadCeiling(ServiceRequest)</c> declares), through <see cref="WorkforceRoleCeilingGate.AdmitsAsync"/> as
     ///   <c>ListedDocumentIdsAsync</c> asks it; below the ceiling the set is empty, not a fault; and its binding of a
     ///   systemuser's linked-contact term (<see cref="WorkforceRoleCeilingGate.PrincipalForRouteAsync"/>): where that binding
-    ///   would drop anything, the set is empty, not a fault (review F1);</item>
+    ///   would drop anything, the set is empty and truncated (review F1, gate K);</item>
     ///   <item>its requester gate: the Service Requests module's OWN predicate (<c>sprk_requestedby</c> = the caller's contact;
     ///   CIAM partners only with the partner switch on; no contact, nothing), applied to the rows read here through
     ///   <see cref="ExternalModuleDescriptor.ScopeRows"/>, as the notification feed applies it;</item>
@@ -267,8 +267,8 @@ public static class ExternalModuleDataEndpoints
         // (WorkforceCeilingEndpointFilter), which drops what only a systemuser's A9-linked WorkforceHome contact gives when the
         // role does not meet that set. This principal was bound to ReadModuleRecords(sprk_document) instead and may still hold
         // it, so a document on the request that is also filed on a secure root readable only through the linked contact would
-        // be listed here and withheld by the route. When the route's binding would drop anything, this path admits NOTHING: a
-        // decision, not a fault (not truncated). The module may then list fewer of these rows than the route, never more.
+        // be listed here and withheld by the route. When the route's binding would drop anything, this path admits NOTHING and
+        // the list is marked truncated (gate K). The module may then list fewer of these rows than the route, never more.
         var routeBound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
                 principal, privileges, WorkforceRoleCeilingGate.ReadServiceRequestDocuments, ct)
             .ConfigureAwait(false);
@@ -277,7 +277,10 @@ public static class ExternalModuleDataEndpoints
             logger.LogInformation(
                 "[EXT-MODULE] Documents fetch: the service-request path admits nothing for systemuser {SystemUserId} (its linked contact's term is not used on GET /servicerequests/{{id}}/documents).",
                 principal.SystemUserId);
-            return none;
+            // D-57 gate K (uac-r2): this drop can withhold request documents the route would list (one whose other roots the
+            // route's binding still reads), so the list says "may be incomplete" rather than silently showing fewer rows. Below
+            // the ceiling (above) stays untruncated: that is a plain "no right".
+            return new PerRequestScopeIds(new HashSet<Guid>(), Truncated: true);
         }
 
         var serviceRequests = registry.FindByEntity(ServiceRequestEntity);
@@ -464,6 +467,97 @@ public static class ExternalModuleDataEndpoints
 
             return (IReadOnlyDictionary<string, object?>)copy;
         }).ToList();
+    }
+
+    /// <summary>
+    /// D-57 gate F4 (uac-r2): the columns a row admitted ONLY through a per-request dimension may carry, per module table: the
+    /// columns <c>GET /servicerequests/{id}/documents</c> (<see cref="Dtos.ExternalDocumentDto"/>) shows that caller. <c>Values</c>
+    /// are returned as read, with their display value (the document's id, name, type label and created date). <c>IdsOnly</c> are
+    /// lookups the route returns as an id and never as a name (the creator stamps, <c>_sprk_createdby*_value</c>). The
+    /// per-request attribute itself is kept as <see cref="RedactPerRequestLinks"/> left it (the caller's own request). Anything
+    /// else is removed (fail closed): the project, matter and work-assignment links (no principal dimension admits such a row,
+    /// so none of them names a record the caller holds; the route has no matter or work-assignment link and no root name),
+    /// <c>sprk_filetype</c> and <c>modifiedon</c> (not on the route), and any column added to the readable set later. A table
+    /// with no entry keeps only its per-request attributes.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, (IReadOnlySet<string> Values, IReadOnlySet<string> IdsOnly)> RequestOnlyRowColumns =
+        new Dictionary<string, (IReadOnlySet<string>, IReadOnlySet<string>)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_document"] = (
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_documentid", "sprk_documentname", "sprk_documenttype", "createdon" },
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_createdbyperson", "sprk_createdbycontact" }),
+        };
+
+    /// <summary>
+    /// D-57 gate F4 (uac-r2): a row the module admits ONLY through a per-request dimension (no principal dimension of
+    /// <paramref name="module"/> admits its <paramref name="scoped"/> row, read before the strip) returns no column value the
+    /// route behind that dimension would not show the caller (<see cref="RequestOnlyRowColumns"/>): no link to an internal record
+    /// the caller does not hold, no root name, no creator name. A row also admitted through a project, matter or work assignment
+    /// is returned unchanged. <paramref name="projected"/> is the stripped and link-redacted copy of <paramref name="scoped"/>
+    /// (same order and count). Runs after <see cref="RedactPerRequestLinks"/>.
+    /// </summary>
+    internal static IReadOnlyList<IReadOnlyDictionary<string, object?>> RedactRequestOnlyRows(
+        ExternalModuleDescriptor module,
+        CallerPrincipal principal,
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> scoped,
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> projected)
+    {
+        var perRequest = module.PerRequestAttributes;
+        if (perRequest.Count == 0)
+            return projected;
+
+        var principalSets = module.EffectiveDimensions
+            .Where(d => d.Source == ScopeDimensionSource.Principal)
+            .Select(d => (d.Attribute, Ids: d.AccessibleIds(principal)))
+            .ToList();
+        var (values, idsOnly) = RequestOnlyRowColumns.TryGetValue(module.RecordEntity, out var columns)
+            ? columns
+            : ((IReadOnlySet<string>)new HashSet<string>(), (IReadOnlySet<string>)new HashSet<string>());
+        var keepWithDisplay = new HashSet<string>(values, StringComparer.OrdinalIgnoreCase);
+        keepWithDisplay.UnionWith(perRequest);
+
+        return projected.Select((row, i) =>
+        {
+            var admittedByPrincipal = principalSets.Any(set => set.Ids.Count > 0
+                && ExternalModuleDescriptor.TryGetAttributeId(scoped[i], set.Attribute, out var id) && set.Ids.Contains(id));
+            if (admittedByPrincipal)
+                return row;
+
+            var copy = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in row)
+            {
+                if (string.Equals(key, LogicalNameKey, StringComparison.Ordinal) || keepWithDisplay.Contains(key))
+                    copy[key] = value;
+                else if (idsOnly.Contains(key) && TryIdOnly(value, out var id))
+                    copy[key] = id;
+            }
+
+            if (row.TryGetValue(FormattedValuesKey, out var raw) && raw is IEnumerable<KeyValuePair<string, string>> formatted)
+            {
+                var kept = formatted.Where(f => keepWithDisplay.Contains(f.Key))
+                    .ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
+                if (kept.Count > 0)
+                    copy[FormattedValuesKey] = kept;
+            }
+
+            return (IReadOnlyDictionary<string, object?>)copy;
+        }).ToList();
+
+        // A lookup as its id only: an entity reference loses its name, a { id, logicalName, name } map becomes its id, a GUID (or
+        // GUID string) is kept. Any other shape is not returned (fail closed).
+        static bool TryIdOnly(object? raw, out object? id)
+        {
+            id = raw switch
+            {
+                null => null,
+                Microsoft.Xrm.Sdk.EntityReference er => new Microsoft.Xrm.Sdk.EntityReference(er.LogicalName, er.Id),
+                Guid g => g,
+                string text when Guid.TryParse(text, out var parsed) => parsed,
+                IReadOnlyDictionary<string, object?> map => RootLinkIdOf(map),
+                _ => null,
+            };
+            return id is not null || raw is null;
+        }
     }
 
     /// <summary>What a row with no ancestors decides on (F3b).</summary>
@@ -767,8 +861,11 @@ public static class ExternalModuleDataEndpoints
             // keeps it only where it names one of the caller's admitted requests.
             var returnable = new HashSet<string>(module.ReadableColumns, StringComparer.OrdinalIgnoreCase);
             returnable.ExceptWith(serverProjected.Except(module.PerRequestAttributes, StringComparer.OrdinalIgnoreCase));
-            var projected = RedactPerRequestLinks(
-                module, StripRowsToReadableColumns(scoped, module, returnable, logger), perRequestIds);
+            // D-57 gate F4: a row admitted only through the request dimension then carries no column the request's own documents
+            // route would not show the caller (no unheld root link, no root or creator name).
+            var projected = RedactRequestOnlyRows(
+                module, principal, scoped,
+                RedactPerRequestLinks(module, StripRowsToReadableColumns(scoped, module, returnable, logger), perRequestIds));
 
             // R3 ISS-011 (#1886): a documents module row says whether it has a file. Derived from the pointers read above and
             // already stripped from `projected`; only the boolean is added (the strip keeps the rows' order and count).

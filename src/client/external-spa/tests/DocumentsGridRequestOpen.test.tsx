@@ -239,6 +239,48 @@ describe("Documents grid: a row listed only through the caller's own service req
 });
 
 // ---------------------------------------------------------------------------
+// D-57 gate check: no Delete is derived from the request path
+// ---------------------------------------------------------------------------
+
+describe("Documents grid: the caller's own upload on their own request (D-57 gate)", () => {
+  it(
+    'offers no Delete, even though the caller created it and the request list says canDelete',
+    async () => {
+      // The caller's own upload: the creator stamp is theirs on the grid row and on the request list's row, and the request
+      // route answers canDelete: true. The workspace grid and the document record offer no Delete for any row (no row action,
+      // no delete host for a document), so no Delete can come from the request path (uac-r2 ruling: read-only).
+      grid.rows = [{ ...REQUEST_ROW, sprk_createdbycontact: { id: ME, logicalName: 'contact', name: null } }];
+      h.bffApiCall.mockImplementation(async (path: string) => {
+        if (path === '/api/v1/external/me') return { contactId: ME, email: 'me@example.test', projects: [] };
+        if (new RegExp(`/servicerequests/${REQUEST}/documents(\\?|$)`).test(path))
+          return {
+            value: [
+              {
+                sprk_documentid: REQUEST_DOC,
+                sprk_name: 'Request.pdf',
+                sprk_documenttype: 'Agreement',
+                createdon: '2026-03-01T10:00:00Z',
+                _sprk_createdbycontact_value: ME,
+                hasFile: true,
+              },
+            ],
+            canCreate: true,
+            canDelete: true,
+          };
+        return { value: [], canCreate: false };
+      });
+
+      const dialog = await openRow('Request.pdf');
+      await waitFor(() => expect(within(dialog).getAllByText('Agreement').length).toBeGreaterThan(0), WAIT);
+      expect(within(dialog).queryByTestId('record-action-delete')).toBeNull();
+      expect(within(dialog).queryByRole('button', { name: /delete/i })).toBeNull();
+      expect(h.bffApiCall.mock.calls.some(c => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+    },
+    SLOW
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Must-not-fire: a row with a typed parent is unchanged
 // ---------------------------------------------------------------------------
 
