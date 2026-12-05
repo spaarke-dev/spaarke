@@ -4,7 +4,7 @@
 
 > **Program:** specialist-legal-agents-r1 (design.md §3.9 and §8 G5; spec FR-06, FR-01).
 > **Decides:** D-A12's delivery shape (one area agent, or one agent per function). It does **not** decide the go/no-go.
-> **Status:** **main run done 2026-12-05 (task 023): FAIL on the routing bar, 26 / 36 = 72.2%; controls pass, 0 / 12.** Every logged call went to the right function (0 wrong-tool calls). All 10 misses were calls that never happened. See "Verdict (main run, 2026-12-05)". Baseline not run (owner decision pending, see verdict).
+> **Status:** **main run done 2026-12-05 (task 023): FAIL on the routing bar, 26 / 36 = 72.2%; controls pass, 0 / 12.** Every logged call went to the right function (0 wrong-tool calls). All 10 misses were calls that never happened. See "Verdict (main run, 2026-12-05)". Baseline skipped and D-A12 decided by the owner 2026-12-05 (`../G1-decision.md` §2). Route report for any window: `../tools/Get-McpRouteReport.ps1`.
 
 ## Run plan for task 023 (2026-12-04)
 

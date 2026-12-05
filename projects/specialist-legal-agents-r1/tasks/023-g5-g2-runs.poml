@@ -4,7 +4,7 @@
     <title>G5 routing runs and G2 checks</title>
     <phase>3 Test runs</phase>
     <gate>after 020</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 3 integration testing with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>

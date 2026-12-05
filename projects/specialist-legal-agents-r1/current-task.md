@@ -1,6 +1,6 @@
 # Current Task State — specialist-legal-agents-r1 (umbrella), Phase 0
 
-> **Last Updated**: 2026-12-05 (task 023 main run and G2 Q1 done; owner decisions open)
+> **Last Updated**: 2026-12-05 (task 023 closed; D-A12 decided by the owner)
 > **Worktree**: `C:\code_files\spaarke-wt-specialist-legal-agents-r1` · **Branch**: `work/specialist-legal-agents-r1` · **Board**: Issue #3002 under Epic #421
 > **Recovery**: read this file, then `CLAUDE.md` (binding rules, §4 coordination, §6 gotchas), then `tasks/TASK-INDEX.md`. History: git log, `notes/decisions.md`, `notes/handoff-history/` (previous state: `2026-12-05-pre-023-run.md`, which also holds the full dev-BFF deploy history).
 
@@ -8,24 +8,24 @@
 
 | Field | Value |
 |---|---|
-| **Phase** | Phase 0 in execution. 001–015, 020, 021, 022, 026 ✅; 023, 025, 030 🔄; 024, 031, 090 🔲 |
+| **Phase** | Phase 0 in execution. 001–015, 020–023, 026 ✅; 025, 030 🔄; 024, 031, 090 🔲 |
 | **Dev BFF** | Spike live on dev by owner decision: `82100e5dfb` since 2026-12-04T21:27Z (30 MCP tools; uac-r2 gate passed 22:03Z). G5 ran on it. Any dev deploy from master removes the spike tools: merge master into `spike/specialist-agents-phase0`, check the patch-id, send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
 | **Uncommitted** | none after the 2026-12-05 commit |
-| **In flight** | **Task 023 (STANDARD), main run done, waiting on the owner.** Not ✅: acceptance needs the baseline result (or the owner's skip) and a Q3 answer (or the owner's "moot") |
+| **In flight** | Nothing running. Waiting on owner steps for 024 (Legal for Cowork) and 025 (patent package upload) |
 
 ## Task 023 result (2026-12-05)
 
 - **G5 main run** (demo@, browser pane, area agent, 48 prompts): **FAIL on routing, 26 of 36 = 72.2%** (bar ≥95%). **Controls pass, 0 of 12.** **0 wrong-tool calls.** Misses: 6 skips (N-01, N-02, N-04, N-08, A-06, H-06) and 4 refusals with no server contact (A-01, H-03, A-09, A-12). Table and verdict: `phase0/g5/README.md` "Main run", "Verdict".
 - **G2:** Q1 yes with a qualifier (skill is Chat-level: plain Chat returned `G2-SKILL-OK`, the agent did not); Q2 no (schema); Q3 proposed moot. `phase0/g2/README.md`.
 - **Deviation:** G1 chats were not deleted before the run (deleting chats needs the owner's permission). NDA skip replies quoted G1 positions.
-- **`phase0/G1-decision.md` v2** carries the G5/G2 rows and the D-A12 recommendation.
+- **D-A12 DECIDED 2026-12-05 (owner):** both, in layers; one agent per practice area with starters (Phase 1 = the one plugin, D4); route tracking code (Phase 1 input 14); no automatic switch-off; admin diagnostic tool in Phase 1 (input 15), Phase 0 stand-in `phase0/tools/Get-McpRouteReport.ps1` (validated on the G5 window). Baseline skipped; Q3 moot; clean-slate re-run not scheduled. Record: `phase0/G1-decision.md` §2, design.md §12.
 
 ## Next action (exact)
 
-1. **Owner decisions** (G1-decision.md §4 items 3–5): D-A12 (keep one plugin, recommended, vs the pre-run fallback of one agent per function); run the baseline or not; clean-slate G5 re-run or not (needs a go to delete demo@'s G1 chats); G2 Q3 moot. Then close 023 (POML `<status>`, TASK-INDEX `✅ [done]`, `pwsh scripts/check-task-status-drift.ps1 specialist-legal-agents-r1`).
+1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
 2. **Task 024** blocked until the owner switches on Legal for Cowork (owner and demo@).
 3. **Task 025** waits on the owner's upload of `phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip` (admin center › Agents › Tools › Registry; never Cowork first; R4 row PAT-cw already PLANNED). Then SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md`).
-4. **Task 030** stays 🔄: fold in 024 and 025, then the owner records D-A12/D-A13 in design.md §12.
+4. **Task 030** stays 🔄: fold in 024 and 025, then the owner records D-A13 in design.md §12 (D-A12 done).
 5. **Task 031**: remove the test agents and the `spike_*` tools; report removals to consolidation.
 
 ## Coordination owed

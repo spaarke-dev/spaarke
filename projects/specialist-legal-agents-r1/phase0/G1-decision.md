@@ -1,7 +1,7 @@
 # Phase 0 go/no-go record (G1 decision)
 
 > **Task:** 030 (spec FR-13). **Version 2, 2026-12-05** (v1 2026-12-04; v2 adds the G5 and G2 Q1 results from task 023).
-> **Status:** **D-A7 decided by the owner, 2026-12-04: server-side (variant c)**, recorded in `../design.md` §12. **D-A12: G5 ran 2026-12-05 and failed its routing bar (72.2%) with no mis-routing; the recommendation (keep one plugin) now needs the owner's call against the written fallback.** D-A13 stays provisional until G6 (task 024) runs. This record is updated again when G6 and the patent spike (025) report.
+> **Status:** **D-A7 decided by the owner, 2026-12-04: server-side (variant c)**, recorded in `../design.md` §12. **D-A12 decided by the owner, 2026-12-05: both, in layers; one package per practice area; route tracking code; no automatic switch-off** (G5 reached 72.2% against its 95% routing bar, with no mis-routing), recorded in `../design.md` §12. D-A13 stays provisional until G6 (task 024) runs. This record is updated again when G6 and the patent spike (025) report.
 > **This record recommends; it does not decide.** The owner records D-A7 (and later D-A12 and D-A13) in `../design.md` §12. This file does not edit design.md.
 
 ## 1. Results of every Phase 0 test
@@ -42,9 +42,25 @@
 3. The review returns an outcome for every position, including clauses the document lacks.
 4. The ratchet is enforced on the server, never by instruction text.
 
-### D-A12: delivery shape (function, persona, or both). Recommendation: **both, in layers, in one plugin** (G5 ran 2026-12-05; the owner decides against the fallback)
+### D-A12: delivery shape (function, persona, or both). **DECIDED 2026-12-05 (owner): both, in layers; one package per practice area; no per-function agents**
 
-**Recommendation.**
+**The decision (owner, 2026-12-05, with two changes to the recommendation).**
+- **Functions run in the BFF.** A function is an Action (or a coded workflow) behind a `PublicContracts` facade. Copilot only routes and renders. The same function serves the automated door (intake, events, schedules) with no model in the path.
+- **The front door is one Spaarke agent per practice area** (for example *Spaarke Contracts*), one package each. Phase 1 has one practice area, so this is the one Spaarke plugin of platform decision D4. When a second area ships, whether it gets its own package or joins the same agent as another set of starters is decided then, with the D4 owner. The user picks the agent and clicks a conversation starter per function ("Review an NDA"). No agent per function: a package holds only one agent (G2 Q2), and splitting would not reduce skips (below).
+- **Every layer that helps is adopted**, each with what the user has to do:
+
+  | Layer | What it does | What the user does |
+  |---|---|---|
+  | Server-issued review id (input 6) | A reply without a valid id is not a Spaarke review; reviews are counted from the server | Nothing |
+  | **Route tracking code** (input 14, new) | A short, unobtrusive code at the end of each reply, e.g. `⟨SPK·N·7F2K⟩`, issued by the server with each result. No code means the server was not used | Nothing (for the Spaarke team) |
+  | Instruction and tool-description tuning | Raises the call rate where it can | Nothing |
+  | Direct paths (Console, Word add-in button, automated intake) | Runs that do not depend on Copilot deciding to call | Uses the Spaarke button where a guaranteed review matters |
+  | Ask again | A reply without a code can be retried ("run the Spaarke review") | Light habit, not required |
+
+- **Change 1 (owner): no automatic switch-off.** The FR-06 95% routing rule is replaced for Phase 1 by hard rules (0 wrong-function calls, 0 calls on controls, every reply presented as a Spaarke review carries a valid server id) plus a **measured** call rate. Nothing is turned off automatically. Whether to change or withdraw a Copilot front door is a human decision made after user feedback.
+- **Change 2 (owner): the diagnostic report is built now only if cheap.** Built now as a Phase 0 script, `tools/Get-McpRouteReport.ps1` (App Insights, no product code). Run over the G5 window it reproduced the hand-scored server facts exactly: 26 calls (NDA 8, agreement 8, legal hold 10) and 5 contacts with no call. The admin-invoked Copilot version ("run Spaarke AI diagnostic report") is Phase 1 input 15.
+
+**Recommendation as written before the decision (kept for the record).**
 - Functions are the machinery: a skill plus an Action, each with a positions schema and a golden set.
 - Role agents (the IP attorney, the associate, the real-estate expert) are configuration: a role layer of the profile plus role skills inside the **one Spaarke plugin**. They are not separate agents per role.
 - Personal agents (an attorney's own knowledge, skills and preferences) are data: the person layer of the profile, resolved from the signed-in caller. They are not packages.
@@ -61,9 +77,7 @@
 
 **Why the written fallback does not follow.** The README's fallback for a routing failure is one agent per function. That fallback assumes the misses are mis-routes, and none were. The G1 agents each had one function and still skipped about 33% of sends; the one-plugin area agent skipped or refused about 28%. Splitting into separate agents would not remove the skips. The skip problem is the one D-A7 already handles: count calls from server telemetry and render only replies that carry a server-issued review id (Phase 1 input 6). G2 Q2 also answered no: a package holds only one agent, so the fallback would need one package per function.
 
-**Recommendation.** Keep the one Spaarke plugin with role skills (as above). Treat the invocation gap as a Phase 1 requirement (input 6), not a packaging question. **This is the owner's call**, because it departs from the fallback written in g5/README.md before the run.
-
-**Open, optional (owner's go needed).** A clean-slate re-run of G5 after deleting demo@'s G1 chats (NDA skip replies quoted G1 positions, so history may have suppressed calls). The baseline run (the Spaarke Legal Review agent) was not run. Task 023 proposed skipping it unless the main run failed; the main run failed, so whether to run it is the owner's call. It would show whether a single-purpose agent routes better, but the G1 skip rates already suggest not.
+**Not run.** The baseline (the *Spaarke Legal Review* agent) is skipped with the decision: the G1 single-function skip rates already answer its question. A clean-slate re-run of G5 (after deleting demo@'s G1 chats, which needs the owner's go) is not scheduled; it would show how much of the gap comes from chat history. One skip (N-08) never reached the server at all, so server logs alone undercount skips; the route tracking code is what makes those visible.
 
 **G2 Q1 note for packaging.** A `SKILL.md` packaged with an agent is exposed at the Chat level, not scoped to the agent. Plain Chat used it; the agent did not. Role skills therefore cannot rely on agent scoping to stay out of plain Chat; the collision gate in D-A13 has to cover them.
 
@@ -100,12 +114,14 @@ The run path is the Action / coded-workflow model (ADR-039; `../notes/run-path-r
 | 11 | **Knowledge trim:** Action-path grounding is filtered by tenant and source only, with no per-user trim (I-4). Precedent and document retrieval for intake (D5) needs the ADR-028 auth review before code | I-4; D5 |
 | 12 | **Profile wording:** write each position about one thing. The joined "indemnity or liability provision with no cap" caused both G1 flips | G1-NDA finding 4 |
 | 13 | **Clean-up before Phase 1 code:** the `spike_*` tools come off dev and `agreement-review-spike` is deleted (task 031); report the removals to the consolidation project | FR-14; mcp-r2 standing ask |
+| 14 | **Route tracking code:** every function result carries a short code issued by the server (function letter + short review id, e.g. `⟨SPK·N·7F2K⟩`), and the agent's instructions (not the tool result) tell Copilot to end the reply with it verbatim. No code = the server was not used. A code is checked against the run record, so an invented one is caught. Test whether Copilot keeps it reliably, and whether an instruction to print `⟨SPK·–⟩` on a no-call answer works. New surface: §11 justification at task creation | D-A12 decision 2026-12-05; G5; G1 finding 1 |
+| 15 | **Admin diagnostic report in Copilot** ("run Spaarke AI diagnostic report"): an admin-only tool returning, per function and period, real reviews (from `sprk_playbookrun`), contacts with no call, errors and latency. Refusals that never reach the server stay invisible; check what Microsoft's admin-center agent reports add. Admin gating needs the ADR-028 auth review. Phase 0 stand-in: `phase0/tools/Get-McpRouteReport.ps1`. Rates inform people; nothing switches off automatically | D-A12 decision 2026-12-05 (owner change 1 and 2) |
 
 ## 4. What the owner decides
 
 1. ~~Record D-A7 in `../design.md` §12.~~ **Done 2026-12-04: the owner decided server-side (variant c).**
 2. ~~Close task 026 (G1-PAT) as not needed.~~ **Done 2026-12-04 (owner).**
-3. **Now: D-A12.** Keep one plugin with role skills (recommended), or follow the pre-run fallback of one agent per function. G5 found no mis-routing, only missing calls (§2).
-4. **Now: G5 extras.** Say whether to run the baseline (proposed skip unless the main run failed, and it did fail) and whether to run a clean-slate G5 re-run (it needs your go to delete demo@'s G1 chats).
-5. **Now: G2 Q3.** Confirm it as moot.
+3. ~~D-A12.~~ **Done 2026-12-05 (owner):** both, in layers; one package per practice area with starters; route tracking code; no automatic switch-off; diagnostic report as a Phase 0 script now, Copilot admin tool in Phase 1 (§2).
+4. ~~G5 extras.~~ **Done 2026-12-05:** baseline skipped. The clean-slate re-run is not scheduled (it would need your go to delete demo@'s G1 chats).
+5. ~~G2 Q3.~~ **Done 2026-12-05:** moot under the one-package-per-area decision.
 6. **Later:** D-A13 after task 024. This record is updated with G6 and the patent spike (025) first.
