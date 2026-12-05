@@ -207,3 +207,10 @@ Read-only diagnosis, ~18:50-19:10Z.
 - After (21:43Z): app feed Matter ribbons rebuilt (versions 33928503-06): switch on Form and HomePageGrid (7 commands, 22 layout hits each), none on subgrids, no ThemeMenu. `-Verify -BeforeList` 6/6 PASS (entity + application).
 - The overall MetadataVersion did NOT move (33927594), so a browser that already cached the app's ribbon keeps the old one: the pane, reloaded, still showed no switch. Needs a browser cache clear (or a private window).
 - **Procedure change for the 106-table run: after the import, run Command Checker > Regenerate ribbon metadata (owner, in a real browser), wait for RibbonMetadataGeneration to complete (~15 min), then verify the app feed, then clear browser caches.** Scoped publish and Publish All alone do not rebuild the app feed.
+
+## Browser check, Matter pilot (in-app browser pane, after clearing its IndexedDB + Cache Storage for the site; 1700x1000)
+- Main form bar: Save, Delete, Refresh, Create Event, Create Project, Create To Do, Find Similar, Playbook Library, Summarize Files; More commands: Upload Documents, New Matter, Navigator, Push Updates to Related Records, **Dark Mode** (flyout Light / Dark), Access, Word Templates, Run Report. Check Access, Add to Queue, Queue Item Details hidden as planned. Playbook Library and the Create grouping remain: held rows (#3642/#3645).
+- Dark: page reloaded with `flags=themeOption=darkmode`, localStorage `spaarke-theme=dark`, dark render. Light: flag removed, `spaarke-theme=light`, light render.
+- List view bar: New Matter, Delete, Show Chart, Refresh, Navigator, **Dark Mode**, Run Report, Excel Templates; no old ThemeMenu. Subgrids: no switch (app feed).
+- Before the cache clear the same pane showed the old bar: browsers need a cache clear (or private window) after Regenerate ribbon metadata.
+- Matter pilot is DONE on dev. Next: owner go for the other 106 tables, with the new step (import, owner runs Regenerate ribbon metadata, verify app feed, clear browser caches).
