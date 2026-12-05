@@ -63,7 +63,10 @@ public record PushFieldMappingsResponse
     /// <c>sprk_accesspermission</c>, <c>sprk_accessinheritance</c>, <c>sprk_securitybu</c>, <c>sprk_containerid</c>) is never
     /// applied, on any table: its entry is <see cref="FieldMappingStatus.Skipped"/> and its
     /// <see cref="FieldMappingResultDto.ErrorMessage"/> carries the code <c>field_mapping.push.access_column_not_mapped</c>. A
-    /// preview does not list the column in <see cref="Changes"/>.</remarks>
+    /// preview does not list the column in <see cref="Changes"/>.
+    /// <para>Task 080: a rule onto a record lookup of an email document is skipped for that child only, with
+    /// <see cref="FieldMappingResultDto.RecordId"/> set and the code <c>field_mapping.email_document_link_not_mapped</c>; a
+    /// preview lists these entries here (and not the change), and the column is named once in <see cref="Warnings"/>.</para></remarks>
     public FieldMappingResultDto[] FieldResults { get; init; } = [];
 
     /// <summary>
@@ -188,6 +191,13 @@ public record FieldMappingResultDto
     /// has one, is in parentheses (task 022c: <c>field_mapping.push.access_column_not_mapped</c>).
     /// </summary>
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// Task 080: the child an entry is about, when the skip is decided per child — a rule onto a record lookup of an email
+    /// document is skipped for that child only (code <c>field_mapping.email_document_link_not_mapped</c>), on the apply and in a
+    /// preview's <see cref="PushFieldMappingsResponse.FieldResults"/>. Null for every other entry. Additive.
+    /// </summary>
+    public Guid? RecordId { get; init; }
 }
 
 /// <summary>
