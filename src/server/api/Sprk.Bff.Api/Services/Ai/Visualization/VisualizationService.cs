@@ -495,7 +495,7 @@ public class VisualizationService : IVisualizationService
     {
         try
         {
-            var docs = await _documentService.GetDocumentsByMatterAsync(matterId, sourceDocumentId, cancellationToken);
+            var docs = await _documentService.GetDocumentsByMatterAsync(matterId, sourceDocumentId, ct: cancellationToken);
             var results = docs.Select(ConvertToVisualizationDocument).ToList();
             _logger.LogDebug("Found {Count} documents for Matter {MatterId}", results.Count, matterId);
             return results;
