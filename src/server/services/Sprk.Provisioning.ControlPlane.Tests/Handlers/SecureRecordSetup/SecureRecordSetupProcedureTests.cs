@@ -749,35 +749,29 @@ public sealed class SecureRecordSetupProcedureTests
             { "Writers cannot create sprk_communicationthread.sprk_threadtype (4/0/4)", dv =>
                     dv.SetGrant("sprk_communicationthread", "sprk_threadtype", dv.WriterProfileId, 4, 0, 4),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
-            { "the direct recipient exists but is not secured", dv =>
-                {
-                    dv.AddDirectRecipient();
-                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_directrecipient")] = false;
-                },
+            { "the direct recipient is not secured", dv =>
+                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_directrecipient")] = false,
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
-            { "a private-context column exists but is not secured", dv =>
-                {
-                    dv.AddPrivateContextColumns();
-                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_privatecontextmatter")] = false;
-                },
+            { "a private-context column is not secured", dv =>
+                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_privatecontextmatter")] = false,
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "the direct recipient is absent (SpaarkeMaster before 1.3.6.0)", dv =>
+                    dv.RemoveColumn("sprk_communication", "sprk_directrecipient"),
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "a private-context column is absent (SpaarkeMaster before 1.3.6.0)", dv =>
+                    dv.RemoveColumn("sprk_communication", "sprk_privatecontextworkassignment"),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
             { "another profile may update a private-context column", dv =>
-                {
-                    dv.AddPrivateContextColumns();
                     dv.ColumnPermissions("sprk_privatecontextworkassignment").Add(new SecureSetupFieldPermission(
-                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 0, 4));
-                },
+                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 0, 4)),
                 SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
             { "another profile may update sprk_communication.sprk_communicationthread", dv =>
                     dv.ColumnPermissions("sprk_communicationthread").Add(new SecureSetupFieldPermission(
                         dv.AddProfile("Mail Admins"), "sprk_communication", 4, 0, 4)),
                 SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
             { "another profile may create the direct recipient", dv =>
-                {
-                    dv.AddDirectRecipient();
                     dv.ColumnPermissions("sprk_directrecipient").Add(new SecureSetupFieldPermission(
-                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 4, 0));
-                },
+                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 4, 0)),
                 SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
 
             // ---- S19–S21: the standing-grant environment (ISS-020 / #1565) ----
@@ -1384,72 +1378,54 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Fact]
-    public async Task MessageAccessLock_DirectRecipientAbsent_Passes_WithTheDirectMessageNote()
+    public async Task MessageAccessLock_AllEightColumnsWhole_Passes_WithoutAMessageAccessNote()
     {
+        // Must not fire: SpaarkeMaster 1.3.6.0 (#3729) ships all eight columns with the whole lock (NewEnv's shape).
         var applied = (await RunAsync(NewEnv())).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
 
-        applied.State.Notes.Should().ContainSingle(n => n.Contains("sprk_communication.sprk_directrecipient: not in this environment")
-                                                        && n.Contains("the Direct-message feature stays off: leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName unset"));
+        applied.State.Notes.Should().NotContain(n => n.Contains("sprk_communication", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task MessageAccessLock_DirectRecipientPresentAndLocked_Passes_WithoutTheNote()
+    [Theory]
+    [InlineData("sprk_directrecipient")]
+    [InlineData("sprk_privatecontextmatter")]
+    [InlineData("sprk_privatecontextproject")]
+    [InlineData("sprk_privatecontextworkassignment")]
+    public async Task MessageAccessLock_AColumnFrom1360Absent_IsRefused_NamingTheColumnAndTheRelease(string column)
     {
+        // Must fire (#3729): an environment on a SpaarkeMaster before 1.3.6.0 lacks the column. S28 once noted that and
+        // passed; it now requires the column, so the stamp stops until the release that creates and locks it is imported.
         var dv = NewEnv();
-        dv.AddDirectRecipient();
+        dv.RemoveColumn("sprk_communication", column);
 
-        var applied = (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
 
-        applied.State.Notes.Should().NotContain(n => n.Contains("sprk_directrecipient", StringComparison.Ordinal));
+        refused.Diagnostic.Should().Contain($"sprk_communication.{column}").And.Contain("IsSecured=(no such column)")
+            .And.Contain("import SpaarkeMaster 1.3.6.0 or later").And.Contain("Nothing was written");
+        dv.Writes.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task MessageAccessLock_DirectRecipientPresentButUnlocked_IsRefused_NamingTheThreadFlagScript()
+    public async Task MessageAccessLock_DirectRecipientUnlocked_IsRefused_NamingTheThreadFlagScript()
     {
-        // Must fire: the column exists (Set-DirectRecipientSchema.ps1 ran) but its lock does not — a user could name
-        // themselves a message's direct recipient.
+        // Must fire: the column exists but its lock does not — a user could name themselves a message's direct recipient.
         var dv = NewEnv();
         dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_directrecipient")] = false;
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
 
         refused.Diagnostic.Should().Contain("sprk_communication.sprk_directrecipient").And.Contain("IsSecured=False")
-            .And.Contain("scripts/Set-ThreadFlagFieldSecurity.ps1").And.Contain("-SolutionUniqueName SpaarkeMaster")
-            .And.Contain("only where sprk_communication.sprk_directrecipient exists").And.Contain("Nothing was written");
+            .And.Contain("scripts/Set-ThreadFlagFieldSecurity.ps1 -SolutionUniqueName SpaarkeMaster")
+            .And.Contain("Only where all eight columns exist and H7b has completed on this environment before")
+            .And.Contain("Nothing was written");
     }
 
     [Fact]
-    public async Task MessageAccessLock_PrivateContextColumnsAbsent_Passes_WithANotePerColumnNamingTheScript()
+    public async Task MessageAccessLock_APrivateContextColumnsGrantRemoved_IsRefused()
     {
-        // Must not fire: the three references exist only where scripts/Set-PrivateContextSchema.ps1 ran (field-mapping 056b).
-        var applied = (await RunAsync(NewEnv())).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
-
-        foreach (var column in new[] { "sprk_privatecontextmatter", "sprk_privatecontextproject", "sprk_privatecontextworkassignment" })
-        {
-            applied.State.Notes.Should().ContainSingle(n => n.Contains($"sprk_communication.{column}: not in this environment")
-                                                            && n.Contains("scripts/Set-PrivateContextSchema.ps1 not run")
-                                                            && !n.Contains("DirectMessage:"));
-        }
-    }
-
-    [Fact]
-    public async Task MessageAccessLock_PrivateContextColumnsPresentAndLocked_Passes_WithoutTheNote()
-    {
+        // Must fire: the column exists but the Readers profile lost its read — Dataverse would return the reference EMPTY,
+        // so a private message would read as having no context.
         var dv = NewEnv();
-        dv.AddPrivateContextColumns();
-
-        var applied = (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
-
-        applied.State.Notes.Should().NotContain(n => n.Contains("sprk_privatecontext", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task MessageAccessLock_APrivateContextColumnPresentButItsGrantRemoved_IsRefused()
-    {
-        // Must fire: the column exists (Set-PrivateContextSchema.ps1 ran) but the Readers profile lost its read — Dataverse
-        // would return the reference EMPTY, so a private message would read as having no context.
-        var dv = NewEnv();
-        dv.AddPrivateContextColumns();
         dv.RemoveGrant("sprk_communication", "sprk_privatecontextproject", dv.ReaderProfileId);
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);

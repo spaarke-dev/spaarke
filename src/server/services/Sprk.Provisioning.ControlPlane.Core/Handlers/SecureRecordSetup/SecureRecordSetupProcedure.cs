@@ -254,11 +254,13 @@ public sealed class SecureRecordSetupProcedure
         "-BffWritesInvoiceFamilyLinksAsApp -Apply, then -Verify) with the owner's OK, then resume. Nothing was written.";
 
     /// <summary>
-    /// S28 (task 270; field-mapping-server-write-path-r1 task 054b): the message-access columns that decide who may read a
-    /// message, as (table, column) — field-secured with the BFF-managed Readers/Writers grants in SpaarkeMaster (1.3.1.0 on).
-    /// Exactly the packaged four of scripts/Set-ThreadFlagFieldSecurity.ps1's $Targets; the other four,
-    /// <see cref="OptionalMessageAccessColumns"/>, are not in the package. BffManagedLinkColumnLockListTests pins this list
-    /// and that one to the script and the package.
+    /// S28 (task 270; field-mapping-server-write-path-r1 tasks 054b, 056b): the eight message-access columns that decide who
+    /// may read a message (or, for the three private-context references, where its participants see it), as (table, column)
+    /// — field-secured with the BFF-managed Readers/Writers grants in SpaarkeMaster: the first four from 1.3.1.0, the direct
+    /// recipient and the three private-context references from 1.3.6.0 (#3729), which also creates those four columns. S28
+    /// requires every one: an absent column or an incomplete lock refuses. Exactly scripts/Set-ThreadFlagFieldSecurity.ps1's
+    /// $Targets; BffManagedLinkColumnLockListTests pins this list to the script and the package. Whether the Direct-message
+    /// feature is on is a separate matter: the DirectMessage:* settings (deployment guide §7.4), which provisioning does not set.
     /// </summary>
     public static readonly IReadOnlyList<(string Table, string Column)> MessageAccessColumns =
     [
@@ -266,34 +268,20 @@ public sealed class SecureRecordSetupProcedure
         ("sprk_communicationthread", "sprk_isdefaultthread"),
         ("sprk_communication", "sprk_sentby"),
         ("sprk_communication", "sprk_communicationthread"),
+        ("sprk_communication", "sprk_directrecipient"),
+        ("sprk_communication", "sprk_privatecontextmatter"),
+        ("sprk_communication", "sprk_privatecontextproject"),
+        ("sprk_communication", "sprk_privatecontextworkassignment"),
     ];
-
-    /// <summary>
-    /// S28: the message-access columns that are NOT in the package, as (table, column, the script that creates it). Each
-    /// exists only where that script ran, which provisioning does not do. Where a column is absent S28 notes it and goes on:
-    /// the direct recipient's absence keeps the Direct-message feature off (DirectMessage:* unset — deployment guide §7.4);
-    /// the three private-context references (field-mapping task 056b) belong to a private message, a Direct message that
-    /// names one core record, so without them the environment has no private-message context references. Where a column
-    /// exists, its lock must be whole like the packaged four.
-    /// </summary>
-    public static readonly IReadOnlyList<(string Table, string Column, string CreatedBy)> OptionalMessageAccessColumns =
-    [
-        ("sprk_communication", "sprk_directrecipient", "scripts/Set-DirectRecipientSchema.ps1"),
-        ("sprk_communication", "sprk_privatecontextmatter", "scripts/Set-PrivateContextSchema.ps1"),
-        ("sprk_communication", "sprk_privatecontextproject", "scripts/Set-PrivateContextSchema.ps1"),
-        ("sprk_communication", "sprk_privatecontextworkassignment", "scripts/Set-PrivateContextSchema.ps1"),
-    ];
-
-    /// <summary>S28: the direct recipient, the optional column whose absence also keeps the Direct-message feature off.</summary>
-    internal const string DirectRecipientColumnName = "sprk_directrecipient";
 
     /// <summary>S28: the remedy an incomplete message-access lock names.</summary>
     internal const string MessageAccessLockRemedy =
-        "SpaarkeMaster 1.3.1.0 carries the lock on the four packaged columns (field-mapping task 054b): import it or a later " +
-        "release (a new run, H6). scripts/Set-ThreadFlagFieldSecurity.ps1 is the remedy only where " +
-        "sprk_communication.sprk_directrecipient exists (scripts/Set-DirectRecipientSchema.ps1 ran) and H7b has completed on " +
-        "this environment before; anywhere else, a stamp included, it refuses. There, with the owner's OK, run it with " +
-        "-SolutionUniqueName SpaarkeMaster (dry run, then -Apply, then -Verify), then resume. Nothing was written.";
+        "SpaarkeMaster carries the lock on the message-access columns (field-mapping tasks 054b, 056b): 1.3.1.0 on the first " +
+        "four, 1.3.6.0 on all eight (#3729), and 1.3.6.0 creates the direct recipient and the three private-context references: " +
+        "import SpaarkeMaster 1.3.6.0 or later (a new run, H6). Only where all eight columns exist and H7b has completed on " +
+        "this environment before (the BFF-managed profiles have their members; on a stamp's first H7b run they do not, and the " +
+        "script refuses) may the operator instead run scripts/Set-ThreadFlagFieldSecurity.ps1 -SolutionUniqueName " +
+        "SpaarkeMaster (dry run, then -Apply, then -Verify) with the owner's OK, then resume. Nothing was written.";
 
     /// <summary>
     /// S19/S20 (ISS-020 / #1565): the profile whose membership lets an identity READ the field-secured
@@ -1067,24 +1055,10 @@ public sealed class SecureRecordSetupProcedure
             }
         }
 
-        // S28 (task 270; field-mapping tasks 054b, 056b) — the message-access lock: the four packaged columns always; the
-        // direct recipient and the three private-context references only where they exist (provisioning creates none of
-        // them), and where one exists its lock must be whole.
-        var messageAccessChecks = MessageAccessColumns
-            .Select(c => (c.Table, c.Column, CreatedBy: (string?)null))
-            .Concat(OptionalMessageAccessColumns.Select(c => (c.Table, c.Column, CreatedBy: (string?)c.CreatedBy)));
-        foreach (var (table, column, createdBy) in messageAccessChecks)
+        // S28 (task 270; field-mapping tasks 054b, 056b) — the message-access lock on all eight columns, which SpaarkeMaster
+        // 1.3.6.0 (#3729) creates and locks: an absent column or an incomplete lock refuses. Verify only.
+        foreach (var (table, column) in MessageAccessColumns)
         {
-            if (createdBy is not null
-                && await dv.IsAttributeSecuredAsync(t, table, column, ct).ConfigureAwait(false) is null)
-            {
-                notes.Add(column == DirectRecipientColumnName
-                    ? $"{table}.{column}: not in this environment ({createdBy} not run), so the Direct-message feature stays " +
-                      "off: leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName unset."
-                    : $"{table}.{column}: not in this environment ({createdBy} not run), so there is no private-message " +
-                      "context reference of that kind here.");
-                continue;
-            }
             var refusal = await CheckBffManagedColumnLockAsync(dv, t, table, column, readerProfileId, writerProfileId,
                 MessageAccessLock, ct).ConfigureAwait(false);
             if (refusal is not null)
@@ -2096,7 +2070,7 @@ public sealed class SecureRecordSetupProcedure
     private static readonly BffManagedColumnLock MessageAccessLock = new(
         SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete,
         SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter,
-        "the message-access columns (field-mapping task 054b)",
+        "the message-access columns (field-mapping tasks 054b, 056b)",
         "a user could change who may read a message",
         "Only the BFF writes who may read a message (field-mapping task 054b); who else may is an owner decision.",
         MessageAccessLockRemedy);

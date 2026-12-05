@@ -85,18 +85,11 @@ public sealed class H7bSecureRecordSetupHandlerTests
             .Concat(SecureRecordSetupProcedure.BffOnlyColumns)
             .Append(SecureRecordSetupProcedure.AccessRemovedOnColumn)
             .ToArray();
-        // Task 270 (S28): plus the optional message-access columns, which provisioning never creates: the direct recipient
-        // (the Direct-message feature stays off) and the three private-context references (field-mapping 056b).
-        recorded.Should().HaveCount(absentColumns.Length + SecureRecordSetupProcedure.OptionalMessageAccessColumns.Count);
+        // S28 records nothing: from SpaarkeMaster 1.3.6.0 (#3729) all eight message-access columns ship and are required.
+        recorded.Should().HaveCount(absentColumns.Length);
         foreach (var column in absentColumns)
         {
             recorded.Should().ContainSingle(n => n.Contains(column) && n.Contains("absent"));
-        }
-        recorded.Should().ContainSingle(n => n.Contains("sprk_communication.sprk_directrecipient: not in this environment")
-                                             && n.Contains("the Direct-message feature stays off: leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName unset"));
-        foreach (var (_, column, _) in SecureRecordSetupProcedure.OptionalMessageAccessColumns.Where(o => o.Column != SecureRecordSetupProcedure.DirectRecipientColumnName))
-        {
-            recorded.Should().ContainSingle(n => n.Contains($"sprk_communication.{column}: not in this environment") && n.Contains("Set-PrivateContextSchema.ps1 not run"));
         }
     }
 
@@ -491,11 +484,10 @@ public sealed class H7bSecureRecordSetupHandlerTests
     public async Task ARunCompletedUnderProcedureVersion10_DoesNotShortCircuit_AndChecksThePrivateContextLock()
     {
         // Field-mapping 056b: an environment H7b configured before S28 covered the private-context columns, where
-        // Set-PrivateContextSchema.ps1 has since run but the columns' lock is not whole. The re-run reaches S28 and refuses.
+        // the columns have since arrived but their lock is not whole. The re-run reaches S28 and refuses.
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
-        dv.AddPrivateContextColumns();
         dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_privatecontextmatter")] = false;
         dv.Writes.Clear();
         var v10Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
@@ -578,7 +570,37 @@ public sealed class H7bSecureRecordSetupHandlerTests
         result.Should().BeOfType<HandlerResult.Success>();
         dv.Writes.Should().Contain($"AssociateUserRole {dv.BffAppUser} {dv.DecisionReaderRoleId}");
         dv.Writes.Should().Contain($"AssociateUserRole {dv.MiAppUser} {dv.DecisionReaderRoleId}");
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=13");
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion13_DoesNotShortCircuit_AndRequiresTheDirectRecipient()
+    {
+        // #3729: procedure 13 noted an absent sprk_directrecipient and passed. From 14 (SpaarkeMaster 1.3.6.0 creates and locks
+        // it) S28 requires it, so a stamp H7b configured under 13 without the column must reach S28 again and refuse.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.RemoveColumn("sprk_communication", "sprk_directrecipient");
+        dv.Writes.Clear();
+        var v13Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=13\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v13Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete);
+        dv.Writes.Should().BeEmpty();
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=14");
     }
 
     [Theory]

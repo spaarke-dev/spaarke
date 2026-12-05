@@ -24,9 +24,9 @@
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
       (p0) each of the eight columns exists. Checked first, before any other read or any write; a missing column stops the
-           run in EVERY mode with exit 1 and nothing written. sprk_directrecipient is added by
-           scripts/Set-DirectRecipientSchema.ps1 -Apply and the three sprk_privatecontext* references by
-           scripts/Set-PrivateContextSchema.ps1 -Apply (run them first); the other four come with the SpaarkeMaster import;
+           run in EVERY mode with exit 1 and nothing written. All eight come with the SpaarkeMaster 1.3.6.0 (#3729) or later
+           import; on an older release sprk_directrecipient is added by scripts/Set-DirectRecipientSchema.ps1 -Apply and
+           the three sprk_privatecontext* references by scripts/Set-PrivateContextSchema.ps1 -Apply (run them first);
       (p1) both profiles exist and are in -SolutionUniqueName;
       (p2) the reader profile is on EVERY business unit's default team;
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
@@ -58,15 +58,15 @@
     sprk_privatecontext* columns until scripts/Set-PrivateContextSchema.ps1 -Apply has run there. Live order for 056:
     Set-PrivateContextSchema.ps1 (-Apply, then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
 
-    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import,
-    scripts/Set-DirectRecipientSchema.ps1 -Apply and scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply,
-    then -Verify (each must exit 0). The import alone is not enough: the solution source marks sprk_sentby, the message's
-    sprk_communicationthread, sprk_threadtype and sprk_isdefaultthread IsSecured and carries both profiles' permissions on
-    them, but the profiles' members (every business unit's default team, the BFF application users) are per environment,
-    and sprk_directrecipient is not in the solution source at all.
+    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import and
+    scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply, then -Verify (each must exit 0). The import alone
+    is not enough: the solution source (1.3.6.0 on, #3729) marks all eight columns IsSecured and carries both profiles'
+    permissions on them, but the profiles' members (every business unit's default team, the BFF application users) are per
+    environment.
     A CUSTOMER STAMP: provisioning does NOT run this script. H7b adds the profiles' members and its S28 (customer-
-    provisioning-orchestration-r1 task 270) refuses the stamp unless the four packaged columns' lock is whole; the direct
-    recipient is absent there, so the Direct-message feature stays off (deployment guide §7.4).
+    provisioning-orchestration-r1 task 270; procedure 14) refuses the stamp unless all eight columns exist and their lock is
+    whole. The columns do not turn the Direct-message feature on: the DirectMessage:* settings (binding rule above;
+    deployment guide §7.4) decide that, and provisioning does not set them.
 
     AFTER EVERY SpaarkeMaster IMPORT: run -Verify. A non-zero exit is a gap: -Apply, then -Verify again.
 
