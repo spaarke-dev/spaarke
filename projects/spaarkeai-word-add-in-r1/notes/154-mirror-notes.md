@@ -77,3 +77,11 @@ Readers of both families: the AI Search index parent (`DocumentIndexParentResolv
 Today's create paths (Office save, inbound) write the direct family, so after a re-file an email document would also differ in shape from every email document that was never re-filed.
 
 Escalated to uac-r2 and the owner. 154 is not merged until this is decided.
+### uac-r2 re-ruling on S13 (2026-12-05): option A accepted, pending the owner's choice
+
+uac-r2: their premise was wrong. A is the shape every create path already writes (direct = the primary record, related = the others), so it adds no new row shape. B is the later retirement migration. C is a real regression. Conditions for A:
+1. **One owner.** The mirror is the only writer of both families on an email document. Field mapping keeps refusing every filing lookup (`EmailDocumentMappingTargets`, ISS-055 unchanged). K1 widens only for the mirror's own write: the direct column of C's primary type, with type and id taken server-side from C's primary regarding. The guard's must-fire control covers a direct column of another type and a direct id not equal to the primary.
+2. **One write, no half state.** Setting the new direct value, moving the others to related and clearing stale direct and related values happen in one update (If-Match). A failure leaves the old filing whole.
+3. **The secure-root refusal** checks the full set of records the write names (direct plus related), before the write.
+4. **What follows from the parent** follows it through the existing write path: owner (ForRow), the access floor (rises to a more restrictive record; an explicit level is never lowered), secure-child status and the container. If the core does not already do this for direct moves, hold or refuse the move. Tests: Standard → Restricted (floor rises); Restricted → Standard (level stays); a business-unit move (owner follows).
+5. **External lists.** The document appears on the new primary record's external list and leaves the old one, through the normal per-row narrowing. One test on each side.
