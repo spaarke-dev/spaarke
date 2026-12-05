@@ -9,7 +9,7 @@
 | Field | Value |
 |---|---|
 | **Phase** | Phase 0 in execution. 001–015, 020–023, 026 ✅; 024, 025, 030 🔄; 031, 090 🔲 |
-| **Dev BFF** | Spike live on dev by owner decision: `4890f7f3fb` since 2026-12-05T22:01Z (spike `82100e5dfb` + master `582fa06fa7`; spike tools kept; uac-r2 gate due about 22:33Z; rollback `82100e5dfb`). G5 and G6 ran on `82100e5dfb`. Any dev deploy from master removes the spike tools: merge master into `spike/specialist-agents-phase0`, check the patch-id, send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
+| **Dev BFF** | Spike live on dev by owner decision: `4890f7f3fb` since 2026-12-05T22:01Z (spike `82100e5dfb` + master `582fa06fa7`; spike tools kept; uac-r2 30-minute gate PASSED (0 5xx, 0 exceptions); rollback `82100e5dfb`). G5 and G6 ran on `82100e5dfb`. Any dev deploy from master removes the spike tools: merge master into `spike/specialist-agents-phase0`, check the patch-id, send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
 | **Uncommitted** | none after the 2026-12-05 commit |
 | **In flight** | Nothing running. Owner steps: 024 probe P2 (or waive) and optional Microsoft-side Config 2; 025 patent package upload; D-A13 decision |
 
