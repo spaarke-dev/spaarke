@@ -6,7 +6,7 @@ metadata:
   category: writing
   icon: DocumentSearch
   publisher: Spaarke
-  version: 0.1.2-poc
+  version: 0.1.3-poc
   homepage: https://spaarke.com
 ---
 
@@ -25,7 +25,7 @@ which item is missing.
 
 1. No NDA attached: offer upload, or list up to 5 recent files named like an NDA in the user's files.
 2. Read the attorney profile if present (`Documents/Cowork/Profile/legal-profile.md`): side,
-   posture, playbook folder, author name and initials, email behaviour.
+   posture, playbook folder, author name and initials, email behaviour, house positions.
 3. Ask ONE question card with only what has no saved default:
    - Our role: Disclosing / Receiving / Mutual
    - Approach: Balanced / Aggressive / Light touch (only Aggressive pushes clauses that already meet
@@ -40,9 +40,10 @@ which item is missing.
 ## 2. Standards
 
 Follow `references/standards-protocol.md`: find the playbook, validate it with
-`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`,
-and fix the provenance line. Silent topics take the baseline (`references/baseline-mutual.md`)
-and are marked "playbook silent". Never invent a position.
+`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile>`
+(leave out `--profile` when there is no profile), and fix the provenance line. Silent topics take the
+baseline (`references/baseline-mutual.md`) and are marked "playbook silent". The profile's house
+positions override the playbook on their topics (protocol, "House positions"). Never invent a position.
 
 ## 3. Read and map
 
@@ -67,6 +68,9 @@ no change to the text. If the user might still want the preferred position, add 
 fallback topic the same way. Only with Approach = Aggressive may the plan move a fallback clause to
 the preferred position, and its comment then says it is a request, not a requirement.
 `review_visuals.py` refuses a plan that changes a fallback clause under any other approach.
+**Except a topic with a house position:** the attorney's position replaces the playbook's, fallback
+included, so a clause short of it is `deviation` (basis `House position: <their words>`), never
+`fallback`; `review_visuals.py` refuses a house-position topic rated `fallback`.
 
 Write the result to `review.json` (`references/review-result.schema.json`): one entry for **every**
 checklist topic, each with `rating` (GREEN = preferred position; YELLOW = fallback or minor

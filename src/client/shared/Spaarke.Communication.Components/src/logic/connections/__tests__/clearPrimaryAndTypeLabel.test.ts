@@ -160,9 +160,9 @@ describe('derivePrimaryReview type label (item 1 — "Matter", not "Record")', (
   });
 });
 
-describe('candidate display name (item 3 — parse name from contributor provenance, not the GUID)', () => {
-  // Real provenance shape (spaarkedev1 2026-08-19): the flat candidate carries only a GUID
-  // targetId; the resolved name lives in the contributor's `name="…"` token.
+describe('candidate display values: provenance tokens are not a source of display values', () => {
+  // Provenance shape as stored: the flat candidate carries a GUID targetId and its contributors carry name/number
+  // tokens. Candidate names are resolved through the reader's own access, so none of these tokens is read.
   const prov = JSON.stringify({
     version: 1,
     direction: 'Incoming',
@@ -182,7 +182,7 @@ describe('candidate display name (item 3 — parse name from contributor provena
             rung: 'RecordNameMatch',
             confidence: 0.97,
             provenance:
-              'record-name-match:sprk_matter:where=subject:matched=number:name="Monte Rosa Biotechnology v Spaarke Inc":number="LITG-119896":reason="reference number in subject"',
+              'record-name-match:sprk_matter:where=subject:matched=number:name="Synthetic Matter Name":number="SYN-000001":reason="reference number in subject"',
           },
         ],
       },
@@ -198,7 +198,7 @@ describe('candidate display name (item 3 — parse name from contributor provena
           {
             rung: 'ContactNameMatch',
             confidence: 0.7,
-            provenance: 'contact-name-match:where=body:matched=fullname:name="Ralph Schroeder":reason="name in body"',
+            provenance: 'contact-name-match:where=body:matched=fullname:name="Synthetic Contact":reason="name in body"',
           },
         ],
       },
@@ -206,14 +206,19 @@ describe('candidate display name (item 3 — parse name from contributor provena
     signals: [],
   });
 
-  it('flattens the candidate name/number from the contributor provenance (never the raw GUID)', () => {
+  it('takes no name or number from the contributor tokens: each card is pending on its id', () => {
     const model = derivePrimaryReview(prov, 100000001 /* pending */, [], {});
     const matter = model.candidates.find(c => c.entity === 'sprk_matter');
     const contact = model.candidates.find(c => c.entity === 'contact');
-    expect(matter?.targetName).toBe('Monte Rosa Biotechnology v Spaarke Inc');
-    expect(matter?.recordNumber).toBe('LITG-119896');
-    expect(contact?.targetName).toBe('Ralph Schroeder');
-    // Never the GUID.
-    expect(model.candidates.some(c => c.targetName.includes('-f111-'))).toBe(false);
+    expect(matter).toMatchObject({ targetName: '86335ce3-4c18-f111-8343-7ced8d1dc988', access: 'pending' });
+    expect(matter?.recordNumber).toBeUndefined();
+    expect(contact).toMatchObject({ targetName: '8e9918a9-9021-f111-88b5-7c1e520aa4df', access: 'pending' });
+    const shown = JSON.stringify(model);
+    expect(shown).not.toContain('Synthetic Matter Name');
+    expect(shown).not.toContain('SYN-000001');
+    expect(shown).not.toContain('Synthetic Contact');
+    // The non-display facts still come through: the match reason and the confidence.
+    expect(matter?.matchReason).toBe('Matched reference in subject line');
+    expect(matter?.confidence).toBe(0.97);
   });
 });

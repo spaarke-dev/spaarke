@@ -90,11 +90,13 @@ const RECORDS = {
 type RecordKey = keyof typeof RECORDS;
 
 /** One list's answer: rows and `canCreate` (absent = the BFF said nothing), a thrown failure, or a read that never ends. */
-type ListRows = { value: Array<Record<string, unknown>>; canCreate?: boolean; canDelete?: boolean; creatableEventTypes?: unknown };
-type ListAnswer =
-  | ListRows
-  | { throws: ApiError }
-  | 'pending';
+type ListRows = {
+  value: Array<Record<string, unknown>>;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  creatableEventTypes?: unknown;
+};
+type ListAnswer = ListRows | { throws: ApiError } | 'pending';
 
 interface Net {
   documents: ListAnswer;
@@ -583,7 +585,10 @@ describe('project: "Your access" is the /me level; a create needs the level and 
     async () => {
       installNet('project', {
         ...all(may()),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 
@@ -643,7 +648,10 @@ describe('project: "Your access" is the /me level; a create needs the level and 
         documents: may(),
         messages: may(),
         events: mayNot(),
-        me: meOf({ projects: [{ projectId: project.id, accessLevel: 'Collaborate' }] }),
+        // #3576: Invite user follows the BFF's own canInvite / canListIssuedGrants on the entry.
+        me: meOf({
+          projects: [{ projectId: project.id, accessLevel: 'Collaborate', canInvite: true, canListIssuedGrants: true }],
+        }),
       });
       const dialog = await openRecord('project');
 

@@ -636,14 +636,6 @@ export function getActiveBackend(): ActiveBackend {
 }
 
 /**
- * The active backend's plane, or `null` when none is active. Never throws: for display rules only (SPA-r4 task 040, the
- * "Submit invoice" plane rule in `components/record/recordAccess.ts`). Requests still go through {@link getActiveBackend}.
- */
-export function activePlaneOrNull(): BackendPlane | null {
-  return activeBackend?.plane ?? null;
-}
-
-/**
  * The active customer's key, for a link that must reopen under the same customer (`?customer={key}`, as the grant
  * email's link carries it; #2693). Never throws. `null` when there is nothing to carry: no backend is active, the active
  * one is the one-entry `VITE_BFF_API_URL` fallback ({@link DEFAULT_CUSTOMER_KEY}; dev configuration only), or the plane has a single configured

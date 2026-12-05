@@ -57,6 +57,11 @@ interface IssuedGrantsListProps {
   recordId: string;
   /** Bump to reload (e.g. after a new grant). */
   refreshKey?: number;
+  /**
+   * Whether each row offers Revoke: the record's `/me` entry says `canRevokeIssuedGrants: true` (the revoke route's own
+   * ceiling and record decision, #3576; owner rule: no action the UI offers may answer 403). Absent is no (hidden).
+   */
+  canRevoke?: boolean;
 }
 
 /**
@@ -64,12 +69,14 @@ interface IssuedGrantsListProps {
  *
  * Reads GET /api/v1/external/contact-grants (only the caller's own issued grants come back) and revokes through
  * POST /api/v1/external/contact-grants/revoke. A revoke never touches access somebody else gave; when the colleague
- * keeps such access, that is said. Every server refusal is shown with the server's own message.
+ * keeps such access, that is said. Every server refusal is shown with the server's own message. Revoke is shown only with
+ * `canRevoke` (the list itself follows `canListIssuedGrants`, decided by the host).
  */
 export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
   recordType = 'project',
   recordId,
   refreshKey = 0,
+  canRevoke = false,
 }) => {
   const styles = useStyles();
   const [grants, setGrants] = React.useState<ContactIssuedGrant[] | null>(null);
@@ -161,15 +168,17 @@ export const IssuedGrantsList: React.FC<IssuedGrantsListProps> = ({
             <Badge appearance="tint" color="informative">
               {accessLevelLabel(grant.accessLevel)}
             </Badge>
-            <Button
-              appearance="subtle"
-              size="small"
-              disabled={revoking !== null}
-              onClick={() => void handleRevoke(grant)}
-              aria-label={`Revoke access for ${grant.fullName ?? grant.email ?? 'this colleague'}`}
-            >
-              {revoking === grant.accessRecordId ? 'Revoking...' : 'Revoke'}
-            </Button>
+            {canRevoke && (
+              <Button
+                appearance="subtle"
+                size="small"
+                disabled={revoking !== null}
+                onClick={() => void handleRevoke(grant)}
+                aria-label={`Revoke access for ${grant.fullName ?? grant.email ?? 'this colleague'}`}
+              >
+                {revoking === grant.accessRecordId ? 'Revoking...' : 'Revoke'}
+              </Button>
+            )}
           </div>
         </div>
       ))}

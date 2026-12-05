@@ -363,6 +363,170 @@ internal static class WorkforceRoleCeilingGate
     }
 
     /// <summary>
+    /// #3154 (review rounds 1 and 2): the ceiling binds the A9-linked WorkforceHome contact's term of a systemuser EXACTLY as
+    /// it would bind that contact signing in itself. What exists ONLY through that contact's grants
+    /// (<see cref="CallerPrincipal.LinkedContactOnlyRights"/>, Read included, and the record tabs they open) is the contact's
+    /// access, so a route uses it only when the Workforce role holds every privilege <paramref name="required"/> names
+    /// (<see cref="DenyAsync"/>). Returns <paramref name="principal"/> unchanged when the ceiling admits the route, or when
+    /// there is nothing linked-only (no role read); otherwise the principal without it
+    /// (<see cref="CallerPrincipal.WithoutLinkedContactOnlyRights()"/>), so the handler decides on what the user holds itself
+    /// (its own term, its derived contact's grants, and — for a caller Dataverse decides — Dataverse's answer, which
+    /// <c>WithDataverseRightsAsync</c> still adds). Never a 403 of its own: the route refuses as it refuses any caller without
+    /// the right, and a list leaves the record out.
+    /// </summary>
+    /// <remarks>Fail closed: an unavailable or unanswered role, and an empty set, admit nothing (all of it is removed).</remarks>
+    internal static async Task<CallerPrincipal> BindLinkedContactTermAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(privileges);
+        ArgumentNullException.ThrowIfNull(required);
+
+        if (!principal.HoldsLinkedContactTerm)
+            return principal;
+
+        var ceiling = await privileges.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false)
+                      ?? WorkforceRoleCeiling.Unavailable("no_answer");
+        var missing = ceiling.IsAvailable
+            ? required.Where(r => !ceiling.Holds(r.Table, r.Rights)).ToList()
+            : required.ToList();
+        if (ceiling.IsAvailable && required.Count > 0 && missing.Count == 0)
+            return principal;
+
+        logger.LogInformation(
+            "[WF-CEILING] Systemuser {SystemUserId}: what only its linked WorkforceHome contact's grants give is not used " +
+            "on this route — the workforce role {Reason} (#3154).",
+            principal.SystemUserId,
+            ceiling.IsAvailable
+                ? $"lacks [{string.Join(", ", missing.Select(m => $"{m.Rights} {m.Table}"))}]"
+                : $"is unavailable ({ceiling.UnavailableReason})");
+        return principal.WithoutLinkedContactOnlyRights();
+    }
+
+    /// <summary>
+    /// #3154 review round 2 (#3619): the principal a WRITE route with <paramref name="required"/> would hand its handler —
+    /// <see cref="BindLinkedContactTermAsync"/> without its log line. A list or a read works an affordance out on THIS
+    /// principal (<c>canCreate</c>, <c>canDelete</c>, <c>canEdit</c>, the message post box), so it offers only what the
+    /// matching write route admits: a linked-only right the role does not let the contact use is not offered.
+    /// </summary>
+    internal static Task<CallerPrincipal> PrincipalForRouteAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        CancellationToken ct) =>
+        BindLinkedContactTermAsync(
+            principal, privileges, required, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct);
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision B): <see cref="AdmitsAsync"/>, and — when the right a route uses on one of
+    /// <paramref name="roots"/> (<paramref name="used"/>) exists only through the systemuser's linked WorkforceHome contact's
+    /// grants — the role must also hold <paramref name="required"/>, as the contact signing in itself would need (the
+    /// in-handler checks <see cref="AssignEventContact"/> asks of a workforce contact). An unavailable role admits nothing.
+    /// <para>#3154 part 5b (review round 3): a right Dataverse itself grants is never linked-only. The map records every right
+    /// the linked grant adds above the user's own term, and for a caller Dataverse decides that term enters the composition
+    /// at Read only, so the map lists the linked grant's Write and Create even where Dataverse grants them too. For such a
+    /// caller a root whose map entry names <paramref name="used"/> is therefore asked again through
+    /// <paramref name="rightsWithoutLinkedTerm"/> — the caller's rights on it without the linked-only term, widened by
+    /// Dataverse's own answer (the route's <c>WithDataverseRightsAsync</c> path) — and needs the ceiling only when those
+    /// still lack <paramref name="used"/>. No reader keeps the map's answer (fail closed: the ceiling is required).</para>
+    /// </summary>
+    internal static async Task<bool> AdmitsLinkedTermAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        IReadOnlyList<WorkforceCeilingRequirement> required,
+        IEnumerable<(ExternalGrantRootType RootType, Guid RootId)> roots,
+        AccessRights used,
+        Func<(ExternalGrantRootType RootType, Guid RootId), CancellationToken, Task<AccessRights>>? rightsWithoutLinkedTerm,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(roots);
+
+        if (!await AdmitsAsync(principal, privileges, required, ct).ConfigureAwait(false))
+            return false;
+
+        if (principal.SystemUserId is null)
+            return true;
+
+        var linkedOnly = false;
+        foreach (var root in roots)
+        {
+            if (!principal.LinkedContactOnlyRights.TryGetValue(root, out var only) || (only & used) == AccessRights.None)
+                continue;
+
+            // #3154 part 5b: what the user holds without the link (Dataverse's answer included) decides; the link adds nothing here.
+            if (principal.DataverseConfirmsWrites && rightsWithoutLinkedTerm is not null
+                && ((await rightsWithoutLinkedTerm(root, ct).ConfigureAwait(false)) & used) == used)
+                continue;
+
+            linkedOnly = true;
+            break;
+        }
+
+        if (!linkedOnly)
+            return true;
+
+        var ceiling = await privileges.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false)
+                      ?? WorkforceRoleCeiling.Unavailable("no_answer");
+        return ceiling.IsAvailable && required.Count > 0 && required.All(r => ceiling.Holds(r.Table, r.Rights));
+    }
+
+    /// <summary>The table each grant root type's records live in (the per-table binding below).</summary>
+    private static readonly IReadOnlyDictionary<ExternalGrantRootType, string> RootTables =
+        new Dictionary<ExternalGrantRootType, string>
+        {
+            [ExternalGrantRootType.Project] = ProjectTable,
+            [ExternalGrantRootType.Matter] = MatterTable,
+            [ExternalGrantRootType.WorkAssignment] = WorkAssignmentTable,
+        };
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision A): the per-table binding of the linked term, for every route the route-level
+    /// binding does not cover — the in-handler routes (module data, <c>/me/entitlements</c>, the notification feed), the
+    /// exempt ones, and a resolved route that names no set. The intersection a contact's own sign-in gets: a linked-only
+    /// record whose table the Workforce role cannot Read is dropped (Read included), and the record tabs the linked grants
+    /// open stay only when the role can Read the tab module's table (<see cref="ModuleTables"/>, <c>assigned-work</c>).
+    /// Returns <paramref name="principal"/> unchanged when nothing linked-only is held (no role read) or the role keeps it all.
+    /// Fail closed: an unavailable role keeps nothing.
+    /// </summary>
+    internal static async Task<CallerPrincipal> BindLinkedContactTermPerTableAsync(
+        CallerPrincipal principal,
+        IDataversePrivilegeChecker privileges,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(privileges);
+
+        if (!principal.HoldsLinkedContactTerm)
+            return principal;
+
+        var ceiling = await privileges.GetWorkforceRoleCeilingAsync(ct).ConfigureAwait(false)
+                      ?? WorkforceRoleCeiling.Unavailable("no_answer");
+        var keep = RootTables
+            .Where(kv => ceiling.IsAvailable && ceiling.Holds(kv.Value, AccessRights.Read))
+            .Select(kv => kv.Key)
+            .ToHashSet();
+        var keepTabs = ceiling.IsAvailable
+                       && ceiling.Holds(ModuleTables[ModuleEntitlementResolver.AssignedWorkModule], AccessRights.Read);
+
+        var bound = principal.WithoutLinkedContactOnlyRights(keep, keepTabs);
+        if (!ReferenceEquals(bound, principal))
+        {
+            logger.LogInformation(
+                "[WF-CEILING] Systemuser {SystemUserId}: what only its linked WorkforceHome contact's grants give is narrowed to " +
+                "the tables the workforce role can Read ({Kept}; role {Availability}) (#3154).",
+                principal.SystemUserId, string.Join(", ", keep), ceiling.IsAvailable ? "available" : ceiling.UnavailableReason);
+        }
+
+        return bound;
+    }
+
+    /// <summary>
     /// Whether the ceiling would let the caller through a route that declares <paramref name="required"/> — the same
     /// decision <see cref="DenyAsync"/> makes, as a boolean and without logging a refusal. For a list that tells the caller
     /// whether the matching create route would admit them (<c>canCreate</c>, spaarke-SPA-external-access-platform-r4 task 002,

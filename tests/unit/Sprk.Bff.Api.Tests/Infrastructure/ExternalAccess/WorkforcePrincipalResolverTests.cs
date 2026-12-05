@@ -537,7 +537,10 @@ public class WorkforcePrincipalResolverTests
         result.Principal.ContactId.Should().Be(TestContactId);
         result.Principal.Oid.Should().Be(HomeOid.ToString("D"));
         result.Principal.TenantId.Should().Be(HomeTenant.ToString("D"));
-        _store.Reads.Should().Equal(new[] { "home-link" }, "a linked caller never reaches the contact lookup");
+        result.Principal.LinkedHomeContactId.Should().BeNull("no WorkforceHome contact is bound to this (tid, oid)");
+        // #3154 (owner ruling "Yes, union"): the linked caller still resolves as the systemuser, and the WorkforceHome
+        // contact for the same pair is now read (read-only) so its grants can join the composed rights.
+        _store.Reads.Should().Equal(new[] { "home-link", "home-contact" });
         AssertNothingWritten(dataverse, identity);
     }
 

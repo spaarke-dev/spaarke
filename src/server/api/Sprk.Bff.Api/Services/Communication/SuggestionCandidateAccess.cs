@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -31,6 +32,15 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// fallback). A candidate whose read does not succeed, or whose type has no entity set in
 /// <see cref="RegardingNameFields"/>, is removed. A missing caller context (no bearer token / no OBO) fails the
 /// whole request — never an empty, plausible-looking list.</para>
+/// <para><b>Record numbers.</b> Provenance stores ids, not display values, so the record number a reader sees is read
+/// here, at display time, in the SAME request: when the caller passes the record-type catalog, the read selects the
+/// table's reference-number column too (<c>$select={primaryName},{numberColumn}</c>). The column comes from the
+/// table's <c>sprk_recordtype_ref</c> row (<see cref="RegardingRecordType.RecordNumberFieldOf"/>, the source every
+/// regarding writer uses), read once per table per request; a table whose row names no column gets no number. The
+/// catalog row is configuration (which column holds the number), read app-only as every writer reads it; the number
+/// VALUE comes only from the caller's own read, so a record the caller cannot read has no number. If Dataverse rejects
+/// the combined read as malformed (400 — a catalog naming a column this environment does not have), the name is read
+/// again on its own, so a bad catalog row costs the number, never the candidate.</para>
 /// <para><b>No id survives elsewhere.</b> A structural signal or a contributor whose provenance text names a
 /// removed candidate's id is removed with it, so a string search of the serialized response finds no removed id.</para>
 /// <para><b>§11.</b> Existing: <c>ResolveCandidateNamesAsync</c> (private to the Office endpoints file). Extension:
@@ -40,15 +50,23 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </remarks>
 internal static class SuggestionCandidateAccess
 {
-    /// <summary>The caller-scoped preview: the trimmed engine projection plus the display names, keyed by candidate id.</summary>
+    /// <summary>
+    /// The caller-scoped preview: the trimmed engine projection plus the display names and record numbers, each keyed
+    /// by candidate id (<c>targetId</c>, GUID "D" form). Both come only from the caller's own read.
+    /// </summary>
     internal sealed record CallerScopedSuggestions(
         SuggestAssociationsResponse Suggestions,
-        IReadOnlyDictionary<string, string> Names);
+        IReadOnlyDictionary<string, string> Names,
+        IReadOnlyDictionary<string, string> Numbers);
 
     /// <summary>
     /// Evaluates the engine for <paramref name="message"/> restricted to the regarding records the caller can read,
-    /// and returns the projection with their display names.
+    /// and returns the projection with their display names and record numbers.
     /// </summary>
+    /// <param name="recordTypes">
+    /// The record-type catalog that names each table's reference-number column, or <c>null</c> for a caller that shows
+    /// no numbers (the read then selects the name only, as before).
+    /// </param>
     /// <exception cref="SdapProblemException">403 when the caller has no user context for the delegated reads.</exception>
     internal static async Task<CallerScopedSuggestions> EvaluateForCallerAsync(
         Guid communicationId,
@@ -56,10 +74,13 @@ internal static class SuggestionCandidateAccess
         AssociationContext context,
         IncomingAssociationResolver associationResolver,
         IDataverseUserClient userClient,
+        ICommunicationDataverseService? recordTypes,
         ILogger logger,
         CancellationToken ct)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var numbers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var numberFields = new Dictionary<string, string?>(StringComparer.Ordinal);
         var removedIds = new HashSet<Guid>();
 
         var decision = await associationResolver.EvaluateAsync(
@@ -70,7 +91,8 @@ internal static class SuggestionCandidateAccess
                 var admitted = new List<EntityReference>(proposed.Count);
                 foreach (var target in proposed)
                 {
-                    var (readable, name) = await ReadAsCallerAsync(userClient, target, logger, innerCt);
+                    var numberField = await NumberFieldAsync(recordTypes, target, numberFields, logger, innerCt);
+                    var (readable, name, number) = await ReadAsCallerAsync(userClient, target, numberField, logger, innerCt);
                     if (!readable)
                     {
                         removedIds.Add(target.Id);
@@ -82,6 +104,11 @@ internal static class SuggestionCandidateAccess
                     {
                         names[target.Id.ToString("D")] = name;
                     }
+
+                    if (!string.IsNullOrWhiteSpace(number))
+                    {
+                        numbers[target.Id.ToString("D")] = number;
+                    }
                 }
 
                 return admitted;
@@ -89,16 +116,60 @@ internal static class SuggestionCandidateAccess
             ct);
 
         var projection = SuggestAssociationsResponse.FromDecision(communicationId, decision);
-        return new CallerScopedSuggestions(Scrub(projection, removedIds), names);
+        return new CallerScopedSuggestions(Scrub(projection, removedIds), names, numbers);
     }
 
     /// <summary>
-    /// Reads one candidate AS THE CALLER. <c>(true, name)</c> when the read succeeds (the name may be blank);
-    /// <c>(false, null)</c> when the type has no entity set, the id is empty, or Dataverse refuses or cannot find the
-    /// row. Throws when there is no caller context at all.
+    /// The reference-number column the record-type catalog names for <paramref name="target"/>'s table, or <c>null</c>
+    /// (no catalog passed, a table the preview cannot read, no catalog row, a row naming no column, or a catalog read
+    /// that faulted). Read once per table per request (<paramref name="cache"/>).
     /// </summary>
-    private static async Task<(bool Readable, string? Name)> ReadAsCallerAsync(
-        IDataverseUserClient userClient, EntityReference target, ILogger logger, CancellationToken ct)
+    private static async Task<string?> NumberFieldAsync(
+        ICommunicationDataverseService? recordTypes,
+        EntityReference target,
+        Dictionary<string, string?> cache,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (recordTypes is null)
+        {
+            return null;
+        }
+
+        var logicalName = (target.LogicalName ?? string.Empty).Trim().ToLowerInvariant();
+        if (RegardingNameFields.EntitySetName(logicalName) is null)
+        {
+            return null; // the candidate is removed without a read, so no column is needed
+        }
+
+        if (cache.TryGetValue(logicalName, out var cached))
+        {
+            return cached;
+        }
+
+        string? numberField = null;
+        try
+        {
+            numberField = RegardingRecordType.RecordNumberFieldOf(await recordTypes.QueryRecordTypeRefAsync(logicalName, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Non-fatal: the candidates of this table are shown without a number.
+            logger.LogWarning(ex, "sprk_recordtype_ref read failed for {Entity}; suggestion candidates get no record number", logicalName);
+        }
+
+        cache[logicalName] = numberField;
+        return numberField;
+    }
+
+    /// <summary>
+    /// Reads one candidate AS THE CALLER, selecting its name and, when <paramref name="numberField"/> is given, its
+    /// reference number in the same request. <c>(true, name, number)</c> when the read succeeds (either may be blank);
+    /// <c>(false, null, null)</c> when the type has no entity set, the id is empty, or Dataverse refuses or cannot find
+    /// the row. Throws when there is no caller context at all.
+    /// </summary>
+    private static async Task<(bool Readable, string? Name, string? Number)> ReadAsCallerAsync(
+        IDataverseUserClient userClient, EntityReference target, string? numberField, ILogger logger, CancellationToken ct)
     {
         var logicalName = (target.LogicalName ?? string.Empty).Trim().ToLowerInvariant();
         var entitySet = RegardingNameFields.EntitySetName(logicalName);
@@ -106,15 +177,36 @@ internal static class SuggestionCandidateAccess
         if (entitySet is null || nameField is null || target.Id == Guid.Empty)
         {
             logger.LogDebug("Suggestion candidate type {Entity} has no live-verified entity set; removing it", logicalName);
-            return (false, null);
+            return (false, null, null);
         }
 
-        var response = await userClient.GetAsync(
-            $"{entitySet}({target.Id})?$select={Uri.EscapeDataString(nameField)}", ct);
+        if (string.Equals(numberField, nameField, StringComparison.Ordinal))
+        {
+            numberField = null;
+        }
+
+        var select = numberField is null
+            ? Uri.EscapeDataString(nameField)
+            : $"{Uri.EscapeDataString(nameField)},{Uri.EscapeDataString(numberField)}";
+        var response = await userClient.GetAsync($"{entitySet}({target.Id})?$select={select}", ct);
+
+        if (!response.IsSuccess && numberField is not null && response.StatusCode == StatusCodes.Status400BadRequest)
+        {
+            // A malformed query, not a refusal: the catalog names a column this table does not have. Read the name on
+            // its own so the catalog costs the number, never the candidate.
+            logger.LogWarning(
+                "Suggestion candidate read rejected for {Entity} with number column '{NumberField}'; reading the name alone",
+                logicalName, numberField);
+            numberField = null;
+            response = await userClient.GetAsync(
+                $"{entitySet}({target.Id})?$select={Uri.EscapeDataString(nameField)}", ct);
+        }
 
         if (response.IsSuccess)
         {
-            return (true, response.Body is { } row ? ReadString(row, nameField) : null);
+            return response.Body is { } row
+                ? (true, ReadString(row, nameField), numberField is null ? null : ReadString(row, numberField))
+                : (true, null, null);
         }
 
         if (response.ErrorCode is DataverseUserClientErrorCodes.UserContextRequired
@@ -134,11 +226,16 @@ internal static class SuggestionCandidateAccess
         logger.LogDebug(
             "Suggestion candidate {Entity} {Id} not readable by caller (HTTP {StatusCode}); removing it",
             logicalName, target.Id, response.StatusCode);
-        return (false, null);
+        return (false, null, null);
     }
 
-    /// <summary>Removes every signal and contributor whose text names a removed candidate's id.</summary>
-    private static SuggestAssociationsResponse Scrub(SuggestAssociationsResponse response, IReadOnlySet<Guid> removedIds)
+    /// <summary>
+    /// Removes every candidate whose target was removed, and every signal and contributor whose text names a removed
+    /// candidate's id. An <c>attachment-document:</c> contributor names its target through <c>targetid=</c>, so it is
+    /// removed with its target wherever it appears. Contributor strings carry ids, not display values, so nothing
+    /// else in a kept contributor can name a removed candidate.
+    /// </summary>
+    internal static SuggestAssociationsResponse Scrub(SuggestAssociationsResponse response, IReadOnlySet<Guid> removedIds)
     {
         if (removedIds.Count == 0)
         {

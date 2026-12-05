@@ -39,7 +39,15 @@ export interface ChildRecordModalProps extends ChildRecordSource {
   onClose: () => void;
 }
 
-export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({ open, entity, recordId, onClose, seed, read }) => {
+export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({
+  open,
+  entity,
+  recordId,
+  onClose,
+  seed,
+  read,
+  linkable,
+}) => {
   const config = getRecordTemplate(entity);
   if (!config) return null;
   return (
@@ -53,6 +61,7 @@ export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({ open, entity
       onIndexChange={noopIndexChange}
       seed={seed}
       readRecord={read}
+      linkable={linkable}
     />
   );
 };
@@ -91,6 +100,7 @@ export function useChildRecordHost(refreshSection: (section: RecordSectionId) =>
         section,
         seed: source?.seed,
         read: source?.read,
+        linkable: source?.linkable,
         seq: (prev?.seq ?? 0) + 1,
       }));
       show();
@@ -116,6 +126,7 @@ export function useChildRecordHost(refreshSection: (section: RecordSectionId) =>
       onClose={close}
       seed={target.seed}
       read={target.read}
+      linkable={target.linkable}
     />
   ) : null;
   return { open, modal };

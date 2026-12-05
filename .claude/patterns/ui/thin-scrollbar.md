@@ -70,6 +70,8 @@ Where there is no Griffel (`makeStyles`) — e.g. an OOB `sprk_todo` form opened
    mechanism (form OnLoad, cross-frame, theme-gated). */
 ```
 
+**React code page `index.html`** (theme-aware, no hex at runtime): the Fluent tokens are CSS custom properties that `FluentProvider` defines on its own div, so they do not resolve on `#root` (its parent). Let the page scroll in the provider div instead — `#root` keeps `overflow: hidden`, and `#root > div` takes `overflow: auto` plus the rules above with `var(--colorNeutralStroke1, #d1d1d1)`, `var(--colorNeutralStroke1Hover, #c7c7c7)` and `var(--borderRadiusMedium, 4px)` (the fallbacks are the light-theme values). The 20 code pages whose `index.html` hid the `#root` scrollbar use this form (e.g. `src/solutions/ApExport/index.html`). `src/solutions/LegalWorkspace/index.html` uses the `*` form with the same `var()` values, which resolve for every scroller inside the provider; component styles (`thinScrollbarStyle`, or `scrollbarWidth: 'none'` with a reason) still win over these element-level rules.
+
 For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-form-dialog-chrome.md`](oob-form-dialog-chrome.md) — same cross-frame + theme-gating rules apply. The one live injection, `sprk_todo_hide_tabnav.js` (step 3), still injects the always-visible rules; moving it to the CSS above is a web-resource change with its own version bump and Dataverse deploy.
 
 ## Do NOT

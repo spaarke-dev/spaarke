@@ -65,6 +65,7 @@ import {
 import { dataGridTokens } from './tokens';
 import { dataGridCellStyle, dataGridHeaderCellStyle } from './cellStyles';
 import {
+  collectRequestedAttributeNames,
   resolveConfig,
   resolveEffectiveAvailableViews,
   resolveEffectivePageSize,
@@ -1243,8 +1244,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
         // on failure we fall back to a single-view ViewSelector (just the active view).
         // Task 157 (F1): the sibling list only feeds the ViewSelector, so it is NOT
         // requested when the picker is off (always the case on the external host).
+        // ISS-067: name the attributes the grid renders. `Xrm.Utility.getEntityMetadata` returns an EMPTY
+        // Attributes collection when called without a list, so every column would fall back to the default
+        // renderer (raw status codes / ISO dates). No declared columns → argument-less call, as before.
+        const requestedAttributes = collectRequestedAttributeNames(savedQuery?.layoutXml, configRecord);
         const [entityMetadata, siblingViews] = await Promise.all([
-          dataverseClient.retrieveEntityMetadata(entityName),
+          requestedAttributes
+            ? dataverseClient.retrieveEntityMetadata(entityName, requestedAttributes)
+            : dataverseClient.retrieveEntityMetadata(entityName),
           showViewSelector
             ? dataverseClient.retrieveSavedQueriesForEntity(entityName).catch(() => [] as SavedQuerySummary[])
             : Promise.resolve([] as SavedQuerySummary[]),

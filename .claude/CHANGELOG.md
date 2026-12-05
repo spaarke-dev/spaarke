@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-03 — Code page `index.html` scrollbars: hidden until hover, theme-aware
+
+ADR-051 A1 follow-up, approved by the owner (2026-12-03).
+
+- **`.claude/patterns/ui/thin-scrollbar.md`** (Non-React section): the code page `index.html` form. The page scrolls in the `FluentProvider` div (`#root > div`), where the Fluent tokens resolve, and uses `var()` tokens with light-theme fallbacks. The `*` form is for a whole-page global (LegalWorkspace).
+
 ###### 2026-12-03 — SPA deploys only from a deploy tag; PR file lists are paginated (FAILURE-MODES G-28, G-29)
 
 `spaarke-SPA-external-access-platform-r4` lessons L-6 and L-8, promoted on the owner's direction (2026-12-03).

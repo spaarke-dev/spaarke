@@ -41,13 +41,22 @@ jest.mock('@spaarke/ui-components', () => {
     cleanGuid: (id: string) => String(id).replace(/[{}]/g, '').toLowerCase(),
     // The ONE regarding-record-URL rule (task 045f): real implementation, from TS source.
     ...jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/safeRegardingRecordUrl'),
-    resolveRecordDisplayNameFieldName: jest.fn().mockResolvedValue(null),
+    // Candidate display values (the shared resolver): the catalog names `test_name` / `test_number` for every table.
+    resolveRecordDisplayNameFieldName: jest.fn().mockResolvedValue('test_name'),
+    resolveRecordNumberFieldName: jest.fn().mockResolvedValue('test_number'),
+    normalizeRecordRef: jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/guid').normalizeRecordRef,
     // task 081 (C-8): the App resolves Xrm through the shared cross-frame
     // walker. Pass the REAL implementation through (from TS source) — the
     // walker is not what these tests are about, and mocking it would hide a
     // frame-walk regression.
     getXrm: jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/xrmContext').getXrm,
     applyResolverFields: jest.fn().mockResolvedValue({ recordNumber: null, displayName: null }),
+    // The confirm path's write handler (applyRegardingSelection) — stubbed so a confirm reaches applyResolverFields.
+    discoverNavProps: jest.fn().mockResolvedValue([]),
+    findRegardingCatalogEntry: (catalog: { entityType: string }[], entityType: string) =>
+      catalog.find(c => c.entityType === entityType),
+    nullRecordNumberWhenTargetHasNone: jest.fn(),
+    updateChildRecordViaBff: jest.fn().mockResolvedValue(undefined),
     // spaarke-modal-system P7 task 090 (FR-11/FR-18): CommunicationConnectionsApp.tsx
     // imports OOB_MODAL_SIZES from `@spaarke/ui-components` for its
     // navigateTo calls (handleCreateType / handleRecordNumberClick). Mirror
@@ -69,6 +78,7 @@ jest.mock('@spaarke/ui-components', () => {
   };
 });
 
+import { applyResolverFields } from '@spaarke/ui-components';
 import { CommunicationConnectionsApp } from '../CommunicationConnections/CommunicationConnectionsApp';
 
 // -----------------------------------------------------------------------------
@@ -97,6 +107,11 @@ function buildContext(overrides?: {
   titleText?: string | null;
   /** Populated typed regarding lookups (a "filed" association) added to the host communication record. */
   filed?: { field: string; entityLogicalName: string; id: string; formattedName: string }[];
+  /**
+   * Records the READER can read, by id, as `retrieveMultipleRecords` returns them (the catalog names `test_name` and
+   * `test_number`). Candidate names are resolved through the reader's own access; a record not listed is unreadable.
+   */
+  readable?: Record<string, { test_name?: string; test_number?: string }>;
 }): { context: AnyContext; retrieveRecord: jest.Mock } {
   const denorm = overrides?.denorm ?? {
     number: 'MTR-2025-0001',
@@ -139,7 +154,20 @@ function buildContext(overrides?: {
       titleText: { raw: overrides?.titleText === undefined ? null : overrides.titleText },
       readOnly: { raw: false },
     },
-    webAPI: { retrieveRecord, updateRecord: jest.fn().mockResolvedValue({ id: 'ok' }) },
+    webAPI: {
+      retrieveRecord,
+      retrieveMultipleRecords: jest.fn(async (entity: string, query: string) => {
+        if (entity === 'sprk_recordtype_ref') {
+          return {
+            entities: [{ sprk_recorddisplaynamefield: 'test_name', sprk_regardingrecordnumberfield: 'test_number' }],
+          };
+        }
+        const readable = overrides?.readable ?? {};
+        const ids = Array.from(query.matchAll(/eq ([0-9a-f-]{36})/g)).map(m => m[1]);
+        return { entities: ids.filter(id => readable[id]).map(id => ({ [`${entity}id`]: id, ...readable[id] })) };
+      }),
+      updateRecord: jest.fn().mockResolvedValue({ id: 'ok' }),
+    },
     mode: { isControlDisabled: false },
   } as unknown as AnyContext;
 
@@ -208,6 +236,157 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
     fireEvent.click(lookup);
 
     await waitFor(() => expect(screen.getByText(/What this email is linked to\./i)).toBeInTheDocument());
+  });
+
+  it('must fire: the review modal shows no name=/number= token value for a candidate the reader cannot read', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const provenance = JSON.stringify({
+      version: 1,
+      direction: 'incoming',
+      decision: { status: 'Suggested', autoFiled: false },
+      rungsFired: ['RecordNameMatch'],
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetEntity: 'sprk_matter',
+          targetId: MATTER_ID,
+          targetName: 'Recorded Target Name',
+          reinforcedConfidence: 0.9,
+          deterministicConfidence: 0.9,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'RecordNameMatch',
+              confidence: 0.9,
+              provenance:
+                'record-name-match:sprk_matter:where=subject:matched=name:name="Token Matter Name":number="TOK-000002":reason="x"',
+            },
+          ],
+        },
+      ],
+      signals: [],
+    });
+    // Nothing is readable: the reader's own read returns no row.
+    const { context } = buildContext({ provenance, readable: {} });
+    renderApp(context);
+
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    await waitFor(() => expect(screen.getByText(/What this email is linked to./i)).toBeInTheDocument());
+
+    const html = document.body.innerHTML;
+    expect(html).not.toContain('Token Matter Name');
+    expect(html).not.toContain('TOK-000002');
+    expect(html).not.toContain('Recorded Target Name');
+    expect(html).not.toContain(MATTER_ID);
+  });
+
+  it('the review modal shows the name and number the reader can read for a candidate', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccd';
+    const provenance = JSON.stringify({
+      version: 1,
+      direction: 'incoming',
+      decision: { status: 'Suggested', autoFiled: false },
+      rungsFired: ['RecordNameMatch'],
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetEntity: 'sprk_matter',
+          targetId: MATTER_ID,
+          reinforcedConfidence: 0.9,
+          deterministicConfidence: 0.9,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'RecordNameMatch',
+              confidence: 0.9,
+              provenance:
+                'record-name-match:sprk_matter:where=subject:matched=name:name="Token Matter Name":number="TOK-000003":reason="x"',
+            },
+          ],
+        },
+      ],
+      signals: [],
+    });
+    const { context } = buildContext({
+      provenance,
+      readable: { [MATTER_ID]: { test_name: 'Readable Matter', test_number: 'MAT-READ-3' } },
+    });
+    renderApp(context);
+
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    await waitFor(() => expect(screen.getAllByText(/Readable Matter/).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/MAT-READ-3/).length).toBeGreaterThan(0);
+    expect(document.body.innerHTML).not.toContain('TOK-000003');
+  });
+
+  /** A suggested (unfiled) matter candidate: the review modal renders it with a Confirm button. */
+  function suggestedMatterProvenance(matterId: string): string {
+    return JSON.stringify({
+      version: 2,
+      direction: 'incoming',
+      decision: { status: 'Suggested', autoFiled: false },
+      rungsFired: ['RecordNameMatch'],
+      candidates: [
+        {
+          field: 'sprk_regardingmatter',
+          targetEntity: 'sprk_matter',
+          targetId: matterId,
+          reinforcedConfidence: 0.6,
+          deterministicConfidence: 0.6,
+          written: false,
+          conflict: false,
+          contributors: [
+            {
+              rung: 'RecordNameMatch',
+              confidence: 0.6,
+              provenance: 'record-name-match:sprk_matter:where=subject:matched=name',
+            },
+          ],
+        },
+      ],
+      signals: [],
+    });
+  }
+
+  /** The recordName the confirm handed to applyResolverFields (its 7th argument). */
+  async function confirmAndReadRecordName(): Promise<unknown> {
+    const apply = applyResolverFields as unknown as jest.Mock;
+    apply.mockClear();
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    return apply.mock.calls[0][6];
+  }
+
+  it('must fire: confirming a candidate whose name the reader cannot read passes an empty name, never the id', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccce';
+    const { context } = buildContext({ provenance: suggestedMatterProvenance(MATTER_ID), readable: {} });
+    renderApp(context);
+
+    const recordName = await confirmAndReadRecordName();
+
+    expect(recordName).toBe('');
+    expect(recordName).not.toBe(MATTER_ID);
+  });
+
+  it('confirming a candidate passes the name the reader can read', async () => {
+    const MATTER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccf';
+    const { context } = buildContext({
+      provenance: suggestedMatterProvenance(MATTER_ID),
+      readable: { [MATTER_ID]: { test_name: 'Readable Confirm Matter', test_number: 'MAT-READ-4' } },
+    });
+    renderApp(context);
+    // Wait for the reader's own read to resolve the name before confirming.
+    fireEvent.click(await screen.findByTestId('cc-lookup'));
+    await waitFor(() => expect(screen.getAllByText(/Readable Confirm Matter/).length).toBeGreaterThan(0));
+    const apply = applyResolverFields as unknown as jest.Mock;
+    apply.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    expect(apply.mock.calls[0][6]).toBe('Readable Confirm Matter');
   });
 
   it('refresh icon saves + refreshes the form (defensive)', async () => {
@@ -384,14 +563,14 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
   it('sources Row 2 Number + Name from the primary filed association when the denorm fields are backwards (inbound)', async () => {
     const MATTER_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
     // Inbound-style bad denorm: the record NUMBER sits in the NAME field, number field null.
-    const denorm = { number: null, name: 'LITG-119896', url: null };
+    const denorm = { number: null, name: 'LITG-000001', url: null };
     // A filed matter lookup whose formatted value is the REAL matter name.
     const filed = [
       {
         field: 'sprk_regardingmatter',
         entityLogicalName: 'sprk_matter',
         id: MATTER_ID,
-        formattedName: 'Monte Rosa Biotechnology v Spaarke Inc',
+        formattedName: 'Synthetic Biotech v Example Inc',
       },
     ];
     // Provenance carries the matter candidate with a RecordNameMatch contributor supplying the NUMBER.
@@ -415,7 +594,7 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
               confidence: 0.95,
               provenance:
                 'record-name-match:sprk_matter:where=subject:matched=number:' +
-                'name="Monte Rosa Biotechnology v Spaarke Inc":number="LITG-119896":reason="reference number in subject"',
+                'name="Token Name":number="TOK-000001":reason="reference number in subject"',
             },
           ],
         },
@@ -423,17 +602,71 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       signals: [],
     });
 
-    const { context } = buildContext({ denorm, filed, provenance });
+    const { context } = buildContext({
+      denorm,
+      filed,
+      provenance,
+      readable: { [MATTER_ID]: { test_name: 'Synthetic Biotech v Example Inc', test_number: 'LITG-000001' } },
+    });
     renderApp(context);
 
-    // Name cell = the filed association's real record name (NOT the denorm "LITG-119896").
+    // Name cell = the filed association's real record name (NOT the denorm "LITG-000001").
     await waitFor(() =>
-      expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Monte Rosa Biotechnology v Spaarke Inc')
+      expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Synthetic Biotech v Example Inc')
     );
-    // Number cell = the provenance-derived reference number (the number that was mislabeled into the name).
-    expect(screen.getByTestId('cc-record-number')).toHaveTextContent('LITG-119896');
+    // Number cell = the number the reader's own read returned (never the provenance token's).
+    await waitFor(() => expect(screen.getByTestId('cc-record-number')).toHaveTextContent('LITG-000001'));
+    expect(document.body.innerHTML).not.toContain('TOK-000001');
+    expect(document.body.innerHTML).not.toContain('Token Name');
     // The name field's mislabeled number must NOT appear as the record name.
-    expect(screen.getByTestId('cc-record-name')).not.toHaveTextContent('LITG-119896');
+    expect(screen.getByTestId('cc-record-name')).not.toHaveTextContent('LITG-000001');
+  });
+
+  // A filed lookup read without its formatted value carries the GUID as its name. Names are resolved through the reader's
+  // own access; when the reader cannot read the record the card shows the written denormalised name, else the type.
+  it('a GUID-looking filed name is no name: the card falls back to the denormalised name of the same record', async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+    const { context } = buildContext({
+      denorm: { number: null, name: 'Written Regarding Name', url: null, pairId: MATTER_ID },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Written Regarding Name'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
+  });
+
+  it('a GUID-looking filed name with no denormalised name shows the record type, never the GUID', async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+    const { context } = buildContext({
+      denorm: { number: null, name: null, url: null },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Matter'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
+  });
+
+  it('a denormalised name of another record than the filed primary is not used: the type label is', async () => {
+    const MATTER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3';
+    const { context } = buildContext({
+      denorm: {
+        number: null,
+        name: 'Other Record Name',
+        url: null,
+        pairId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9',
+      },
+      filed: [{ field: 'sprk_regardingmatter', entityLogicalName: 'sprk_matter', id: MATTER_ID, formattedName: '' }],
+      readable: {},
+    });
+    renderApp(context);
+
+    await waitFor(() => expect(screen.getByTestId('cc-record-name')).toHaveTextContent('Matter'));
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain('Other Record Name');
+    expect(screen.getByTestId('cc-card').innerHTML).not.toContain(MATTER_ID);
   });
 
   it('number Link opens the filed matter record (filed association entity + id) via navigateTo', async () => {
@@ -445,13 +678,13 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       Page: { data: { entity: { getId: () => HOST_ID } } },
     };
 
-    const denorm = { number: null, name: 'LITG-119896', url: null };
+    const denorm = { number: null, name: 'LITG-000001', url: null };
     const filed = [
       {
         field: 'sprk_regardingmatter',
         entityLogicalName: 'sprk_matter',
         id: MATTER_ID,
-        formattedName: 'Monte Rosa Biotechnology v Spaarke Inc',
+        formattedName: 'Synthetic Biotech v Example Inc',
       },
     ];
     const provenance = JSON.stringify({
@@ -474,7 +707,7 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
               confidence: 0.95,
               provenance:
                 'record-name-match:sprk_matter:where=subject:matched=number:' +
-                'name="Monte Rosa Biotechnology v Spaarke Inc":number="LITG-119896":reason="x"',
+                'name="Token Name":number="TOK-000001":reason="x"',
             },
           ],
         },
@@ -482,10 +715,16 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       signals: [],
     });
 
-    const { context } = buildContext({ denorm, filed, provenance });
+    const { context } = buildContext({
+      denorm,
+      filed,
+      provenance,
+      readable: { [MATTER_ID]: { test_name: 'Synthetic Biotech v Example Inc', test_number: 'LITG-000001' } },
+    });
     renderApp(context);
 
-    const numberLink = await screen.findByTestId('cc-record-number');
+    await waitFor(() => expect(screen.getByTestId('cc-record-number')).toHaveTextContent('LITG-000001'));
+    const numberLink = screen.getByTestId('cc-record-number');
     fireEvent.click(numberLink);
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());

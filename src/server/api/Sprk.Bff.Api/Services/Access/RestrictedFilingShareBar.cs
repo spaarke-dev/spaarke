@@ -295,9 +295,22 @@ internal sealed class RestrictedFilingShareBar
             return null;
         }
 
-        if (includeOwnValue
-            && row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value == InheritedAccessPermission.Restricted)
-            return true;
+        if (includeOwnValue)
+        {
+            var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            if (own == InheritedAccessPermission.Restricted)
+                return true;
+
+            // An own value that is no known level is never read as "not Restricted": the grant bar fails closed on it, the
+            // same as the inherited value below and ExternalDocumentNarrowing's reader of this column. Blank is Standard.
+            if (InheritedAccessPermission.MostRestrictive([own]) is null)
+            {
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: its own Access Permission is not a known level ({Value}), " +
+                    "so whether it is Restricted cannot be decided; no user flagged external is granted.",
+                    CommunicationTable, communicationId, own);
+                return null;
+            }
+        }
 
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
         if (parents.Count == 0)

@@ -24,13 +24,37 @@
       #root > div {
         height: 100%;
       }
-      /* Hide scrollbars globally while preserving scroll behavior */
+      /* Every scroller gets the canonical scrollbar, hidden until hover (ADR-051 A1,
+         .claude/patterns/ui/thin-scrollbar.md). Inside the FluentProvider the var()
+         tokens resolve, so the thumb follows light/dark mode; the fallbacks are the
+         light-theme values. A component that styles its own scrollbar
+         (thinScrollbarStyle, or scrollbarWidth 'none' with a stated reason) wins
+         over these element-level rules. */
       * {
-        scrollbar-width: none; /* Firefox */
-        -ms-overflow-style: none; /* IE/Edge */
+        scrollbar-width: thin;
+        scrollbar-color: transparent transparent;
+      }
+      *:hover,
+      *:focus-within {
+        scrollbar-color: var(--colorNeutralStroke1, #d1d1d1) transparent;
       }
       *::-webkit-scrollbar {
-        display: none; /* Chrome/Safari */
+        width: 8px;
+        height: 8px;
+      }
+      *::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      *::-webkit-scrollbar-thumb {
+        background: transparent;
+        border-radius: var(--borderRadiusMedium, 4px);
+      }
+      *:hover::-webkit-scrollbar-thumb,
+      *:focus-within::-webkit-scrollbar-thumb {
+        background: var(--colorNeutralStroke1, #d1d1d1);
+      }
+      *::-webkit-scrollbar-thumb:hover {
+        background: var(--colorNeutralStroke1Hover, #c7c7c7);
       }
     </style>
   </head>

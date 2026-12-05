@@ -382,6 +382,8 @@
       <RootComponent type="61" schemaName="sprk_/scripts/apexport_ribbon.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/scripts/assignedaccess_postsave.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/scripts/bff_auth.js" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_authredirect.html" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_authbridge.html" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/scripts/communications_grid_onload.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/scripts/matter_insight_card_mount.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/scripts/matter_insight_onload.js" behavior="0" />

@@ -1,6 +1,9 @@
 import { apiClient, ApiClientError } from '@shared/services';
 import {
   derivePrimaryReview,
+  applyCandidateDisplayValues,
+  candidateDisplayKey,
+  type CandidateDisplayValue,
   type PrimaryReviewModel,
   type PrimaryCandidate,
   type ProvenanceDoc,
@@ -21,7 +24,8 @@ import type { EntitySearchResult, EntityType } from '../hooks/useEntitySearch';
  *
  * Flow:
  *   1. GET /api/office/communications/by-message-id/{internetMessageId}/suggestions
- *      → 200 { communicationId, subject, suggestions, names, filingAccess } when the email is captured
+ *      → 200 { communicationId, subject, suggestions, names, numbers, filingAccess } when the email is captured
+ *        (`names` / `numbers`: display values keyed by targetId, only for candidates the caller can read),
  *        (`filingAccess`, task 084: per-candidate "can the caller file here", keyed by targetId),
  *      → 404 when it is not yet captured (email just arrived / never filed).
  *   2. On 404 (or no usable candidate) → return null → the caller opens the picker
@@ -67,6 +71,11 @@ interface CommunicationSuggestionsWire {
   suggestions: SuggestAssociationsWire;
   /** Server-resolved display names keyed by candidate targetId (the provenance stores only ids). */
   names?: Record<string, string>;
+  /**
+   * Server-resolved record numbers, keyed exactly like `names` (candidate targetId → record number), present only for
+   * candidates the caller can read. Absent (an older server) is the same as empty.
+   */
+  numbers?: Record<string, string>;
   /**
    * Task 084 (#1037): whether the caller can FILE to each candidate, keyed by candidate targetId (same
    * shape as `names`), decided by the save's own evaluator. `false` → the save would refuse it; `true`
@@ -147,7 +156,7 @@ function buildEndpoint(internetMessageId: string): string {
  * to the SHARED `derivePrimaryReview` verbatim (no client-side recompute; ADR-045).
  * Only the fields `derivePrimaryReview` consumes are populated.
  */
-function toProvenanceDoc(suggestions: SuggestAssociationsWire, names?: Record<string, string>): ProvenanceDoc {
+function toProvenanceDoc(suggestions: SuggestAssociationsWire): ProvenanceDoc {
   return {
     version: 1,
     direction: '',
@@ -166,9 +175,6 @@ function toProvenanceDoc(suggestions: SuggestAssociationsWire, names?: Record<st
       field: c.field,
       targetEntity: c.targetEntity,
       targetId: c.targetId,
-      // Server-resolved display name (the provenance stores only ids); when absent, the
-      // shared model falls back to the id — identical to the code page's un-resolved case.
-      ...(names?.[c.targetId] ? { targetName: names[c.targetId] } : {}),
       reinforcedConfidence: c.reinforcedConfidence,
       deterministicConfidence: c.deterministicConfidence,
       written: c.written,
@@ -181,6 +187,31 @@ function toProvenanceDoc(suggestions: SuggestAssociationsWire, names?: Record<st
     })),
     signals: [],
   };
+}
+
+/**
+ * The route's server-resolved `names` and `numbers` (keyed by targetId, already limited to records the caller can read)
+ * as the shared model's display values. Candidate names are resolved through the reader's own access; provenance tokens
+ * are not a source of display values. A candidate with no name keeps its id, and one with no number shows its match
+ * reason, as before.
+ */
+function toDisplayValues(
+  suggestions: SuggestAssociationsWire,
+  names?: Record<string, string>,
+  numbers?: Record<string, string>
+): Map<string, CandidateDisplayValue | null> {
+  const values = new Map<string, CandidateDisplayValue | null>();
+  for (const c of suggestions.candidates) {
+    const name = names?.[c.targetId];
+    const recordNumber = numbers?.[c.targetId];
+    if (name || recordNumber) {
+      values.set(candidateDisplayKey(c.targetEntity, c.targetId), {
+        ...(name ? { name } : {}),
+        ...(recordNumber ? { recordNumber } : {}),
+      });
+    }
+  }
+  return values;
 }
 
 /**
@@ -259,9 +290,12 @@ async function fetchModel(internetMessageId: string | undefined): Promise<Sugges
   if (!response?.suggestions) return null;
 
   // SAME candidate model as the code page (no fork; ADR-045). Server-resolved display
-  // names are folded into the model's `targetName` (the field it is designed to receive). Filing access
+  // names and numbers are applied as the model's display values. Filing access
   // (task 084) is NOT folded in — it rides alongside and is applied when mapping to the picker's shape.
-  const model = derivePrimaryReview(JSON.stringify(toProvenanceDoc(response.suggestions, response.names)), null, []);
+  const model = applyCandidateDisplayValues(
+    derivePrimaryReview(JSON.stringify(toProvenanceDoc(response.suggestions)), null, []),
+    toDisplayValues(response.suggestions, response.names, response.numbers)
+  );
   // The engine declined to choose: 2+ high-confidence targets on one field (status Ambiguous).
   const ambiguous =
     response.suggestions.status === 'Ambiguous' || response.suggestions.candidates.some(c => c.conflict);

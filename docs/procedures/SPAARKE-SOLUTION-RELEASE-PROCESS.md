@@ -114,6 +114,10 @@ Manifest schema read by H6:
    right after the first CI publish**, when `previous` is the hand-made 2026-08-21 manifest that H6 refuses (no
    `SpaarkeMaster` entry); then roll back by re-publishing the earlier version. Nothing is deleted.
 8. **Roll out**: re-run provisioning per customer (§5).
+   **Sign-in redirect pages (#3691)**: SpaarkeMaster ships `sprk_authredirect.html` and `sprk_authbridge.html`, and its
+   `sprk_/scripts/bff_auth.js` signs in through them. Before the first release that carries them reaches a stamp, deploy
+   an L2 Worker built from #3691 or later: an older Worker's H3 sets the stamp registration's SPA redirects back to the
+   origin alone, and cold sign-in then fails with AADSTS50011. An upgrade run that includes H3 registers both page URLs.
 
 ## 4. First import (provisioning H6)
 

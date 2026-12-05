@@ -156,9 +156,12 @@ public sealed class ExternalDownloadUnderivedContainerDenyTests : IClassFixture<
         using var form = new MultipartFormDataContent { { new ByteArrayContent(new byte[] { 1, 2, 3 }), "file", "brief.pdf" } };
         using var upload = await client.PostAsync($"/api/v1/external/matters/{FirmMatter}/documents", form);
         upload.StatusCode.Should().Be(HttpStatusCode.Created, await upload.Content.ReadAsStringAsync());
-        var documentId = upload.Headers.Location!.ToString().Split('/').Last();
+        // Since #2687 the upload's Location is the document's content route itself (.../documents/{id}/content),
+        // so download from it as a client would, rather than parsing an id out of it.
+        var location = upload.Headers.Location!;
+        location.ToString().Should().StartWith($"/api/v1/external/matters/{FirmMatter}/documents/").And.EndWith("/content");
 
-        using var download = await client.GetAsync($"/api/v1/external/matters/{FirmMatter}/documents/{documentId}/content");
+        using var download = await client.GetAsync(location);
 
         download.StatusCode.Should().Be(HttpStatusCode.OK, await download.Content.ReadAsStringAsync());
     }

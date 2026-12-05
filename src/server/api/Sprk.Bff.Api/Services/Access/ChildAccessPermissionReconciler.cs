@@ -42,7 +42,8 @@ internal sealed record ChildAccessPermissionRun
     /// <summary>Rows with no parent: their own value stands, never written (round 81).</summary>
     public int Parentless { get; init; }
 
-    /// <summary>Rows whose parents could not be decided (unreadable, missing, too deep, a loop): not written, carried.</summary>
+    /// <summary>Rows whose parents could not be decided (unreadable, missing, too deep, a loop): not written, carried. Also a
+    /// parentless communication whose own value is no known level: reported, not carried (a retry would read the same value).</summary>
     public int Undetermined { get; init; }
 
     /// <summary>Writes that failed: carried, and the run is not a success.</summary>
@@ -448,8 +449,21 @@ internal sealed class ChildAccessPermissionReconciler
             {
                 parentless++; // round 81: its own value is the user's — never written, even after an un-file
                 // R3 (finding 9): a communication filed under nothing whose OWN value is Restricted is barred like a filed one.
-                if (row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value == InheritedAccessPermission.Restricted)
+                var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                if (own == InheritedAccessPermission.Restricted)
                     DueForBar(table, id, written: false);
+                else if (string.Equals(table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                         && InheritedAccessPermission.MostRestrictive([own]) is null)
+                {
+                    // An own value that is no known level is never read as "not Restricted" (the grant bar refuses a user
+                    // flagged external on it): it is counted and reported, never settled as clear.
+                    undetermined++;
+                    if (problems.Count < MaxProblems)
+                        problems.Add($"{table} {id:D}: its own Access Permission is not a known level ({own})");
+                    _logger.LogWarning(
+                        "[CHILD-ACCESS-PERMISSION] {Table} {Id}: filed under nothing, and its own Access Permission is not a known " +
+                        "level ({Value}); it is reported, not settled.", table, id, own);
+                }
                 continue;
             }
 

@@ -330,7 +330,7 @@ public sealed class PolicyVersionValidator
     /// the ONLY place the evaluator (task 031) may obtain a <see cref="CompiledPredicate"/>. On refusal: logs
     /// <see cref="OntologyWriterEvents.PolicyVersionInvalid"/> (carrying ONLY <paramref name="pv"/>'s
     /// <see cref="PolicyVersionSnapshot.PolicyVersionId"/> + <see cref="PolicyVersionSnapshot.PolicyCode"/> +
-    /// the bounded reason — never rule body, template, or error text), records
+    /// the bounded reason and, since ISS-064, the capped compiler/validator refusal message — never rule body or template), records
     /// <see cref="OntologyWriterTelemetry.RecordPolicyInvalid"/>, sets <paramref name="compiled"/> to
     /// <c>null</c>, and returns <c>false</c> — never throws for anything about the policy version's content, so
     /// the caller's own loop over many policy versions is never aborted by one bad one (review finding #1,
@@ -377,6 +377,20 @@ public sealed class PolicyVersionValidator
         return Conclude(pv, result, candidate, out compiled);
     }
 
+    /// <summary>The most characters of the refusal message the evaluation-time log line carries (ISS-064).</summary>
+    internal const int MaxLoggedRefusalDetailLength = 300;
+
+    /// <summary>
+    /// ISS-064: the compiler's or validator's own refusal message (what a person needs to see WHICH rule fault it is, not just the
+    /// bounded reason code), joined and capped at <see cref="MaxLoggedRefusalDetailLength"/> characters. These messages describe the
+    /// rule's structure (a column or table the rule may not use, a limit it exceeded); they carry no record data and no person's details.
+    /// </summary>
+    private static string RefusalDetail(PolicyVersionValidationResult result)
+    {
+        var joined = string.Join("; ", result.Errors ?? Array.Empty<string>());
+        return joined.Length <= MaxLoggedRefusalDetailLength ? joined : joined[..MaxLoggedRefusalDetailLength] + "...";
+    }
+
     /// <summary>
     /// The tail of <see cref="TryPrepareForEvaluation"/>, split out so the "validation passed but nothing was compiled" branch
     /// can be driven directly by a test (ebilling-r1 task 070 fix-round-1, K1). Success needs BOTH a valid result and a
@@ -404,8 +418,9 @@ public sealed class PolicyVersionValidator
         _logger.LogError(
             OntologyWriterEvents.PolicyVersionInvalid,
             "Policy version {PolicyVersionId} ({PolicyCode}) failed rule-body validation at evaluation time; " +
-            "producing no Signal for it and continuing with the other policies (reason={Reason}).",
-            pv.PolicyVersionId, pv.PolicyCode, result.Reason ?? OntologyWriterFailureReason.InternalError);
+            "producing no Signal for it and continuing with the other policies (reason={Reason}, detail={Detail}).",
+            pv.PolicyVersionId, pv.PolicyCode, result.Reason ?? OntologyWriterFailureReason.InternalError,
+            RefusalDetail(result));
         OntologyWriterTelemetry.RecordPolicyInvalid(result.Reason ?? OntologyWriterFailureReason.InternalError);
 
         compiled = null;

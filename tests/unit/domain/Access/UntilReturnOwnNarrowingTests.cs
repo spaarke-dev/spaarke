@@ -6,12 +6,11 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Access;
 
 /// <summary>
-/// spaarke-intake-pipeline-r1 task 021b: the until-return marker (<see cref="AccessInheritance.OwnUntilReturn"/>) an intake
-/// harness puts on its outputs, held until the request's Return. The pure record rules: <see cref="AccessInheritance.Parse"/>
-/// refuses a marker shape the BFF never writes, the one factory (<see cref="AccessInheritance.OwnNarrowingUntilReturn"/>), the
-/// carry rule (<see cref="AccessInheritance.KeepingUntilReturnWith"/>) and the release input
-/// (<see cref="AccessInheritance.WithoutOwnNarrowing"/>). Added for quality alert #1821 (mutation-nightly): each test pins a
-/// line whose break the earlier tests let through. The release plan itself is tested in <c>ReturnReleaseTests</c>.
+/// spaarke-intake-pipeline-r1 task 021b: the until-return marker on an own narrowing
+/// (<see cref="AccessInheritance.OwnUntilReturn"/>), the system hold an intake harness puts on each output until the request's
+/// Return release. The pure record only: its factory, its stored shape, the shapes <see cref="AccessInheritance.Parse"/>
+/// refuses, how a later record keeps the marker, and the record the release decides on. The release itself is tested in
+/// <c>ReturnReleaseTests</c>. Added for the 2026-12-04 mutation night (#1821), which found these lines untested.
 /// </summary>
 public class UntilReturnOwnNarrowingTests
 {
@@ -19,158 +18,179 @@ public class UntilReturnOwnNarrowingTests
     private const int Limited = InheritedAccessPermission.Limited;
     private const int Restricted = InheritedAccessPermission.Restricted;
 
-    private static readonly IReadOnlyList<string> SomeParents = new[] { "sprk_servicerequest" };
+    private static readonly string[] Parents = ["sprk_matter:21b021b0-021b-421b-821b-00000000021b"];
 
-    /// <summary>A stored record as the column holds it, with only the fields this test varies.</summary>
-    private static string Stored(int? ownPermission, bool ownProvisional, bool ownUntilReturn)
-    {
-        var own = ownPermission is { } p ? p.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null";
-        return "{\"v\":1,\"parents\":[],\"floorSecure\":false,\"floorPermission\":" + Standard
-            + ",\"ownSecure\":false,\"ownPermission\":" + own
-            + ",\"ownProvisional\":" + (ownProvisional ? "true" : "false")
-            + ",\"ownUntilReturn\":" + (ownUntilReturn ? "true" : "false") + "}";
-    }
-
-    // ── Parse: the marker's only valid shape ──────────────────────────────────────────────────────────────────
+    // ── The factory ─────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void Parse_ReadsTheMarkerOnAnOwnRestricted()
-    {
-        var (value, unreadable) = AccessInheritance.Parse(Stored(Restricted, ownProvisional: false, ownUntilReturn: true));
-
-        unreadable.Should().BeFalse("this is exactly the shape the factory writes");
-        value!.OwnUntilReturn.Should().BeTrue();
-        value.OwnPermission.Should().Be(Restricted);
-    }
-
-    [Theory]
-    [InlineData(Limited)]
-    [InlineData(Standard)]
-    public void Parse_RefusesTheMarkerOnAnOwnValueThatIsNotRestricted(int ownPermission)
-    {
-        var (value, unreadable) = AccessInheritance.Parse(Stored(ownPermission, ownProvisional: false, ownUntilReturn: true));
-
-        unreadable.Should().BeTrue("the BFF never writes the until-return marker on anything but an own Restricted");
-        value.Should().BeNull();
-    }
-
-    [Fact]
-    public void Parse_RefusesTheMarkerWithNoOwnValue()
-    {
-        var (value, unreadable) = AccessInheritance.Parse(Stored(ownPermission: null, ownProvisional: false, ownUntilReturn: true));
-
-        unreadable.Should().BeTrue();
-        value.Should().BeNull();
-    }
-
-    [Fact]
-    public void Parse_RefusesTheMarkerTogetherWithTheProvisionalOne()
-    {
-        var (value, unreadable) = AccessInheritance.Parse(Stored(Restricted, ownProvisional: true, ownUntilReturn: true));
-
-        unreadable.Should().BeTrue("the two markers are never written together");
-        value.Should().BeNull();
-    }
-
-    [Fact]
-    public void Parse_LeavesARecordWithoutTheMarkerAlone()
-    {
-        var (value, unreadable) = AccessInheritance.Parse(Stored(Limited, ownProvisional: false, ownUntilReturn: false));
-
-        unreadable.Should().BeFalse();
-        value!.OwnUntilReturn.Should().BeFalse();
-        value.OwnPermission.Should().Be(Limited);
-    }
-
-    // ── The one factory ──────────────────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public void TheFactory_WritesAnOwnRestrictedHold_WithNothingSecureAndNoParents()
+    public void TheHold_IsAnOwnRestricted_WithNothingElseSecure_AndItsTextCarriesTheMarker()
     {
         var hold = AccessInheritance.OwnNarrowingUntilReturn(Restricted);
 
+        hold.OwnUntilReturn.Should().BeTrue();
+        hold.OwnProvisional.Should().BeFalse();
         hold.Parents.Should().BeEmpty();
         hold.FloorSecure.Should().BeFalse();
         hold.FloorPermission.Should().Be(Standard);
-        hold.OwnSecure.Should().BeFalse("the hold narrows access; it never marks the output secure");
+        hold.OwnSecure.Should().BeFalse();
         hold.OwnPermission.Should().Be(Restricted);
-        hold.OwnUntilReturn.Should().BeTrue();
-        hold.OwnProvisional.Should().BeFalse();
         hold.Serialize().Should().Be(
-            "{\"v\":1,\"parents\":[],\"floorSecure\":false,\"floorPermission\":" + Standard
-            + ",\"ownSecure\":false,\"ownPermission\":" + Restricted + ",\"ownUntilReturn\":true}");
-        AccessInheritance.Parse(hold.Serialize()).Value!.OwnUntilReturn.Should().BeTrue();
+            """{"v":1,"parents":[],"floorSecure":false,"floorPermission":100000000,"ownSecure":false,"ownPermission":100000002,"ownUntilReturn":true}""");
+    }
+
+    [Fact]
+    public void TheHold_RoundTrips_WithItsMarker()
+    {
+        var hold = AccessInheritance.OwnNarrowingUntilReturn(Restricted);
+
+        var (record, unreadable) = AccessInheritance.Parse(hold.Serialize());
+
+        unreadable.Should().BeFalse();
+        record!.OwnUntilReturn.Should().BeTrue();
+        record.OwnPermission.Should().Be(Restricted);
+        record.SameAs(hold).Should().BeTrue();
     }
 
     [Theory]
     [InlineData(Limited)]
     [InlineData(Standard)]
-    public void TheFactory_RefusesAnythingButRestricted(int permission)
+    public void TheFactory_OnlyMakesARestrictedHold(int permission)
     {
         var act = () => AccessInheritance.OwnNarrowingUntilReturn(permission);
 
         act.Should().Throw<ArgumentOutOfRangeException>()
-            .Where(e => e.ParamName == "permission" && e.Message.Contains("The until-return hold is Restricted."));
+            .WithMessage("The until-return hold is Restricted.*")
+            .Where(e => e.ParamName == "permission" && Equals(e.ActualValue, permission));
     }
 
-    // ── Carrying the marker onto new facts ───────────────────────────────────────────────────────────────────
+    [Fact]
+    public void SameAs_SeesTheMarker()
+    {
+        AccessInheritance.OwnNarrowingUntilReturn(Restricted).SameAs(AccessInheritance.OwnNarrowing(Restricted)).Should().BeFalse(
+            "dropping the marker is a change the reconciler writes");
+    }
 
     [Fact]
-    public void Keeping_CarriesTheMarker_WhenTheFactsKeepTheSameOwnValue()
+    public void AWithOnAHold_DropsTheMarker()
     {
-        var facts = new AccessInheritance(SomeParents, false, Limited, false, Restricted);
+        var copied = AccessInheritance.OwnNarrowingUntilReturn(Restricted) with { FloorPermission = Limited };
 
-        var kept = AccessInheritance.OwnNarrowingUntilReturn(Restricted).KeepingUntilReturnWith(facts);
+        copied.OwnUntilReturn.Should().BeFalse("a with drops the marker");
+        copied.OwnPermission.Should().Be(Restricted);
+    }
+
+    // ── Parse: only the shape the factory writes is readable ────────────────────────────────────────────────
+
+    [Theory]
+    // The marker with the provisional one, on an own Restricted.
+    [InlineData("100000002", "true")]
+    // The marker on an own value that is not Restricted, or on none.
+    [InlineData("100000001", "false")]
+    [InlineData("100000000", "false")]
+    [InlineData("null", "false")]
+    public void AMarkerOnAnyOtherShape_IsUnreadable_SoTheRowIsOnlyEverRaised(string ownPermission, string provisional)
+    {
+        var text = $$"""{"v":1,"parents":[],"floorSecure":false,"floorPermission":100000000,"ownSecure":false,"ownPermission":{{ownPermission}},"ownProvisional":{{provisional}},"ownUntilReturn":true}""";
+
+        var (record, unreadable) = AccessInheritance.Parse(text);
+
+        unreadable.Should().BeTrue("the BFF writes the marker only on an own Restricted that is not provisional");
+        record.Should().BeNull();
+    }
+
+    [Fact]
+    public void TheMarkerOnANonProvisionalRestricted_IsReadable()
+    {
+        const string text = """{"v":1,"parents":[],"floorSecure":false,"floorPermission":100000000,"ownSecure":false,"ownPermission":100000002,"ownProvisional":false,"ownUntilReturn":true}""";
+
+        var (record, unreadable) = AccessInheritance.Parse(text);
+
+        unreadable.Should().BeFalse();
+        record!.OwnUntilReturn.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("100000001", "false")]
+    [InlineData("100000002", "true")]
+    public void WithoutTheMarker_TheSameShapesStayReadable(string ownPermission, string provisional)
+    {
+        var text = $$"""{"v":1,"parents":[],"floorSecure":false,"floorPermission":100000000,"ownSecure":false,"ownPermission":{{ownPermission}},"ownProvisional":{{provisional}},"ownUntilReturn":false}""";
+
+        var (record, unreadable) = AccessInheritance.Parse(text);
+
+        unreadable.Should().BeFalse("the check applies only to a record that carries the marker");
+        record!.OwnUntilReturn.Should().BeFalse();
+    }
+
+    // ── KeepingUntilReturnWith ──────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void KeepingUntilReturnWith_TheSameOwnValue_KeepsTheMarker_AndTakesEveryOtherFact()
+    {
+        var hold = AccessInheritance.OwnNarrowingUntilReturn(Restricted);
+        var facts = new AccessInheritance(Parents, true, Limited, false, Restricted);
+
+        var kept = hold.KeepingUntilReturnWith(facts);
 
         kept.OwnUntilReturn.Should().BeTrue();
-        kept.Parents.Should().BeEquivalentTo(SomeParents);
+        kept.Parents.Should().BeSameAs(facts.Parents);
+        kept.FloorSecure.Should().BeTrue();
         kept.FloorPermission.Should().Be(Limited);
         kept.OwnPermission.Should().Be(Restricted);
     }
 
-    [Fact]
-    public void Keeping_DropsTheMarker_WhenTheFactsCarryADifferentOwnValue()
+    [Theory]
+    [InlineData(Limited)]
+    [InlineData(null)]
+    public void KeepingUntilReturnWith_ADifferentOwnValue_DropsTheMarker(int? ownValue)
     {
-        var facts = new AccessInheritance(SomeParents, false, Standard, false, Limited);
+        var hold = AccessInheritance.OwnNarrowingUntilReturn(Restricted);
+        var facts = new AccessInheritance(Parents, false, Standard, false, ownValue);
 
-        var kept = AccessInheritance.OwnNarrowingUntilReturn(Restricted).KeepingUntilReturnWith(facts);
+        var kept = hold.KeepingUntilReturnWith(facts);
 
-        kept.OwnUntilReturn.Should().BeFalse("a changed own value is no longer the harness's hold");
+        kept.OwnUntilReturn.Should().BeFalse("its own value is not the hold");
+        kept.OwnPermission.Should().Be(ownValue);
     }
 
     [Fact]
-    public void Keeping_NeverAddsTheMarker_WhenTheOriginalHadNone()
+    public void KeepingUntilReturnWith_OnARecordWithoutTheMarker_NeverSetsOne()
     {
-        var facts = new AccessInheritance(SomeParents, false, Standard, false, Restricted);
+        var personsNarrowing = AccessInheritance.OwnNarrowing(Restricted);
+        var facts = new AccessInheritance(Parents, false, Standard, false, Restricted);
 
-        var kept = AccessInheritance.OwnNarrowing(Restricted).KeepingUntilReturnWith(facts);
-
-        kept.OwnUntilReturn.Should().BeFalse("a narrowing a person set must never become releasable at Return");
+        personsNarrowing.KeepingUntilReturnWith(facts).OwnUntilReturn.Should().BeFalse(
+            "it keeps THIS record's marker; a person's narrowing has none to keep");
     }
 
     [Fact]
-    public void Keeping_RefusesNoFacts()
+    public void KeepingUntilReturnWith_NoFacts_Throws()
     {
         var act = () => AccessInheritance.OwnNarrowingUntilReturn(Restricted).KeepingUntilReturnWith(null!);
 
         act.Should().Throw<ArgumentNullException>().Where(e => e.ParamName == "facts");
     }
 
-    // ── The release input ────────────────────────────────────────────────────────────────────────────────────
+    // ── WithoutOwnNarrowing ─────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void WithoutOwnNarrowing_RemovesTheOwnValueAndTheMarker_AndKeepsParentsAndFloor()
+    public void WithoutOwnNarrowing_RemovesTheOwnValueAndTheMarker_AndKeepsTheParentsAndFloor()
     {
-        var held = new AccessInheritance(SomeParents, true, Limited, true, Restricted)
-            .KeepingUntilReturnWith(new AccessInheritance(SomeParents, true, Limited, true, Restricted));
+        var record = new AccessInheritance(Parents, true, Limited, true, Restricted);
 
-        var released = held.WithoutOwnNarrowing();
+        var released = record.WithoutOwnNarrowing();
 
-        released.Parents.Should().BeEquivalentTo(SomeParents);
-        released.FloorSecure.Should().BeTrue();
-        released.FloorPermission.Should().Be(Limited);
-        released.OwnSecure.Should().BeFalse("the record's own secure flag goes with its own narrowing");
+        released.OwnSecure.Should().BeFalse();
         released.OwnPermission.Should().BeNull();
         released.OwnUntilReturn.Should().BeFalse();
+        released.Parents.Should().BeSameAs(record.Parents);
+        released.FloorSecure.Should().BeTrue();
+        released.FloorPermission.Should().Be(Limited);
+    }
+
+    [Fact]
+    public void WithoutOwnNarrowing_OnTheHold_LeavesNoMarker()
+    {
+        AccessInheritance.OwnNarrowingUntilReturn(Restricted).WithoutOwnNarrowing().OwnUntilReturn.Should().BeFalse();
     }
 }
