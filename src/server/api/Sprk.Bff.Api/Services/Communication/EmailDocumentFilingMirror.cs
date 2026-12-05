@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// communication of another type (a chat or ACS message) and an invoice-submission email (a document of it carries
 /// <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
 /// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping; owner 2026-12-05, option A): C's
-/// primary record (<see cref="PrimaryOf"/>) in the direct lookup of its table, every other record in its <c>sprk_related{type}</c>
-/// column, and every stale direct or related value the mapping owns cleared — all in ONE conditional update per document, so a
+/// governing record (<see cref="GoverningOf"/>: its primary when the primary's table has a direct column, else its first record
+/// whose table has one, as D-218 chose the archive's link) in the direct lookup of its table, every other record in its
+/// <c>sprk_related{type}</c> column, and every stale direct or related value the mapping owns cleared — all in ONE conditional update per document, so a
 /// failure leaves the old filing whole (uac-r2 condition 2). Nothing else.</para>
 /// <para><b>Order without a lock</b> (review M1 / P-A): C's owner settles at its version (#2143); then each document re-files at
 /// ITS version (a conditional write, so a concurrent writer's change is never overwritten — the next pass re-reads it); then C
@@ -35,7 +36,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <para><b>Who acts</b> (review M5): before C's change is written, <see cref="Session.RefuseBeforeWriteAsync"/> asks the
 /// caller's Read and AppendTo on every record the documents would name (direct and related). The documents are then written
 /// app-only through <see cref="DocumentRefileCaller.None"/> (K1: only the columns C's filing maps to, only C's stored records, and
-/// a direct column only for C's primary as this mirror read it — uac-r2 condition 1), with the caller of C's re-file as the F3
+/// a direct column only for C's governing record as this mirror read it — uac-r2 condition 1), with the caller of C's re-file as the F3
 /// caller of a document that follows C out of a secure record.</para>
 /// <para><b>Lifetime.</b> Scoped (the <see cref="SecureChildReconciler"/> the core composes is). The resolver, a singleton,
 /// resolves it from a scope of its own per re-file (the constructor cycle resolver → mirror → core → resolver is broken there,
@@ -159,23 +160,24 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// <paramref name="communication"/>'s PRIMARY record as its row stores it (<see cref="EmailDocumentFilingMap.PrimaryOf"/>):
-    /// the record its regarding pair (<c>sprk_regardingrecordid</c>) names among its own typed regarding lookups, else the first
-    /// of them in <see cref="RegardingFieldMap.All"/> order. Read from the row as the server read it, never from a request (uac-r2
-    /// condition 1). <see langword="null"/> when it is filed to nothing.
+    /// <paramref name="communication"/>'s GOVERNING record as its row stores it (<see cref="EmailDocumentFilingMap.GoverningOf"/>):
+    /// the record its regarding pair (<c>sprk_regardingrecordid</c>) names when that record's table has a direct column, else the
+    /// first of its own typed regarding lookups, in <see cref="RegardingFieldMap.All"/> order, whose table has one. Read from the
+    /// row as the server read it, never from a request (uac-r2 condition 1). <see langword="null"/> when no record of its filing
+    /// has a direct column.
     /// </summary>
-    public static EntityReference? PrimaryOf(Entity communication)
+    public static EntityReference? GoverningOf(Entity communication)
     {
         ArgumentNullException.ThrowIfNull(communication);
-        return EmailDocumentFilingMap.PrimaryOf(
+        return EmailDocumentFilingMap.GoverningOf(
             FilingOf(communication), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
     }
 
     /// <summary>
     /// What every email document of <paramref name="communication"/> holds in each column the mapping owns
-    /// (<see cref="EmailDocumentFilingMap.TargetsFor"/>: its primary in the direct column of its table, the others in their
-    /// related columns), or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is written). THE
-    /// one entry point for the archive create, this mirror and task 158's pass.
+    /// (<see cref="EmailDocumentFilingMap.TargetsFor"/>: its governing record in the direct column of its table, the others in
+    /// their related columns), or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is
+    /// written). THE one entry point for the archive create, this mirror and task 158's pass.
     /// </summary>
     public static IReadOnlyDictionary<string, EntityReference?>? TargetsOf(Entity communication)
     {
@@ -183,7 +185,8 @@ public sealed class EmailDocumentFilingMirror
         if (communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Suggested)
             return null;
 
-        return EmailDocumentFilingMap.TargetsFor(FilingOf(communication), PrimaryOf(communication));
+        return EmailDocumentFilingMap.TargetsFor(
+            FilingOf(communication), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
     }
 
     /// <summary>One re-file of a communication, as the resolver runs it (<see cref="Session"/>).</summary>
@@ -218,7 +221,8 @@ public sealed class EmailDocumentFilingMirror
     /// parents in the same primary order (<see cref="RecordOwnershipContext.OrderedParentsOf"/>, the order its owner is decided
     /// in) with the same Secure-only parents — a record that only moves between columns without changing which parent governs
     /// (a secondary moved from a direct column to its related twin). The resolver confirms it on the row it reads, or holds it.
-    /// A change that moves the governing parent (the primary moved into its direct column ahead of another record) is NOT one:
+    /// A change that moves the governing parent (the governing record moved into its direct column ahead of another record) is
+    /// NOT one:
     /// it is an ordinary re-file, so the owner, the access floor, secure-child status and the container follow it.
     /// </summary>
     internal static bool ParentsUnchangedBy(Entity document, IReadOnlyDictionary<string, EntityReference?> changes)
@@ -322,11 +326,11 @@ public sealed class EmailDocumentFilingMirror
             if (attempt >= MaxAlignAttempts)
                 return false;
 
-            // Uac-r2 condition 1: the primary the core may write into a direct column is the one THIS read of C names.
-            var primary = PrimaryOf(communication);
+            // Uac-r2 condition 1: the governing record the core may write into a direct column is the one THIS read of C names.
+            var governing = GoverningOf(communication);
             foreach (var document in misaligned)
             {
-                if (await RefileDocumentAsync(communicationId, document, targets, primary, refiler).ConfigureAwait(false))
+                if (await RefileDocumentAsync(communicationId, document, targets, governing, refiler).ConfigureAwait(false))
                 {
                     changed[document.Id] = document;
                     // Review S10 / S12: the document's stored value follows its new filing now (max of its own narrowing and
@@ -345,7 +349,7 @@ public sealed class EmailDocumentFilingMirror
     /// conflict or a fault is logged and answers <see langword="false"/> (the next pass reads it again).
     /// </summary>
     private async Task<bool> RefileDocumentAsync(
-        Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? primary,
+        Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? governing,
         SecureRemovalCaller? refiler)
     {
         var changes = ChangesFor(document, targets);
@@ -377,10 +381,11 @@ public sealed class EmailDocumentFilingMirror
                     DocumentId = document.Id,
                     ParentChanges = changes,
                     // K1 (uac-r2 review of #3708; condition 1 of option A): no caller — only C's stored records, only the
-                    // columns C's filing maps to, a direct column only for C's primary as this pass read it (the core checks it
+                    // columns C's filing maps to, a direct column only for C's governing record as this pass read it (the core
+                    // checks it
                     // against C as it reads C itself) — with the person who re-filed C answering F3 for a document that follows
                     // C out of a secure record.
-                    Caller = DocumentRefileCaller.None(communicationId, _appOnly, primary).FollowingRefileBy(refiler),
+                    Caller = DocumentRefileCaller.None(communicationId, _appOnly, governing).FollowingRefileBy(refiler),
                     // Review M1 / condition 2: every change in one update at the version read for this pass; a concurrent
                     // change makes it throw and nothing is written.
                     WriteAsync = token => _appOnly.UpdateIfRowVersionMatchesAsync(DocumentTable, document.Id, version, fields, token),
@@ -643,7 +648,7 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>
         /// C as the change leaves it, for <see cref="TargetsOf"/>: its regarding lookups as read, with the change's regarding
         /// columns (ParentChanges and RegardingLinksSet, any key spelling) laid over them, and its association status and
-        /// regarding pair as read (the pair only picks which record is the primary; the records asked about are the same).
+        /// regarding pair as read (the pair only picks which record is governing; the records asked about are the same).
         /// </summary>
         private static Entity RowAfterChange(Entity current, RecordReparent request)
         {

@@ -62,9 +62,10 @@ public sealed class DocumentRefileK1BoundaryTests
             Filing.Add("sprk_communication", Communication, ("sprk_regardingmatter", Matter(NewMatter)));
         }
 
-        /// <summary>No caller; <paramref name="primary"/> is the communication's primary as the writer read it (option A).</summary>
-        public DocumentRefileCaller NoCaller(EntityReference? primary = null) =>
-            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object, primary);
+        /// <summary>No caller; <paramref name="governing"/> is the communication's governing record as the writer read it
+        /// (option A, <see cref="EmailDocumentFilingMap.GoverningOf"/>).</summary>
+        public DocumentRefileCaller NoCaller(EntityReference? governing = null) =>
+            DocumentRefileCaller.None(Communication, SecureChildShareWorld.EntitiesOver(() => Filing).Object, governing);
 
         public DocumentRefileCaller Impersonated() => DocumentRefileCaller.ForImpersonatedUser(ActingUser, Access.Object);
 
@@ -108,8 +109,8 @@ public sealed class DocumentRefileK1BoundaryTests
         { "sprk_relatedcommunication", new EntityReference("sprk_communication", Guid.Parse("15415415-0000-4000-8000-0000000000b8")) },
         { "sprk_relatedagreement", null },
         { "sprk_email", null },
-        // Without the primary context (option A, uac-r2 condition 1) a direct column is only cleared, even to the communication's
-        // own record.
+        // Without the governing-record context (option A, uac-r2 condition 1) a direct column is only cleared, even to the
+        // communication's own record.
         { "sprk_matter", Matter(NewMatter) },
         // A related column takes a record of its own table only.
         { "sprk_relatedproject", Matter(NewMatter) },
@@ -149,25 +150,25 @@ public sealed class DocumentRefileK1BoundaryTests
 
     private static EntityReference ProjectRef(Guid id) => new("sprk_project", id);
 
-    /// <summary>Option A (uac-r2 condition 1): with the communication's primary <see cref="NewMatter"/> as context, a direct
-    /// change that is not "that matter into sprk_matter".</summary>
-    public static TheoryData<string, EntityReference?> DirectChangesThePrimaryContextDoesNotAllow => new()
+    /// <summary>Option A (uac-r2 condition 1): with the communication's governing record <see cref="NewMatter"/> as context, a
+    /// direct change that is not "that matter into sprk_matter".</summary>
+    public static TheoryData<string, EntityReference?> DirectChangesTheGoverningContextDoesNotAllow => new()
     {
-        // A direct column of another type than the primary's.
+        // A direct column of another type than the governing record's.
         { "sprk_project", ProjectRef(Project) },
         { "sprk_workassignment", new EntityReference("sprk_workassignment", NewMatter) },
-        // The primary's own id, in a direct column of another type.
+        // The governing record's own id, in a direct column of another type.
         { "sprk_project", Matter(NewMatter) },
-        // The primary's column, a record of another table.
+        // The governing record's column, a record of another table.
         { "sprk_matter", ProjectRef(NewMatter) },
-        // The primary's column, a direct id that is not the primary.
+        // The governing record's column, a direct id that is not the governing record.
         { "sprk_matter", Matter(OldMatter) },
         { "sprk_Matter@odata.bind", Matter(OldMatter) },
     };
 
     [Theory]
-    [MemberData(nameof(DirectChangesThePrimaryContextDoesNotAllow))]
-    public async Task NoCaller_WithThePrimaryContext_ADirectChangeThatIsNotThePrimaryIntoItsOwnColumn_IsRefused_BeforeAnythingIsRead(
+    [MemberData(nameof(DirectChangesTheGoverningContextDoesNotAllow))]
+    public async Task NoCaller_WithTheGoverningContext_ADirectChangeThatIsNotTheGoverningRecordIntoItsOwnColumn_IsRefused_BeforeAnythingIsRead(
         string column, EntityReference? target)
     {
         var rig = new Rig();
@@ -178,10 +179,11 @@ public sealed class DocumentRefileK1BoundaryTests
     }
 
     [Fact]
-    public async Task NoCaller_APrimaryContextTheCommunicationDoesNotStore_IsDenied_OnTheCoresOwnRead_AndNothingIsWritten()
+    public async Task NoCaller_AGoverningContextTheCommunicationDoesNotStore_IsDenied_OnTheCoresOwnRead_AndNothingIsWritten()
     {
-        // The writer's primary is never trusted alone: the core reads the communication and its regarding pair names the project,
-        // so the matter is not the primary and may not take the direct column, whatever the writer passed.
+        // The writer's governing record is never trusted alone: the core reads the communication and its regarding pair names the
+        // project (a table with a direct column), so the project governs, the matter may not take the direct column, whatever the
+        // writer passed.
         var rig = new Rig();
         rig.Filing.Add("sprk_communication", Communication,
             ("sprk_regardingmatter", Matter(NewMatter)), ("sprk_regardingproject", ProjectRef(Project)),
@@ -195,10 +197,48 @@ public sealed class DocumentRefileK1BoundaryTests
         rig.Writes.Should().Be(0);
     }
 
+    private static readonly Guid ServiceRequest = Guid.Parse("15415415-0000-4000-8000-0000000000ba");
+
+    private static EntityReference ServiceRequestRef(Guid id) => new("sprk_servicerequest", id);
+
+    /// <summary>The budget-inquiry shape: the communication's pair names its service request (a table with no direct column),
+    /// and it is also filed to <see cref="NewMatter"/> and <see cref="Project"/>. The matter, first in RegardingFieldMap order
+    /// of the records with a direct column, governs.</summary>
+    private static Rig BudgetInquiryRig()
+    {
+        var rig = new Rig();
+        rig.Filing.Add("sprk_communication", Communication,
+            ("sprk_regardingmatter", Matter(NewMatter)),
+            ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingservicerequest", ServiceRequestRef(ServiceRequest)),
+            ("sprk_regardingrecordid", ServiceRequest.ToString()));
+        return rig;
+    }
+
+    [Fact]
+    public async Task NoCaller_APrimaryWithNoDirectColumn_ADirectWriteNamingARecordThatIsNotTheFirstMappable_IsDenied_OnTheCoresOwnRead()
+    {
+        // Must fire: the writer names the project as governing and writes it into sprk_project. K1's first check passes (the
+        // change matches the context the writer gave), but the core's own read of the communication chooses the matter — the
+        // primary (the service request) has no direct column, and the matter is the first record in RegardingFieldMap order
+        // whose table has one — so the project may not take a direct column.
+        var rig = BudgetInquiryRig();
+
+        var outcome = await rig.RefileAsync(
+            rig.NoCaller(ProjectRef(Project)),
+            ("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", Matter(NewMatter)),
+            ("sprk_relatedservicerequest", ServiceRequestRef(ServiceRequest)), ("sprk_matter", null));
+
+        outcome.IsWritten.Should().BeFalse();
+        outcome.DeniedReasonCode.Should().Be(FinanceAuthorizationFilter.NoTargetReasonCode);
+        rig.Ownership.Reparents.Should().BeEmpty();
+        rig.Writes.Should().Be(0);
+    }
+
     [Fact]
     public async Task NoCaller_TheMirrorsOwnShape_IsWritten()
     {
-        // Must-not-fire (option A): the communication's primary into its direct column, with the primary as context; the stale
+        // Must-not-fire (option A): the communication's governing record into its direct column, with it as context; the stale
         // related value cleared.
         var rig = new Rig();
 
@@ -211,21 +251,16 @@ public sealed class DocumentRefileK1BoundaryTests
     }
 
     [Fact]
-    public async Task NoCaller_APrimaryWithNoDirectColumn_AndASecondary_GoToTheirRelatedColumns_AndAreWritten()
+    public async Task NoCaller_APrimaryWithNoDirectColumn_TheFirstMappableRecordDirect_TheOthersRelated_IsWritten()
     {
-        // Must-not-fire: a primary of a table with no direct column (a service request) goes to its related column, and every
-        // other record to its own; no direct column is set.
-        var serviceRequest = Guid.Parse("15415415-0000-4000-8000-0000000000ba");
-        var rig = new Rig();
-        rig.Filing.Add("sprk_communication", Communication,
-            ("sprk_regardingmatter", Matter(NewMatter)),
-            ("sprk_regardingservicerequest", new EntityReference("sprk_servicerequest", serviceRequest)),
-            ("sprk_regardingrecordid", serviceRequest.ToString()));
+        // Must-not-fire: the budget-inquiry shape as the mirror writes it — the matter (the governing record) in sprk_matter, the
+        // service request and the project in their related columns.
+        var rig = BudgetInquiryRig();
 
         var outcome = await rig.RefileAsync(
-            rig.NoCaller(new EntityReference("sprk_servicerequest", serviceRequest)),
-            ("sprk_relatedservicerequest", new EntityReference("sprk_servicerequest", serviceRequest)),
-            ("sprk_relatedmatter", Matter(NewMatter)), ("sprk_matter", null));
+            rig.NoCaller(Matter(NewMatter)),
+            ("sprk_matter", Matter(NewMatter)), ("sprk_relatedproject", ProjectRef(Project)),
+            ("sprk_relatedservicerequest", ServiceRequestRef(ServiceRequest)), ("sprk_relatedmatter", null));
 
         outcome.IsWritten.Should().BeTrue(outcome.DeniedReasonCode);
         rig.Writes.Should().Be(1);

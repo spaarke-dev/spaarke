@@ -397,6 +397,41 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         (await MatterListAsync(NewMatter)).Should().BeEmpty("the documents are still on the old record");
     }
 
+    [Fact]
+    public async Task BudgetInquiryShape_AReFileOfTheMatter_LeavesTheEmailDocumentsOnTheMattersList()
+    {
+        // The pair names the service request (no direct column) and the email is also filed to a matter: the matter governs
+        // (D-218's choice), so after the re-file each email document holds the new matter in its direct lookup and the matter's
+        // list — the real list path, which reads the direct lookup only — shows it.
+        var serviceRequest = Guid.Parse("15415415-0000-4000-8000-0000000002d1");
+        _world.Directory.WithRecord("sprk_servicerequest", serviceRequest,
+            Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu,
+            owningTeam: Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildTeam);
+        _world.Stamps
+            .Add("sprk_servicerequest", serviceRequest, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)));
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_regardingservicerequest", new EntityReference("sprk_servicerequest", serviceRequest)),
+            ("sprk_regardingrecordid", serviceRequest.ToString()));
+        _world.StandardDocuments();
+        TheContactAlsoReadsTheMatter(NewMatter);
+
+        var answer = await _world.RefileAsync(MoveTo(NewMatter, _world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in EmailDocuments)
+        {
+            Held(_world.Row(document), "sprk_matter").Should().Be(NewMatter, "the governing matter, in the direct lookup");
+            Held(_world.Row(document), "sprk_relatedservicerequest").Should().Be(serviceRequest);
+        }
+
+        var (email, _) = ExportTheWorld();
+        (await MatterListAsync(NewMatter)).Should().BeEquivalentTo(email.Values, "the matter's list shows every email document");
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // uac-r2 marker window, secure case
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

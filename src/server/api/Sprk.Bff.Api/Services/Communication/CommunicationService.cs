@@ -4122,8 +4122,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
         // Ontology task 177 A3 (D-218, uac-r2 Option A), widened by task 154 (option A): an outbound archive is linked to the
-        // records its communication is filed to, the primary in its direct column, in this same create, so it shows in that
-        // record's Documents. Inbound (on-demand re-archive) is not.
+        // records its communication is filed to, its governing record in the direct column, in this same create, so it shows in
+        // that record's Documents. Inbound (on-demand re-archive) is not.
         var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
@@ -4157,33 +4157,37 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private const int SentEmailDirection = 100000001;
 
     /// <summary>
-    /// Stages the archived .eml's record links onto its create row from the communication as written. spaarkeai-word-add-in-r1
-    /// task 154 supersedes ontology task 177 A3 (D-218) by name: D-218 wrote ONE link, the primary into its direct column; the
-    /// archive now carries the communication's whole filing through THE shared mapping
-    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>), the
-    /// same one the re-file mirror and task 158 write (option A, owner 2026-12-05): the primary — the record the communication's
-    /// regarding pair names, else its first in priority order, as D-218 chose it — to the direct column of its table (its
-    /// <c>sprk_related{type}</c> column when the table has none), every other record of a mapped table to its
-    /// <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing, and one with no mapped record, write nothing.
+    /// Ontology task 177 A3 (D-218, uac-r2 Option A), kept by spaarkeai-word-add-in-r1 task 154: stages the archived .eml's record
+    /// links onto its create row from the communication as written, through THE shared mapping
+    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>) the
+    /// re-file mirror and task 158 write. D-218's link is unchanged: the communication's governing record
+    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap.GoverningOf"/> — the primary regarding when its table has a direct
+    /// column, otherwise the first typed regarding, in <see cref="Engine.RegardingFieldMap.All"/> order, whose table has one, so a
+    /// budget inquiry filed to a service request and its matter links to the matter) in the direct column of its table. Task 154
+    /// adds every other record of a mapped table in its <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing writes
+    /// nothing.
     /// </summary>
-    /// <returns>Whether a link was written.</returns>
+    /// <returns>Whether the archive's inherited Access Permission is refreshed at once: when it is linked to a record of a table
+    /// D-218's link could name (<see cref="Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName"/>), as D-218 refreshed it. An
+    /// archive linked only to records D-218 never linked (a service request, an organization) is decided by the secure-child
+    /// reconciliation job within its cycle, as before.</returns>
     internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (communication is null || EmailDocumentFilingMirror.TargetsOf(communication) is not { } targets)
             return false;
 
-        var linked = false;
+        var refreshes = false;
         foreach (var (column, target) in targets)
         {
             if (target is null)
                 continue; // a create writes only what the filing names
 
             document[column] = target;
-            linked = true;
+            refreshes |= Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName(target.LogicalName) is not null;
         }
 
-        return linked;
+        return refreshes;
     }
 
     /// <summary>

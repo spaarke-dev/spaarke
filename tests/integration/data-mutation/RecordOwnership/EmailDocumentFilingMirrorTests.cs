@@ -447,6 +447,37 @@ public sealed class EmailDocumentFilingMirrorTests
         }
     }
 
+    private static readonly Guid ServiceRequest = Guid.Parse("15415415-0000-4000-8000-000000000031");
+
+    [Fact]
+    public async Task BudgetInquiryShape_AReFile_LeavesTheMatterInItsDirectColumn_AndTheServiceRequestInItsRelatedColumn()
+    {
+        // The pair names the service request (the primary), which has no direct column, and the email is also filed to a matter.
+        // The governing record is then the matter — the first record in RegardingFieldMap order whose table has a direct column,
+        // as D-218's archive link chose it — so a re-file of the matter leaves it in sprk_matter, never in sprk_relatedmatter.
+        var serviceRequest = new EntityReference("sprk_servicerequest", ServiceRequest);
+        var rig = new Rig();
+        rig.Directory.WithRecord("sprk_servicerequest", ServiceRequest, OwnershipDirectory.ChildBu,
+            owningTeam: OwnershipDirectory.ChildTeam);
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)), ("sprk_regardingservicerequest", serviceRequest),
+            ("sprk_regardingrecordid", ServiceRequest.ToString()));
+        rig.StandardDocuments();
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
+        {
+            ShouldBeFiledOnlyTo(rig.Row(document), NewMatter);
+            Held(rig.Row(document), "sprk_relatedservicerequest").Should().Be(
+                ServiceRequest, "the primary has no direct column, so it goes to its related column");
+        }
+
+        rig.MarkerWrites.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AReFile_WritesTheNewDirect_TheOthersToRelated_AndClearsTheStaleValues_InOneUpdate()
     {

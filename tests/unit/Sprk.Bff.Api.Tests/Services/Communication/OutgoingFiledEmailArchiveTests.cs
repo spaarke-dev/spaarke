@@ -481,7 +481,7 @@ public class OutgoingFiledEmailArchiveTests
         // A3: the document exactly as the send created it, WITH the record link the send wrote (no stand-in): a contact with a
         // grant on that matter reaches it through this link, and the communication leg alone decides whether it is shown.
         var document = ArchivedEmlNarrowing.AsStored(emlEntity, emlId);
-        document.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId, "the send links the .eml to its matter (its primary, direct)");
+        document.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId, "the send links the .eml to its matter");
 
         // The communication and its thread as Dataverse would answer the narrowing's app-only reads. A contact and a systemuser
         // flagged external are both "not an internal systemuser": the narrowing is the same decision for both.
@@ -513,8 +513,7 @@ public class OutgoingFiledEmailArchiveTests
         });
         var (emlEntity, emlId) = h.ArchivedEmls.Single();
         var document = ArchivedEmlNarrowing.AsStored(emlEntity, emlId);
-        document.GetAttributeValue<EntityReference>("sprk_relatedmatter").Id.Should().Be(
-            MatterId, "the service request is the primary; the matter, a secondary record, is in its related column");
+        document.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
 
         var world = new ArchivedEmlNarrowing.World();
         world.AddCommunication(h.Communications.Single().Id, internalOnly: true, (int)ThreadPrivacyState.Open);
@@ -526,8 +525,7 @@ public class OutgoingFiledEmailArchiveTests
             "nor does a systemuser flagged external");
     }
 
-    // ── A3, superseded by word-add-in-r1 task 154: the archived .eml carries its communication's filing in its own create,
-    //    through the shared EmailDocumentFilingMap (option A: the primary in its direct column, the others in sprk_related{type})
+    // ── A3 (D-218, uac-r2 Option A): the archived .eml is linked to its record in its own create ──────────────────────
 
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
@@ -541,17 +539,17 @@ public class OutgoingFiledEmailArchiveTests
         // One create carries both: the entity handed to CreateAsync holds the record link and the communication link.
         var eml = h.ArchivedEmls.Should().ContainSingle().Subject.Entity;
         var link = eml.GetAttributeValue<EntityReference>("sprk_matter");
-        link.Should().NotBeNull("an archived email carries its communication's filing (task 154, E-1)");
+        link.Should().NotBeNull("an archived email shows in its record's Documents (D-218)");
         link.LogicalName.Should().Be("sprk_matter");
         link.Id.Should().Be(MatterId);
         eml.GetAttributeValue<EntityReference>("sprk_relatedcommunication").Id.Should().Be(h.Communications.Single().Id);
-        LinkColumnsOn(eml).Should().Equal(["sprk_matter"], "the communication's one record is its primary, in its direct column only");
+        LinkColumnsOn(eml).Should().Equal(["sprk_matter"], "exactly one record link is written");
     }
 
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
-    public async Task BudgetInquiryShape_ArchivedEml_IsLinkedToTheServiceRequestAndTheMatter(SendMode mode)
+    public async Task BudgetInquiryShape_ArchivedEml_IsLinkedToTheMatter(SendMode mode)
     {
         var h = Build();
         var request = Request(mode) with
@@ -567,16 +565,15 @@ public class OutgoingFiledEmailArchiveTests
         await h.Sut.SendAsync(request, mode == SendMode.User ? UserContext() : null);
 
         var eml = h.ArchivedEmls.Should().ContainSingle().Subject.Entity;
-        eml.GetAttributeValue<EntityReference>("sprk_relatedmatter").Id.Should().Be(MatterId);
-        eml.GetAttributeValue<EntityReference>("sprk_relatedservicerequest").Id.Should().Be(ServiceRequestId);
-        LinkColumnsOn(eml).Should().Equal(["sprk_relatedmatter", "sprk_relatedservicerequest"],
-            "every record of the communication's filing that the shared mapping maps, each in its related column");
+        eml.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId,
+            "a service request has no document column, so the first regarding the map maps (the matter) is the link");
+        LinkColumnsOn(eml).Should().Equal(["sprk_matter"], "exactly one record link is written");
     }
 
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
-    public async Task ServiceRequestOnly_ArchivedEml_IsLinkedToTheServiceRequest_AndIsRefreshed(SendMode mode)
+    public async Task ServiceRequestOnly_ArchivedEml_HasNoRecordLink_AndIsNotRefreshed(SendMode mode)
     {
         var refresh = new DocumentRefreshProbe();
         var h = Build(coreAncestors: refresh.Resolver);
@@ -589,9 +586,8 @@ public class OutgoingFiledEmailArchiveTests
             mode == SendMode.User ? UserContext() : null);
 
         var eml = h.ArchivedEmls.Should().ContainSingle("it is filed, so it is archived (D-217)").Subject;
-        LinkColumnsOn(eml.Entity).Should().Equal(["sprk_relatedservicerequest"],
-            "the shared mapping maps a service request (task 154; D-218 had no column for it)");
-        refresh.Documents.Should().Contain(eml.Id, "a linked document takes its record's Access Permission at once (I-16)");
+        LinkColumnsOn(eml.Entity).Should().BeEmpty("no regarding the document map maps means no link");
+        refresh.Documents.Should().NotContain(eml.Id, "a document with no record link has no parent to inherit from");
     }
 
     [Theory]
@@ -647,7 +643,7 @@ public class OutgoingFiledEmailArchiveTests
         if (linked)
         {
             LinkColumnsOn(eml.Entity).Should().Equal(["sprk_matter"],
-                "the on-demand archive of an outgoing email is linked from the communication's regarding (its primary, direct)");
+                "the on-demand archive of an outgoing email is linked from the communication's regarding");
             eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
         }
         else
@@ -680,10 +676,9 @@ public class OutgoingFiledEmailArchiveTests
     }
 
     [Fact]
-    public void StageArchiveRecordLink_WritesEveryMappedRecord_ThePrimaryDirect_TheOthersRelated()
+    public void StageArchiveRecordLink_PrimaryWins_WhenTheMapMapsIt()
     {
-        // D-218 wrote only the primary (here the project, which the pair names although the matter is first in RegardingFieldMap
-        // order). Task 154, option A: the primary in its direct column, every other record of a mapped table in its related column.
+        // The primary (a project) is not first in RegardingFieldMap order (the matter is), and still wins.
         var projectId = Guid.NewGuid();
         var communication = new Entity("sprk_communication", Guid.NewGuid())
         {
@@ -695,17 +690,13 @@ public class OutgoingFiledEmailArchiveTests
 
         CommunicationService.StageArchiveRecordLink(document, communication).Should().BeTrue();
 
-        LinkColumnsOn(document).Should().Equal(["sprk_relatedmatter", "sprk_project"]);
+        LinkColumnsOn(document).Should().Equal(["sprk_project"]);
         document.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(projectId);
-        document.GetAttributeValue<EntityReference>("sprk_relatedmatter").Id.Should().Be(MatterId);
     }
 
-    /// <summary>
-    /// The record-association columns a document create may write, as written: the shared mapping's columns (related, then
-    /// direct) and <c>sprk_relatedtodo</c>.
-    /// </summary>
+    /// <summary>The record-association columns a document create may write (DocumentAssociationMap's columns), as written.</summary>
     private static List<string> LinkColumnsOn(Entity document) =>
-        EmailDocumentFilingMap.OwnedColumns.Append("sprk_relatedtodo")
+        new[] { "sprk_matter", "sprk_project", "sprk_invoice", "sprk_workassignment", "sprk_relatedevent", "sprk_relatedtodo", "sprk_relatedcontact" }
             .Where(document.Attributes.ContainsKey).ToList();
 
     /// <summary>
