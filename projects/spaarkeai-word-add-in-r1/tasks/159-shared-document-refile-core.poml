@@ -4,7 +4,7 @@
     <title>Task 144 prerequisite: extract the document re-file sequence from PUT /api/v1/documents/{id} into one shared core, with a guard</title>
     <phase>Phase 7: email filing alignment (task 144, uac-r2 review 2026-12-04)</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Refactors a BFF write path with authorization steps; tags bff-api, auth; adds an ArchTest.</rigor-reason>
     <model-tier>opus</model-tier>
