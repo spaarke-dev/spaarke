@@ -61,6 +61,7 @@
     <constraint source="review R2-S6, R2-S8">Re-align is capped at N attempts, then refile_unfinished + marker. The field-mapping batch push gets an unfinished outcome too. Inbound/thread callers log CRITICAL on an unfinished re-file.</constraint>
     <constraint source="review R2-S8 N1">The wiring resolver, mirror, core, resolver is a constructor cycle: break it with Lazy&lt;&gt; or a scope factory, named in the code.</constraint>
     <constraint source="field-mapping-r1 PR #3685">When this task lands, check the field-mapping admin guide row that says an email document's links follow a re-file of its email once task 154 ships; reword it to match what shipped.</constraint>
+    <constraint source="uac-r2 review of #3708, K1 (binding)">The core skips every check for a cleared lookup, for every caller kind (only F3 applies, when the move leaves a secure record). So: with DocumentRefileCaller.None, refuse (write nothing) any ParentChanges key that is not a document column mapped from one of C's regarding fields; with None and with ForImpersonatedUser, refuse clearing sprk_parentdocument. Register the mirror's None call site in DocumentRefileCallerSitesGuardTests.RegisteredCallers (task 159 K3; the registry is empty until then), and pass the app-only IGenericEntityService to None (159 K2 limit).</constraint>
   </constraints>
 
   <knowledge>
@@ -131,6 +132,7 @@
     <criterion testable="true">Clearing a direct lookup while setting the same record's related lookup reads as ParentsUnchanged; any other outcome is held and not written.</criterion>
     <criterion testable="true">The retry marker cannot be cleared by a user (form, Xrm.WebApi, child-records PATCH) and is cleared only by 158's pass after alignment.</criterion>
     <criterion testable="true">An inbound or thread caller logs CRITICAL when a re-file is unfinished.</criterion>
+    <criterion testable="true">Negative (159 review K1): with no caller, a ParentChanges key outside the columns mapped from C's regarding fields is refused and nothing is written; clearing sprk_parentdocument is refused for None and ForImpersonatedUser.</criterion>
   </acceptance-criteria>
 
   <notes>Owner answers: design §7. uac-r2 review: notes/144-uac-r2-review-2026-12-04.md. Run suites single-process with IDENTITY_ENDPOINT/IDENTITY_HEADER set.</notes>
