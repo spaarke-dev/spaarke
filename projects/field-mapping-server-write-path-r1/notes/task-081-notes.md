@@ -77,3 +77,21 @@ Tests:
 - Live (read-only): all 23 tables are judged. Only the 8 redirected tables fail, as expected before the import.
 
 For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1 -Config C:\tmp\fm081\merge\native-create-surfaces.json`.
+
+## Dev import (2026-12-05, owner go "Yes, import 081")
+
+- **Export:** dev SpaarkeMaster, unmanaged, at 16:31Z, after theme r3's second pass was published at 16:28Z. This is the rollback copy: `C:\tmp\fm081\live\SpaarkeMaster_dev_pre081.zip`.
+- **Merge:** the 8 redirected tables only.
+  - Every table kept every existing id (the same ids before and after).
+  - The only changes are the `sprk.NativeCreate.*` locations, sequences and labels.
+  - No other part of customizations.xml changed.
+- **Import:** async op ae880d5a-c9f0-f111-a5ed-002248359bb2, succeeded 16:32–17:19Z (47 min). No Publish All.
+- **Publish:** `PublishXml` for the 8 tables, 17:20:35Z.
+- **Verify** (read-only, fixed script from #3736, run at 17:20Z and 17:21Z): PASS, 23 tables.
+  - Form New: `MainTab.Save` at 11 on all 8.
+  - Grid New: `MainTab.Management` at 5 on To Do and Email.
+  - Labels read "New X".
+- **Next:**
+  1. The owner runs ONE Regenerate ribbon metadata, covering theme r3 and 081.
+  2. Then check the app feed and the forms in the UI.
+  3. Commit the re-exported SpaarkeMaster RibbonDiff copies of the 8 tables.
