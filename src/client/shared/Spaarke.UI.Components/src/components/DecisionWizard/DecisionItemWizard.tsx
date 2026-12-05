@@ -55,8 +55,8 @@ import {
 } from './decisionDraft';
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
-import { canRecordWithoutSending, leftOpenCopy, needsSendChoice } from './decisionRecording';
-import { describeWarning } from './decisionDisplay';
+import { canRecordWithoutSending, leftOpenDetail, needsSendChoice } from './decisionRecording';
+import { recordWarnings } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
   DecisionLookup,
@@ -362,7 +362,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   const resetKey = ready ? `${itemId}${justRecorded ? ':recorded' : ''}` : `${itemId}:${view.status}`;
 
   // A just-recorded item shows the finish screen, as the other wizards do; "Review decision" there goes back to the read-only
-  // steps. Kept per `resetKey`, so the next item (or the same one recorded again) starts on its finish screen.
+  // steps. Kept per `resetKey`, so the next item recorded starts on its finish screen. (The same item recorded a second time in
+  // one dialog would keep the same key and stay on the steps; a recorded item has no Record button, so that does not happen.)
   const [reviewingKey, setReviewingKey] = React.useState<string | null>(null);
   const reviewing = reviewingKey === resetKey;
 
@@ -683,20 +684,10 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   const finishScreen: IWizardSuccessConfig | null =
     ready && justRecorded && resolution && !reviewing
       ? (() => {
-          const warnings = recordResult
-            ? Array.from(
-                new Set(
-                  [
-                    ...recordResult.warnings,
-                    ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w),
-                  ].map(describeWarning)
-                )
-              )
-            : [];
+          const warnings = recordWarnings(recordResult);
           const dismissed = resolution.resolutionType === 'Dismissed';
           const detail = resolution.leftOpen
-            ? (leftOpenCopy(resolution.steps)?.detail ??
-              'The inquiry was sent and the decision recorded. This item stays open until the work is done.')
+            ? leftOpenDetail(resolution.steps)
             : dismissed
               ? 'The item was dismissed and the dismissal is in the Decision Record.'
               : 'The decision is in the Decision Record and the item is closed.';

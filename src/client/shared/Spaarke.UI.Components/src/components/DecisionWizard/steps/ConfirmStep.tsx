@@ -47,14 +47,14 @@ import {
 import type { StepScope } from '../decisionDraft';
 import {
   describeValues,
-  describeWarning,
   describeWrites,
   failureHeading,
   failureMessage,
+  recordWarnings,
   suppressionEffect,
 } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
-import { leftOpenCopy } from '../decisionRecording';
+import { leftOpenDetail } from '../decisionRecording';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import type { DecisionAction, DecisionCommitFailure, DecisionPlan } from '../decisionWizardTypes';
 import { LockedNote } from './ParameterFields';
@@ -156,16 +156,8 @@ export const ConfirmStep: React.FC = () => {
   const styles = useStyles();
   const coreName = item.core?.name?.trim() || null;
 
-  // What the route said while closing: its own warnings and each Signal's (an item it could not close is named, not hidden).
-  const warnings = recordResult
-    ? Array.from(
-        new Set(
-          [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)].map(
-            describeWarning
-          )
-        )
-      )
-    : [];
+  // What the route said while closing (shared with the finish screen).
+  const warnings = recordWarnings(recordResult);
 
   // ---- Closed item: the read-only record of the decision ---------------------------------------
   if (resolution) {
@@ -182,12 +174,7 @@ export const ConfirmStep: React.FC = () => {
           </Body1>
         ) : null}
         {resolution.reason ? <Body1 data-testid="dismissal-reason">Reason: {resolution.reason}</Body1> : null}
-        {resolution.leftOpen ? (
-          <Body1 data-testid="left-open">
-            {leftOpenCopy(resolution.steps)?.detail ??
-              'The inquiry was sent and the decision recorded. This item stays open until the work is done.'}
-          </Body1>
-        ) : null}
+        {resolution.leftOpen ? <Body1 data-testid="left-open">{leftOpenDetail(resolution.steps)}</Body1> : null}
         {warnings.length > 0 ? (
           <MessageBar intent="warning" data-testid="record-warnings">
             <MessageBarBody>

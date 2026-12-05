@@ -356,6 +356,19 @@ describe('Path B review records once', () => {
     await u.click(screen.getAllByRole('button', { name: /^close$/i }).find(b => b.textContent === 'Close')!);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('a dismissal ends on "Dismissal recorded" with the dismissal text', async () => {
+    const u = user();
+    const { service } = setup([pathBItem]);
+    service.commit.mockResolvedValueOnce(commitResult({ signals: [{ signalId: PATH_B_ID, state: 'Dismissed' }] }));
+    await pathBToDismissal(u);
+    enter(screen.getByRole('combobox', { name: /reason for dismissing/i }), 'already-approved-offline');
+    await u.click(button('Dismiss and record'));
+    const finish = await screen.findByTestId('decision-finish');
+    expect(screen.getByText('Dismissal recorded')).toBeInTheDocument();
+    expect(screen.queryByText('Decision recorded')).toBeNull();
+    expect(finish).toHaveTextContent('The item was dismissed and the dismissal is in the Decision Record.');
+  });
 });
 
 describe('excludes and dismissal', () => {

@@ -272,3 +272,15 @@ export function describeWarning(warning: string): string {
     (/^[a-z0-9_.]+$/.test(warning) ? 'The decision was recorded, but one follow-up step needs a look.' : warning)
   );
 }
+
+/**
+ * What the route said while closing, as sentences: its own warnings and each Signal's (an item it could not close is named, not
+ * hidden), each said once. One place for the Confirm step's recorded view and the finish screen.
+ */
+export function recordWarnings(
+  recordResult: { warnings: readonly string[]; signals: ReadonlyArray<{ warning?: string | null }> } | null
+): string[] {
+  if (!recordResult) return [];
+  const codes = [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)];
+  return Array.from(new Set(codes.map(describeWarning)));
+}
