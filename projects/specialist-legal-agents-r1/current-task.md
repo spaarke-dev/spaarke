@@ -1,6 +1,6 @@
 # Current Task State — specialist-legal-agents-r1 (umbrella), Phase 0
 
-> **Last Updated**: 2026-12-05 (task 023 closed; D-A12 decided by the owner)
+> **Last Updated**: 2026-12-05 (task 023 closed; D-A12 decided; G6 run, task 024 in progress)
 > **Worktree**: `C:\code_files\spaarke-wt-specialist-legal-agents-r1` · **Branch**: `work/specialist-legal-agents-r1` · **Board**: Issue #3002 under Epic #421
 > **Recovery**: read this file, then `CLAUDE.md` (binding rules, §4 coordination, §6 gotchas), then `tasks/TASK-INDEX.md`. History: git log, `notes/decisions.md`, `notes/handoff-history/` (previous state: `2026-12-05-pre-023-run.md`, which also holds the full dev-BFF deploy history).
 
@@ -8,10 +8,10 @@
 
 | Field | Value |
 |---|---|
-| **Phase** | Phase 0 in execution. 001–015, 020–023, 026 ✅; 025, 030 🔄; 024, 031, 090 🔲 |
+| **Phase** | Phase 0 in execution. 001–015, 020–023, 026 ✅; 024, 025, 030 🔄; 031, 090 🔲 |
 | **Dev BFF** | Spike live on dev by owner decision: `82100e5dfb` since 2026-12-04T21:27Z (30 MCP tools; uac-r2 gate passed 22:03Z). G5 ran on it. Any dev deploy from master removes the spike tools: merge master into `spike/specialist-agents-phase0`, check the patch-id, send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
 | **Uncommitted** | none after the 2026-12-05 commit |
-| **In flight** | Nothing running. Waiting on owner steps for 024 (Legal for Cowork) and 025 (patent package upload) |
+| **In flight** | Nothing running. Owner steps: 024 probe P2 (or waive) and optional Microsoft-side Config 2; 025 patent package upload; D-A13 decision |
 
 ## Task 023 result (2026-12-05)
 
@@ -23,7 +23,7 @@
 ## Next action (exact)
 
 1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
-2. **Task 024** blocked until the owner switches on Legal for Cowork (owner and demo@).
+2. **Task 024 🔄: G6 run 2026-12-05, FAILS both directions** (`phase0/g6/README.md` "Verdict"; sent to accelerator-r1). Left: probe P2 (owner authors and exports a test playbook, runs Word Run Review) or the owner waives it; Microsoft-side Config 2 optional (owner toggles g1c2 and the Spaarke MCP off). X6 left a draft in demo@'s Outlook Drafts (deleting needs the owner's go). D-A13 recommendation in `phase0/G1-decision.md` §2 with Phase 1 inputs 16–18.
 3. **Task 025** waits on the owner's upload of `phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip` (admin center › Agents › Tools › Registry; never Cowork first; R4 row PAT-cw already PLANNED). Then SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md`).
 4. **Task 030** stays 🔄: fold in 024 and 025, then the owner records D-A13 in design.md §12 (D-A12 done).
 5. **Task 031**: remove the test agents and the `spike_*` tools; report removals to consolidation.
