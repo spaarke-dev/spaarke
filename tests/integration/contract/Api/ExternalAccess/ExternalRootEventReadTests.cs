@@ -1008,12 +1008,15 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             AddFilingRow("sprk_invoice", id, lookups.ToArray());
         }
 
-        /// <summary>Seeds a service request with its requester contact (what <c>GetServiceRequestRequesterAsync</c> reads).</summary>
-        public void AddServiceRequest(Guid id, Guid requester) =>
+        /// <summary>Seeds a service request with its requester contact (what <c>GetServiceRequestRequesterAsync</c> reads) and, D-57,
+        /// the invoice it regards (<c>sprk_regardinginvoice</c>, what <c>GetServiceRequestInvoiceLinksAsync</c> reads), if any.</summary>
+        public void AddServiceRequest(Guid id, Guid requester, Guid? invoice = null) =>
             Seed("sprk_servicerequests", new Dictionary<string, object?>
             {
                 ["sprk_servicerequestid"] = id.ToString(),
+                ["sprk_name"] = $"request {id}",
                 ["_sprk_requestedby_value"] = requester.ToString(),
+                ["_sprk_regardinginvoice_value"] = invoice?.ToString(),
             });
 
         /// <summary><see cref="AddDocument"/> with a link column set to an arbitrary raw value (a malformed lookup).</summary>

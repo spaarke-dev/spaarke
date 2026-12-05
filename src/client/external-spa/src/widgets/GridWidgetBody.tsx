@@ -28,6 +28,8 @@
  * text is pinned by ExternalSpaGridViewSelectorGuardTests (a security guard); it already forwards both props.
  * Browse order is the grid's loaded order (the server's query order, accumulated page by page); a column the user
  * sorts in the grid's own header is not reflected in it.
+ * D-57 (#3734): a Documents-grid row listed only through one of the caller's own service requests is read, downloaded and
+ * previewed through that request's routes and offers no Copy link (`gridDocumentSource`), decided per row while browsing.
  *
  * GRID SETTINGS (R4 task 032, FR-19). The user's column widths and sort are remembered per browser, per grid configuration id
  * (`useGridSettings` over `services/gridSettingsStore`), and a "Clear all" command is added to the grid's toolbar after the
@@ -55,6 +57,8 @@ import { useGridSettings } from './useGridSettings';
 import { getRecordDetailEntity } from '../components/detail/RecordDetailFields';
 import { RecordTemplateModal } from '../components/record/RecordTemplateModal';
 import { getRecordTemplate } from '../components/record/recordTemplates';
+import { gridDocumentSource } from '../components/record/sections/DocumentsSection';
+import type { ChildRecordSource } from '../components/record/childRecord';
 import type { RecordTemplateConfig } from '../components/record/recordTemplate.types';
 import type { WidgetBodyProps } from '../registry/PlaceholderWidgetBody';
 
@@ -80,7 +84,17 @@ interface DetailTarget {
   config: RecordTemplateConfig;
   ids: readonly string[];
   index: number;
+  /**
+   * D-57 (#3734): per id (same order as `ids`), how that row's record is read when not through the module; undefined = the
+   * module read and a Copy link, as before. Only the Documents grid sets any (`gridDocumentSource`).
+   */
+  sources?: ReadonlyArray<ChildRecordSource | undefined>;
 }
+
+/** D-57: the per-row record source of an entity's grid rows, for the entities that have one. */
+const ROW_SOURCES: Readonly<Record<string, (row: Record<string, unknown>) => ChildRecordSource | undefined>> = {
+  sprk_document: gridDocumentSource,
+};
 
 /**
  * Commands the host of a grid body adds to the shared grid's command bar (the grid's generic `hostCommands` slot),
@@ -138,17 +152,29 @@ export function createGridWidgetBody(
       rowsRef.current = records;
     }, []);
 
-    const handleRecordOpen = React.useCallback<RecordOpenHandler>((recordId, _record, ctx) => {
+    const handleRecordOpen = React.useCallback<RecordOpenHandler>((recordId, record, ctx) => {
       const cfg = getRecordDetailEntity(ctx.entityName);
       const template = getRecordTemplate(ctx.entityName);
       // An entity with no record view (no read description or no template): row-open stays a no-op (as before).
       if (!cfg || !template || !recordId) return;
       const wanted = recordId.toLowerCase();
-      const ids = rowsRef.current.map(r => String(r[cfg.idAttribute] ?? '')).filter(id => id.length > 0);
+      const rows = rowsRef.current.filter(r => String(r[cfg.idAttribute] ?? '').length > 0);
+      const ids = rows.map(r => String(r[cfg.idAttribute]));
       const at = ids.findIndex(id => id.toLowerCase() === wanted);
+      // D-57: each row's own source, decided from the row the grid listed (a request-only document reads through its request).
+      const sourceOf = Object.prototype.hasOwnProperty.call(ROW_SOURCES, ctx.entityName)
+        ? ROW_SOURCES[ctx.entityName]
+        : undefined;
       // The opened row is always in the set; if the grid has not reported it, browse just that one record.
       const target: DetailTarget =
-        at >= 0 ? { config: template, ids, index: at } : { config: template, ids: [recordId], index: 0 };
+        at >= 0
+          ? { config: template, ids, index: at, sources: sourceOf ? rows.map(sourceOf) : undefined }
+          : {
+              config: template,
+              ids: [recordId],
+              index: 0,
+              sources: sourceOf ? [sourceOf(record)] : undefined,
+            };
       setDetail(prev => (prev?.open ? { ...prev, ...target } : { ...target, open: true, seq: (prev?.seq ?? 0) + 1 }));
     }, []);
 
@@ -164,6 +190,10 @@ export function createGridWidgetBody(
         setGridKey(k => k + 1);
       }
     }, []);
+
+    // The shown row's source: read when the shown id changes (`useRecord` keeps the reader in a ref, so a new identity alone
+    // re-reads nothing).
+    const detailSource = detail?.sources?.[detail.index];
 
     return (
       <div className={s.root}>
@@ -188,6 +218,8 @@ export function createGridWidgetBody(
             index={detail.index}
             onIndexChange={handleIndexChange}
             onRecordDeleted={handleRecordDeleted}
+            readRecord={detailSource?.read}
+            linkable={detailSource?.linkable ?? true}
           />
         )}
       </div>

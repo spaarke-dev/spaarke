@@ -54,6 +54,10 @@ public class ExternalDocumentNarrowingGuardTests
             "no document row, and the message routes refuse attachments.",
         [$"{typeof(ExternalNotificationFeedEndpoints).FullName}::GetFeedCoreAsync"] =
             "Scopes service-request rows for the notification feed; no documents.",
+        [$"{typeof(ExternalModuleDataEndpoints).FullName}::ResolveCallerServiceRequestIdsAsync"] =
+            "D-57 #3734: scopes the caller's own SERVICE-REQUEST rows (the requester predicate) to an id set; it returns no " +
+            "document row. The documents those ids admit are scoped, narrowed and hidden by ExecuteScopedFetchCoreAsync, which " +
+            "reaches the narrowing (pinned above).",
     };
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());

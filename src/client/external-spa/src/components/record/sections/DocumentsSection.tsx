@@ -30,13 +30,13 @@
 import * as React from 'react';
 import type { CallerIdentity } from '../../../api/delete-own';
 import { getRecordDocuments, type DocumentRoot, type ODataDocument } from '../../../api/web-api-client';
-import { DOCUMENT_LISTED_UNDER, type DetailRecord } from '../../detail/RecordDetailFields';
+import { DOCUMENT_LISTED_UNDER, documentRequestOnlyParent, type DetailRecord } from '../../detail/RecordDetailFields';
 import { RecordNotFoundError, type RecordReader } from '../recordReads';
 import type { ExternalUserContextResponse } from '../../../auth/bff-client';
 import { canUpload as levelCanUpload } from '../../../hooks/useAccessLevel';
 import { decidingLevelOf } from '../recordAccess';
 import { DocumentLibrary } from '../../DocumentLibrary';
-import { useChildRecordOpener } from '../childRecord';
+import { useChildRecordOpener, type ChildRecordSource } from '../childRecord';
 import type { CreateActionReporter } from '../../createAction';
 import type { RecordSectionContext } from '../recordTemplate.types';
 import { RecordSectionCard } from './RecordSectionCard';
@@ -102,13 +102,26 @@ export const RecordDocumentList: React.FC<RecordDocumentListProps> = ({
 
 /**
  * The roots whose documents the opened document record reads through this list (#3713). The document record otherwise reads
- * itself through the module fetch seam, and the documents module reaches a document only through a project, matter or work
- * assignment (its scope dimensions). A document filed only on a service request is therefore listed here (the request's own
- * route) but would open as "no access". A service request is a core record and never a contact access root (uac-r2 task 028),
- * so the fix is this per-opening read (R4 task 015's pattern), not a new scope dimension. The other roots keep the module
- * read, which also gives the parent links and the file type.
+ * itself through the module fetch seam, and the documents module reached a document only through a project, matter or work
+ * assignment (its scope dimensions). A document filed only on a service request was therefore listed here (the request's own
+ * route) but opened as "no access". A service request is a core record and never a contact access root (uac-r2 task 028),
+ * so the fix is this per-opening read (R4 task 015's pattern). D-57 (#3734) later let the module LIST the caller's own
+ * requests' documents, but such a document is still opened and downloaded through the request's own routes (uac-r2 ruling
+ * 2026-12-05; `gridDocumentSource` below). The other roots keep the module read, which also gives the parent links and the
+ * file type.
  */
 export const LIST_READ_DOCUMENT_ROOTS: ReadonlySet<DocumentRoot> = new Set<DocumentRoot>(['servicerequests']);
+
+/**
+ * D-57 (#3734). How the workspace Documents grid opens one of its rows. A row listed only through one of the caller's own
+ * service requests (`documentRequestOnlyParent`) is read through that request's document list, as when it is opened from the
+ * request's Documents section (#3713): no module record read, no Copy link, and Download / Preview through the request's
+ * route (`DOCUMENT_LISTED_UNDER`). Every other row: undefined, so it reads itself through the module, as before.
+ */
+export function gridDocumentSource(row: DetailRecord): ChildRecordSource | undefined {
+  const requestId = documentRequestOnlyParent(row);
+  return requestId ? { read: readDocumentFromList('servicerequests', requestId), linkable: false } : undefined;
+}
 
 /**
  * A document record built from a row of a record's document list (#3713): the columns the document template shows that the

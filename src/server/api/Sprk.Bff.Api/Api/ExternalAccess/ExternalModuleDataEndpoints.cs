@@ -207,7 +207,192 @@ public static class ExternalModuleDataEndpoints
             bound => ExecuteScopedFetchCoreAsync(
                 request, bound, registry, entityExtractor, fetchService.ExecuteAsync, dataService.GetNonSecureRootsAsync,
                 dataService.NarrowDocumentsAsync, logger, ct, dataService.GetLiveParentRootsAsync, hideInvoices,
-                dataService.ReadModuleDocumentAncestorLinksAsync)).ConfigureAwait(false);
+                dataService.ReadModuleDocumentAncestorLinksAsync,
+                // D-57 (#3734): the documents of the caller's own service requests, resolved here, once, for this request only.
+                PerRequestScope(registry, privileges, dataService.GetServiceRequestsRequestedByAsync, hideInvoices, logger)))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// D-57 (#3734): the production <see cref="PerRequestScopeResolver"/> of the module fetch. Only
+    /// <see cref="ScopeDimensionSource.CallerServiceRequests"/> is known; any other source throws, which the pipeline answers
+    /// as an empty, truncated dimension (fail closed).
+    /// </summary>
+    internal static PerRequestScopeResolver PerRequestScope(
+        ExternalModuleRegistry registry,
+        IDataversePrivilegeChecker privileges,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<ExternalDataService.RequestedServiceRequestsRead>> readRequestedBy,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger) =>
+        (source, principal, ct) => source == ScopeDimensionSource.CallerServiceRequests
+            ? ResolveCallerServiceRequestIdsAsync(principal, registry, privileges, readRequestedBy, hideInvoices, logger, ct)
+            : throw new InvalidOperationException($"No per-request scope resolver for {source}.");
+
+    /// <summary>
+    /// D-57 (#3734, uac-r2 ruling 2026-12-05): the service requests whose documents <c>GET /servicerequests/{id}/documents</c>
+    /// would list for <paramref name="principal"/>, as the gates of that route decide them before its query:
+    /// <list type="number">
+    ///   <item>its workforce ceiling (<see cref="WorkforceRoleCeilingGate.ReadServiceRequestDocuments"/>, the set its
+    ///   <c>ReadCeiling(ServiceRequest)</c> declares), through <see cref="WorkforceRoleCeilingGate.AdmitsAsync"/> as
+    ///   <c>ListedDocumentIdsAsync</c> asks it; below the ceiling the set is empty, not a fault;</item>
+    ///   <item>its requester gate: the Service Requests module's OWN predicate (<c>sprk_requestedby</c> = the caller's contact;
+    ///   CIAM partners only with the partner switch on; no contact, nothing), applied to the rows read here through
+    ///   <see cref="ExternalModuleDescriptor.ScopeRows"/>, as the notification feed applies it;</item>
+    ///   <item>its invoice gate: a request linked to an invoice the caller may not see admits none of its documents
+    ///   (<see cref="ExternalDataService.HideInvoiceLinkedRowsAsync{T}"/> over the same <c>InvoiceLinksOf</c> the route's
+    ///   <c>GetServiceRequestInvoiceLinksAsync</c> reads).</item>
+    /// </list>
+    /// The documents themselves then go through the module's own per-row steps (secure roots, related twins, live parents,
+    /// narrowing, ancestor chain, invoice-linked hide), which are the route's. <c>Truncated</c> when the request read was cut
+    /// short or an invoice decision faulted. A read that fails throws; the pipeline answers it (fail closed).
+    /// </summary>
+    internal static async Task<PerRequestScopeIds> ResolveCallerServiceRequestIdsAsync(
+        CallerPrincipal principal,
+        ExternalModuleRegistry registry,
+        IDataversePrivilegeChecker privileges,
+        Func<IReadOnlyCollection<Guid>, CancellationToken, Task<ExternalDataService.RequestedServiceRequestsRead>> readRequestedBy,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var none = new PerRequestScopeIds(new HashSet<Guid>(), Truncated: false);
+        if (!await WorkforceRoleCeilingGate.AdmitsAsync(principal, privileges, WorkforceRoleCeilingGate.ReadServiceRequestDocuments, ct)
+                .ConfigureAwait(false))
+            return none;
+
+        var serviceRequests = registry.FindByEntity(ServiceRequestEntity);
+        if (serviceRequests is null)
+            return none;
+
+        var requesterIds = serviceRequests.EffectiveDimensions
+            .SelectMany(d => d.AccessibleIds(principal))
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
+        if (requesterIds.Count == 0)
+            return none; // the module grants this caller nothing: no read
+
+        var own = await readRequestedBy(requesterIds, ct).ConfigureAwait(false);
+
+        // The module's own predicate decides, not the query (as on the service-requests grid and the notification feed).
+        var rows = own.Requests.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(
+            StringComparer.OrdinalIgnoreCase)
+        {
+            [LogicalNameKey] = ServiceRequestEntity,
+            ["sprk_requestedby"] = r.RequestedBy,
+            ["sprk_servicerequestid"] = r.Id,
+        }).ToList();
+        var admitted = serviceRequests.ScopeRows(principal, rows)
+            .Select(r => ExternalModuleDescriptor.TryGetAttributeId(r, "sprk_servicerequestid", out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToHashSet();
+
+        var (visible, invoiceTruncated) = await ExternalDataService.HideInvoiceLinkedRowsAsync(
+                principal, own.Requests.Where(r => admitted.Contains(r.Id)).ToList(),
+                r => r.InvoiceLinks ?? new[] { ExternalDocumentNarrowing.UnreadableLink },
+                hideInvoices, logger, "module documents: caller service requests", ct)
+            .ConfigureAwait(false);
+
+        var ids = visible.Select(r => r.Id).ToHashSet();
+        logger.LogInformation(
+            "[EXT-MODULE] Documents fetch: {Admitted} of {Read} own service request(s) admit their documents (read truncated={ReadTruncated}, invoice truncated={InvoiceTruncated}).",
+            ids.Count, own.Requests.Count, own.Truncated, invoiceTruncated);
+        return new PerRequestScopeIds(ids, own.Truncated || invoiceTruncated);
+    }
+
+    /// <summary>The columns of <paramref name="module"/> a caller's FetchXML may read but not filter or sort on: the invoice review
+    /// detail (082c-2 R4-1) and, D-57, the per-request dimensions' columns. <c>null</c> when there are none.</summary>
+    private static IReadOnlySet<string>? UnfilterableColumns(ExternalModuleDescriptor module)
+    {
+        var columns = (ExternalInvoiceReviewDetail.UnfilterableColumns(module.RecordEntity) ?? Enumerable.Empty<string>())
+            .Concat(module.PerRequestAttributes)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return columns.Count == 0 ? null : columns;
+    }
+
+    /// <summary>The Service Requests module's table (D-57).</summary>
+    private const string ServiceRequestEntity = "sprk_servicerequest";
+
+    /// <summary>
+    /// D-57 (#3734): resolves the module's per-request dimensions ONCE for this fetch (lazily: a module without one reads
+    /// nothing). No resolver (a pipeline driven without the request path) resolves them empty. A resolver that throws is a
+    /// fault: that dimension is empty, the response says truncated, and the other dimensions are unaffected. Logs carry the
+    /// module, the attribute and counts only.
+    /// </summary>
+    private static async Task<(IReadOnlyDictionary<string, IReadOnlySet<Guid>> Ids, bool Truncated)> ResolvePerRequestDimensionsAsync(
+        ExternalModuleDescriptor module, CallerPrincipal principal, PerRequestScopeResolver? resolve, ILogger logger, CancellationToken ct)
+    {
+        var ids = new Dictionary<string, IReadOnlySet<Guid>>(StringComparer.OrdinalIgnoreCase);
+        var truncated = false;
+        foreach (var dimension in module.EffectiveDimensions.Where(d => d.Source != ScopeDimensionSource.Principal))
+        {
+            if (resolve is null)
+            {
+                ids[dimension.Attribute] = new HashSet<Guid>();
+                continue;
+            }
+
+            try
+            {
+                var resolved = await resolve(dimension.Source, principal, ct).ConfigureAwait(false);
+                ids[dimension.Attribute] = resolved.Ids ?? new HashSet<Guid>();
+                truncated |= resolved.Truncated || resolved.Ids is null;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex,
+                    "[EXT-MODULE] Fetch module={Module}: the {Attribute} scope could not be resolved; it admits no row and the response is flagged truncated (fail closed).",
+                    module.Name, dimension.Attribute);
+                ids[dimension.Attribute] = new HashSet<Guid>();
+                truncated = true;
+            }
+        }
+
+        return (ids, truncated);
+    }
+
+    /// <summary>
+    /// D-57 (#3734): a per-request dimension's link is returned only when it names one of the ids resolved for the caller (an
+    /// admitted service request of their own). Any other value (another contact's request, an unreadable one) is removed with
+    /// its display value, whether or not the caller's FetchXML named the column. Rows are otherwise unchanged.
+    /// </summary>
+    internal static IReadOnlyList<IReadOnlyDictionary<string, object?>> RedactPerRequestLinks(
+        ExternalModuleDescriptor module,
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
+        IReadOnlyDictionary<string, IReadOnlySet<Guid>> perRequestIds)
+    {
+        var attributes = module.PerRequestAttributes;
+        if (attributes.Count == 0)
+            return rows;
+
+        return rows.Select(row =>
+        {
+            var hidden = attributes
+                .Where(a => row.ContainsKey(a)
+                            && !(ExternalModuleDescriptor.TryGetAttributeId(row, a, out var id)
+                                 && perRequestIds.TryGetValue(a, out var ids) && ids.Contains(id)))
+                .ToList();
+            if (hidden.Count == 0)
+                return row;
+
+            var copy = row.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+            foreach (var attribute in hidden)
+                copy.Remove(attribute);
+            if (copy.TryGetValue(FormattedValuesKey, out var raw) && raw is IEnumerable<KeyValuePair<string, string>> formatted)
+            {
+                var kept = formatted.Where(f => !hidden.Contains(f.Key, StringComparer.OrdinalIgnoreCase))
+                    .ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
+                if (kept.Count > 0)
+                    copy[FormattedValuesKey] = kept;
+                else
+                    copy.Remove(FormattedValuesKey);
+            }
+
+            return (IReadOnlyDictionary<string, object?>)copy;
+        }).ToList();
     }
 
     /// <summary>What a row with no ancestors decides on (F3b).</summary>
@@ -289,7 +474,8 @@ public static class ExternalModuleDataEndpoints
         CancellationToken ct,
         LiveParentRootReader? readLiveParents = null,
         ExternalInvoiceHiding? hideInvoices = null,
-        ModuleDocumentChainReader? readDocumentChains = null)
+        ModuleDocumentChainReader? readDocumentChains = null,
+        PerRequestScopeResolver? resolvePerRequestScope = null)
     {
         ArgumentNullException.ThrowIfNull(readNonSecureRoots);
         ArgumentNullException.ThrowIfNull(narrowDocuments);
@@ -316,9 +502,11 @@ public static class ExternalModuleDataEndpoints
         // scoping, so every caller — including one with an empty accessible set — gets the same refusal.
         // 082c-2 fix round 4 (R4-1): an invoice module's review detail is readable but returned only while In Review, so a filter or sort on it
         // would be a value oracle for the rows it is nulled on. Only the invoice module passes a set; every other module passes none.
+        // D-57 (#3734): a per-request dimension's column is readable (returned only for the caller's own ids) but never a filter or
+        // sort, so a caller cannot use it to probe which of its rows hang under a request it does not own.
         var guard = EvaluateFetchXmlGuard(
             request.FetchXml, module.RecordEntity, module.ReadableColumns, entityExtractor,
-            ExternalInvoiceReviewDetail.UnfilterableColumns(module.RecordEntity));
+            UnfilterableColumns(module));
         if (!guard.IsAllowed)
         {
             return RejectFetchXml(guard, module, logger);
@@ -330,8 +518,12 @@ public static class ExternalModuleDataEndpoints
         // has one. Keep only the non-empty dimensions. If EVERY dimension is empty the caller can see
         // nothing in this module: return 0 rows WITHOUT querying Dataverse (matches ScopeRows' fail-closed
         // contract, and avoids emitting an invalid empty `IN ()` condition).
-        var scopeDimensions = module.EffectiveDimensions
-            .Select(d => new Tier2ScopeFilterInjector.ScopeFilterDimension(d.Attribute, d.AccessibleIds(principal)))
+        // D-57 (#3734): a per-request dimension (the documents of the caller's own service requests) is resolved here, once
+        // for this request, and the SAME ids feed the injected filter and ScopeRows below. A fault empties only that dimension.
+        var (perRequestIds, perRequestTruncated) = await ResolvePerRequestDimensionsAsync(
+            module, principal, resolvePerRequestScope, logger, ct).ConfigureAwait(false);
+        var scopeDimensions = module.AccessibleSets(principal, perRequestIds)
+            .Select(d => new Tier2ScopeFilterInjector.ScopeFilterDimension(d.Attribute, d.Ids))
             .Where(d => d.AccessibleIds.Count > 0)
             .ToList();
 
@@ -339,7 +531,7 @@ public static class ExternalModuleDataEndpoints
         // can read, so the response says so. A dimension is a lambda over the principal, so which root types this module's
         // scope reads is not knowable here: ANY truncated root set marks the response (over-reporting "may be incomplete" is
         // the safe direction; a silent cap is not).
-        var scopeTruncated = principal.TruncatedRootEntityTypes.Count > 0;
+        var scopeTruncated = principal.TruncatedRootEntityTypes.Count > 0 || perRequestTruncated;
         if (scopeTruncated)
         {
             logger.LogWarning(
@@ -413,7 +605,7 @@ public static class ExternalModuleDataEndpoints
                     result.Entities.Select(row => (IEnumerable<(ExternalGrantRootType, string?)>)module.RuleInput(row, liveParents)),
                     logger, ct).ConfigureAwait(false)
                 : SecureRootFlags.None;
-            var scoped = module.ScopeRows(principal, result.Entities, secureRootFlags, liveParents);
+            var scoped = module.ScopeRows(principal, result.Entities, secureRootFlags, liveParents, perRequestIds);
             // Task 188 (D7, #2126): THE document narrowing, after the root rule (own or ancestor Restricted, or an
             // internal-only / non-Open communication on the bounded parent walk). A failed read hides every row and the
             // response says truncated; so does a row hidden past the walk's bound (#2669, NFR-03).
@@ -497,9 +689,13 @@ public static class ExternalModuleDataEndpoints
             // the rule (serverProjected) is not one of them, even when it is on the module's readable list. The documents
             // module also carries the derived key `hasFile` (R3 ISS-011), added below after the strip; the record route
             // (GetScopedRecordCoreAsync) does not add it, and the SPA reads a missing value as "has a file".
+            // D-57 (#3734): a per-request dimension's column is returned even when only the server projected it (grid 3af4102c does
+            // not name it), so the SPA can open a request-admitted row through the request's own routes; RedactPerRequestLinks then
+            // keeps it only where it names one of the caller's admitted requests.
             var returnable = new HashSet<string>(module.ReadableColumns, StringComparer.OrdinalIgnoreCase);
-            returnable.ExceptWith(serverProjected);
-            var projected = StripRowsToReadableColumns(scoped, module, returnable, logger);
+            returnable.ExceptWith(serverProjected.Except(module.PerRequestAttributes, StringComparer.OrdinalIgnoreCase));
+            var projected = RedactPerRequestLinks(
+                module, StripRowsToReadableColumns(scoped, module, returnable, logger), perRequestIds);
 
             // R3 ISS-011 (#1886): a documents module row says whether it has a file. Derived from the pointers read above and
             // already stripped from `projected`; only the boolean is added (the strip keeps the rows' order and count).
