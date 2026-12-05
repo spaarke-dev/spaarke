@@ -22,6 +22,7 @@ No communication holds Limited or an unknown option.
 | Own `sprk_relatedcommunication` | 4 | 4 | **0** |
 | Via `sprk_parentdocument` only (1 hop) | 0 | — | 0 |
 | Via `sprk_parentdocument` only (2 hops) | 0 | — | 0 |
+| Via `sprk_parentdocument` only (3 hops, the walk's `MaxHops`) | 0 | — | 0 |
 
 Of the 4: 3 are linked to a communication that is not internal-only on an Open thread, 1 to an internal-only communication (also hidden by the existing communication leg). This matches uac-r2's spot count. **The leg changes nothing on dev today**: every document it would hide is already hidden by its own Restricted value.
 
@@ -43,7 +44,7 @@ Via `sprk_parentdocument` (attachments with no own link): 18 documents, every on
 
 | Breakout | Documents | Of which the communication is Restricted |
 |---|---:|---:|
-| All (1 hop; 2 hops found none) | 18 | 0 |
+| All (1 hop; 2 and 3 hops found none) | 18 | 0 |
 | ...whose communication is Email | 18 | 0 |
 | ...whose communication is a chat / ACS Message | 0 | 0 |
 
@@ -63,6 +64,6 @@ Related breakouts:
 1. `sprk_communication` grouped by `sprk_communicationtype`, `sprk_accesspermission` (count).
 2. `sprk_document` JOIN `sprk_communication` ON `sprk_relatedcommunication`, `sprk_communication.sprk_accesspermission = Restricted`, LEFT JOIN `sprk_communicationthread`, grouped by the document's own value, the communication's `sprk_isinternalonly` and the thread's `sprk_privacystate`.
 3. Same JOIN, grouped by the document's own value and the communication's own value (all communications).
-4. `sprk_document` (no own link) JOIN parent `sprk_document` JOIN `sprk_communication` ON the parent's link, grouped by the communication's own value and type; the same at 2 hops.
+4. `sprk_document` (no own link) JOIN parent `sprk_document` JOIN `sprk_communication` ON the parent's link, grouped by the communication's own value and type; the same at 2 hops and at 3 hops (`MaxHops`). Added in fix round 1: 93 documents on dev have a parent document and none has a grandparent, so the 2- and 3-hop chains are empty.
 5. `.eml` (`sprk_isemailarchive = 1`) with any direct lookup set, JOIN `sprk_communication`, grouped by the communication's own value.
 6. Every document with an own link, grouped by the communication's type and own value.

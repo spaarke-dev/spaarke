@@ -21,8 +21,11 @@ system users are never narrowed and are unaffected.
 - **One parser:** the document's own value and the communication's own value are read by the same function
   (`ExternalDocumentNarrowing.AccessPermissionOf`, extracted from `FromJson`, behaviour unchanged).
 - **Reason code:** a hidden document reports the existing `CommunicationHidden` (no new reason).
-- `ParentLineage.cs`: the `InheritedAccessPermission` remark ("display only on ... Communication") now names this one
-  exception, so the comment no longer contradicts the code.
+- `ParentLineage.cs`: the `InheritedAccessPermission` remark ("display only on ... Communication") now names BOTH decisions
+  that read a communication's own value, so the comment no longer contradicts the code: `RestrictedFilingShareBar` (uac-r2
+  task 198) withholds a share from a user flagged external on Restricted (how it treats a value it cannot classify is left
+  to that class's own remarks, so the comment stays true whichever of uac-r2's fix and this task merges first); this
+  narrowing hides on Restricted or unreadable.
 
 Files: `Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs`, `Services/Communication/CommunicationOpenThreadGate.cs`,
 `Services/Dataverse/ParentLineage.cs` (remark only), tests below.
@@ -30,9 +33,12 @@ Files: `Infrastructure/ExternalAccess/ExternalDocumentNarrowing.cs`, `Services/C
 ### Behaviour that moves with it (intended, for uac-r2)
 
 - **Invoice (a′) path:** `DecideAsync(..., honourSubmissionMarker: true)` applies the leg too. The submission marker skips
-  only the document's OWN leg, never this one (test `TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg`).
+  only the document's OWN leg, never this one (test `TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg`:
+  a marked submission .eml, own Restricted, read through `FromWebApi(..., readSubmissionMarker: true)`, is visible with a
+  Standard communication, which proves the skip ran, and hidden with a Restricted one).
 - **ExternalVisibility document verdicts** (and so the External-team share synchronizer that consumes them) now hide a
-  document whose first communication is Restricted or unreadable. Communication-node verdicts do not change.
+  document whose first communication is Restricted or unreadable. Communication-node verdicts do not change. Proven through
+  the real sync path (`RestrictedCommunicationExternalTeamShareTests`, below): the team share is removed, counted and logged.
 - **Archived .eml paths** (`OutboundAttachmentArchive`, `OutgoingFiledEmailArchive`) and the Assistant's describe handler
   for an external caller go through the same narrowing and follow the leg.
 
@@ -69,10 +75,13 @@ CVE check (`dotnet list package --vulnerable --include-transitive`, BFF): "has n
 
 `tests/integration/auth/ExternalAccess/RestrictedCommunicationDocumentNarrowingTests.cs` (new; KEEP path). A contact with
 an Open grant on the record; the communication not internal-only, its thread Open; only the communication's own value varies.
+The contact goes through the real routes (list, download, versions). The system users go through
+`ExternalDataService.GetDocumentsAsync` on a real data service whose identity resolver answers the external flag (the route
+host's own service has no resolver); the root rule and the narrowing are real either way.
 
-| Case | Contact list | Contact download | External-flagged system user list | Internal system user list |
+| Case | Contact list | Contact download and versions | External-flagged system user list | Internal system user list |
 |---|---|---|---|---|
-| Restricted communication | hidden | refused (404, nothing read from SPE) | hidden | visible |
+| Restricted communication | hidden | refused (the not-under-the-parent 403, nothing read from SPE) | hidden | visible |
 | Unknown option (123) | hidden | refused | hidden | visible |
 | Non-integer value | hidden | refused | hidden | visible |
 | Attachment, no own link, under an .eml linked to a Restricted communication | hidden | refused | hidden | visible |
@@ -95,7 +104,7 @@ projects only seeded columns, so an ABSENT column really is absent.
 | `OnlyTheFirstLinkDecides_AnOwnStandardLinkUnderAnEmlLinkedToARestrictedCommunication_IsVisible` | 1 | first link decides |
 | `OnlyTheFirstLinkDecides_AnOwnRestrictedLinkUnderAnEmlLinkedToAStandardCommunication_IsHidden` | 1 | first link decides |
 | `TheAppOnlyByIdSeam_AppliesTheLeg` | 1 | the by-id seam |
-| `TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg` | 1 | invoice (a′) path |
+| `TheMarkerAwareInvoiceDecision_AppliesTheLeg_TheMarkerSkipsOnlyTheOwnLeg` | 2 | invoice (a′) path: a marked .eml, own Restricted, is visible with a Standard communication (the skip ran) and hidden with a Restricted one |
 | `NDocuments_CostTheSameRequests_AndEveryCommunicationReadSelectsTheValue` | 1 | ReadCounter: 120 documents cost the same requests (3 communication, 3 thread); every communication read selects the value |
 | `TheVetoRead_AndThe065Read_MakeTheSameNumberOfRequests_OverTheSameCommunications` | 1 | 6 requests each |
 | `ARestrictedCommunication_IsLeftOutBeforeTheThreadRead_SoNoRequestIsAdded` | 1 | no thread read for a vetoed communication |
@@ -105,7 +114,26 @@ projects only seeded columns, so an ABSENT column really is absent.
 | `ExternalVisibility_TheCommunicationNodeVerdict_IsUnchanged_TheLinkedDocumentFollowsTheLeg` | 9 | must-not-fire: communication-node verdict unchanged for every value; the linked document follows the leg |
 | `ExternalVisibility_AHiddenCommunicationNode_StaysHiddenForTheSameReason_WhateverItsOwnValue` | 3 | must-not-fire |
 
-New test cases: 69 (integration 29, unit 40), all passing.
+### The External-team share sync (fix round 1, uac-r2 must-fire)
+
+`tests/integration/data-mutation/ExternalAccess/RestrictedCommunicationExternalTeamShareTests.cs` (new; KEEP path). The REAL
+`ExternalTeamShareSynchronizer` over `SecureChildShareWorld` and `FakeRecordShareTable`, its visibility seam bound as
+`AddExternalAccess` binds it: the REAL `ExternalVisibility.DecideAsync`, whose document node is decided by the REAL narrowing
+(and so the task 160 leg). Nothing about the verdict is substituted.
+
+| Test | Result |
+|---|---|
+| `ADocumentWhoseCommunicationTurnsRestricted_LosesItsExternalTeamShare_AndTheRemovalIsCountedAndLogged` | must-fire: shared (Read + AppendTo) while the communication is Standard, no write; after it turns Restricted the next sync revokes the team share (one `RevokeAccess`), `TeamRevokes` = 1, the table's `RevokeRows` names the document, and the per-table outcome line logs `teamRevokes=1` with the row id |
+| `Mirror_ADocumentWhoseCommunicationStaysStandard_KeepsItsExternalTeamShare` | must-not-fire: the share stays, no write, `TeamRevokes` = 0 |
+
+The removal was not silent before this task: the synchronizer already counts it (`ExternalTeamShareResult.TeamRevokes`, per
+table `RevokeRows`) and logs it (`[EXTERNAL-TEAM-SHARE] applied table=... teamRevokes=...`). No synchronizer code changed.
+
+Seeding proof: with the team revoke write in the synchronizer disabled, the must-fire failed ("Did not expect a value because
+the document's first communication is Restricted, so the predicate hides it and the team share ends, but found 17"; the
+mirror passed: `Total tests: 2, Passed: 1, Failed: 1`); restored, both pass.
+
+New test cases: 80 (route-level 37, gate-level 41, share sync 2), all passing.
 
 ### Seeding proof (once, on the must-fire cases)
 
@@ -140,8 +168,9 @@ narrowing's communication query string; it now expects the extra column. No uac-
 
 | Run | Result |
 |---|---|
-| Targeted classes on the committed tree (ExternalDocumentNarrowing, ExternalVisibility, ExternalInvoiceVisibility, InvoiceSubmissionPersister, OutboundAttachmentArchive, OutgoingFiledEmailArchive, DataverseDescribeHandler, ExternalMultiRoot*, RestrictedCommunication*, CommunicationOpenThreadGate) | 1485 passed, 0 failed (69 new cases listed by name) |
-| `tests/Spaarke.ArchTests` | 2996 passed, 0 failed |
+| Targeted classes on the committed tree (ExternalDocumentNarrowing, ExternalVisibility, ExternalInvoiceVisibility, InvoiceSubmissionPersister, OutboundAttachmentArchive, OutgoingFiledEmailArchive, DataverseDescribeHandler, ExternalMultiRoot*, RestrictedCommunication*, CommunicationOpenThreadGate), round 0 | 1485 passed, 0 failed (69 new cases listed by name) |
+| The same plus ExternalTeamShare*, fix round 1 | 1579 passed, 0 failed (80 new cases listed by name) |
+| `tests/Spaarke.ArchTests`, round 0 / fix round 1 | 2996 passed, 0 failed / 2996 passed, 0 failed |
 | Full `Sprk.Bff.Api.Tests` before the fake fixes | 25,727 run: 34 failed on the absent-column fakes (fixed above), 1 timeout flake (`ProvisionProjectIdempotencyTests`, 1m24s, passed on rerun, unrelated) |
 | `dotnet build src/server/api/Sprk.Bff.Api/ --warnaserror` | 0 warnings, 0 errors |
 
@@ -149,7 +178,8 @@ narrowing's communication query string; it now expects the extra column. No uac-
 
 `notes/160-dry-run.md` (counts only, read-only). Headline: 16 Restricted communications (13 Email, 3 Message); 4
 documents whose first link is a Restricted communication, all already hidden by their own Restricted value; **0 documents
-newly hidden on dev**. No Limited or unknown option exists on dev. To be sent to uac-r2 before merge (main session).
+newly hidden on dev**. No Limited or unknown option exists on dev. Hop depth: 93 documents have a parent document and
+none has a grandparent, so the 2- and 3-hop (`MaxHops`) chains are empty (3-hop count added in fix round 1). To be sent to uac-r2 before merge (main session).
 
 ## Non-email communications
 
@@ -185,10 +215,32 @@ Adversarial review not run here (the main session owns it).
 - The must-fire route tests live in a new file under `tests/integration/auth/ExternalAccess/` reusing
   `ExternalMultiRootDocumentRouteTests.Fixture`; the gate-level contract tests live next to the existing narrowing tests.
 
+## Fix round 1 (after both adversarial passes: no F1, F3 or F4)
+
+- F2: `ParentLineage.cs` names both readers of a communication's own value (above).
+- F2: the marker test now runs the marker code (above).
+- F2: `tests/Spaarke.ArchTests/ExternalLookupAbsentReadGuardTests.cs` cited `CommunicationOpenThreadGate.cs` by line
+  (`:91`, `:141-142`); this task moved those lines, so both entries now cite the symbols instead (the `Guid.Empty` filter in
+  `ReadOpenThreadIdsAsync`; the communication `$select` built in `ReadVisibleCommunicationIdsAsync`). Counts unchanged.
+- F2: the route test's class comment claimed a versions route it did not test, and implied the system users go through the
+  routes. The versions route now runs every case (4 hidden, 4 visible), and the comment says the system users go through
+  `GetDocumentsAsync`.
+- uac-r2 must-fire: the External-team share sync test (above).
+
+## Known limits
+
+- K1 (Pass A), for uac-r2 / owner acceptance: the Restricted communication NODE itself stays visible to a flagged-external participant (by design, R2-M2b), so external thread reads return its body and attachment references (id and file name) while opening those documents is refused; only for an unfiled communication or a stale copied value.
+- K2 (Pass A): an unreadable communication value maps to `CommunicationHidden` (Hidden), not Undecided, so a list is not marked `Truncated`; consistent with the 065 internal-only rule.
+- K3 (Pass A): if `sprk_communication.sprk_accesspermission` were ever field-secured, a masked null would read as not narrowed; today `IsSecured=0` and the document's own leg has the same exposure; a guard pinning `IsSecured=0` would be the fix.
+- K4 (Pass A): the two-way reference between `CommunicationOpenThreadGate` and `ExternalDocumentNarrowing`, accepted so there is one parser.
+- Pass B item 5: the dry run now counts 1, 2 and 3 hops (`MaxHops` = 3); 2 and 3 hops are empty on dev.
+
 ## Out of scope (listed, not filed)
 
-- `tests/Spaarke.ArchTests` `ExternalLookupAbsentReadGuardTests`: the `ReadVisibleCommunicationIdsAsync` entry's reason text
-  cites stale line numbers (`:141-142`). Its count (1) is unchanged by this task; the choice column is outside that guard.
-  Cosmetic; not filed.
+- Reported to uac-r2 and being fixed there (pre-existing, in uac-r2's code; not fixed here): on master,
+  `RestrictedFilingShareBar` treats an unknown option on a communication's own value as not Restricted and falls through to
+  the inherited value, so it can grant a user flagged external a share on a message whose documents this narrowing hides for
+  the same value. uac-r2's fix (its own branch, not yet merged) treats that value as undecided: no flagged user is granted,
+  and the case is logged and retried. Dev has no unknown option today.
 
 rework: none task 160
