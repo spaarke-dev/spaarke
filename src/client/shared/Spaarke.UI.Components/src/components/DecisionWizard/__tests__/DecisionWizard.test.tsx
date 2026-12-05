@@ -309,6 +309,33 @@ describe('Path B review records once', () => {
     expect(service.commit).toHaveBeenCalledTimes(1);
     expect(maybeButton('Record decision')).toBeNull();
   });
+
+  it('the last item recorded ends in a primary Close that closes the wizard; Back still works', async () => {
+    const u = user();
+    const { service, onClose } = setup([thresholdItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('status-bar');
+    // No other open item: Close is the primary action and there is no Next open item.
+    expect(maybeButton('Next open item')).toBeNull();
+    const done = screen.getByTestId('decision-done-close');
+    expect(done).toHaveTextContent('Close');
+    expect(button('Back')).toBeInTheDocument();
+    await u.click(done);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('with another open item, Next open item is primary and Close is not', async () => {
+    const u = user();
+    const { service } = setup([thresholdItem, otherItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('status-bar');
+    expect(button('Next open item')).toBeInTheDocument();
+    expect(screen.queryByTestId('decision-done-close')).toBeNull();
+  });
 });
 
 describe('excludes and dismissal', () => {

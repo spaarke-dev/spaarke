@@ -726,11 +726,14 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
               })
             : ready && readOnly
               ? context => ({
-                  start: (
+                  // A recorded (or already decided) item is done: like the other wizards' finish screens, the footer
+                  // ends in a primary Close. When there is another open item to move on to, that is the primary
+                  // action and Close stays a secondary button at the start.
+                  start: onNextOpenItem ? (
                     <Button appearance="secondary" onClick={context.close}>
                       Close
                     </Button>
-                  ),
+                  ) : undefined,
                   end: (
                     <>
                       {!context.isFirstStep ? (
@@ -747,7 +750,11 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
                         <Button appearance="primary" onClick={onNextOpenItem}>
                           Next open item
                         </Button>
-                      ) : null}
+                      ) : (
+                        <Button appearance="primary" onClick={context.close} data-testid="decision-done-close">
+                          Close
+                        </Button>
+                      )}
                     </>
                   ),
                 })
