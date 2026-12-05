@@ -110,5 +110,5 @@ Implementer negative control: with the change removed, 9 of its 65 new tests fai
 
 - LIVE on dev: BFF 4890f7f3fb, deployed by uac-r2 at 2026-12-05T22:01:39Z on the owner's go.
 - `git merge-base --is-ancestor f2f8a4ec7a 4890f7f3fb`: true.
-- The uac-r2 gate is due about 22:33Z.
+- GATE PASS (uac-r2): over a 30-minute window, 0 5xx, 0 exceptions and no new failure codes.
 - Rollback: 82100e5dfb.
