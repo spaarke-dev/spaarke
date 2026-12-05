@@ -178,8 +178,9 @@ public static class SecureRecordSetupRejectionCodes
 
     /// <summary>
     /// S28: a column of <see cref="SecureRecordSetupProcedure.MessageAccessColumns"/> is absent, or its shipped lock is
-    /// incomplete (Resumable: import SpaarkeMaster 1.3.6.0 or later (#3729), which creates and locks all eight, or, only where
-    /// all eight exist and H7b completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1 on the environment).
+    /// incomplete (Resumable: on a SpaarkeMaster older than 1.3.6.0 (#3729), which creates and locks all eight, import it by
+    /// hand and resume — a resume never re-runs H6; on 1.3.6.0 or later remove the unmanaged layer, or, only where H7b
+    /// completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1, and resume — see MessageAccessLockRemedy).
     /// </summary>
     public const string MessageAccessLockIncomplete = "secure_setup.message_access_lock_incomplete";
 

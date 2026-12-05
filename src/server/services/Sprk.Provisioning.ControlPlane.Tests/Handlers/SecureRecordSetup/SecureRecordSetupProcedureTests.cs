@@ -1401,7 +1401,13 @@ public sealed class SecureRecordSetupProcedureTests
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
 
         refused.Diagnostic.Should().Contain($"sprk_communication.{column}").And.Contain("IsSecured=(no such column)")
-            .And.Contain("import SpaarkeMaster 1.3.6.0 or later").And.Contain("Nothing was written");
+            .And.Contain($"sprk_communication.{column} does not exist in this environment")
+            .And.Contain("import it by hand with scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1")
+            .And.Contain("then RESUME this run").And.Contain("Do not start a new run").And.Contain("Nothing was written");
+        // F2: an absent column is not described as a weak lock.
+        refused.Diagnostic.Should().NotContain("is incomplete").And.NotContain("a user could change who may read a message");
+        // F1: never the "new run" remedy (a resume never re-imports at H6; a new run for a half-built customer is refused).
+        refused.Diagnostic.Should().NotContain("(a new run, H6)");
         dv.Writes.Should().BeEmpty();
     }
 
@@ -1415,8 +1421,11 @@ public sealed class SecureRecordSetupProcedureTests
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
 
         refused.Diagnostic.Should().Contain("sprk_communication.sprk_directrecipient").And.Contain("IsSecured=False")
+            .And.Contain("is incomplete: a user could change who may read a message")
+            .And.Contain("remove the active customization")
+            .And.Contain("only where H7b has completed on this environment before")
             .And.Contain("scripts/Set-ThreadFlagFieldSecurity.ps1 -SolutionUniqueName SpaarkeMaster")
-            .And.Contain("Only where all eight columns exist and H7b has completed on this environment before")
+            .And.Contain("then RESUME this run")
             .And.Contain("Nothing was written");
     }
 

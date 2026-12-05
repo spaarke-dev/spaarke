@@ -94,6 +94,8 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      its holders are verified only, and only the user-to-role association is written.
     /// 14 = S28 requires all eight message-access columns and their lock: SpaarkeMaster 1.3.6.0 (#3729) creates and locks the
     ///      direct recipient and the three private-context references, so an absent one now refuses (was: noted, skipped).
+    ///      CompletedPhases is per run, so a new run re-runs H7b whatever the version; the bump covers a redelivery of H7b's
+    ///      queue message within the same run that recorded H7b complete under 13.
     /// </remarks>
     internal const string ProcedureVersion = "secure-setup-procedure=14";
 

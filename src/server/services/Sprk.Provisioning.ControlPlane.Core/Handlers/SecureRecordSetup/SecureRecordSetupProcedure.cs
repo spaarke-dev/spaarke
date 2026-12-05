@@ -274,14 +274,22 @@ public sealed class SecureRecordSetupProcedure
         ("sprk_communication", "sprk_privatecontextworkassignment"),
     ];
 
-    /// <summary>S28: the remedy an incomplete message-access lock names.</summary>
+    /// <summary>
+    /// S28: the remedy an absent message-access column or an incomplete lock names. Never "start a new run": H6's key is
+    /// per customer and package type, so a resume never re-imports, and a new run for a half-built customer is refused by
+    /// the operator rule (H8 would create a second container). The shape follows <see cref="StandingGrantLocksRemedy"/>.
+    /// </summary>
     internal const string MessageAccessLockRemedy =
-        "SpaarkeMaster carries the lock on the message-access columns (field-mapping tasks 054b, 056b): 1.3.1.0 on the first " +
-        "four, 1.3.6.0 on all eight (#3729), and 1.3.6.0 creates the direct recipient and the three private-context references: " +
-        "import SpaarkeMaster 1.3.6.0 or later (a new run, H6). Only where all eight columns exist and H7b has completed on " +
-        "this environment before (the BFF-managed profiles have their members; on a stamp's first H7b run they do not, and the " +
-        "script refuses) may the operator instead run scripts/Set-ThreadFlagFieldSecurity.ps1 -SolutionUniqueName " +
-        "SpaarkeMaster (dry run, then -Apply, then -Verify) with the owner's OK, then resume. Nothing was written.";
+        "SpaarkeMaster creates and locks all eight message-access columns from 1.3.6.0 (#3729; the first four from 1.3.1.0). " +
+        "A run imports at H6 the release the published dataverse-solutions-latest.json names, and a resume does not re-run a " +
+        "completed H6. So: (1) this environment holds SpaarkeMaster older than 1.3.6.0: once 1.3.6.0 or later is published, " +
+        "import it by hand with " + SpaarkeMasterImportScript + " -EnvironmentUrl <org> -PackageType managed with the " +
+        "owner's OK, then RESUME this run; (2) it already holds 1.3.6.0 or later: an unmanaged layer overrides the shipped " +
+        "lock (H6 skips an import at the installed version): with the owner's OK remove that layer (maker portal: the column's " +
+        "and the two BFF-managed field security profiles' Solution layers > remove the active customization), or, only where " +
+        "H7b has completed on this environment before (on a stamp's first H7b run the profiles have no members and the script " +
+        "refuses), run scripts/Set-ThreadFlagFieldSecurity.ps1 -SolutionUniqueName SpaarkeMaster (dry run, then -Apply, then " +
+        "-Verify); then RESUME this run. Do not start a new run for this customer. Nothing was written.";
 
     /// <summary>
     /// S19/S20 (ISS-020 / #1565): the profile whose membership lets an identity READ the field-secured
@@ -2097,11 +2105,16 @@ public sealed class SecureRecordSetupProcedure
             || writer is null || writer.CanRead != FieldPermissionAllowed || writer.CanCreate != FieldPermissionAllowed
             || writer.CanUpdate != FieldPermissionAllowed)
         {
+            // An absent column is not a weak lock: say so, so the message is true (the code and class are the same).
+            var finding = secured is null
+                ? $"{table}.{column} does not exist in this environment, so the SpaarkeMaster release that creates it and " +
+                  $"ships the lock on {lockRule.LockDescription} has not been imported here."
+                : $"The package's lock on {lockRule.LockDescription} is incomplete: {lockRule.Harm}.";
             return new LockRefusal(FailureClass.Resumable, lockRule.IncompleteCode,
                 $"{table}.{column}: IsSecured={secured?.ToString() ?? "(no such column)"}, " +
                 $"'{ReaderProfileName}' read={reader?.CanRead.ToString() ?? "(none)"}, " +
-                $"'{WriterProfileName}' read/create/update={Rights(writer)} (expected secured, 4, 4/4/4). The package's " +
-                $"lock on {lockRule.LockDescription} is incomplete: {lockRule.Harm}. {lockRule.Remedy}");
+                $"'{WriterProfileName}' read/create/update={Rights(writer)} (expected secured, 4, 4/4/4). {finding} " +
+                lockRule.Remedy);
         }
         var otherWriters = columnPermissions
             .Where(p => p.ProfileId != writerProfileId

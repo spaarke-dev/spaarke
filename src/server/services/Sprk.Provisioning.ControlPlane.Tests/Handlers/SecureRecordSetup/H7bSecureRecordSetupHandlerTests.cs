@@ -576,7 +576,8 @@ public sealed class H7bSecureRecordSetupHandlerTests
     public async Task ARunCompletedUnderProcedureVersion13_DoesNotShortCircuit_AndRequiresTheDirectRecipient()
     {
         // #3729: procedure 13 noted an absent sprk_directrecipient and passed. From 14 (SpaarkeMaster 1.3.6.0 creates and locks
-        // it) S28 requires it, so a stamp H7b configured under 13 without the column must reach S28 again and refuse.
+        // it) S28 requires it, so an H7b redelivered within a run that recorded H7b complete under 13 must not short-circuit:
+        // it reaches S28 again and refuses (a new run re-runs H7b anyway: CompletedPhases is per run).
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
