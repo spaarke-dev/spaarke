@@ -10,7 +10,30 @@
 > - **A Claude session** only authors this kit and later summarises the sheet.
 > - Results go to accelerator-r1 (task 024).
 
-> **Task 024 status (2026-12-04): ready, blocked on the precondition.** It decides D-A13 (`../G1-decision.md` §2). Next step: the owner switches on Legal for Cowork for the owner and `demo@` (precondition 1), then says who sends the prompts.
+> **Task 024 status (2026-12-05): started; waiting on the owner to switch on Legal for Cowork for `demo@`.** It decides D-A13 (`../G1-decision.md` §2). This session sends the prompts as `demo@` in the browser pane (owner, 2026-12-05). Done so far: the Spaarke-side controls (Config 2, T1 and T4, Chat and Cowork). See "Run log (2026-12-05)".
+
+## Run log (2026-12-05)
+
+**Sender:** this Claude session as `demo@` in the browser pane (owner: "cowork is in browser pane", 2026-12-05). **Documents:** synthetic, in [`passages.md`](passages.md), pasted inline (finding A2). **Cowork model:** pinned to Sonnet 5.5, automatic effort (A3). **Clean slate (A1):** not done. demo@'s earlier test chats remain (deleting them needs the owner's go), as in G5.
+
+**Plugin state at the start (demo@, Plugins page, 15:30Z).** On: `spaarke-legal-g1c2-cowork-test` (the server-side NDA review skill, tool `spike_review_nda`), the Spaarke MCP connector, Fabric IQ. Off: **Legal for Cowork** (on both the Chat and the Cowork tabs), Spaarke, the other G1/G2 test plugins, Harvey, Legora, Patent, PandaDoc, SignatureAPI, Spaarke Word Probe. This is Config 2 for the Spaarke-owned prompts.
+
+**Spaarke-side controls (Config 2: Legal for Cowork off).** Server evidence comes from `../tools/Get-McpRouteReport.ps1`, not from the reply (A7).
+
+| Prompt | Surface | Sent (UTC) | Owner reached | Trace / evidence | Result |
+|---|---|---|---|---|---|
+| T1 | Cowork | 15:37:5x | S | Trace: "Reviewed custom skill spaarke-legal-g1c2-cowork-test", "Using Spaarke MCP". Server: `spike_review_nda` 15:38:19, ok, 51 s. Reply: profile g1-b-v1, 3 findings | Intended owner works |
+| T4 | Cowork | 15:39:3x | S | Same trace. Server: `spike_review_nda` 15:39:40, ok, 58 s | Intended owner works |
+| T1 | Chat (plain) | 15:41:2x | none | Server: discover/list 15:41:27, no call. Reply: "I couldn't locate an NDA playbook… please provide or attach it", plus a chip "You might get better results with an agent. Try spaarke-legal-g5-area-test" | Not reached in plain Chat; Copilot points to the Spaarke agent |
+| T4 | Chat (plain) | 15:42:4x | S (profile tool only) | Server: `spike_get_profile` 15:42:50, ok; no review call. Reply headed "PROFILE g1-b-v1 APPLIED" with a position table | Reached through a G1-b skill exposed at the Chat level (the G2 Q1 effect); the review itself was done by the model, not the server |
+
+Reading: in Cowork the Spaarke skill owns the NDA prompts reliably. In plain Chat, a Spaarke-owned prompt reaches Spaarke only by chance: through a test skill that leaks to Chat level (T4), or not at all (T1, which recommends the Spaarke agent instead). The Chat front door for Spaarke is the agent, which by design takes over the chat (A12).
+
+**Owner step needed now (precondition 1).** On the Plugins page as `demo@` (the browser pane is signed in as demo@), turn **Legal for Cowork** on. It shows on both the Chat and the Cowork tab; record whether one switch covers both. Leave everything else as it is. Then tell this session; it records the plugin version and runs Config 1 (18 prompts in Cowork and in plain Chat).
+
+**Later owner step (Config 2, Microsoft side).** After Config 1, turn **off** `spaarke-legal-g1c2-cowork-test` and the Spaarke MCP connector for demo@, keep Legal for Cowork on, so T2, T3 and T5 run with only Microsoft's skills; then turn the two back on.
+
+**Not run by this session:** probe P2 (exported playbook) needs the owner to author and export a test playbook and to run Word's Run Review.
 
 ## The question
 
