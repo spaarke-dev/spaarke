@@ -21,7 +21,8 @@
 | Role files (SpaarkeMaster) | Billing Administrator only: the D-76 grants (see the diff). Its 089e/084f Reads on the Procedure and the Procedure Version go from Deep to Global. Its assignment Read is unchanged (condition 3). **Spaarke Core User's role file is unchanged** (option A, 2.3). |
 | `ProcedureRolePrivilegeGuardTests` | `UntilTask191` and its allowance list are removed (2.1). |
 | `RuleSetRolePrivilegeGuardTests` | The Billing Administrator exact set now includes the D-76 Procedure grants. The must-fire covers each one missing, each at another depth, and the extras. |
-| `config/feature-role-privileges.json` | Entry G5 (the 089e Read) is declared at its new depth. The 046b guard pins role files to it. |
+| `config/feature-role-privileges.json` | Gap G5 now holds all four Billing Administrator changes (the 089e Read at its new depth, plus Create, Write and the version Read). The 046b guard pins role files to them. |
+| `FeatureRolePrivilegeGuardTests` requirements | The Procedure override row is Global; new rows for Procedure create, change (Record-path Write) and the record lists' version Read, each with BFF evidence, so the seeded proof fails when any one is put back. |
 | `FeatureRolePrivilegeGuardTests.PendingNextReleaseChangeGaps` | + `G5`, raised against 1.3.6.0. Published expectations files are not edited, so the **next SpaarkeMaster release's** `role-privilege-expectations` file must carry the Billing Administrator's 121 grants. The ratchet fails until it does, then G5 leaves the list. Core User's Read is not in the expectations (option A). provisioning-r1 is told at PR time. |
 | `Deploy-EbillingBillingAdminRole.ps1` | See 2.2. |
 | `DATAVERSE-WRITE-PATH-ARCHITECTURE.md` I-22 | Points at the guard's agreed list; the live half is task 080's `Deploy-EbillingProcedureSchema.ps1 -Verify` plus this script's `-Verify`; the O-6 Read is script-applied only, behind the pre-check; restates K1. |
@@ -43,7 +44,10 @@
 - **Step 3:** the D-76 grants. A Deep Read is raised by AddPrivilegesRole and read back.
 - **Fix found in passing.** The EB-D-162 "lower a Global Read" step matched every wanted Read held at Global. With a Read now wanted at Global, it would have removed and re-added that privilege on every run, so the second run would not have been a no-op. It now skips Reads wanted at Global.
 - **Step 4b: Core User (condition 1, option A).** The only place the O-6 Read is applied. It adds the Reads, reads them back, checks that exactly those changed and checks the business-unit copies. Any other privilege of the role on these tables or on the Stored File stops a plain run (exit 2) and is a gap under `-Verify`. **Addition (1):** a missing O-6 Read is a `-Verify` gap (drift).
-- **Condition 6:** a plain run outside dev needs `-FlaggedUserPlacementConfirmed`, or it exits 2 before reading anything. `-WhatIf` outside dev says so.
+- **Condition 6:** a plain run outside dev needs `-FlaggedUserPlacementConfirmed`, or it exits 2 before reading anything. `-WhatIf` outside dev says so. Two cases step P cannot check by itself need the switch everywhere, dev included: no flagged-external user at all, and an Entra group team holding a granted role or a privilege on the tables.
+- **Managed SpaarkeMaster (stamps):** the script runs there (H6 imports managed); it leaves role creation and solution membership to the release and still runs step P, the privilege steps and step 4b.
+- **Before any write:** Core User holding anything else on the tables stops a plain run right after step P.
+- **Business-unit copies:** a Core User copy still without the O-6 Reads after a plain run makes it exit 1.
 
 ### 2.3 Option A (uac-r2 e0d6279d0a, Q1)
 
@@ -55,12 +59,13 @@ Adversarial pass 1 found that a Core User grant in the role source would reach e
 - **Seeding proof (2026-12-06).** A Procedure entry seeded into the External Collaborator definition: the new fact failed (1 failed / 7 passed); after a `git checkout` restore, 8/8 passed.
 - **`-WhatIf` on dev (2026-12-06, read-only, after option A).** Step P passed. 6 would change: the Billing Administrator's 4 and Core User's 2. Nothing else; no escalation.
 - **Unit filter `Procedure|RuleSet` (Sprk.Bff.Api.Tests):** 2834 passed.
-- **Adversarial review:** pass 1 (Opus) findings fixed as above; pass 2 in the PR.
+- **Adversarial review:** pass 1 (Opus) and pass 2 (Opus, full) findings fixed as above (pass 2: the managed solution, no flagged user, Entra group teams, the release expectations for all four grants, the early Core User check, the copy gap exit, public-repo wording, a casing control). A scoped re-check (Sonnet) of the fix round found no runtime defect; its small items were fixed (help wording, the managed preview, the Billing Administrator and rule-set copy gaps now also exit 1, one comment that named a check limit). It also flagged that public text says Core User gets the O-6 Read by script: kept, because the script that applies it is itself in the repo. After all fixes: filtered ArchTests 299 passed (then 72/72 on the four guard suites after the last script edit); dev `-WhatIf` unchanged (step P passed, 6 would change).
 
 ## 4. Known limits
 
-- **K1. Native writes on the Procedure row.** D-76's Create and Write on the Procedure are at Global, because the BFF's record-level Write check asks for them on app-owned rows. So a holder's native write to the Procedure row is not checked: I-P3 and I-P4 hold through the BFF only. The version and assignment tables stay closed (the never-rule). Restated in I-22.
+- **K1. Writes outside the BFF.** I-P3 and I-P4 hold only through the BFF write path (restated in I-22). The version and assignment tables stay closed (the never-rule).
 - **K2. A stale BFF comment, found in passing.** `ProcedureAssignmentService.cs:320` says no role holds a privilege on the assignment table, which has been inaccurate since 084f. Comment only; left alone so this PR stays out of the BFF; reported to the owner.
+- **K4. Two copies of the role walk.** `Test-FlaggedUserPlacement` here and `Test-ExternalRolePrivileges` in task 080's `Deploy-EbillingProcedureSchema.ps1` walk the same users, teams and roles. They differ on purpose (this one also checks the granted role names and the two unconfirmed cases), and merging them would change 080's live-verified script; a shared helper in `EbillingSchema.psm1` is a later cleanup.
 - **K3. Between a release import and the script's re-run**, Core User may lack the O-6 Read (fails closed: users lose a read, nobody gains one). `-Verify` reports it.
 
 ## 5. Live step 5 (not run)
