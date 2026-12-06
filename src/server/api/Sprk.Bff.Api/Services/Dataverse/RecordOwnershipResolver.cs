@@ -2045,6 +2045,14 @@ public sealed record RecordOwnerResolution(
     public IReadOnlyList<Guid> EmailDocumentsNotMovedWithoutPerson { get; init; } = [];
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner ruling 2026-12-06, "Narrow the mirror"; uac-r2 gate check 1): on a WRITTEN re-file of
+    /// an email communication, the ids of the documents linked to it that are no email document of it — hand-linked: no archive,
+    /// no archive parent, and a source type that is neither Email Archive nor Email Attachment (or none). Nothing was written to
+    /// them, whatever they are filed to; they are never pending and not unfinished. Empty on every other answer.
+    /// </summary>
+    public IReadOnlyList<Guid> EmailDocumentsHandLinked { get; init; } = [];
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (review M5): set on a refused re-file of an email communication because the caller does
     /// not hold Read and AppendTo on a record its email documents would be filed to. Nothing was written (the communication
     /// included). An HTTP writer answers it exactly as a target that does not exist, so the refusal names and reveals nothing.
@@ -2803,6 +2811,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             EmailDocumentsFiledOnTheirOwn = session.DocumentsFiledOnTheirOwn,
             EmailDocumentsNotWritable = session.DocumentsNotWritable,
             EmailDocumentsNotMovedWithoutPerson = session.DocumentsNotMovedWithoutPerson,
+            EmailDocumentsHandLinked = session.DocumentsHandLinked,
         };
         return session.IndexRefreshesPending > 0 ? settled with { IndexRefreshPending = true } : settled;
     }

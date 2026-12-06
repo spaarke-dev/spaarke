@@ -92,7 +92,7 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
         EmailDocumentFilingPendingMarker.Parse(_world.CommunicationRow.GetAttributeValue<string>(Marker));
 
     private void OwnDocumentFiledElsewhere() =>
-        _world.Document(OwnDocument, ("sprk_relatedcommunication", CommunicationRef), ("sprk_project", ProjectRef(OtherProject)));
+        _world.Document(OwnDocument, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef), ("sprk_project", ProjectRef(OtherProject)));
 
     private void OwnDocumentIsUntouched(long version)
     {
@@ -328,7 +328,7 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
             ("sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", MatterType)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
         _world.EmlArchive();
-        _world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef));
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
     }
 
     private Mock<CallerRecordAccessProbe> Probe(AccessRights onTheMatter)

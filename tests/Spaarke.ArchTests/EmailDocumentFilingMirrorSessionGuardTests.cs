@@ -243,6 +243,73 @@ public class EmailDocumentFilingMirrorSessionGuardTests
             """));
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Task 158 part 2C (owner ruling 2026-12-06 "Narrow the mirror"; uac-r2 gate check 3): ONE classifier
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private const string ClassifierFile = "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentClassifier.cs";
+
+    private static readonly Regex OwnCopyOfTheRule = new(
+        @"sprk_sourcetype|\b659490003\b|\b659490004\b|\bSourceType(?:EmailArchive|EmailAttachment)\b", RegexOptions.Compiled);
+
+    /// <summary>The problems with <paramref name="source"/> (a file that decides which of an email communication's documents move,
+    /// the mirror's — and the backfill's, which lives in the same file): it must call <c>EmailDocumentClassifier.Classify(</c> and
+    /// must hold no copy of the rule (the source-type column or the two email source-type values).</summary>
+    internal static IReadOnlyList<string> ClassifierProblemsIn(string source)
+    {
+        var code = SourceScan.CodeText(source.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n'));
+        var problems = OwnCopyOfTheRule.Matches(code)
+            .Select(m => $"line {SourceScan.LineOf(code, m.Index)}: {m.Value} — the rule lives only in EmailDocumentClassifier")
+            .ToList();
+        if (!Regex.IsMatch(code, @"\bEmailDocumentClassifier\s*\.\s*Classify\s*\("))
+            problems.Add("it never calls EmailDocumentClassifier.Classify(");
+        return problems;
+    }
+
+    [Fact(DisplayName = "158 (uac-r2 gate check 3): the mirror's file calls the one classifier and keeps no copy of its rule; the classifier holds the rule")]
+    public void TheMirrorAndTheBackfill_CallOneClassifier_AndKeepNoCopyOfItsRule()
+    {
+        var mirror = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
+        var classifier = Path.Combine(SourceScan.RepoRoot, ClassifierFile.Replace('/', Path.DirectorySeparatorChar));
+
+        Assert.Empty(ClassifierProblemsIn(File.ReadAllText(mirror)));
+
+        Assert.True(File.Exists(classifier), "the classifier file is gone: the guard lost its signal.");
+        var rule = SourceScan.CodeText(File.ReadAllText(classifier).Split('\n'));
+        Assert.Contains("659490003", rule, StringComparison.Ordinal);
+        Assert.Contains("659490004", rule, StringComparison.Ordinal);
+        Assert.Contains("sprk_sourcetype", rule, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "158 control (must fire): a mirror file with its own copy of the source-type rule, or one that never calls the classifier, is flagged")]
+    public void Control_AnOwnCopyOfTheClassifierRule_IsFlagged()
+    {
+        var copy = ClassifierProblemsIn("""
+            public sealed class EmailDocumentFilingMirror
+            {
+                private static bool IsEmailAttachment(Entity d) =>
+                    d.GetAttributeValue<OptionSetValue>("sprk_sourcetype")?.Value is 659490003 or 659490004;
+            }
+            """);
+
+        Assert.Contains(copy, p => p.Contains("sprk_sourcetype", StringComparison.Ordinal));
+        Assert.Contains(copy, p => p.Contains("659490003", StringComparison.Ordinal));
+        Assert.Contains(copy, p => p.Contains("never calls", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "158 control (must not fire): a file that calls the classifier and only mentions the rule in a comment is not flagged")]
+    public void Control_ACallToTheClassifier_IsNotFlagged()
+    {
+        Assert.Empty(ClassifierProblemsIn("""
+            public sealed class EmailDocumentFilingMirror
+            {
+                // sprk_sourcetype 659490004 is read by the classifier only
+                private static object Narrow(IReadOnlyList<Entity> listed, Guid id) =>
+                    EmailDocumentClassifier.Classify(listed, id);
+            }
+            """));
+    }
+
     [Fact(DisplayName = "158 control (must fire): a writer that begins a mirror session and aligns it is flagged")]
     public void Control_ASeededSessionOutsideTheAllowedFiles_IsFlagged()
     {

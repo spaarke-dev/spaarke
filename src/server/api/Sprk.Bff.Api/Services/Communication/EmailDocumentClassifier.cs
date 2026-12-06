@@ -1,0 +1,86 @@
+using Microsoft.Xrm.Sdk;
+
+namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>What kind of email document a document read for a communication C is (task 158, owner ruling 2026-12-06 "Narrow the
+/// mirror"; uac-r2 accepted).</summary>
+internal enum EmailDocumentClass
+{
+    /// <summary>An .eml archive of C: <c>sprk_isemailarchive</c> is true and <c>sprk_relatedcommunication</c> is C.</summary>
+    Archive,
+
+    /// <summary>A document saved under an archive of C: its <c>sprk_parentdocument</c> is an <see cref="Archive"/> of C.</summary>
+    ArchiveChild,
+
+    /// <summary>A document linked directly to C by an email creator: <c>sprk_relatedcommunication</c> is C, it is no archive, has
+    /// no archive parent, and its <c>sprk_sourcetype</c> says Email Archive or Email Attachment.</summary>
+    EmailAttachment,
+
+    /// <summary>Every other document read for C: linked to C and nothing more (by hand, by an import, or by a creator that wrote no
+    /// email source type), or one whose source type is missing or unknown (fail closed). It is never written, never pending, and
+    /// is counted.</summary>
+    LinkedOnly,
+}
+
+/// <summary>
+/// THE one rule for which of an email communication C's documents move with it (task 158, owner ruling 2026-12-06, uac-r2 gate
+/// checks 1-3): the email-document mirror's alignment passes (person, no-person, the marked retry, the plain writers' run) and
+/// the fill-empty backfill both call <see cref="Classify"/>; neither keeps a copy of the rule.
+/// </summary>
+/// <remarks>
+/// <para>The candidates are the documents <c>EmailDocumentFilingMirror</c> lists for C (every document whose
+/// <c>sprk_relatedcommunication</c> is C, plus every document saved under an archive of C); the classifier only filters them.
+/// A <see cref="EmailDocumentClass.LinkedOnly"/> document gets no write of any kind.</para>
+/// <para><b>R2-S4 (uac-r2 review):</b> <c>sprk_sourcetype</c> is read here only to NARROW, never to grant or widen. The candidate set
+/// is fixed first, by link columns only; a source type can only remove a directly linked document from it. A hand-linked document
+/// whose source type someone edited to an email value would be written, and that stays safe: the edit needs Write on the document
+/// and the write never leaves the candidate set. A missing or unknown source type is
+/// <see cref="EmailDocumentClass.LinkedOnly"/>, never "moved".</para>
+/// </remarks>
+internal static class EmailDocumentClassifier
+{
+    /// <summary><c>sprk_sourcetype</c>: Email Archive (written by the inbound and outbound .eml creators).</summary>
+    internal const int SourceTypeEmailArchive = 659490003;
+
+    /// <summary><c>sprk_sourcetype</c>: Email Attachment (written by the inbound, outbound and Office-save attachment creators).</summary>
+    internal const int SourceTypeEmailAttachment = 659490004;
+
+    /// <summary>The column the classifier reads besides the link columns the mirror already reads.</summary>
+    internal const string SourceTypeColumn = "sprk_sourcetype";
+
+    private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
+    private const string ParentDocumentColumn = "sprk_parentdocument";
+    private const string EmailArchiveColumn = "sprk_isemailarchive";
+
+    /// <summary>
+    /// The class of each of <paramref name="documents"/> (as listed for <paramref name="communicationId"/>, children of its archives
+    /// included), by document id. THE classifier: one method, called by the mirror and by the backfill.
+    /// </summary>
+    internal static IReadOnlyDictionary<Guid, EmailDocumentClass> Classify(IEnumerable<Entity> documents, Guid communicationId)
+    {
+        ArgumentNullException.ThrowIfNull(documents);
+        var list = documents.ToList();
+
+        var archives = list.Where(d => IsArchiveOf(d, communicationId)).Select(d => d.Id).ToHashSet();
+        var classes = new Dictionary<Guid, EmailDocumentClass>();
+        foreach (var document in list)
+        {
+            if (archives.Contains(document.Id))
+                classes[document.Id] = EmailDocumentClass.Archive;
+            else if (document.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { } parent && archives.Contains(parent.Id))
+                classes[document.Id] = EmailDocumentClass.ArchiveChild;
+            else if (document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId
+                     && document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
+                         is SourceTypeEmailArchive or SourceTypeEmailAttachment)
+                classes[document.Id] = EmailDocumentClass.EmailAttachment;
+            else
+                classes[document.Id] = EmailDocumentClass.LinkedOnly;
+        }
+
+        return classes;
+    }
+
+    private static bool IsArchiveOf(Entity document, Guid communicationId) =>
+        document.GetAttributeValue<bool?>(EmailArchiveColumn) == true
+        && document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
+}

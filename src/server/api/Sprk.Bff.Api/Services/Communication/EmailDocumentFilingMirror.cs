@@ -40,11 +40,16 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// marker C holds then (uac-r2 gate F-4, <see cref="SetMarkerAsync"/>). C's filing is re-read after the write and the documents aligned only when it changed (its lookups, or a Suggested filing
 /// confirmed) or a marker is set; a caller's change that was refused, or a write that threw and moved nothing, aligns
 /// nothing.</para>
-/// <para><b>Email documents</b> (uac-r2 review R2-S4: <c>sprk_isemailarchive</c>, <c>sprk_relatedcommunication</c> and
-/// <c>sprk_parentdocument</c> only, never <c>sprk_sourcetype</c>): every document whose <c>sprk_relatedcommunication</c> is C
-/// (its .eml archives and its attachments), and every document whose <c>sprk_parentdocument</c> is an .eml archive of C. A
-/// communication of another type (a chat or ACS message) and an invoice-submission email (a document of it carries
-/// <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
+/// <para><b>Email documents</b> (uac-r2 review R2-S4: the candidate set is fixed by <c>sprk_isemailarchive</c>,
+/// <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> only; <c>sprk_sourcetype</c> is read only to NARROW it, never
+/// to grant or widen): every document whose <c>sprk_relatedcommunication</c> is C (its .eml archives and its attachments), and
+/// every document whose <c>sprk_parentdocument</c> is an .eml archive of C, read by <see cref="ReadEmailDocumentsAsync"/>. THE
+/// classifier (<see cref="EmailDocumentClassifier.Classify"/>, owner ruling 2026-12-06 "Narrow the mirror", shared with task 158's
+/// backfill) then drops every document that is LINKED ONLY — linked to C directly, no archive, no archive parent, and a source
+/// type that is not Email Archive or Email Attachment, or none — before any decision is made on it: it gets no write of any
+/// kind, never enters the marker's pending list, is logged (Information) and reported
+/// (<see cref="RecordOwnerResolution.EmailDocumentsHandLinked"/>). A communication of another type (a chat or ACS message) and
+/// an invoice-submission email (a document of it carries <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
 /// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping; owner 2026-12-05, option A): C's
 /// governing record (<c>EmailDocumentFilingMap.GoverningOf</c>: the record D-218's archive link links — the first of C's
 /// records, primary first, that <see cref="DocumentAssociationMap"/> maps) in the column that map gives it (the direct lookup of
@@ -163,7 +168,7 @@ public sealed class EmailDocumentFilingMirror
         .Concat(new[]
         {
             RelatedCommunicationColumn, ParentDocumentColumn, EmailArchiveColumn, InheritedAccessPermission.SubmissionMarkerColumn,
-            DriveIdColumn, ItemIdColumn, FileNameColumn, VersionNumberColumn,
+            DriveIdColumn, ItemIdColumn, FileNameColumn, VersionNumberColumn, EmailDocumentClassifier.SourceTypeColumn,
         })
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
@@ -338,6 +343,7 @@ public sealed class EmailDocumentFilingMirror
             EmailDocumentsFiledOnTheirOwn = session.DocumentsFiledOnTheirOwn,
             EmailDocumentsNotWritable = session.DocumentsNotWritable,
             EmailDocumentsNotMovedWithoutPerson = session.DocumentsNotMovedWithoutPerson,
+            EmailDocumentsHandLinked = session.DocumentsHandLinked,
             IndexRefreshPending = session.IndexRefreshesPending > 0,
         };
     }
@@ -609,6 +615,20 @@ public sealed class EmailDocumentFilingMirror
     private static bool IsSubmissionDocument(Entity document) =>
         document.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
 
+    /// <summary>
+    /// Task 158 (owner ruling 2026-12-06, "Narrow the mirror"): the documents of <paramref name="listed"/> that may be decided on
+    /// — everything <see cref="EmailDocumentClassifier.Classify"/> does not call <see cref="EmailDocumentClass.LinkedOnly"/> — and
+    /// the ids of those it does (hand-linked: never written, never pending, reported). The only place the mirror applies the rule.
+    /// </summary>
+    private static (IReadOnlyList<Entity> Movable, IReadOnlyList<Guid> HandLinked) Narrow(
+        IReadOnlyList<Entity> listed, Guid communicationId)
+    {
+        var classes = EmailDocumentClassifier.Classify(listed, communicationId);
+        return (
+            listed.Where(d => classes[d.Id] != EmailDocumentClass.LinkedOnly).ToArray(),
+            listed.Where(d => classes[d.Id] == EmailDocumentClass.LinkedOnly).Select(d => d.Id).ToArray());
+    }
+
     private static string? VersionOf(Entity document) =>
         !string.IsNullOrWhiteSpace(document.RowVersion)
             ? document.RowVersion
@@ -693,8 +713,8 @@ public sealed class EmailDocumentFilingMirror
                 return pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
             }
 
-            var documents = await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false);
-            if (documents.Any(IsSubmissionDocument))
+            var listed = await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false);
+            if (listed.Any(IsSubmissionDocument))
             {
                 _logger.LogInformation(
                     "Email-document mirror: communication {CommunicationId} is an invoice-submission email; its documents are not mirrored.",
@@ -702,6 +722,12 @@ public sealed class EmailDocumentFilingMirror
                 pass.LeaveMarker = true;
                 return true;
             }
+
+            // Owner ruling 2026-12-06: a hand-linked (linked-only) document is no email document of C. It is decided on by nothing
+            // below: no write, never pending; reported.
+            var (documents, handLinked) = Narrow(listed, communicationId);
+            pass.HandLinked.Clear();
+            pass.HandLinked.UnionWith(handLinked);
 
             // Uac-r2 gate F-2/F-3: a pass with no person moves only the documents vouched for, as its FIRST listing shows them
             // (a document this pass itself moves no longer holds C's earlier records on a later attempt, but stays in the set).
@@ -981,6 +1007,10 @@ public sealed class EmailDocumentFilingMirror
         // could not finish) keeps that time, so a marker the retry never clears ages past the retry window and is reported as
         // stale; a first set is now.
         var since = pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Since : DateTime.UtcNow;
+        // Task 158 part 2C (marker churn): the marker C holds as this pass last read it. A SET of the same content is not written:
+        // a retry that fails again would otherwise change C's row version every run, and every writer whose write of C is
+        // conditional on the version it read would get a needless conflict.
+        var stored = pass.Marker;
         for (var attempt = 1; ; attempt++)
         {
             var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending);
@@ -990,6 +1020,15 @@ public sealed class EmailDocumentFilingMirror
                     "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
                     + "retry marker was not written ({Outcome}); the marker it already holds, if any, stays.",
                     communicationId, result.Outcome);
+                return false;
+            }
+
+            if (SameMarker(stored, EmailDocumentFilingPendingMarker.Parse(result.Value)))
+            {
+                _logger.LogInformation(
+                    "Email-document mirror: the email documents of communication {CommunicationId} are still not all filed with it; "
+                    + "its retry marker already says so (same prior, pending documents and time), so it was not rewritten.",
+                    communicationId);
                 return false;
             }
 
@@ -1057,6 +1096,7 @@ public sealed class EmailDocumentFilingMirror
                     return false;
                 }
 
+                stored = current;
                 if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
                 {
                     prior = prior.Concat(current.Prior).ToArray();
@@ -1085,6 +1125,23 @@ public sealed class EmailDocumentFilingMirror
                 + "for the alignment pass.", communicationId);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="written"/> (a marker about to be set) says what <paramref name="stored"/> (the marker C holds)
+    /// already says: both valid, the same time it was first set, the same prior records and the same pending documents (as sets;
+    /// two overflow markers have none to compare).
+    /// </summary>
+    private static bool SameMarker(
+        EmailDocumentFilingPendingMarker.ParsedMarker stored, EmailDocumentFilingPendingMarker.ParsedMarker written)
+    {
+        const EmailDocumentFilingPendingMarker.MarkerState valid = EmailDocumentFilingPendingMarker.MarkerState.Valid;
+        return stored.State == valid && written.State == valid
+            && stored.Since == written.Since
+            && stored.Overflow == written.Overflow
+            && stored.Prior.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
+                .SetEquals(written.Prior.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)))
+            && stored.Pending.ToHashSet().SetEquals(written.Pending);
     }
 
     /// <summary>The columns the F-4 merge re-reads: the marker, the row version, and C's filing (gate K-1).</summary>
@@ -1137,6 +1194,10 @@ public sealed class EmailDocumentFilingMirror
 
         /// <summary>Uac-r2 gate F-2/F-3: documents that follow C that a pass with no person may not move.</summary>
         internal HashSet<Guid> NotMovedWithoutPerson { get; } = new();
+
+        /// <summary>Owner ruling 2026-12-06: documents linked to C that are no email document of it
+        /// (<see cref="EmailDocumentClass.LinkedOnly"/>): never written, never pending.</summary>
+        internal HashSet<Guid> HandLinked { get; } = new();
     }
 
     /// <summary>
@@ -1236,6 +1297,13 @@ public sealed class EmailDocumentFilingMirror
         /// </summary>
         public IReadOnlyList<Guid> DocumentsNotMovedWithoutPerson { get; private set; } = [];
 
+        /// <summary>
+        /// Owner ruling 2026-12-06 ("Narrow the mirror"; uac-r2 gate check 1): the documents linked to C that are no email document
+        /// of it (<see cref="EmailDocumentClass.LinkedOnly"/>: hand-linked) the last <see cref="AlignAsync"/> left alone — no write of
+        /// any kind, never pending. Logged at Information.
+        /// </summary>
+        public IReadOnlyList<Guid> DocumentsHandLinked { get; private set; } = [];
+
         /// <summary>C's regarding records as read BEFORE the write (rule A); <see langword="null"/> until
         /// <see cref="RefuseBeforeWriteAsync"/> runs.</summary>
         private IReadOnlyList<EntityReference>? _lookupsBefore;
@@ -1282,10 +1350,10 @@ public sealed class EmailDocumentFilingMirror
                 return null;
             }
 
-            IReadOnlyList<Entity> documents;
+            IReadOnlyList<Entity> listed;
             try
             {
-                documents = await _mirror.ReadEmailDocumentsAsync(_request.RecordId, ct).ConfigureAwait(false);
+                listed = await _mirror.ReadEmailDocumentsAsync(_request.RecordId, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -1296,9 +1364,11 @@ public sealed class EmailDocumentFilingMirror
             }
 
             // Only a document that follows C moves (rule B): one filed on its own asks no right, because nothing is written to it.
+            // The same goes for a hand-linked one (owner ruling 2026-12-06): no right is asked for a document nothing is written to.
+            var documents = Narrow(listed, _request.RecordId).Movable;
             var prior = PriorFiling.Of(_targetsBefore is null, _lookupsBefore, PriorOfMarker(
                 EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn))));
-            if (documents.Any(IsSubmissionDocument) || !documents.Any(d => !Aligned(d, targets) && Follows(d, prior)))
+            if (listed.Any(IsSubmissionDocument) || !documents.Any(d => !Aligned(d, targets) && Follows(d, prior)))
                 return null;
 
             return await RefuseUnlessCallerMayFileAsync(caller, targets, ct).ConfigureAwait(false);
@@ -1497,6 +1567,15 @@ public sealed class EmailDocumentFilingMirror
             DocumentsFiledOnTheirOwn = pass.FiledOnTheirOwn.OrderBy(id => id).ToArray();
             DocumentsNotWritable = pass.NotWritable.OrderBy(id => id).ToArray();
             DocumentsNotMovedWithoutPerson = pass.NotMovedWithoutPerson.OrderBy(id => id).ToArray();
+            DocumentsHandLinked = pass.HandLinked.OrderBy(id => id).ToArray();
+            if (DocumentsHandLinked.Count > 0)
+            {
+                _mirror._logger.LogInformation(
+                    "Email-document mirror: {Count} document(s) linked to communication {CommunicationId} are hand-linked (no email "
+                    + "archive, no archive parent, and no email source type) and were left alone: {DocumentIds}.",
+                    DocumentsHandLinked.Count, communicationId, string.Join(",", DocumentsHandLinked));
+            }
+
             if (DocumentsFiledOnTheirOwn.Count > 0)
             {
                 _mirror._logger.LogInformation(

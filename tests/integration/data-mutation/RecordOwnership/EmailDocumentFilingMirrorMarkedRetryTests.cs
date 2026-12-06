@@ -68,7 +68,7 @@ public sealed class EmailDocumentFilingMirrorMarkedRetryTests
         // C was moved OldMatter → NewMatter long ago; the .eml was left pending on the old matter. The retry asks nobody's rights.
         var world = MarkedWorld(MarkerOf([OldMatter], [Eml]));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_matter", MatterRef(NewMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(NewMatter)));
         var documentAtClear = (Guid?)null;
         world.BeforeMarkerWrite = () => documentAtClear = Held(world.Row(Eml), "sprk_matter");
 
@@ -111,7 +111,7 @@ public sealed class EmailDocumentFilingMirrorMarkedRetryTests
         // Since the move the attachment was filed on its own to another project (a record C was never filed to).
         var world = MarkedWorld(MarkerOf([OldMatter], [Eml, Attachment]));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_project", ProjectRef(OtherProject)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_project", ProjectRef(OtherProject)));
         var attachmentVersion = world.Directory.Version("sprk_document", Attachment);
 
         var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
@@ -152,7 +152,7 @@ public sealed class EmailDocumentFilingMirrorMarkedRetryTests
     {
         var world = MarkedWorld(marker);
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
-        world.Document(Attachment, LinkedToC, ("sprk_matter", MatterRef(OldMatter)));
+        world.Document(Attachment, EmailAttachmentSource, LinkedToC, ("sprk_matter", MatterRef(OldMatter)));
 
         var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
 

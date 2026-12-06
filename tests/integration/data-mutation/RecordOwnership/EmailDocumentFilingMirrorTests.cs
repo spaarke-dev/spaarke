@@ -199,7 +199,7 @@ public sealed class EmailDocumentFilingMirrorTests
         {
             EmlArchive(("sprk_matter", MatterRef(OldMatter)));
             Document(Attachment,
-                ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
+                ("sprk_sourcetype", (object)new OptionSetValue(659490004)), ("sprk_relatedcommunication", new EntityReference("sprk_communication", Communication)),
                 ("sprk_relatedmatter", MatterRef(OldMatter)));
             Document(SavedAttachment,
                 ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),

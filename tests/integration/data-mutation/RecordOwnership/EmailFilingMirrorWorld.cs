@@ -200,6 +200,7 @@ internal sealed class EmailFilingMirrorWorld
         EmlArchive(("sprk_matter", MatterRef(OldMatter)));
         Document(Attachment,
             ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            EmailAttachmentSource,
             ("sprk_matter", MatterRef(OldMatter)));
         Document(SavedAttachment,
             ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
@@ -207,6 +208,11 @@ internal sealed class EmailFilingMirrorWorld
         Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
         return this;
     }
+
+    /// <summary>Task 158 (owner ruling 2026-12-06): the source type every inbound and outbound attachment carries (Email Attachment),
+    /// which tells it from a document hand-linked to the communication.</summary>
+    public static (string Column, object Value) EmailAttachmentSource =>
+        ("sprk_sourcetype", new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment));
 
     public static EntityReference MatterRef(Guid id) => new("sprk_matter", id);
 
