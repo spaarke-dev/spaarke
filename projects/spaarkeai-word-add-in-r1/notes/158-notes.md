@@ -112,4 +112,4 @@ Recorded in the project `CLAUDE.md` decision log. Next: uac-r2 reviews the desig
   - (i) document it as a known limit;
   - (ii) narrow the mirror by the same source-type rule. R2-S4 allows narrowing.
 - uac-r2 prefers (ii) if the change is small and tested, so that the mirror and the backfill use one rule.
-- **Owner to choose.**
+- **Owner chose (ii), 2026-12-06: "Narrow the mirror".** Built in part 2C1, so the mirror and the backfill share one classifier.
