@@ -63,7 +63,7 @@ Source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1 (PR #3665, still 
 - Sub-agents can't write `.claude/`. Every Agent launch states a model. Reviewer agents never checkout in our worktree.
 - Skills and scripts embed no secrets and make no LLM or network calls.
 - Claude never types passwords and never sends email; choose "No email" on Cowork cards.
-- Leave the owner's tabs alone. Prefer moving over deleting; no permanent deletes by Claude. Ask before T-04 (share).
+- Leave the owner's tabs alone. Obsolete test files: delete (recycle bin), do not archive (owner 2026-12-06); tenant items stay the owner's clicks. Ask before T-04 (share).
 - Run NDA, agreement and Legal Hold review tests with **Spaarke MCP off** unless the test is about the MCP; restore it ON afterwards.
 - No Copilot Tuning in design.md yet. Declarative (Agent Builder) agents only in the advanced tiers; base tiers stay files only.
 - Skills first in the Copilot app: Cowork skills do reviews and redlines; Agent Builder agents review in chat only, never redlines.
@@ -71,7 +71,7 @@ Source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1 (PR #3665, still 
 - **D-A13 (owner 2026-12-05, #3737):** Microsoft's Legal for Cowork is OFF for Spaarke users (admin Block / group scope); the Word legal plugin stays ON. No skill, doc or hand-off names a Legal for Cowork skill: say "outside this skill" or name the Spaarke function (enforced by the `description-handoff` lint in `gates.py`). Skills must still behave if a customer leaves it on.
 - Two editions/components (Word vs Cowork) are wanted. Word edition = full Word review skill `<practice>-review-word` with our fixed applier; Microsoft Legal stays available (2026-11-30).
 - Skill names: `spaarke-` prefix (Copilot rule R3, owner 2026-12-03; enforced by the `name-prefix` lint in `gates.py`).
-- Current test files live only where the package puts them; earlier files go to `Spaarke test archive (not current)/`.
+- Current test files live only where the package puts them. **Obsolete test material is DELETED, not archived** (owner 2026-12-06: old copies confuse people and Copilot/Cowork may find and use them; OneDrive deletes go to the recycle bin). The OneDrive archive folder was deleted 2026-12-06.
 - Terminology changes originate in ontology §3. `--no-verify` only on master-merge commits.
 - Run downloaded/untrusted files with `-I`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
