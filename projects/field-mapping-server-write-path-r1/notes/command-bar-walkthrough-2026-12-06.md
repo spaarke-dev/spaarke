@@ -18,7 +18,7 @@
 | To Do | List | New To Do, Delete, Show Chart, Refresh, Navigator, Run Report, Excel Templates, Export to Excel | Import from Excel, Dark Mode | |
 | Communication (Email) | Form | Save, New Email, Save & Close, Deactivate, Delete, Refresh, Navigator, Create To Do, Flow | Word Templates, Run Report, Dark Mode | |
 | Communication (Email) | List | New Email, Delete, Show Chart, Refresh, Navigator, Run Report, Excel Templates, Export to Excel | Import from Excel, Dark Mode | |
-| Report Card | Form | (to re-read: the read caught the KPI subgrid bar) | | |
+| Report Card | Form | Save, New Report Card, Save & Close, Deactivate, Delete, Refresh, Flow, Word Templates | Run Report, Dark Mode | |
 | Report Card | List | Delete, Refresh, Show Chart, Run Report, Excel Templates, Export to Excel, Import from Excel, Dark Mode (no New: gridButton none by design) | — | |
 
 ## Observations to follow up
