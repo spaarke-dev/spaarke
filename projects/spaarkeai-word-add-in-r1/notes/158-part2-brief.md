@@ -44,6 +44,7 @@ Project spaarkeai-word-add-in-r1, task 158, part 2 of 2. Implement in worktree `
     - Action: stamp `sprk_relatedcommunication` = C. Never overwrite a non-empty value.
     - Write path: a typed writer conditional on the document's row version. Use the BFF's existing typed document write path that keeps the stamp and ownership rules (look at how `DocumentRefileCore` or `RecordOwnershipResolver` write a document column). No raw generic PATCH.
     - Counts: stamped, wouldStamp, conflict, failed.
+  - uac-r2's #3789 (not yet merged) will add a `DocumentRefileCore` outcome meaning "the record changed since the plan". Wherever the backfill handles core outcomes, map any outcome it does not recognise to skip-and-count (conflict), never retry, so that the new outcome lands safely.
   - **b. Backfill, fill empty only (conditions f, g, h, i).** Only when C is confirmed (`EmailDocumentFilingMirror.TargetsOf(C)` is not null, i.e. not Suggested), an email, and none of its documents is an invoice-submission document.
     - Candidates: exactly the documents the mirror reads for C (`ReadEmailDocumentsAsync`).
     - A candidate filed to NO record (`FiledRecordsOf` empty) gets C's filing.
@@ -68,6 +69,13 @@ Project spaarkeai-word-add-in-r1, task 158, part 2 of 2. Implement in worktree `
   - crossSecureContainer: a document whose file sits in a secure container different from the one C's filing derives. This is the POML's escalation trigger, so make it visible. Use the existing container derivation (`RecordContainerResolver` / `DocumentPointer`); if that cannot be computed cheaply, count what you can and say so.
   - Ids only, never names or emails. Include `resumeAfter` (the last C id covered) and `passComplete`.
 - **Report mode writes NOTHING:** no document, no marker, no index job. Test that.
+- **External-access summary (spa-r4's requirements, 2026-12-06).** The report has a second, COUNTS-ONLY section, with no ids or names, that goes to the external-access project. Give:
+  - a. For each target column (`sprk_matter`, `sprk_project`, `sprk_workassignment`, `sprk_invoice`, each `sprk_related*`, with `sprk_relatedservicerequest` on its own line): the number of documents that would be filled, split into `.eml` archives and attachments.
+  - b. For each column, how many of those documents land on a record that has at least one external path today: an active external access grant on the matter, project or work assignment, or a service request whose requester is an external contact. Find the existing grant entity and the external-contact discriminator by reading the external-access code (`src/server/api/Sprk.Bff.Api` external routes and access services); reuse an existing read, do not invent one. If you cannot compute it cheaply, say so and give what you can.
+  - c. The number held back by each veto: Restricted, invoice submission, the 154 marker (a C with a pending marker is the retry pass's job, not the backfill's; count and skip it). Find what "Restricted" means in the mirror or the document write path (for example a sensitivity or restricted flag that the mirror refuses to move). If no such veto exists, say so; do not invent one. Also count the documents skipped because a target is already set (fill empty only).
+  - d. The EXACT set of columns a backfill write changes, read from the code path, not assumed. The external grids show name, creator, owner and type, so state plainly whether `ownerid` (or any owning team or business-unit column) changes, as `RecordOwnershipResolver` / `DocumentRefileCore` may re-own a document that moves into a secure container. If it does, report the count of documents whose owner would change, and do NOT suppress the change to make the report look clean.
+  - e. The number of documents that would gain a typed root (matter, project or work assignment) AND a `sprk_relatedservicerequest` link in the same write.
+- The full report (with ids) goes to uac-r2; the counts-only section goes to spa-r4. Write them as two files.
 
 **4. Script `scripts/Repair-EmailDocumentFiling.ps1`.**
 - Copy the shape of `Invoke-SecureChildBackfill.ps1`: get a token for the BFF (`az account get-access-token --resource api://<BFF_API_CLIENT_ID>`), POST the runs route, poll the status route, and loop `afterId` until `passComplete`.
@@ -79,6 +87,12 @@ Project spaarkeai-word-add-in-r1, task 158, part 2 of 2. Implement in worktree `
   - `-Apply` sends `apply`;
   - no Dataverse URL is ever called (mock `Invoke-RestMethod`).
 - Put the test where the repo keeps script Pester tests; find it with Glob.
+
+## Two defects part 1 found, and where they go
+Part 1 reported two gaps. They are NOT in this part (a part 3 will take them); do not fix them here, but do not build on the wrong assumption either:
+- The Console review-panel Confirm (`advanceAssociationStatus` in `Spaarke.Communication.Components/src/logic/connections/ConnectionsWriteHandler.ts`) writes `sprk_associationstatus` from the client, bypassing the BFF and the mirror.
+- A filing PATCH that clears a non-parent regarding lookup goes through `ReparentAsync` with `movesAnOwnParentLookup` false, so no mirror runs.
+Until part 3 lands, the backfill is the only thing that aligns such communications; that is expected.
 
 ## Tests (C#)
 Put them in NEW test files next to the 154 mirror tests. Must-fire and must-not-fire cases:

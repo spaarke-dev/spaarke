@@ -53,8 +53,9 @@ The goal: turn the save-only Office add-in into a Spaarke surface in Word and Ou
 
 | Order | Task | State | Depends on |
 |---|---|---|---|
-| 1 | 158 part 1: plain writers run 154's mirror; call-site guard | Committed in `C:\wt158` (886840cc98, 2a919b4612); final test run in progress | — |
-| 2 | 158 part 2: marked-communication retry pass; `sprk_relatedcommunication` stamp; fill-empty backfill route; `scripts/Repair-EmailDocumentFiling.ps1` | Briefed (`notes/158-part2-brief.md`) | Part 1 |
+| 1 | 158 part 1: plain writers run 154's mirror; call-site guard | **Done** in `C:\wt158` (886840cc98, 2a919b4612): 12/12 new tests, guard + route tests 121/121 | — |
+| 2 | 158 part 2, split into 2A (marked-communication retry job), 2B (fact sheet: hand-linked documents, Restricted veto, columns written, external paths, containers), 2C1 (fill-empty backfill + `sprk_relatedcommunication` stamp), 2C2 (admin run route + reports, including spa-r4's counts-only section), 2D (`scripts/Repair-EmailDocumentFiling.ps1`) | 2A and 2B running; brief `notes/158-part2-brief.md` | Part 1 |
+| 2b | 158 part 3: the Console review-panel Confirm writes the status from the client and skips the mirror; a filing PATCH that clears a non-parent regarding lookup runs no mirror (both found by part 1) | To brief after part 2 | Part 2 |
 | 3 | 158 gates, adversarial review, PR, uac-r2 access gate, merge | — | Owner's merge go |
 | 4 | 154 and 158 to dev together (uac-r2 deploy candidate) | — | Owner's deploy go in uac-r2 |
 | 5 | 158 dry run on dev; report to uac-r2 and the external-access owner; Apply | — | S18 OK, uac-r2 window, owner's Apply go |
@@ -86,9 +87,9 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 
 | Item | Owner | What we need |
 |---|---|---|
-| #1044 (ISS-012): team-owned To Dos missing from the Daily Briefing | uac-r2 (tasks 141/152) | Status |
-| #3789: re-file write not conditional on its planned version (K-3) | uac-r2 | Status; it touches the same core as 158 |
-| S18: the backfill shows existing inbound mail on the external portal | spa-r4 (external access) | Their OK before the 158 Apply |
+| #1044 (ISS-012): team-owned To Dos missing from the Daily Briefing | uac-r2 (tasks 141/152) | **Fixed on master** (the briefing now matches the creator, the assignee and a personal owner). uac-r2 closes it after 152's live check on dev. Nothing needed from us |
+| #3789: re-file write not conditional on its planned version (K-3) | uac-r2 | Queued after #1548, expected this week; 158 does not wait. The fix stays inside `DocumentRefileCore` and adds one outcome, "record changed since the plan"; the backfill counts it as a skip (no retry). uac-r2 tells us when it merges |
+| S18: the backfill shows existing inbound mail on the external portal | spa-r4 (external access) | **Answered 2026-12-06:** the owner gives the OK in spa-r4's session after reading the dry-run report (counts only, items a–e); uac-r2 gives the access OK separately. D-57 is live: K8 mail also shows in the workspace Documents tab |
 | SpaarkeMaster 1.3.7.0 (carries 154's marker) | provisioning-r1 | **Release PR opens 2026-12-06.** Then three owner steps: merge, the CI publish to `dataverse-solutions-latest.json`, and the ACME import (it also changes access, so a separate owner decision). Order: publish, then the Worker, then a BFF containing 154 |
 | #3779: release check in `Deploy-ControlPlane.ps1` | provisioning-r1 | Open, not scheduled; the order is held by hand meanwhile |
 | Directory endpoint (240c) + customer selection for the production add-in deploy | provisioning-r1 | **Not built, no date.** Blocked on 240b (live B2B guest token test in Outlook and Word) and the owner's OK for a service in `rg-spaarke-shared-prod` |
