@@ -2,7 +2,7 @@
  * ReconciliationWorkspaceWidget — host wiring unit tests.
  *
  * The widget mounts the shared `ReconciliationWorkspace` and resolves what differs per host: the `Xrm.WebApi` bridge (it
- * fails closed without one), and the Console session's auth / BFF URL / chat session. Everything else
+ * fails closed without one), the Console session's auth / BFF URL / chat session, and the view switcher. Everything else
  * comes from `useXrmReconciliationHostProps` (tested in `@spaarke/communication-components`).
  *
  * `@spaarke/communication-components` and `@spaarke/ui-components` are mocked at the module boundary: this test exercises the
@@ -12,6 +12,10 @@ import '@testing-library/jest-dom';
 import * as React from 'react';
 import { render, screen } from '@testing-library/react';
 
+const mockSharedViews = [
+  { id: 'view-needs-review', name: 'Needs review', isDefault: true },
+  { id: 'view-all', name: 'All' },
+];
 const workspaceProps = { marker: 'workspace-props' };
 const chooserProps = { open: false };
 
@@ -22,6 +26,7 @@ const mockWorkspace = jest.fn((_props: Record<string, unknown>) =>
 
 jest.mock('@spaarke/communication-components', () => ({
   __esModule: true,
+  RECONCILIATION_VIEWS: mockSharedViews,
   ReconciliationWorkspace: (props: Record<string, unknown>) => mockWorkspace(props),
   useXrmReconciliationHostProps: (options: Record<string, unknown>) => mockHostProps(options),
 }));
@@ -80,6 +85,13 @@ describe('ReconciliationWorkspaceWidget', () => {
     expect(options.chatSession.get()).toBe('held-session');
     options.chatSession.set('created-session');
     expect(mockSetChatSessionId).toHaveBeenCalledWith('created-session');
+  });
+
+  // Owner decision 2026-12-06: the Console widget offers the same views as the standalone page.
+  it('passes the shared RECONCILIATION_VIEWS to the workspace, so the Console shows the view switcher', () => {
+    render(<ReconciliationWorkspaceWidget data={null} widgetType="communications-reconciliation" />);
+
+    expect(mockWorkspace.mock.calls[0][0].views).toBe(mockSharedViews);
   });
 
   it('fails closed (renders nothing) without an Xrm.WebApi', () => {

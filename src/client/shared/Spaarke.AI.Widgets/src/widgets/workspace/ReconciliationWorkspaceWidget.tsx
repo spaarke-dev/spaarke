@@ -21,6 +21,7 @@
  *   - `authenticatedFetch` / `bffBaseUrl` / the chat session — from `useAiSession()`
  *     (this widget only ever mounts inside SpaarkeAi's `AiSessionProvider` tree);
  *     they thread BFF queue-feed / apply / dismiss / `.eml` render calls (ADR-028).
+ *   - `views` — the shared `RECONCILIATION_VIEWS`, the same view switcher the code page shows (owner decision 2026-12-06).
  *   - everything else (`dataverseClient`, `resolveReview` / `resolveRegarding`, the
  *     "New record" chooser hand-off) — `useXrmReconciliationHostProps`, the host
  *     wiring this widget shares with the code page (#3099).
@@ -35,6 +36,7 @@ import * as React from 'react';
 import { makeStyles } from '@fluentui/react-components';
 import {
   ReconciliationWorkspace,
+  RECONCILIATION_VIEWS,
   useXrmReconciliationHostProps,
   type EmailWorkspaceWebApi,
 } from '@spaarke/communication-components';
@@ -114,7 +116,7 @@ export const ReconciliationWorkspaceWidget: React.FC<WorkspaceWidgetProps> = () 
 
   return (
     <div className={styles.host} data-testid="reconciliation-widget-scroll-host">
-      <ReconciliationWorkspace key={refreshKey} {...workspaceProps} />
+      <ReconciliationWorkspace key={refreshKey} views={RECONCILIATION_VIEWS} {...workspaceProps} />
       <CreateRecordChooserModal {...chooserProps} bffBaseUrl={bffBaseUrl ?? ''} />
     </div>
   );
