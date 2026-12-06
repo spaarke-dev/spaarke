@@ -68,11 +68,11 @@
           },
           "original_index": {
             "$ref": "#/$defs/view_index",
-            "description": "Index of this paragraph in the document with every change rejected (the segment_clauses.py `index` of the original document); null when the paragraph is not in it (wholly inserted, or in an inserted table row). Paragraphs joined in that view share one index."
+            "description": "Index of this paragraph in the document with every change rejected (the segment_clauses.py `index` of the original document); null when the paragraph is not in it (wholly inserted, or in an inserted table row). In a .docx, a wholly inserted paragraph with no next sibling paragraph to join (before a table, last in a cell or the body) stays, empty, as Word keeps it. Paragraphs joined in that view share one index."
           },
           "accepted_index": {
             "$ref": "#/$defs/view_index",
-            "description": "Index in the document with every change accepted; null when the paragraph is not in it (wholly deleted, or in a deleted table row). Paragraphs joined in that view share one index."
+            "description": "Index in the document with every change accepted; null when the paragraph is not in it (wholly deleted, or in a deleted table row). In a .docx, a wholly deleted paragraph with no next sibling paragraph to join (before a table, last in a cell or the body) stays, empty, as Word keeps it. Paragraphs joined in that view share one index."
           },
           "clause": {
             "$ref": "#/$defs/clause"
