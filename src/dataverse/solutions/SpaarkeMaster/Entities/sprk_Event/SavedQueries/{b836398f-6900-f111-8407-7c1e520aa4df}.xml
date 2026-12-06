@@ -12,7 +12,7 @@
         <row name="result" id="sprk_eventid">
           <cell name="sprk_eventname" width="268" />
           <cell name="sprk_eventtype_ref" width="104" />
-          <cell name="sprk_eventstatus" width="111" />
+          <cell name="statuscode" width="111" />
         </row>
       </grid>
     </layoutxml>
@@ -23,7 +23,7 @@
           <attribute name="sprk_eventid" />
           <attribute name="sprk_eventname" />
           <attribute name="sprk_eventtype_ref" />
-          <attribute name="sprk_eventstatus" />
+          <attribute name="statuscode" />
         </entity>
       </fetch>
     </fetchxml>
