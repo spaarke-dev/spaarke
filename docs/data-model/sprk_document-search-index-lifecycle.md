@@ -56,6 +56,21 @@ For the duration of R3 + one sprint after merge:
 
 ---
 
+## Stamps under a retired index (GitHub #3492)
+
+Every indexing path stamps `sprk_searchindexname` with the one index it writes and search reads, `AiSearch:KnowledgeIndexName` (`ISearchIndexNameResolver`). A stamp naming any other index is stale: the document is in an index search no longer reads. Changing `KnowledgeIndexName`, or replacing an index, makes every older stamp stale.
+
+The scheduled job `stale-index-name-reindex` (`Services/Ai/Jobs/StaleIndexNameReindexJob.cs`, daily, on by default, kill switch `StaleIndexNameReindex:Enabled`) repairs them. It finds active documents with `sprk_searchindexed = true` and an index name other than the current one, or none. For each one it:
+
+1. sets `sprk_searchindexed = false` and clears `sprk_searchindexname` and `sprk_searchindexcompletedon`;
+2. queues a re-index through the app-only indexing queue. The indexing job stamps the document indexed again when it succeeds.
+
+A document that is not queued (no file, a type with no text, indexing switched off), or whose job fails, stays not indexed and can be sent to the index by hand. The job does not pick it up again. At most `StaleIndexNameReindex:MaxDocumentsPerRun` documents (default 200) are handled per run, oldest first.
+
+This is the only server path that writes `sprk_searchindexed = false`.
+
+---
+
 ## Acceptance traceability
 
 | Acceptance criterion | Source | Status |
