@@ -47,7 +47,7 @@ except ImportError as _ex:
     print(json.dumps({"error": f"cannot load lxml/safe_docx/segment_clauses: {_ex}"}), file=sys.stderr)
     sys.exit(2)
 
-READER_VERSION = "0.1.0"
+READER_VERSION = "0.1.1"
 SCHEMA_VERSION = "0.1.0"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -130,7 +130,7 @@ def _paragraph(pieces, **extra):
     merged = _merge(pieces)
     original, accepted = _layout(merged)
     p = {"pieces": merged, "original": original, "accepted": accepted, "mark": None, "joins_original": False,
-         "joins_accepted": False, "next": None, "row_ins": False,
+         "joins_accepted": False, "next": None, "stuck": False, "row_ins": False,
          "row_del": False, "numpr_original": None, "numpr_accepted": None, "quiet": False, "txbx": False}
     p.update(extra)
     return p
@@ -296,6 +296,7 @@ def read_docx(data):
                 row_del |= a.find(q("tcPr")).find(q("cellDel")) is not None
         para = _paragraph(raw, mark=mark, joins_original="inserted" in seen, joins_accepted="deleted" in seen,
                           next=index[nxt] if nxt is not None and nxt.tag == q("p") else None,
+                          stuck=nxt is None or nxt.tag != q("p"),
                           row_ins=row_ins, row_del=row_del, numpr_original=numpr_before,
                           numpr_accepted=numpr_now, quiet=any(a.tag == "{%s}Fallback" % MC for a in ancestors),
                           txbx=any(a.tag == q("txbxContent") for a in ancestors))
@@ -437,8 +438,9 @@ def number_views(paras):
 
     In a view, a paragraph whose mark that view removes (inserted mark when rejecting, deleted mark when
     accepting) joins the next sibling paragraph, as Word and ooxml_redline.accept_all join them; one with no
-    text left in the view as well is not in it (index null); a paragraph in a row or cell the view removes is
-    not in it. Numbering follows segment_clauses.py on the joined paragraphs (Word numbering of the surviving,
+    text left in the view as well is not in it (index null). A .docx paragraph with no next sibling paragraph
+    (before a table, last in a cell or in the body) cannot join: it stays, empty if nothing is left, as Word and
+    accept_all / check_outputs.reject_all keep it. A paragraph in a row or cell the view removes is not in it. Numbering follows segment_clauses.py on the joined paragraphs (Word numbering of the surviving,
     last paragraph's properties, else a typed number), and a paragraph not in the view takes the clause of the
     paragraph before it."""
     for view, joins, row, numpr in (("original", "joins_original", "row_ins", "numpr_original"),
@@ -448,7 +450,7 @@ def number_views(paras):
             carried = pending.pop(i, None)
             if p[row]:
                 continue
-            if p[joins] and not p[view]:  # gone in this view; a join into it passes on to its next sibling
+            if p[joins] and not p[view] and not p["stuck"]:  # gone; a join into it passes to its next sibling
                 if carried is not None and p["next"] is not None:
                     pending[p["next"]] = carried
                 continue

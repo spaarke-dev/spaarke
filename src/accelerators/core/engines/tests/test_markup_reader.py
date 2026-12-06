@@ -560,7 +560,7 @@ class EngineViews(Base):
     def test_indexes_match_segment_on_accept_all_and_reject_all(self):
         fees = R("2. Fees. Pay in thirty days.")
         tbl = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
-               '<w:tr><w:tc>' + P(R("Row kept")) + '</w:tc></w:tr>'
+               '<w:tr><w:tc>' + P(R("Row kept")) + P(DEL("Cell tail.", 17), ppr=self.mark("del", 18)) + '</w:tc></w:tr>'
                '<w:tr><w:trPr><w:ins w:id="40" ' + REV + '/></w:trPr><w:tc>' + P(INS("Row inserted", 41)) + '</w:tc></w:tr>'
                '<w:tr><w:trPr><w:del w:id="42" ' + REV + '/></w:trPr><w:tc>' + P(DEL("Row deleted", 43)) + '</w:tc></w:tr>'
                '</w:tbl>')
@@ -570,7 +570,11 @@ class EngineViews(Base):
                 + P(R("3. Term. One year"), ppr=self.mark("del", 4)) + P(R(" from signing."))
                 + P(INS("4. Audit. Customer may audit.", 6), ppr=self.mark("ins", 5))
                 + P(R("5. Law. New York."), ppr=self.mark("ins", 7)) + P(R(" Courts of New York."))
+                + P(INS("Added before table.", 16), ppr=self.mark("ins", 15))  # cannot join when rejected
                 + tbl
+                + P(DEL("Gone before table.", 19), ppr=self.mark("del", 20))  # cannot join when accepted
+                + '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/>'
+                  '</w:tblGrid><w:tr><w:tc>' + P(R("Second table")) + '</w:tc></w:tr></w:tbl>'
                 + P('<w:moveToRangeStart w:id="9" w:name="m1" %s/><w:moveTo w:id="10" %s>%s</w:moveTo>'
                     '<w:moveToRangeEnd w:id="9"/>' % (REV, REV, fees), ppr=self.mark("moveTo", 8))
                 + P(DEL("7. Deleted. Gone.", 12), ppr=self.mark("del", 11)) + P(R("9. Signatures.")))
@@ -582,13 +586,17 @@ class EngineViews(Base):
         }
         self.assertEqual(check_outputs.para_texts(views["accepted"]),
                          ["1. Scope. The services.", "3. Term. One year from signing.", "4. Audit. Customer may audit.",
-                          "5. Law. New York.", " Courts of New York.", "Row kept", "Row inserted",
-                          "2. Fees. Pay in thirty days.", "9. Signatures."])
+                          "5. Law. New York.", " Courts of New York.", "Added before table.", "Row kept", "",
+                          "Row inserted", "", "Second table", "2. Fees. Pay in thirty days.", "9. Signatures."])
         self.assertEqual(check_outputs.para_texts(views["original"]),
                          ["1. Scope. The services.", "2. Fees. Pay in thirty days.", "3. Term. One year", " from signing.",
-                          "5. Law. New York. Courts of New York.", "Row kept", "Row deleted", "7. Deleted. Gone.",
-                          "9. Signatures."])
-        self.assertEqual(len(out["paragraphs"]), 8)  # every marked paragraph and both changed rows
+                          "5. Law. New York. Courts of New York.", "", "Row kept", "Cell tail.", "Row deleted",
+                          "Gone before table.", "Second table", "7. Deleted. Gone.", "9. Signatures."])
+        self.assertEqual(len(out["paragraphs"]), 11)  # every marked paragraph and both changed rows
+        stuck = {p["original"] or p["accepted"]: p for p in out["paragraphs"]}
+        self.assertEqual(stuck["Gone before table."]["accepted_index"], 9)  # stays, empty, before the table
+        self.assertEqual(stuck["Cell tail."]["accepted_index"], 7)  # a cell keeps its last paragraph
+        self.assertEqual(stuck["Added before table."]["original_index"], 5)
         for view, index, clause in (("accepted", "accepted_index", "accepted_clause"),
                                     ("original", "original_index", "clause")):
             seg = segment_clauses.segment(self.write_view(views[view], view + ".docx"))

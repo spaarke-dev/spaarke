@@ -467,11 +467,13 @@ class HardeningTests(Base):
                '<w:tc><w:tcPr><w:cellIns w:id="51" ' + fx.REV + '/></w:tcPr>' + fx.P(fx.INS("Cell inserted", 52)) + '</w:tc></w:tr>'
                '<w:tr><w:trPr><w:ins w:id="40" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.INS("Row inserted", 41)) + '</w:tc></w:tr>'
                '<w:tr><w:trPr><w:del w:id="42" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.DEL("Row deleted", 43)) + '</w:tc></w:tr>'
-               '</w:tbl>')
+               # must-fire: untracked text in an inserted row stays, so the untracked-edit check still sees it
+               '<w:tr><w:trPr><w:ins w:id="44" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.INS("Tracked ", 45), fx.R("Stray"))
+               + '</w:tc></w:tr></w:tbl>')
         src = fx.build_raw(self.path("rows.docx"), fx.P(fx.R("1. Scope.")) + tbl + fx.P(fx.R("9. Law.")))
         root = check_outputs.reject_all(fx.document_root(src))
-        self.assertEqual(check_outputs.para_texts(root), ["1. Scope.", "Cell kept", "Row deleted", "9. Law."])
-        self.assertEqual((len(root.findall(".//" + fx.q("tr"))), len(root.findall(".//" + fx.q("tc")))), (2, 2))
+        self.assertEqual(check_outputs.para_texts(root), ["1. Scope.", "Cell kept", "Row deleted", "Stray", "9. Law."])
+        self.assertEqual((len(root.findall(".//" + fx.q("tr"))), len(root.findall(".//" + fx.q("tc")))), (3, 3))
 
     def test_segment_does_not_show_moved_away_text(self):
         mfrom = ('<w:moveFromRangeStart w:id="2" w:name="m1" %s/><w:moveFrom w:id="3" %s>%s</w:moveFrom>'
