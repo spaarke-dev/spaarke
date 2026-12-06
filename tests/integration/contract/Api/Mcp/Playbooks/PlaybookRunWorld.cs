@@ -218,9 +218,9 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
 
     /// <summary>
     /// The caller's own OBO read of the analysis row: its name, its document and (when selected) its working document and
-    /// <c>sprk_analysisstatus</c> (<paramref name="analysisStatus"/>: 2 Completed once the run's save finalized it, 0 Draft when it never did, null when the Picklist was never written).
+    /// <c>sprk_analysisstatus</c> (<paramref name="analysisStatus"/>: 2 Completed once the run's save finalized it, 0 Draft when it never did, null when the Picklist was never written) and <c>sprk_completedon</c> (<paramref name="completedOn"/>: an ISO time once the run finished, null before the save).
     /// </summary>
-    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int? analysisStatus = 2) =>
+    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int? analysisStatus = 2, string? completedOn = null) =>
         DataverseUser
             .Setup(d => d.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_analysises({analysisId:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string path, CancellationToken _) =>
@@ -240,6 +240,11 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
                 if (path.Contains("sprk_analysisstatus", StringComparison.Ordinal))
                 {
                     row["sprk_analysisstatus"] = analysisStatus;
+                }
+
+                if (path.Contains("sprk_completedon", StringComparison.Ordinal))
+                {
+                    row["sprk_completedon"] = completedOn;
                 }
 
                 return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(row));

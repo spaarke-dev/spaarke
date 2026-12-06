@@ -91,8 +91,9 @@ public record NodeOutput
     public bool IsDeliverOutput { get; init; }
 
     /// <summary>
-    /// True when this output is the text of an AI node (the AI Completion and AI Analysis executors set it on success). It is what lets a
-    /// run's save take the last AI node's output as the result when nothing streamed and no Deliver Output node ran
+    /// True when this output is model-generated text: the AI Completion executor sets it on success; the AI Analysis executor sets it when
+    /// its tool handler reported the model it used (a deterministic or search-only handler does not). It is what lets a
+    /// run's save take the AI nodes' outputs as the result when nothing streamed and no Deliver Output node ran
     /// (<see cref="NodeRunResultCollector"/>), without taking a side-effect node's message (for example "Updated sprk_document record")
     /// as content. Issue #3757.
     /// </summary>

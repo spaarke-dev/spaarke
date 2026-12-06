@@ -51,6 +51,15 @@ public interface IWorkingDocumentService
         int outputTokens,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Marks a run that finished but produced no content by design (for example, side-effect nodes only): writes ONLY
+    /// <c>sprk_completedon</c> (UTC now). <c>sprk_analysisstatus</c> stays as it was (it is not set to Completed: there is no result),
+    /// and <c>statuscode</c>/<c>statecode</c> are not written. The results reader reads the set completion time as "the run finished
+    /// and had nothing to save", as opposed to a save that failed.
+    /// </summary>
+    /// <returns><c>true</c> when written; <c>false</c> when the write failed (logged with the exception type only).</returns>
+    Task<bool> CompleteWithoutOutputAsync(Guid analysisId, CancellationToken cancellationToken);
+
     // unified-access-control-r2 task 162 (owner round 10 item 1): SaveToSpeAsync was DELETED with its only
     // caller, POST /api/ai/analysis/{analysisId}/save (no caller in the repo, not in any published API description).
 

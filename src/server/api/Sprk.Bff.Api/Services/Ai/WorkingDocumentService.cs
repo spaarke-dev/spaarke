@@ -56,7 +56,7 @@ public class WorkingDocumentService : IWorkingDocumentService
         catch (Exception ex)
         {
             // Log but don't throw — streaming should continue even if a periodic save fails.
-            // The final save in FinalizeAnalysisAsync is the critical one.
+            // The run's final save (AnalysisResultPersistence.SaveResultAsync, through TryUpdateWorkingDocumentAsync) is the critical one.
             _logger.LogWarning(ex,
                 "Failed to persist working document for analysis {AnalysisId} ({ContentLength} chars)",
                 analysisId, content.Length);
@@ -125,16 +125,35 @@ public class WorkingDocumentService : IWorkingDocumentService
         _logger.LogInformation("Finalizing analysis {AnalysisId}: {InputTokens} input, {OutputTokens} output tokens",
             analysisId, inputTokens, outputTokens);
 
-        try
-        {
-            // The SDK Entity path types its values: a Picklist takes an OptionSetValue (a plain int throws InvalidCastException),
-            // a DateTime column takes a DateTime. statuscode and statecode are deliberately not written (issue #3757).
-            var fields = new Dictionary<string, object>
+        // The SDK Entity path types its values: a Picklist takes an OptionSetValue (a plain int throws InvalidCastException),
+        // a DateTime column takes a DateTime. statuscode and statecode are deliberately not written (issue #3757).
+        return await WriteCompletionAsync(
+            analysisId,
+            new Dictionary<string, object>
             {
                 [AnalysisStatusColumn] = new OptionSetValue(AnalysisStatusCompleted),
                 [CompletedOnColumn] = _timeProvider.GetUtcNow().UtcDateTime
-            };
+            },
+            cancellationToken);
+    }
 
+    /// <inheritdoc />
+    public Task<bool> CompleteWithoutOutputAsync(Guid analysisId, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Completing analysis {AnalysisId} with no output (completion time only)", analysisId);
+
+        // Only the completion time: the status is NOT set to Completed, so a run that produced nothing by design is told apart
+        // from one whose save failed (the results reader reads a set sprk_completedon as "the run finished").
+        return WriteCompletionAsync(
+            analysisId,
+            new Dictionary<string, object> { [CompletedOnColumn] = _timeProvider.GetUtcNow().UtcDateTime },
+            cancellationToken);
+    }
+
+    private async Task<bool> WriteCompletionAsync(Guid analysisId, Dictionary<string, object> fields, CancellationToken cancellationToken)
+    {
+        try
+        {
             await _genericEntityService.UpdateAsync(AnalysisEntity, analysisId, fields, cancellationToken);
             return true;
         }

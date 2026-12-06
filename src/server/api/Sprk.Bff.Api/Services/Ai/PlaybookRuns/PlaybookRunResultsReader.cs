@@ -47,6 +47,9 @@ internal static class PlaybookRunResultsReader
     /// <summary>The analysis's own workflow Picklist (<c>sprk_analysisstatus</c>), not the system <c>statuscode</c>: the run's save writes this one.</summary>
     internal const string StatusColumn = WorkingDocumentService.AnalysisStatusColumn;
 
+    /// <summary>The analysis's completion time (<c>sprk_completedon</c>): set by the run's save when the run finished, with or without a result.</summary>
+    internal const string CompletedOnColumn = WorkingDocumentService.CompletedOnColumn;
+
     /// <summary>The <c>sprk_analysisstatus</c> value the run's save sets when it finalizes the analysis ("Completed", <c>WorkingDocumentService.FinalizeAnalysisAsync</c>).</summary>
     internal const int FinalizedStatus = WorkingDocumentService.AnalysisStatusCompleted;
 
@@ -197,7 +200,7 @@ internal static class PlaybookRunResultsReader
         // has finished (a running run returns its state, no content).
         var select = pending
             ? $"sprk_name,{AnalysisDocumentColumn}"
-            : $"sprk_name,{AnalysisDocumentColumn},{WorkingDocumentColumn},{StatusColumn}";
+            : $"sprk_name,{AnalysisDocumentColumn},{WorkingDocumentColumn},{StatusColumn},{CompletedOnColumn}";
         var response = await dataverse.GetAsync($"{AnalysisEntitySet}({analysisId:D})?$select={select}", cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccess)
         {
@@ -313,13 +316,16 @@ internal static class PlaybookRunResultsReader
     }
 
     /// <summary>
-    /// Task 037 review F-A, issue #3757: a run that COMPLETED and whose analysis (with no working document) is not Completed
-    /// (<c>sprk_analysisstatus</c> is not <see cref="FinalizedStatus"/>; a Picklist never written reads null, which is not Completed
-    /// either): its save failed or found nothing to save (<c>AnalysisResultPersistence.SaveNodeRunAsync</c> skips the finalize in both
-    /// cases). A failed or cancelled run never finalizes, so it stays "none" (its status already says it failed).
+    /// Task 037 review F-A, issue #3757: a run that COMPLETED and whose analysis (with no working document) was never finalized: its save
+    /// failed. The save writes the analysis's own workflow status (<c>sprk_analysisstatus</c> = <see cref="FinalizedStatus"/>) when it
+    /// saved a result, and only <c>sprk_completedon</c> when the run finished with nothing to save (side-effect nodes only), so
+    /// "Unsaved" is: no completion time AND a status that is not Completed (a Picklist never written reads null, which is not Completed
+    /// either). A run from before this fix has neither, so it stays Unsaved, which is accurate (its save never landed). A failed or
+    /// cancelled run never finalizes, so it stays "none" (its status already says it failed).
     /// </summary>
     private static bool IsUnsaved(PlaybookRunView run, JsonElement? row) =>
         run.Phase == PlaybookRunPhase.Completed
+        && ReadString(row, CompletedOnColumn) is null
         && ReadInt(row, StatusColumn) != FinalizedStatus;
 
     /// <summary>A refusal by Dataverse security (403) or a row the caller cannot see (404): the uniform not-found, never a fault.</summary>

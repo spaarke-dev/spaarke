@@ -1384,7 +1384,12 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
             OutputVariable = context.Node.OutputVariable,
             Success = true,
             TextContent = toolResult.Summary,
-            IsAiOutput = true,
+            // Only a handler whose output comes from a model call: it reports the model it used (ToolExecutionMetadata.ModelName).
+            // The deterministic handlers set ModelName = null, and SemanticSearchToolHandler's plain search counts its embedding as
+            // a model call (ModelCalls = 1) but names no model, so ModelCalls is not the discriminator. Known limit: a model-backed
+            // handler that does not report ModelName (CodeInterpreter, LegalResearch, AnalysisExecution) is not taken by the run's
+            // AI-output fallback (issue #3757).
+            IsAiOutput = toolResult.Execution.ModelName is not null,
             StructuredData = toolResult.Data,
             Confidence = toolResult.Confidence,
             Metrics = NodeExecutionMetrics.FromToolMetadata(toolResult.Execution),
