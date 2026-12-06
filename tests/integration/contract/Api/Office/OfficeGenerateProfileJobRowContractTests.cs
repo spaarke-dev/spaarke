@@ -242,11 +242,23 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
     public AppOnlyDocumentAnalysisJobHandlerJobRowTests()
     {
         _rows = OfficeGenerateProfileJobRowWebAppFactory.JobRowsOver(_world);
+        // Dataverse refuses an update whose sprk_errormessage is over its 2,000-character limit; so does this row store.
+        _rows.Setup(j => j.UpdateProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, object update, CancellationToken _) =>
+            {
+                if (update.GetType().GetProperty("ErrorMessage")?.GetValue(update) is string { Length: > 2000 })
+                {
+                    throw new InvalidOperationException("sprk_errormessage is longer than 2000 characters.");
+                }
+
+                _world.UpdateJob(id, update);
+                return Task.CompletedTask;
+            });
         _officeJobs = new OfficeJobStatusService(
             _rows.Object, Mock.Of<IJobStatusService>(), TimeProvider.System, NullLogger<OfficeJobStatusService>.Instance);
     }
 
-    private AppOnlyDocumentAnalysisJobHandler Handler(bool withRows = true)
+    private AppOnlyDocumentAnalysisJobHandler Handler()
     {
         var idempotency = new Mock<IIdempotencyService>();
         idempotency
@@ -257,7 +269,7 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
             idempotency.Object,
             new Mock<DocumentTelemetry>().Object,
             NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
-            withRows ? _officeJobs : null);
+            _officeJobs);
     }
 
     /// <summary>Creates the request's row the way <c>OfficeProfileQueue</c> does, and the job that names it.</summary>
@@ -332,7 +344,8 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
         var row = await RowOfAsync(job);
         row.Status.Should().Be(OfficeJobStatus.Failed);
         row.Error.Should().NotBeNull();
-        _world.JobRows[job.JobId]["ErrorMessage"].Should().Be("File type '.xyz' not supported");
+        _world.JobRows[job.JobId]["ErrorMessage"].Should().Be(AppOnlyDocumentAnalysisJobHandler.FailureCodePermanent,
+            "the row holds a short classified message, not the analysis's text");
     }
 
     [Fact]
@@ -397,15 +410,80 @@ public class AppOnlyDocumentAnalysisJobHandlerJobRowTests
     }
 
     [Fact]
-    public async Task AHostWithoutTheRowService_StillProfilesTheDocument()
+    public void TheHandler_RequiresTheRowService()
     {
+        // S4: it is a required dependency, so a host cannot be built that silently skips the row.
+        var build = () => new AppOnlyDocumentAnalysisJobHandler(
+            _analysis.Object,
+            Mock.Of<IIdempotencyService>(),
+            new Mock<DocumentTelemetry>().Object,
+            NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
+            officeJobs: null!);
+
+        build.Should().Throw<ArgumentNullException>().WithParameterName("officeJobs");
+    }
+
+    [Fact]
+    public async Task Row_GoesFailed_WhenTheProfileThrowsWithA5000CharacterMessage()
+    {
+        // S1: the exception's message used to be stored in sprk_errormessage (2,000 characters). Dataverse refused the update,
+        // the failure was swallowed, and the row stayed Running until the pane's own cap.
+        var job = await RequestAsync();
+        var longMessage = new string('x', 5000);
+        _analysis
+            .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException(longMessage));
+
+        await Handler().ProcessAsync(job, CancellationToken.None);
+
+        (await RowOfAsync(job)).Status.Should().Be(OfficeJobStatus.Failed);
+        var stored = _world.JobRows[job.JobId]["ErrorMessage"]!.ToString()!;
+        stored.Length.Should().BeLessThanOrEqualTo(200);
+        stored.Should().NotContain("xxx", "the exception's text is logged, never stored");
+        stored.Should().Contain(nameof(InvalidOperationException));
+    }
+
+    [Fact]
+    public async Task Row_StaysCompleted_WhenARedeliveryRunsAfterTheRequestFinished()
+    {
+        // S2: Completed is final. A redelivery that is not recognised as processed (its key mark never landed, or its
+        // lock was taken over) used to write Running and then Failed over the Completed row.
         var job = await RequestAsync();
         _analysis
             .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(AppOnlyDocumentAnalysisResult.Success(DocumentId, profileUpdate: null));
+        await Handler().ProcessAsync(job, CancellationToken.None);
+        (await RowOfAsync(job)).Status.Should().Be(OfficeJobStatus.Completed);
 
-        var outcome = await Handler(withRows: false).ProcessAsync(job, CancellationToken.None);
+        _analysis.Reset();
+        _analysis
+            .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The profile action is misconfigured."));
+        await Handler().ProcessAsync(job, CancellationToken.None);
 
-        outcome.Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        var row = await RowOfAsync(job);
+        row.Status.Should().Be(OfficeJobStatus.Completed);
+        row.Error.Should().BeNull();
+        row.CurrentPhase.Should().Be("Complete");
+    }
+
+    [Fact]
+    public async Task Row_StillMovesQueuedToRunningToCompleted_ForAFirstDelivery()
+    {
+        // S2 must-not-fire: the guard stops a write over Completed only.
+        var job = await RequestAsync();
+        var seen = new List<OfficeJobStatus>();
+        _analysis
+            .Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, string? _, CancellationToken _) =>
+            {
+                seen.Add((await RowOfAsync(job)).Status);
+                return AppOnlyDocumentAnalysisResult.Success(DocumentId, profileUpdate: null);
+            });
+
+        await Handler().ProcessAsync(job, CancellationToken.None);
+
+        seen.Should().Equal(OfficeJobStatus.Running);
+        (await RowOfAsync(job)).Status.Should().Be(OfficeJobStatus.Completed);
     }
 }

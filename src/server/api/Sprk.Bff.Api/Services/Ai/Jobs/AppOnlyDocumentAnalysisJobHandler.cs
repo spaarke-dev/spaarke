@@ -30,7 +30,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     private readonly IIdempotencyService _idempotencyService;
     private readonly DocumentTelemetry _telemetry;
     private readonly ILogger<AppOnlyDocumentAnalysisJobHandler> _logger;
-    private readonly OfficeJobStatusService? _officeJobs;
+    private readonly OfficeJobStatusService _officeJobs;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing analysis jobs.
@@ -53,13 +53,13 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
         IIdempotencyService idempotencyService,
         DocumentTelemetry telemetry,
         ILogger<AppOnlyDocumentAnalysisJobHandler> logger,
-        OfficeJobStatusService? officeJobs = null)
+        OfficeJobStatusService officeJobs)
     {
         _analysisService = analysisService ?? throw new ArgumentNullException(nameof(analysisService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _officeJobs = officeJobs;
+        _officeJobs = officeJobs ?? throw new ArgumentNullException(nameof(officeJobs));
     }
 
     public string JobType => JobTypeName;
@@ -144,7 +144,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     // Check if this is a permanent or transient failure
                     if (IsPermanentFailure(result.ErrorMessage))
                     {
-                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, result.ErrorMessage, ct);
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, FailureCodePermanent, ct);
                         _telemetry.RecordAnalysisJobFailure("permanent_failure", result.AnalysisId);
                         return JobOutcome.Poisoned(
                             job.JobId, JobType,
@@ -156,7 +156,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     // last delivery's failure is the request's outcome.
                     if (job.IsFinalDelivery)
                     {
-                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, result.ErrorMessage, ct);
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, FailureCodeRetriesExhausted, ct);
                     }
 
                     _telemetry.RecordAnalysisJobFailure("transient_failure", result.AnalysisId);
@@ -201,7 +201,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             if (!isRetryable || job.IsFinalDelivery)
             {
-                await RecordRequestRowAsync(job, ParsePayload(job.Payload), OfficeJobStatus.Failed, ex.Message, CancellationToken.None);
+                await RecordRequestRowAsync(job, ParsePayload(job.Payload), OfficeJobStatus.Failed, ExceptionFailureMessage(ex), CancellationToken.None);
             }
 
             if (isRetryable)
@@ -228,8 +228,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
         string? errorMessage,
         CancellationToken ct)
     {
-        if (_officeJobs is null
-            || !string.Equals(payload?.Source, OfficeProfileQueue.JobSource, StringComparison.Ordinal))
+        if (!string.Equals(payload?.Source, OfficeProfileQueue.JobSource, StringComparison.Ordinal))
         {
             return;
         }
@@ -241,6 +240,17 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             {
                 _logger.LogWarning(
                     "Generate Profile job {JobId} has no job row to record {Status} on; the pane's wait will end on its own cap.",
+                    job.JobId, status);
+                return;
+            }
+
+            // A finished request stays finished (K3). A redelivery that runs after the row is Completed must not move it back
+            // to Running or on to Failed: the pane that already showed the profile would read a reversed outcome. Completed
+            // again is the same write.
+            if (current.Status == OfficeJobStatus.Completed && status != OfficeJobStatus.Completed)
+            {
+                _logger.LogInformation(
+                    "Generate Profile job {JobId} is already Completed; not recording {Status} over it.",
                     job.JobId, status);
                 return;
             }
@@ -278,6 +288,21 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                 status, job.JobId);
         }
     }
+
+    /// <summary>What <c>sprk_errormessage</c> holds for a profile the analysis refused for good. The raw text is logged, not stored (see <see cref="ExceptionFailureMessage"/>).</summary>
+    internal const string FailureCodePermanent = "PROFILE_ANALYSIS_REFUSED: the analysis could not run for this document.";
+
+    /// <summary>What <c>sprk_errormessage</c> holds for a profile whose every delivery failed with a transient error.</summary>
+    internal const string FailureCodeRetriesExhausted = "PROFILE_ANALYSIS_FAILED: every attempt failed; the last error is in the service log.";
+
+    /// <summary>
+    /// What <c>sprk_errormessage</c> holds for a profile that threw: an error code and the exception's type, never its
+    /// message. <c>sprk_errormessage</c> is metadata and holds 2,000 characters; an exception's message can carry a response
+    /// body or be any length, and a value over the limit makes Dataverse refuse the whole update, which left the row Running
+    /// (#3136 review). The full text goes to the log.
+    /// </summary>
+    internal static string ExceptionFailureMessage(Exception ex) =>
+        $"PROFILE_EXCEPTION: {ex.GetType().Name}; the message is in the service log.";
 
     private AppOnlyDocumentAnalysisPayload? ParsePayload(JsonDocument? payload)
     {
