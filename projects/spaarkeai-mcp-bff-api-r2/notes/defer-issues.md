@@ -466,3 +466,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
   - (1) `WorkingDocumentService.FinalizeAnalysisAsync` writes `statuscode` as an int, so Dataverse throws `InvalidCastException`; the error is swallowed, and no analysis has ever reached status 2 (shared code, since 2025-12).
   - (2) `NodeRunResultCollector` ignores a non-streaming completion node's `TextContent`.
 - **Fix:** write an `OptionSetValue` and report the failure; fall back to the last node's text (owner approval, because it changes what the Console shows); don't finalize an empty run. A regression test goes under `tests/integration/regression/`.
+- **PR #3767** (2026-12-05; branch `work/spaarkeai-mcp-bff-api-r2-3757`, worktree C:wt3757; commits 08151608d5 + 3c3bf89c35). The owner said "Fix all three here". Finalize writes `sprk_analysisstatus`=Completed + `sprk_completedon` (statuscode 2 was Closed/Inactive). One write-then-finalize rule covers the node and tool branches. Every AI output is concatenated. The reader decides by status + completedon. Zip +1,607 B; 99 + 2,644 + 3,011 tests pass; one adversarial review, every F-class item fixed.
+
+## D-039-2 — Attachment classification may write choice columns as int/string through the SDK path → #3761
+- **Found:** 2026-12-05, while fixing #3757 (same bug class), by reading the code; not seen at runtime.
+- **Suspect:** `AttachmentClassificationJobHandler.cs:~565` (`sprk_invoicereviewstatus`, int) and `:~535` (`sprk_classification`, string) go through `UpdateDocumentFieldsAsync`, which puts values straight onto an SDK `Entity`.
+- **Fix if confirmed:** use `OptionSetValue`, and consider a guard in `UpdateDocumentFieldsAsync`. Not r2's code; filed for its owner.
