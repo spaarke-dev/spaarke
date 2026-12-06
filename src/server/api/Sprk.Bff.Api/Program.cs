@@ -33,6 +33,8 @@ var aiConnString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"
     ?? Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
 if (AzureMonitorGuard.ShouldWireExporter(builder.Environment.EnvironmentName, aiConnString))
 {
+    // Keep this BEFORE AddTelemetryModule: that module's request-first sampler (#2158) must be registered after
+    // the distro's so it replaces it (Telemetry:Sampling; proven by Issue2158_RequestFirstSamplerTests).
     builder.Services.AddOpenTelemetry().UseAzureMonitor();
 }
 

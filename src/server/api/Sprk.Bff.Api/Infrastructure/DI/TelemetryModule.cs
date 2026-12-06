@@ -1,6 +1,7 @@
 using OpenTelemetry.Trace;
 using Sprk.Bff.Api.Configuration;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
@@ -77,6 +78,37 @@ public static class TelemetryModule
                 // registration) and emits no spans, which is the intended no-op.
                 tracing.AddRedisInstrumentation();
             });
+
+        // Request-first trace sampling (#2158, #3801). The distro's default sampler keeps 5 root traces/s in total;
+        // the scheduled jobs' parentless Dataverse and GetToken spans (about 19 root traces/s on dev) spent it, so
+        // user requests were kept about 1 time in 7–10 and lost their dependencies and logs with them.
+        // ORDER IS LOAD-BEARING: callbacks run in registration order and the last SetSampler wins. This module is
+        // registered after UseAzureMonitor() in Program.cs, so this sampler replaces the distro's — including one the
+        // distro built from OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG, which have no effect while
+        // Mode=RequestFirst. Proven against the real host by Issue2158_RequestFirstSamplerTests.
+        // Mode=Distro sets nothing and leaves the distro's sampler (and those app settings) in charge.
+        // Trace-based log sampling is untouched: logs inside a kept request are kept; logs with no trace context
+        // (scheduled-job lines, ScheduledJobHost starts no Activity, #3125) are never sampled.
+        services
+            .AddOptions<TraceSamplingOptions>()
+            .Bind(configuration.GetSection(TraceSamplingOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.ConfigureOpenTelemetryTracerProvider((sp, tracing) =>
+        {
+            var sampling = sp.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
+            sp.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))
+                .LogInformation(
+                    "Trace sampling: mode={Mode} requestRatio={RequestRatio} backgroundRatio={BackgroundRatio}",
+                    sampling.Mode, sampling.RequestRatio, sampling.BackgroundRatio);
+
+            if (sampling.Mode == TraceSamplingMode.RequestFirst)
+            {
+                tracing.SetSampler(new Sprk.Bff.Api.Telemetry.RequestFirstSampler(
+                    sampling.RequestRatio, sampling.BackgroundRatio));
+            }
+        });
 
         // ILogger scopes → Azure Monitor (#3240). OpenTelemetry leaves IncludeScopes off by default, and the
         // Azure Monitor distro (UseAzureMonitor in Program.cs) does not turn it on, so no BeginScope value
