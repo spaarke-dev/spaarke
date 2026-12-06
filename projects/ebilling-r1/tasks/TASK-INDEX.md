@@ -275,6 +275,7 @@ To begin: `work on task 001`. Wave W0-1 (001, 002, 003) and W2-1 (040, 041) have
 | 193 | ✅ [done 2026-11-23: merged c21bde55a2; Opus pass, 2 fix rounds, scoped re-check; uac-r2 APPROVED 46a89e55f8; dev -Apply on owner's go, -Verify PASS] | Retire sprk_ratecard core-record lookups (matter, project, work assignment): solution source, schema script, docs, guarded dev delete | FULL | sonnet / high | none (p-safe false, SpaarkeMaster) | 085 |
 | 194 | ✅ [done 2026-11-23: merged 96bcf65dbb; dev -Apply + -Verify PASS; ISS-045 #2997] | Take the retired extraction fields off the invoice main and quick-create forms; drop PB-013 from the seed and verify script | FULL | sonnet / high | none | 050b |
 | 195 | ✅ [done on work 2026-11-26: merged into work 652ca7c632 (fa956e7c76 + fix round 787c3a4a98, e04958d9ee); 1 Opus review pass, 5 findings fixed, scoped re-check clean; shell focus bug filed ISS-055 #3262. Reaches master with the next PR; dev needs a Console deploy and an Invoice Review page deploy (checklist AA)] | Invoice Review opens in-app on the shared modal shell (SprkModal, ADR-050) with "N of M" browse; compact one-row count cards | FULL | sonnet / high | none | 175, 095d |
+| 196 | 🔲 [open] | Procedure management page (code page like Rule Review): create and edit Procedures, versions, document upload, start drafting, publish, dates, retire; then the Procedure forms go read-only (EB-D-272) | FULL | opus / high | none | 081, 085, 116, 121 |
 
 ## Parallel Execution Plan
 
@@ -383,3 +384,4 @@ joined at 049 by `029 → 070 → 071 → 072 → 073 → 049`, and WP1 `029` ga
 | 122 | ✅ done 2026-10-26: ontology-r1 PASS, notices before/after, owner OK (EB-D-149); live on dev, -Verify 0 |
 | 118a | Builds the shared InvoiceAttachmentMarking component (file subpath export, agreed with word-add-in-r1 2026-10-21); word-add-in-r1 reviews that PR. 118 consumes it |
 | 163 | UAT sign-off |
+| 196 | Design note reviewed by uac-r2 and ontology-r1 before code; page deploy through uac-r2; Procedure forms go read-only only after the owner has checked the page on dev |

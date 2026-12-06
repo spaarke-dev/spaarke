@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="196" project="ebilling-r1">
+  <metadata>
+    <title>Procedure management page: create, edit, versions, document, drafting, publish, dates, retire</title>
+    <phase>3 Procedures (owner addition 2026-12-06)</phase>
+    <gate>blocked: design note reviewed by uac-r2 and ontology-r1 (step 1) before any code</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates a new code page (.ts/.tsx) and calls write routes that enforce I-P1..I-P5; 6+ steps.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New admin surface over a write path with security and lifecycle invariants (I-P1..I-P5, D-76, uac-r2 condition 6); needs judgment on the list read and the read-only form switch.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits SpaarkeMaster form XML for sprk_procedure (serial-only per project CLAUDE.md section 3, 2026-10-15 pipeline rule) and needs uac-r2 / ontology-r1 design review first.</parallel-reason>
+    <deps>081, 085, 116, 121</deps>
+    <tags>react, typescript, frontend, fluent-ui, dataverse</tags>
+    <estimated-effort>2-3 days, split into 196a (design note), 196b (page), 196c (form read-only + deploy) if it exceeds one reviewable change</estimated-effort>
+  </metadata>
+
+  <prompt>Build the billing administrator's Procedure management page, a Vite code page like src/solutions/RuleReview, over the existing BFF routes in ProcedureEndpoints.cs. It must cover create and edit a Procedure, add a version, upload its document, start rule drafting (then open Rule Review), publish, change dates, retire a version and retire the Procedure. Once the page is live, make the sprk_procedure main form read-only so every Procedure change goes through ProcedureService.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 19 code pages with Fluent UI v9, @spaarke/auth, and the eBilling Procedure model.</role>
+  <goal>A deployed code page (web resource sprk_procedurespage) that lets a billing administrator manage Procedures end to end without the Dataverse form, every write going through the BFF; the sprk_procedure (and sprk_procedureversion) main form read-only; tests and ui-tests passing.</goal>
+
+  <context>
+    <background>Owner decision 2026-12-06 ("Yes, add R1 task"), EB-D-272 in notes/decisions-log.md. Every Procedure change should go through ProcedureService (I-22, I-P3, I-P4), so the Procedure forms are to become read-only. But no Spaarke screen calls the Procedure write routes today: the server side (081 service, 085 rate cards, 116 per-version document and drafting) is complete, and the only clients are RecordProcedures (per-record assign, override and change) and RuleReview, which publishes rule sets and whose code says "Drafting is started from a Procedure Version, not here". Without this page, the spec's flow 2 (upload guideline, AI drafts rules, review, publish) cannot be started from a screen, and UAT (163) would fail on it. Model: notes/procedure-and-file-model.md sections 3.1, 4 and 5.1.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/solutions/RuleReview/ (copy its structure: main.tsx auth bootstrap, services/ruleSetApi.ts call/ApiResult pattern, 403 handling, reload-after-write)</file>
+      <file role="canonical-reference">src/solutions/InvoiceFiles/src/services/fileActions.ts (Stored File upload/download from a code page)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Finance/ProcedureEndpoints.cs (the routes; read only, do not change)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Procedures/ProcedureService.cs:121-140 (ProcedureCreateRequest, ProcedureUpdateRequest and the other contracts)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Finance/BillingAdminAuthorization.cs (which privilege each route asks)</file>
+      <file role="new">src/solutions/ProceduresPage/ (new code page; name per the step 1 design note)</file>
+      <file role="new">projects/ebilling-r1/notes/196-procedure-management-page.md</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedure/FormXml/main/{9cfef404-1098-43ab-9350-e46206eda08c}.xml (read-only, step 6)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedureversion/FormXml/main/{1a5ca50d-7fee-43ac-b401-9b1405beaff7}.xml (read-only, step 6)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="081" status="complete">Procedure and Procedure Version service and routes</dependency>
+      <dependency task="085" status="complete">Rate card Procedures (copy-forward on a new version)</dependency>
+      <dependency task="116" status="complete">Per-version document (PUT .../file) and drafting (POST .../draft)</dependency>
+      <dependency task="121" status="pending">Billing Administrator grants that the routes' as-the-caller checks need (PR #3818, ships in SpaarkeMaster 1.3.8.0)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Every Procedure and Procedure Version write made by this page goes through a ProcedureEndpoints route. The page never writes sprk_procedure, sprk_procedureversion, sprk_procedureassignment, sprk_ruleset or sprk_storedfile with Xrm.WebApi.</constraint>
+    <constraint source="ADR-028">The page authenticates with @spaarke/auth (initAuth before render, authenticatedFetch for every BFF call), exactly as src/solutions/RuleReview/src/main.tsx does. No raw fetch with an Authorization header.</constraint>
+    <constraint source="ADR-021">All UI in this page uses Fluent UI v9 components and semantic tokens only (no hard-coded colours), and works in light and dark themes.</constraint>
+    <constraint source="ADR-012">Reuse @spaarke/ui-components (WizardShell, FormModal, ConfirmModal, DataGrid, StatusBadge, FileUpload) for every dialog, grid, badge and upload in the page. Write no page-local copy of a shared component.</constraint>
+    <constraint source="ADR-050">Every dialog this page opens follows docs/standards/MODAL-DECISION-CRITERIA.md.</constraint>
+    <constraint source="project">The page reads its list of Procedures. ProcedureEndpoints has no list route, so the step 1 design note chooses the read path: Xrm.WebApi under docs/standards/DATA-ACCESS-DECISION-CRITERIA.md, or a new BFF list route with a section 11 justification and section 10 placement. Do not choose silently.</constraint>
+    <constraint source="project">Firm-facing text rules do not apply: this page is internal only. A server refusal shows its message and is never re-worded into success. A 409 (changed version, overlap, locked scope) reloads the Procedure and says what changed, as RuleReview does (076 re-check K3).</constraint>
+    <constraint source="project">The read-only form change (step 6) ships only after the page is live on dev and the owner has checked it, so admins always have one way to edit.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-012-shared-component-library.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>docs/standards/MODAL-DECISION-CRITERIA.md</file>
+      <file>docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md</file>
+      <file>projects/ebilling-r1/notes/procedure-and-file-model.md</file>
+      <file>projects/ebilling-r1/notes/121-procedure-role-grants.md</file>
+      <file>docs/architecture/EBILLING-FILE-STORE.md</file>
+    </files>
+    <patterns>
+      <pattern name="eBilling admin code page" location="src/solutions/RuleReview/src/">Mirror its layout (list view, detail view, command bar), service layer and 403 / 409 handling; visual direction is RuleReview's.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write notes/196-procedure-management-page.md: screens (list; Procedure detail with versions; dialogs), the route each action calls, the list read path (constraint above), where the page opens from (Billing area sitemap entry and the Procedure form), and the form read-only plan. Send it to uac-r2 and ontology-r1 and wait for both OKs before code.</step>
+    <step order="2">Scaffold the code page from RuleReview (auth bootstrap, runtime config, theme, ensureNavigatorSidePane per SPAARKE-SIDE-PANE-NAVIGATION.md) and a typed service over every ProcedureEndpoints route.</step>
+    <step order="3">Build the list and the Procedure detail: create and edit Procedure, versions list with status and dates, add version, change dates, retire version (with its preview), retire Procedure (with retire-preview).</step>
+    <step order="4">Build the version document and drafting: upload or replace the version file (PUT .../file), start drafting (POST .../draft) and open Rule Review on the Procedure's rule set; publish a version (POST .../publish).</step>
+    <step order="5">Jest tests for the service and the views; ui-tests; build; deploy to dev through uac-r2 (pages go through uac-r2's session, with the owner's go there), adding the sitemap entry.</step>
+    <step order="6">After the owner has checked the page on dev: make the sprk_procedure and sprk_procedureversion main forms read-only (every field disabled), with a link or button that opens the page. This is a SpaarkeMaster form change for the next release; on dev apply it the way 079 did (by script, owner OK).</step>
+    <step order="7">Update TASK-INDEX.md (status cell with the bracketed token), the owner testing checklist, and the 196 note.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a needed action has no ProcedureEndpoints route (for example the list read), STOP and escalate with options (Xrm.WebApi read vs a new BFF route) per root CLAUDE.md section 6 and section 11, rather than adding a route or writing to Dataverse directly.</trigger>
+    <trigger>If uac-r2 or ontology-r1 asks for a change to the Procedure write path or privileges, STOP and escalate to the owner; this task does not change BFF behaviour or roles.</trigger>
+    <trigger>If the size grows past one reviewable change, split into 196a / 196b / 196c and tell the owner before continuing.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no Procedure admin page. Grep: git grep -ln "finance/procedures" -- src/solutions src/client finds only RecordProcedures (per-record overrides) and RuleReview (rule sets only; "Drafting is started from a Procedure Version, not here").</existing>
+    <extension>No. RecordProcedures is scoped to one core record and RuleReview to one rule set; managing Procedures and their versions is a different list and lifecycle, but this page reuses their service pattern and every shared component.</extension>
+    <cost-of-doing-nothing>A billing administrator cannot create a Procedure, upload its document, start drafting, publish a version, change dates or retire from any Spaarke screen, so spec flow 2 cannot be started and UAT (163) fails; and the Procedure forms cannot be made read-only, because they would then be the only way to change a Procedure.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Create a Procedure and its first version">
+      <steps><step>As a billing administrator open {org}/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_procedurespage</step><step>Create a Guideline Procedure for a firm, add a version with a start date, upload a PDF</step></steps>
+      <expected>The Procedure and version appear with status Draft; the document shows on the version; no console errors.</expected>
+    </test>
+    <test name="Drafting opens Rule Review">
+      <steps><step>On the Draft version choose Start drafting</step></steps>
+      <expected>The job starts and Rule Review opens on the Procedure's rule set.</expected>
+    </test>
+    <test name="Locked scope is refused">
+      <steps><step>On a Procedure with a version that has been in force, change Applies to or Firm</step></steps>
+      <expected>The server's refusal is shown and the Procedure reloads; nothing changes.</expected>
+    </test>
+    <test name="Not a billing administrator">
+      <steps><step>Open the page as an internal user without the Billing Administrator role</step></steps>
+      <expected>A "billing administrators only" notice, no write buttons, no unhandled error.</expected>
+    </test>
+    <test name="Dark mode">
+      <steps><step>Switch the theme to dark and reopen the page</step></steps>
+      <expected>All text and controls readable with semantic tokens (ADR-021).</expected>
+    </test>
+    <test name="Form is read-only (after step 6)">
+      <steps><step>Open a Procedure record form as a billing administrator</step></steps>
+      <expected>Every field is read-only and the form offers a link to the Procedures page.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm install --legacy-peer-deps --no-audit --no-fund; npm run build; npm test in the page folder</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ebilling-r1/notes/196-procedure-management-page.md</output>
+    <output type="code">src/solutions/ProceduresPage/ (name per the design note)</output>
+    <output type="test">src/solutions/ProceduresPage/src/__tests__/</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedure/FormXml/main/{9cfef404-1098-43ab-9350-e46206eda08c}.xml</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedureversion/FormXml/main/{1a5ca50d-7fee-43ac-b401-9b1405beaff7}.xml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The design note has written OKs from uac-r2 and ontology-r1 before any page code is merged.</criterion>
+    <criterion testable="true">A billing administrator can, from the page alone: create a Procedure; edit its editable fields; add a version; upload or replace the version document; start drafting and reach Rule Review; publish a version; change a version's dates; retire a version; retire the Procedure with its preview.</criterion>
+    <criterion testable="true">Every write is a ProcedureEndpoints call (jest asserts the method and path per action); the page contains no Xrm.WebApi create, update or delete.</criterion>
+    <criterion testable="true">Negative: a 403 shows the billing-administrator notice; a 409 reloads and says what changed; a 400 shows the field errors; a network failure shows Retry. None shows success.</criterion>
+    <criterion testable="true">Negative: a user who is not a billing administrator sees no write button and no data beyond what the server returns.</criterion>
+    <criterion testable="true">After step 6, every field on the sprk_procedure and sprk_procedureversion main forms is read-only, and each form offers a way to open the page.</criterion>
+    <criterion testable="true">ui-tests pass on dev, dark mode included; jest and the build pass. Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Pages deploy through uac-r2's session with the owner's go (project CLAUDE.md gotcha 2026-11-27). The form change in step 6 rides the next SpaarkeMaster release after 1.3.8.0 unless applied to dev earlier by script with the owner's OK. The Procedure routes' as-the-caller checks need task 121's grants live (PR #3818 plus the live step 5).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
