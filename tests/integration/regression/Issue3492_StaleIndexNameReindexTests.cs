@@ -28,6 +28,7 @@ using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Jobs;
@@ -44,6 +45,8 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     private const string Retired = "spaarke-knowledge-index-v2";
 
     private readonly FakeDataverse _dataverse = new();
+    private readonly Mock<IRagService> _rag = new(MockBehavior.Strict);
+    private readonly List<(string Tenant, string Item, string? Document, string? Index)> _chunkRemovals = [];
     private readonly Mock<JobSubmissionService> _queue;
     private readonly List<JobContract> _queued = [];
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 6, 2, 50, 0, TimeSpan.Zero));
@@ -61,6 +64,22 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         _queue.Setup(q => q.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback<JobContract, CancellationToken>((job, _) => _queued.Add(job))
             .Returns(Task.CompletedTask);
+        RemovingOldChunks(returns: 3);
+    }
+
+    private void RemovingOldChunks(int returns = 3, Exception? throws = null)
+    {
+        var setup = _rag.Setup(r => r.DeleteSupersededFileChunksAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()));
+        if (throws is not null)
+        {
+            setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => _chunkRemovals.Add((t, i, d, x)))
+                .ThrowsAsync(throws);
+            return;
+        }
+
+        setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => _chunkRemovals.Add((t, i, d, x)))
+            .ReturnsAsync(returns);
     }
 
     private static Guid Doc(int n) => Guid.Parse($"{n:x8}-3492-4000-8000-000000000001");
@@ -69,6 +88,8 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     {
         var services = new ServiceCollection();
         services.AddSingleton(_dataverse.Service);
+        services.AddSingleton(_rag.Object);
+        services.AddSingleton<IOptions<PostUploadIndexingOptions>>(Options.Create(_indexingOptions));
         services.AddSingleton<ISearchIndexNameResolver>(new SearchIndexNameResolver(Options.Create(new AiSearchOptions { KnowledgeIndexName = Current })));
         services.AddSingleton<IPostUploadIndexingEnqueuer>(new PostUploadIndexingEnqueuer(
             Mock.Of<IFileIndexingService>(MockBehavior.Strict),
@@ -133,6 +154,10 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         payload.ItemId.Should().Be("item-1");
         payload.FileName.Should().Be("lease.pdf");
         payload.Source.Should().Be("StaleIndexNameReindex");
+
+        _chunkRemovals.Should().Equal([(Tenant, "item-1", Doc(1).ToString("D"), Retired)],
+            "the stamp is the only pointer to the old chunks, so they are removed before it is cleared");
+        Value<int>(result, "oldChunksRemoved").Should().Be(3);
     }
 
     [Fact]
@@ -163,6 +188,51 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 
         _dataverse.Row(Doc(1))["sprk_searchindexed"].Should().Be(false);
+        _queued.Should().ContainSingle();
+        _chunkRemovals.Should().BeEmpty("no index is named, so there is nowhere to remove chunks from");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ADocumentIndexedAgainSinceTheListing_IsLeftAlone()
+    {
+        _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
+        _dataverse.RestampBeforeReadBack[Doc(1)] = Current;
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        Value<int>(result, "alreadyCurrent").Should().Be(1);
+        _dataverse.Updated.Should().BeEmpty();
+        _queued.Should().BeEmpty();
+        _chunkRemovals.Should().BeEmpty();
+        _dataverse.Row(Doc(1))["sprk_searchindexname"].Should().Be(Current);
+    }
+
+    // ── the old chunks ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExecuteAsync_TheRetiredIndexIsNotAllowListed_SkipsTheRemovalAndStillReindexes()
+    {
+        _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
+        RemovingOldChunks(throws: new SdapProblemException("INDEX_NOT_ALLOWED", "Index not allowed"));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        Value<int>(result, "oldIndexUnreachable").Should().Be(1);
+        Value<int>(result, "oldChunkFaults").Should().Be(0);
+        _queued.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TheOldChunksCannotBeRemoved_CountsItAndStillReindexes()
+    {
+        _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
+        RemovingOldChunks(throws: new InvalidOperationException("delete refused"));
+
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        Value<int>(result, "oldChunkFaults").Should().Be(1);
+        _dataverse.Row(Doc(1))["sprk_searchindexed"].Should().Be(false, "search visibility comes first; the leftover chunks are logged");
         _queued.Should().ContainSingle();
     }
 
@@ -197,15 +267,20 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_IndexingSwitchedOff_MarksNotIndexedAndQueuesNothing()
+    public async Task ExecuteAsync_IndexingSwitchedOff_SkipsTheRunAndTouchesNothing()
     {
+        // Marking now would leave the documents "not indexed" for good: nothing re-indexes them when indexing comes back on.
         _indexingOptions.PostUploadEnqueueEnabled = false;
         _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
 
-        await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+        var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 
-        _dataverse.Row(Doc(1))["sprk_searchindexed"].Should().Be(false);
+        result.Skipped.Should().BeTrue();
+        Value<string>(result, "skippedReason").Should().Be("indexing-disabled");
+        _dataverse.Row(Doc(1))["sprk_searchindexed"].Should().Be(true);
+        _dataverse.Updated.Should().BeEmpty();
         _queued.Should().BeEmpty();
+        _chunkRemovals.Should().BeEmpty();
     }
 
     // ── failures ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -218,8 +293,9 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         _dataverse.Add(Doc(2), indexed: true, indexName: Retired);
         _queue.Setup(q => q.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new ServiceBusException("queue unavailable", ServiceBusFailureReason.ServiceCommunicationProblem));
+        var runId = Guid.NewGuid();   // the host's retry of a run keeps its id
 
-        var act = () => CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+        var act = () => CreateJob().ExecuteAsync(Run(runId), CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         var row = _dataverse.Row(Doc(1));
@@ -231,9 +307,30 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         _queue.Setup(q => q.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback<JobContract, CancellationToken>((job, _) => _queued.Add(job))
             .Returns(Task.CompletedTask);
-        var retry = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
+        var retry = await CreateJob().ExecuteAsync(Run(runId), CancellationToken.None);
 
         Value<int>(retry, "requeued").Should().Be(2);
+        _queued.Select(j => j.IdempotencyKey).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TheRunIsCancelledWhileQueueing_PutsTheStampBackDespiteTheCancelledToken()
+    {
+        _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
+        using var run = new CancellationTokenSource();
+        _queue.Setup(q => q.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns(async (JobContract _, CancellationToken _) =>
+            {
+                await run.CancelAsync();
+                throw new OperationCanceledException(run.Token);
+            });
+
+        var act = () => CreateJob().ExecuteAsync(Run(), run.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        var row = _dataverse.Row(Doc(1));
+        row["sprk_searchindexed"].Should().Be(true, "a stamp left cleared and unqueued would never be picked up again");
+        row["sprk_searchindexname"].Should().Be(Retired);
     }
 
     [Fact]
@@ -297,6 +394,16 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     }
 
     [Theory]
+    [InlineData(10_000, 5000)]
+    [InlineData(0, 1)]
+    public async Task ExecuteAsync_ACapOutsideDataversesLimits_IsClamped(int configured, int expectedTop)
+    {
+        await CreateJob(max: configured).ExecuteAsync(Run(), CancellationToken.None);
+
+        _dataverse.LastTopCount.Should().Be(expectedTop);
+    }
+
+    [Theory]
     [InlineData(false, Tenant, true, "disabled")]
     [InlineData(true, null, true, "no-tenant-configured")]
     [InlineData(true, Tenant, false, "ai-search-unavailable")]
@@ -342,7 +449,8 @@ public sealed class Issue3492_StaleIndexNameReindexTests
 
     /// <summary>
     /// <c>sprk_document</c> rows, the job's query evaluated the way Dataverse does (text compared without letter case; "not equal"
-    /// never matches an empty column), and by-id updates where <see cref="DBNull"/> clears a column.
+    /// here never matches an empty column, the stricter reading — the job names the empty case on its own, so it holds either way),
+    /// by-id reads, and by-id updates where <see cref="DBNull"/> clears a column and a cancelled token fails, as the live client does.
     /// </summary>
     private sealed class FakeDataverse
     {
@@ -354,12 +462,19 @@ public sealed class Issue3492_StaleIndexNameReindexTests
             var mock = new Mock<IGenericEntityService>(MockBehavior.Strict);
             mock.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression query, CancellationToken _) => List(query));
+            mock.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string table, Guid id, string[] columns, CancellationToken _) => Read(table, id, columns));
             mock.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) => Update(table, id, fields));
+                .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken ct) => Update(table, id, fields, ct));
             Service = mock.Object;
         }
 
         public IGenericEntityService Service { get; }
+
+        /// <summary>Documents indexed again (to this index name) between the listing and the job's read-back.</summary>
+        public Dictionary<Guid, string> RestampBeforeReadBack { get; } = [];
+
+        public int? LastTopCount { get; private set; }
 
         public List<Guid> Updated { get; } = [];
 
@@ -405,6 +520,7 @@ public sealed class Issue3492_StaleIndexNameReindexTests
             }
 
             query.EntityName.Should().Be("sprk_document");
+            LastTopCount = query.TopCount;
             var rows = _rows.Where(r => Matches(query.Criteria, r.Value));
             foreach (var order in query.Orders)
             {
@@ -443,10 +559,10 @@ public sealed class Issue3492_StaleIndexNameReindexTests
                 ? string.Equals(text, otherText, StringComparison.OrdinalIgnoreCase)
                 : Equals(value, other);
 
-        private static Entity ToEntity(Guid id, Dictionary<string, object?> row, ColumnSet columns)
+        private static Entity ToEntity(Guid id, Dictionary<string, object?> row, IEnumerable<string> columns)
         {
             var entity = new Entity("sprk_document", id);
-            foreach (var column in columns.Columns)
+            foreach (var column in columns)
             {
                 if (row[column] is { } value)
                 {
@@ -457,9 +573,24 @@ public sealed class Issue3492_StaleIndexNameReindexTests
             return entity;
         }
 
-        private Task Update(string table, Guid id, Dictionary<string, object> fields)
+        private static Entity ToEntity(Guid id, Dictionary<string, object?> row, ColumnSet columns) => ToEntity(id, row, columns.Columns);
+
+        private Entity Read(string table, Guid id, string[] columns)
         {
             table.Should().Be("sprk_document");
+            if (RestampBeforeReadBack.Remove(id, out var index))
+            {
+                _rows[id]["sprk_searchindexed"] = true;
+                _rows[id]["sprk_searchindexname"] = index;
+            }
+
+            return ToEntity(id, _rows[id], columns);
+        }
+
+        private Task Update(string table, Guid id, Dictionary<string, object> fields, CancellationToken ct)
+        {
+            table.Should().Be("sprk_document");
+            ct.ThrowIfCancellationRequested();
             if (UpdateFailures.Contains(id))
             {
                 throw new InvalidOperationException("Dataverse refused the update");
