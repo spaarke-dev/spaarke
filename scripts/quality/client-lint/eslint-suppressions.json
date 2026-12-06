@@ -212,7 +212,7 @@
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/RedlineViewerWidget.tsx": {
