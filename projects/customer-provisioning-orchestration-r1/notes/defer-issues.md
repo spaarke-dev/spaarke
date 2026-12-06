@@ -1883,6 +1883,37 @@ On a null request link, mark the run cancelled ("service request deleted") befor
 
 ---
 
+### ISS-077 — Deploy-ControlPlane.ps1 does not refuse a Worker whose H7b procedure needs a SpaarkeMaster release that is not yet published
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-06 (taken over from word-add-in-r1) |
+| **Source** | Review of #3777 (task 154); same gap as #3762 procedure 14 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3779 |
+
+**Description**
+
+H7b procedure 14 (#3762) needs SpaarkeMaster 1.3.6.0; procedure 15 (#3777) needs 1.3.7.0. The rule "no Worker at procedure N before release R is the published dataverse-solutions-latest.json" is prose only (guide 7.11).
+
+**Failure:** a Worker deployed before its release is published stops every run at H7b (Resumable refusal) until the release is published or the Worker is rolled back.
+
+**Entry-points**
+
+- scripts/provisioning/Deploy-ControlPlane.ps1
+- SecureRecordSetupProcedure / H7bSecureRecordSetupHandler procedure version
+
+**Suggested fix**
+
+A code constant (minimum SpaarkeMaster release per procedure version) read by Deploy-ControlPlane.ps1, which reads dataverse-solutions-latest.json and refuses below it; Pester test with must-fire / must-not-fire.
+
+**Estimated effort**: hours
+**Blockers**: none
+**Related**: #3762, #3777
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
