@@ -488,6 +488,12 @@ public static class AnalysisServicesModule
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
 
+        // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
+        // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by
+        // DailyBriefingEndpoints.RenderForCallerAsync (the MCP briefing tool). It has no AI dependency, so it is registered here, not behind
+        // the compound AI gate: the tool resolves it before the composite (which is the Null peer when AI is off) answers its 503.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>();
+
         // B4 — IChatDataverseRepository + ChatDataverseRepository
         // (deps: IGenericEntityService, ILogger — all unconditional).
         services.AddScoped<IChatDataverseRepository, ChatDataverseRepository>();
