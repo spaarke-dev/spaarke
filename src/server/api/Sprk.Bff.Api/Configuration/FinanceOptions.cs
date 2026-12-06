@@ -18,17 +18,7 @@ public class FinanceOptions
     public decimal ClassificationConfidenceThreshold { get; set; } = 0.5m;
 
     /// <summary>
-    /// Fire BudgetWarning signal at this percentage of budget consumed.
-    /// </summary>
-    public decimal BudgetWarningPercentage { get; set; } = 80m;
-
-    /// <summary>
-    /// Fire VelocitySpike signal when spend increases by this percentage month-over-month.
-    /// </summary>
-    public decimal VelocitySpikePct { get; set; } = 50m;
-
-    /// <summary>
-    /// Finance summary cache TTL in minutes. Explicit invalidation is primary; TTL is safety net.
+    /// Finance summary cache TTL in minutes. Nothing calls the summary invalidation, so this TTL is how a cached summary refreshes.
     /// </summary>
     public int FinanceSummaryCacheTtlMinutes { get; set; } = 5;
 

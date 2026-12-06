@@ -1278,7 +1278,7 @@ internal static class InheritedAccessPermission
     /// <c>sprk_scope</c> (<see cref="Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn"/>) and <c>sprk_firm</c> join
     /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
     /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
-    /// not ask this refusal. A rule set's other columns are ordinary data.</item>
+    /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>

@@ -24,8 +24,7 @@ public static class FinanceModule
         // Finance Intelligence Module Configuration (ADR-013: Extend BFF)
         // ============================================================================
         // Bind FinanceOptions from "Finance" configuration section
-        // Provides: ClassificationConfidenceThreshold, BudgetWarningPercentage,
-        //           VelocitySpikePct, FinanceSummaryCacheTtlMinutes
+        // Provides: ClassificationConfidenceThreshold, FinanceSummaryCacheTtlMinutes (and the file store settings)
         // task 061 fail-fast sweep: canonical AddOptions chain with ValidateOnStart. No member is required (all have
         // safe defaults).
         // ebilling-r1 tasks 092 and 124 retired both eBilling SPE container keys (Finance:EbillingOutputContainerId and
@@ -353,8 +352,8 @@ public static class FinanceModule
         // Scoped: composes financial summary for a matter from multiple sources
         // Sources: latest ToDate snapshot, active signals (last 30 days), recent invoices (last 5)
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)
-        // Invalidation: TTL only. InvalidateSummaryAsync has had no caller since the snapshot job was retired
-        // (ebilling-r1 task 197); nothing writes snapshots any more, tracked as ISS-063 (#3832).
+        // Invalidation: TTL only. InvalidateSummaryAsync has no caller (the retired snapshot job never called it either);
+        // nothing writes snapshots any more, tracked as ISS-063 (#3832).
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
         // ============================================================================

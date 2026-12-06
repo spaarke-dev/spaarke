@@ -40,7 +40,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 
 3. **Extraction and persistence** (`InvoiceSubmissionProcessing` job, ebilling-r1 049): the submission job reads the invoice through `IInvoiceAi.ReadInvoiceAsync` (a Content Understanding custom analyzer; fail-closed), evaluates it, and its persister is the one writer that creates `sprk_invoice` and its lines. The legacy `InvoiceExtraction` job (`InvoiceExtractionJobHandler`, gpt-4o through a by-name playbook, `InvoiceAnalysisService.ExtractInvoiceFactsAsync`, `FinanceExtraction` / PB-013) was deleted by ebilling-r1 task 050b (D-71): nothing enqueues it, no handler is registered for it, and `FinanceOptions.ExtractionDeploymentName` / `InvoiceExtractionPlaybookId` are gone. A message of that type left on a queue now dead-letters as having no handler.
 
-4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceRollupService.ComputeVelocityPct` (`(current - prior) / prior * 100`; null when prior = 0). Called by the subgrid parent rollup web resource and by the finance rollup routes.
+4. **Rollup**: `FinanceRollupService.RecalculateMatterAsync` denormalizes 9 fields onto `sprk_matter`/`sprk_project` (totalSpendToDate, invoiceCount, monthlySpendCurrent, totalBudget, remainingBudget, budgetUtilizationPercent, monthOverMonthVelocity, averageInvoiceAmount, monthlySpendTimeline JSON) from the counted invoices. MoM velocity is `FinanceRollupService.ComputeVelocityPct` (`(current - prior) / prior * 100`; null when prior = 0). Called by the subgrid parent rollup web resource, the finance rollup routes and `SignalReevaluationJob`.
 
 5. **Indexing** (`InvoiceIndexing` job): Embeds invoice content into `spaarke-invoices-dev` index (3072-dim `text-embedding-3-large` vectors) with contextual metadata header prepended to each chunk.
 
@@ -82,7 +82,7 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 - **sprk_billingevent**: canonical financial fact (one per invoice line); `VisibilityState` set deterministically to `Invoiced` by handler code, never by AI
 - **sprk_budget**: 1:N to matter/project across fiscal cycles; total budget = SUM of all records (not TopCount=1)
 - **sprk_spendsnapshot**: pre-computed aggregation; 5-field composite alternate key (no writer since task 197; see "Spend Snapshots and Spend Signals (retired)")
-- **sprk_spendsignal**: threshold alerts; deterministic GUID for idempotent upsert
+- **sprk_spendsignal**: threshold alerts (no writer since task 197; `FinanceSummaryService` still reads it, ISS-063)
 
 **Budget variance**: positive = under budget; negative = over budget.
 **Velocity**: `(current month - prior month) / prior month * 100`. Null when prior = 0.
@@ -128,7 +128,7 @@ Per ADR-009: Redis-first with graceful degradation — cache failures are logged
 
 5. **ServiceClient cast required**: `FinanceSummaryService` casts `IDataverseService` to `DataverseServiceClientImpl` for QueryExpression access. Unit tests must mock `IFinanceSummaryService` directly.
 
-6. **Signal deduplication via deterministic GUID**: Re-evaluation updates existing signals rather than creating duplicates. The GUID is derived from `matterId XOR signalType` with version 4 bits set.
+6. **Spend signals (retired)**: the deterministic-GUID re-evaluation of `sprk_spendsignal` went with `SignalEvaluationService` (task 197); nothing writes spend signals now.
 
 7. **BudgetWarning suppressed when BudgetExceeded fires**: The warning rule explicitly checks `ratio < 1.0m` to avoid double-signaling when budget is exceeded.
 
