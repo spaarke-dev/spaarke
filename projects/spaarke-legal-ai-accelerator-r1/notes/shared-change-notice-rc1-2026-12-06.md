@@ -1,0 +1,51 @@
+# Shared-change notice: accelerator RC1 (2026-12-06)
+
+The owner's rule (2026-12-06): "it is important that there is coordination between the AI related projects so that any shared files OR shared processes are aligned and consistent."
+
+This note lists every change in accelerator RC1 that touches something another AI project also uses. It is grouped by the D7 single-sourced items in `projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md`.
+
+Sent to:
+- spaarke-ai-platform-consolidation-r1 (builds the D7 drift checks)
+- intake-pipeline-r1
+- specialist-legal-agents-r1
+- accelerator-claude-r2
+
+None of these changes lands on master until the affected owners have replied.
+
+## D7-1: the NDA standard (content owner: intake-r1; the accelerator writes the playbook text)
+
+| Change | Status | Who else must change |
+|---|---|---|
+| **Mutual v1.3** replaces Mutual v1.2. It has 24 topics; 20 carry model language and 4 are `Model language: n/a`. It was written from Fable-level research using CC BY sources (Common Paper, Bonterms). | Draft at `notes/nda-playbooks-rc1/`; `CHANGES.md` lists the changes by topic | BFF (`PinnedNdaStandard.cs`, embedded resource, parity test, "Mutual v1.2" stamps, seam/live tests). claude-r2's v1 kit, whose positions seed comes from this standard |
+| New one-sided baselines: **Receiving v1.0** (20 topics) and **Disclosing v1.0** (24 topics) | Draft, same folder | The server reviews mutual only today. It must either add side selection or record this as a known difference between the editions |
+| Proposed order: (1) accelerator cleanup PR; (2) content PR adds v1.3 and the side baselines and keeps the v1.2 file; (3) BFF PR moves to v1.3; (4) the accelerator deletes v1.2 | Proposed 2026-12-06; waiting on intake and the specialist | — |
+
+## D7-2: deterministic engines (`src/accelerators` is the source)
+
+The CLI contract is unchanged. Every change is additive:
+- `playbook_parse.py` reads `Model language: n/a`, `none` or `-` as "no clause by design". The parse output gains `model_language_na: true`, an optional field in `legal-playbook.schema.json`.
+- `playbook_parse.py --check-plan plan.json` is a new mode. It returns `{checked, violations, ...}` and exits 4 on violations, 2 on an unreadable plan. Review fixes in progress add `warnings`, `unchecked` and `skipped` lists.
+- `ooxml_redline.py`, `check_outputs.py` and `edit-plan.schema.json` are unchanged.
+
+Intake's engine image builds from these files, so it picks the changes up at its next build.
+
+## D7-3: positions schema and topic ids (content owner: specialist)
+
+- Topic ids are unchanged. All three RC1 playbooks parse against the same `topics.yaml`.
+- The Receiving baseline covers 20 of the 24 topics. Topics that do not apply to a one-sided receiving NDA are omitted by design.
+- The only schema change is the optional field `model_language_na`.
+
+## D7-4: review rules (skill text owner: accelerator; Action prompt owner: intake)
+
+These rules change in the Cowork skill text. The `agreement-edit-plan` Action prompt should match them, or the drift check should flag the gap:
+
+1. **Model language is inserted word for word.** When a clause is missing or must be replaced, the edit inserts the playbook's model language unchanged, except that party role names are changed to the agreement's own defined terms. Wording already in the clause is not inserted again. This is checked by `playbook_parse.py --check-plan`.
+2. **`Model language: n/a` means no clause by design.** The review does not insert a clause for that topic.
+3. **No disclaimers on outputs.** Only the provenance line naming the playbook applied remains (owner, 2026-12-04).
+4. **The shipped baseline's provenance line is produced by the parser, not by prose.** The fix is in progress.
+
+## D7-5: package rules
+
+- The plugin is renamed from `spaarke-nda-mvp` to `spaarke-nda`, giving the new app id `622bf89e-afd3-5a07-bc95-c3dbb235a77c`.
+- The package build marks the plugin NOT UPLOADABLE until the register has a row for it. UAT uses skill folders, so no tenant upload happens now. Any plugin upload gets an R4 row first.
+- `check-copilot-packages.py` runs on every build. Release-candidate and release builds run in product mode.

@@ -35,6 +35,7 @@
 - **intake-pipeline-r1**: engine CLI contract. **accelerator-claude-r2**: separate project, same D7 rules.
 
 ## Standing directives (owner) — keep until revoked
+- **Cross-project alignment** (owner 2026-12-06): "it is important that there is coordination between the AI related projects so that any shared files OR shared processes are aligned and consistent." Before any PR changes a shared file or process (D7 items: NDA standard, engines, positions schema/topic ids, review rules, package rules), send a shared-change notice to every consumer + consolidation and land in an agreed order. Current notice: `notes/shared-change-notice-rc1-2026-12-06.md`.
 - Never commit secrets. Keep the Corteva NDA and the real RPX/Helios NDA out of the repo. Never upload `answer-key/`.
 - Never run python in Bash; use `C:\Python313\python.exe -B` from PowerShell. No bare `git stash`.
 - Sub-agents can't write `.claude/`. Every Agent launch states a model. Reviewer agents never checkout in our worktree.
