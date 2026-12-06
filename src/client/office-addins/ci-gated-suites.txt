@@ -486,3 +486,6 @@ packaging/__tests__/siteCaching.test.ts
 # --- Task 151 (owner 2026-12-03): no false 'Unsaved attachments' after an email save; reasons named ---
 shared/taskpane/components/__tests__/SaveFlow.firstSaveAttachmentsSettle.test.tsx
 shared/taskpane/services/__tests__/savedEmailAttachments.firstSaveReasons.test.ts
+# --- #3102: one shared taskpane mount; the shared Microsoft To Do icon by exact alias ---
+shared/taskpane/__tests__/startTaskpane.test.tsx
+shared/taskpane/components/__tests__/MicrosoftToDoIcon.alias.test.tsx
