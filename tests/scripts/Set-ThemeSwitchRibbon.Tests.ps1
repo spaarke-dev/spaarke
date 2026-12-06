@@ -146,9 +146,11 @@ Describe 'the Theme switch definition (acceptance: two locations, Light and Dark
         @{ Name = 'a switch with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeMenu16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
         @{ Name = 'a menu choice with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeDark16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
         @{ Name = 'a named modern icon'; Old = 'ModernImage="$webresource:sprk_ThemeLight16.svg"'; New = 'ModernImage="Permissions"'; Expect = 'no $webresource: ModernImage' }
+        @{ Name = 'a choice that does not pass the form'; Old = "<StringParameter Value=`"dark`" />`n          <CrmParameter Value=`"PrimaryControl`" />"; New = '<StringParameter Value="dark" />'; Expect = 'must pass exactly the theme and then CrmParameter PrimaryControl' }
+        @{ Name = 'a choice that passes the grid instead of the form'; Old = '<CrmParameter Value="PrimaryControl" />'; New = '<CrmParameter Value="SelectedControl" />'; Expect = 'must pass exactly the theme and then CrmParameter PrimaryControl' }
     ) {
         $path = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.xml')
-        $text = (Get-Content -Raw -LiteralPath $script:Template)
+        $text = (Get-Content -Raw -LiteralPath $script:Template).Replace("`r`n", "`n")
         $text.Contains($Old) | Should -BeTrue
         Set-Content -LiteralPath $path -Value $text.Replace($Old, $New) -NoNewline
         $failures = Test-ThemeSwitchFragment (Get-ThemeSwitchFragment 'sprk_matter' $path) 'sprk_matter'

@@ -50,6 +50,7 @@ import {
   scaleTheme,
   useUiScale,
   ThemeToggle,
+  resumeThemeDialogRecord,
 } from "@spaarke/ui-components";
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
@@ -211,6 +212,13 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
     !props.worktype &&
     !props.activeWorkType &&
     !props.subDomain;
+
+  // spaarke-mda-darkmode-theme-r3 (owner, 2026-12-06): the Dark Mode button on a record dialog opened from the
+  // Console reloads the Console into the new theme; reopen that record's dialog once, at full page only.
+  React.useEffect(() => {
+    if (isFullPage) resumeThemeDialogRecord();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
+  }, []);
 
   const initialComposeDocument: ComposeDocumentRef | null =
     props.composeMode === "editor" && props.speDriveItemId

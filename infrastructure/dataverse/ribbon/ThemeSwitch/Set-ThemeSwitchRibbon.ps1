@@ -263,6 +263,9 @@ function Test-ThemeSwitchFragment([xml] $Fragment, [string] $Table) {
     foreach ($f in @($root.SelectNodes('//*[local-name()="JavaScriptFunction"]'))) {
         $value = $f.SelectSingleNode('*[local-name()="StringParameter"]').GetAttribute('Value')
         if ($f.GetAttribute('FunctionName') -ne 'Spaarke.Theme.setTheme' -or @('light', 'dark') -notcontains $value) { $failures.Add("command calls $($f.GetAttribute('FunctionName'))($value); only Spaarke.Theme.setTheme('light'|'dark') is allowed") }
+        # setTheme reopens a record dialog the reload closes only when it is handed the form (owner, 2026-12-06).
+        $parameters = @($f.SelectNodes('*') | ForEach-Object { "$($_.LocalName)=$($_.GetAttribute('Value'))" })
+        if ($parameters.Count -ne 2 -or $parameters[1] -ne 'CrmParameter=PrimaryControl') { $failures.Add("command Spaarke.Theme.setTheme($value) must pass exactly the theme and then CrmParameter PrimaryControl (found: $($parameters -join ', '))") }
     }
     return , $failures
 }
