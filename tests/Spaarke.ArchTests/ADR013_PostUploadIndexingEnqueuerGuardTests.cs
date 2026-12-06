@@ -48,6 +48,8 @@ public class ADR013_PostUploadIndexingEnqueuerGuardTests
             "Inbound email-to-document indexing, resolved from a per-operation scope (GetRequiredService); needs a facade method.",
         ["Sprk.Bff.Api.Services.Compose.ComposeService"] =
             "Compose save re-indexes the saved version (constructor-injected enqueuer, VersionDiscriminator per save); needs a facade method.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService"] =
+            "Console intake (merged from master with FR-14 after this guard was written): passes the enqueuer, constructor-injected, to the shared document-create helper for the chat upload it turns into a request; needs a facade method.",
         ["Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker"] =
             "Office add-in finalize indexes the MI-written file, resolved from a per-operation scope (GetRequiredService); needs a facade method.",
     };
