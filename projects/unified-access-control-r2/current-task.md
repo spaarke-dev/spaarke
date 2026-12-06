@@ -5,7 +5,7 @@
 > - **History:** git log of this file. **Earlier checkpoints:** `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md`.
 > - **NOTE:** master is ahead of this work branch on project files. Read master's TASK-INDEX and README for task status (master's TASK-INDEX still shows 191b–f and 193 as open/wip although merged: flip at 191 close).
 
-> **Last Updated**: 2026-12-06 ~18:45Z (desktop session `uac-r2`; 191i 5–7 done, step 8 awaits owner go; #1548 implementer running full unit suite; awaiting D-57 reload minute from spa-r4). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
+> **Last Updated**: 2026-12-06 ~19:20Z (desktop session `uac-r2`; 191i 5–7 done, step 8 awaits owner go; #1548 commit 7a37a86556 in C:/wt1548, final report requested from agent aff05136b4a18a661; D-57 PASS; #3811 filed). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -49,7 +49,9 @@
 - #3789 (re-file write conditional on its read version; ours). #3792 (Dataverse transport failure → 503). #3747 document primary rank (count dev rows first; the re-own needs an owner go). #3444 part 1; #3264 D-43; #3265 D-44 + #3315 D-47; #3391/#3390 repair jobs fail each dev run.
 - Promised 2026-12-06: #3789 this week, after #1548 (told word-add-in: no wait for 158; new "changed since plan" outcome = skip-and-report). #1044: run 152 live gate (team-owned to-do in its creator's briefing) then close. #2800: delete external to-do routes once spa-r4 confirms no caller in the LIVE SPA (route list). #3153 D-39: send spa-r4 the server shape (per-tab entitlements in /me) next week. D-58 #3744: spa-r4 implements, I gate.
 - #3806 (ontology-r1, GET /api/communications/templates): design OK with 4 changes sent (503 not 502; truncated flag at 500; resolver must refuse home-directory tokens + test; strict app-only mock; /draft zero-reads test). Gate their PR.
-- D-57 open question: the only documents-module fetches today (16:21-16:22Z) logged "0 of 0 own service request(s)"; spa-r4 is getting the owner to reload as Tony Howe with the UTC minute; check for N >= 1.
+- D-57: PASS 18:57:01Z ("2 of 2 own service request(s)", 5/7 rows, 2 own_restricted hidden); spa-r4 told. Portal perf (owner report): no regression vs the #2845 baseline; repeated per-request reads + 3 parallel Organization.svc calls on notifications filed as #3811 (mine, BFF access resolution).
+- ebilling 121 Q1 (A) + Q2 (a) SENT to ebilling-r1 (e0d6279d0a); its PR comes to me for the gate.
+- word-add-in 158: owner chose (ii) narrow mirror (one classifier; hand-linked docs get no write). My gate adds: no write on any path, unknown sourcetype = hand-linked, a single classifier method. Built in their part 2C1.
 
 ## Scratch
 - Keep: `C:/wtdep64` (live), `C:/wtdep63` (rollback), `C:/wtdep62`, `C:/wtdep61`, `C:/wtdep53`, `C:/wt191e` (merged; removable), `C:/wtoq1` (merged; removable), `C:/wt3721`, `C:/wtrib`, `C:/wtsz` (master checkout, detached), reviewer throwaway `C:/wtr3777` (at 038df139a2), `C:/wtadv1`. Remove worktrees only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
