@@ -150,6 +150,130 @@ public sealed class ExternalEventResolverFieldsWriteTests
         body["sprk_regardingrecordname"].Should().Be(string.Empty, "a 404 keeps the empty name; only a failed read refuses");
     }
 
+    // ── DI-058 (#3600): the fifth ADR-024 resolver field, the root's reference number ──────────────────────────
+    //
+    // The number column is the one the root's sprk_recordtype_ref row names in sprk_regardingrecordnumberfield; it is read in
+    // the SAME single read of the root that gives the display name (no extra round trip) and written in the same create POST.
+    // A root whose catalog row names no number column, or whose number is empty, writes nothing for the field.
+
+    public static TheoryData<ExternalDataService.TodoRootKind, string> RootsWithNumberColumns() => new()
+    {
+        { ExternalDataService.TodoRootKind.Project, "sprk_projectnumber" },
+        { ExternalDataService.TodoRootKind.Matter, "sprk_matternumber" },
+        { ExternalDataService.TodoRootKind.WorkAssignment, "sprk_workassignmentnumber" },
+    };
+
+    private static CreateExternalTodoRequest ValidTodo() => new() { SprkName = "Respond", SprkDuedate = "2026-12-01" };
+
+    [Theory]
+    [MemberData(nameof(RootsWithNumberColumns))]
+    public async Task CreateEvent_WritesTheRootsReferenceNumber_ReadInTheSameRootRead(
+        ExternalDataService.TodoRootKind kind, string numberField)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(kind)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.Row, numberField: numberField, number: "REF-0042");
+
+        await service.CreateEventAsync(kind, RootId, ValidRequest(), Team, Creator());
+
+        var body = Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!);
+        body["sprk_regardingrecordnumber"].Should().Be("REF-0042");
+        RootReads(wire, binding).Should().ContainSingle("the number rides on the one read of the root, not a second one")
+            .Which.Should().Contain($"$select={binding.DisplayNameAttribute},{numberField}");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootsWithNumberColumns))]
+    public async Task CreateTodo_WritesTheRootsReferenceNumber_ReadInTheSameRootRead(
+        ExternalDataService.TodoRootKind kind, string numberField)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(kind)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.Row, numberField: numberField, number: "REF-0042");
+
+        await service.CreateTodoAsync(kind, RootId, ValidTodo(), Team, callerContactId: null, Creator());
+
+        var body = Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!);
+        body["sprk_regardingrecordnumber"].Should().Be("REF-0042");
+        RootReads(wire, binding).Should().ContainSingle().Which.Should().Contain($"$select={binding.DisplayNameAttribute},{numberField}");
+    }
+
+    [Theory]
+    [InlineData("event", "")]
+    [InlineData("event", "   ")]
+    [InlineData("todo", "")]
+    [InlineData("todo", "   ")]
+    public async Task Create_WithAnEmptyRootNumber_WritesNoNumberField_AndDoesNotFail(string row, string emptyNumber)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.Row, numberField: "sprk_matternumber", number: emptyNumber);
+
+        if (row == "event")
+            await service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+        else
+            await service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        var body = Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!);
+        body.Should().NotContainKey("sprk_regardingrecordnumber");
+        body.Should().ContainKeys("sprk_regardingrecordid", "sprk_regardingrecordname", "sprk_regardingrecordurl");
+    }
+
+    [Theory]
+    [InlineData("event")]
+    [InlineData("todo")]
+    public async Task Create_ForARootWhoseCatalogRowNamesNoNumberColumn_WritesNoNumberField_AndSelectsOnlyTheName(string row)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Project)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.Row, numberField: null, number: "IGNORED-1");
+
+        if (row == "event")
+            await service.CreateEventAsync(ExternalDataService.TodoRootKind.Project, RootId, ValidRequest(), Team, Creator());
+        else
+            await service.CreateTodoAsync(ExternalDataService.TodoRootKind.Project, RootId, ValidTodo(), Team, null, Creator());
+
+        Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!).Should().NotContainKey("sprk_regardingrecordnumber");
+        RootReads(wire, binding).Should().ContainSingle().Which.Should().EndWith($"$select={binding.DisplayNameAttribute}");
+    }
+
+    [Theory]
+    [InlineData("event")]
+    [InlineData("todo")]
+    public async Task Create_WhenNoRecordTypeRowIsConfigured_WritesNoNumberField(string row)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.None, numberField: "sprk_matternumber", number: "REF-1");
+
+        if (row == "event")
+            await service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+        else
+            await service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!).Should().NotContainKey("sprk_regardingrecordnumber");
+    }
+
+    [Theory]
+    [InlineData("event", "event_root_unreadable")]
+    [InlineData("todo", "todo_root_unreadable")]
+    public async Task Create_WhenTheRootReadFails_StillRefuses503WithTheRootCode_AndPostsNothing(string row, string code)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(
+            binding, RecordTypeAnswer.Row, RootAnswer.Fault, numberField: "sprk_matternumber", number: "REF-1");
+
+        var act = row == "event"
+            ? (Func<Task>)(() => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator()))
+            : () => service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        var refused = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refused.StatusCode.Should().Be(503);
+        refused.Code.Should().Be(code);
+        wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    private static List<string> RootReads(RecordingHandler wire, ExternalDataService.TodoRootBinding binding) =>
+        wire.Requests
+            .Where(r => r.Method == HttpMethod.Get && Uri.UnescapeDataString(r.Url).Contains($"/{binding.EntitySet}({RootId})"))
+            .Select(r => Uri.UnescapeDataString(r.Url))
+            .ToList();
+
     // ── An invalid request makes no Dataverse call at all ──────────────────────────────────────────────────────
 
     [Fact]
@@ -210,19 +334,25 @@ public sealed class ExternalEventResolverFieldsWriteTests
     }
 
     private static (ExternalDataService Service, RecordingHandler Wire, ListLogger Log) NewService(
-        ExternalDataService.TodoRootBinding binding, RecordTypeAnswer recordType, RootAnswer root = RootAnswer.Name)
+        ExternalDataService.TodoRootBinding binding, RecordTypeAnswer recordType, RootAnswer root = RootAnswer.Name,
+        string? numberField = null, string? number = null)
     {
         var wire = new RecordingHandler(request =>
         {
             var url = Uri.UnescapeDataString(request.RequestUri!.AbsoluteUri);
             if (request.Method == HttpMethod.Post)
-                return Json(HttpStatusCode.Created, $"{{\"sprk_eventid\":\"{Guid.NewGuid():D}\",\"sprk_eventname\":\"Hearing\"}}");
+                return Json(HttpStatusCode.Created,
+                    $"{{\"sprk_eventid\":\"{Guid.NewGuid():D}\",\"sprk_eventname\":\"Hearing\",\"sprk_todoid\":\"{Guid.NewGuid():D}\",\"sprk_name\":\"Respond\"}}");
             if (url.Contains("/sprk_recordtype_refs?"))
             {
+                // Like Dataverse, answer the number-field column only when the read selected it.
+                var numberFieldJson = numberField is not null && url.Contains("sprk_regardingrecordnumberfield")
+                    ? $",\"sprk_regardingrecordnumberfield\":\"{numberField}\""
+                    : string.Empty;
                 return recordType switch
                 {
                     RecordTypeAnswer.Row => Json(HttpStatusCode.OK,
-                        $"{{\"value\":[{{\"sprk_recordtype_refid\":\"{TypeRef:D}\",\"sprk_recorddisplayname\":\"Root\"}}]}}"),
+                        $"{{\"value\":[{{\"sprk_recordtype_refid\":\"{TypeRef:D}\",\"sprk_recorddisplayname\":\"Root\"{numberFieldJson}}}]}}"),
                     RecordTypeAnswer.None => Json(HttpStatusCode.OK, "{\"value\":[]}"),
                     _ => Json(HttpStatusCode.InternalServerError, "{}"),
                 };
@@ -234,7 +364,11 @@ public sealed class ExternalEventResolverFieldsWriteTests
                     RootAnswer.NotFound => Json(HttpStatusCode.NotFound, "{}"),
                     RootAnswer.Fault => Json(HttpStatusCode.InternalServerError, "{}"),
                     RootAnswer.Transport => throw new HttpRequestException("connection reset"),
-                    _ => Json(HttpStatusCode.OK, $"{{\"{binding.DisplayNameAttribute}\":\"The Root\"}}"),
+                    _ => Json(HttpStatusCode.OK,
+                        // Like Dataverse, answer a column only when the read selected it.
+                        number is not null && numberField is not null && url.Contains($"$select={binding.DisplayNameAttribute},{numberField}")
+                            ? $"{{\"{binding.DisplayNameAttribute}\":\"The Root\",\"{numberField}\":\"{number}\"}}"
+                            : $"{{\"{binding.DisplayNameAttribute}\":\"The Root\"}}"),
                 };
             }
             return Json(HttpStatusCode.NotFound, "{}");
