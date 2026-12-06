@@ -762,13 +762,13 @@ public sealed class SecureRecordSetupProcedureTests
                     dv.RemoveColumn("sprk_communication", "sprk_privatecontextworkassignment"),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
             { "the document-filing retry marker is not secured", dv =>
-                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_documentfilingunfinishedon")] = false,
+                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_documentfilingpending")] = false,
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
             { "the document-filing retry marker is absent (SpaarkeMaster before 1.3.7.0)", dv =>
-                    dv.RemoveColumn("sprk_communication", "sprk_documentfilingunfinishedon"),
+                    dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending"),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
             { "another profile may create the document-filing retry marker", dv =>
-                    dv.ColumnPermissions("sprk_documentfilingunfinishedon").Add(new SecureSetupFieldPermission(
+                    dv.ColumnPermissions("sprk_documentfilingpending").Add(new SecureSetupFieldPermission(
                         dv.AddProfile("Mail Admins"), "sprk_communication", 4, 4, 0)),
                 SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
             { "another profile may update a private-context column", dv =>
@@ -1428,12 +1428,12 @@ public sealed class SecureRecordSetupProcedureTests
         // fails closed without, so the stamp stops until the release that creates and locks it is imported by hand and the
         // same run is resumed (never a new run).
         var dv = NewEnv();
-        dv.RemoveColumn("sprk_communication", "sprk_documentfilingunfinishedon");
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending");
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
 
-        refused.Diagnostic.Should().Contain("sprk_communication.sprk_documentfilingunfinishedon")
-            .And.Contain("sprk_communication.sprk_documentfilingunfinishedon does not exist in this environment")
+        refused.Diagnostic.Should().Contain("sprk_communication.sprk_documentfilingpending")
+            .And.Contain("sprk_communication.sprk_documentfilingpending does not exist in this environment")
             .And.Contain("1.3.7.0")
             .And.Contain("import it by hand with scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1")
             .And.Contain("then RESUME this run").And.Contain("Do not start a new run").And.Contain("Nothing was written");

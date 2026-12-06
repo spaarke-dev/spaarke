@@ -1218,7 +1218,7 @@ public sealed class DataverseDescribeHandlerTests : TypedToolHandlerTestFixture
             // Task 160: the narrowing's communication read also carries the communication's own Access Permission; task 154
             // (R1-2): and the retry marker of an unfinished re-file of its email documents.
             "sprk_communications?$select=sprk_communicationid,sprk_isinternalonly,_sprk_communicationthread_value,sprk_accesspermission," +
-            "sprk_documentfilingunfinishedon" +
+            "sprk_documentfilingpending" +
             $"&$filter=sprk_communicationid eq {RelatedCommunicationId:D}&$top=1");
         DocumentNarrowingReads.VerifyNoNarrowingReadAsTheUser(_dataverse);
     }

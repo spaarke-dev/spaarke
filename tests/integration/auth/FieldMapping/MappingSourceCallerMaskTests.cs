@@ -431,7 +431,7 @@ public class MappingSourceCallerMaskTests
     [InlineData("sprk_externalobjectid")]
     [InlineData("adx_identity_passwordhash")]
     [InlineData("sprk_identitycollisionnote")]
-    [InlineData("sprk_documentfilingunfinishedon")] // task 154: the email-document filing retry marker (gates the external view of a communication's documents)
+    [InlineData("sprk_documentfilingpending")] // task 154: the email-document filing retry marker (gates the external view of a communication's documents)
     public async Task ApplyOrLift_ForTheFilingParent_AnAccessModelColumnTheCallerCannotRead_IsRemoved_TheRestKept(string accessColumn)
     {
         var appRead = AppRead();

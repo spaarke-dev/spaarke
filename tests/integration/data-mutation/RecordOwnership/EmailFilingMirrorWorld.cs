@@ -46,7 +46,7 @@ internal sealed class EmailFilingMirrorWorld
     public static readonly Guid SavedAttachment = Guid.Parse("15415415-0000-4000-8000-000000000213");
     public static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000214");
 
-    public const string Marker = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+    public const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
     public const int Standard = InheritedAccessPermission.Standard;
     public const int Restricted = InheritedAccessPermission.Restricted;
 

@@ -1588,10 +1588,10 @@
             <Description description="The person a Direct (1:1) message was sent to. With Sent By, the two participants of the message. Stamped by the BFF at create on Direct messages only; empty on every other message. field-mapping-server-write-path-r1 task 054." languagecode="1033" />
           </Descriptions>
         </attribute>
-        <attribute PhysicalName="sprk_DocumentFilingUnfinishedOn">
-          <Type>datetime</Type>
-          <Name>sprk_documentfilingunfinishedon</Name>
-          <LogicalName>sprk_documentfilingunfinishedon</LogicalName>
+        <attribute PhysicalName="sprk_DocumentFilingPending">
+          <Type>ntext</Type>
+          <Name>sprk_documentfilingpending</Name>
+          <LogicalName>sprk_documentfilingpending</LogicalName>
           <RequiredLevel>none</RequiredLevel>
           <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
           <ImeMode>auto</ImeMode>
@@ -1618,13 +1618,13 @@
           <IsFilterable>0</IsFilterable>
           <IsRetrievable>0</IsRetrievable>
           <IsLocalizable>0</IsLocalizable>
-          <Format>datetime</Format>
-          <Behavior>3</Behavior>
+          <Format>textarea</Format>
+          <MaxLength>42000</MaxLength>
           <displaynames>
-            <displayname description="Document Filing Unfinished On" languagecode="1033" />
+            <displayname description="Document Filing Pending" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="Retry marker: when the BFF could not re-file all of this email's documents to its filing after the email was re-filed (UTC, time zone independent). Set by the BFF only; cleared only by the alignment pass once a read-back shows the documents aligned. Empty on every other message. spaarkeai-word-add-in-r1 task 154." languagecode="1033" />
+            <Description description="Retry marker (JSON): set by the BFF when it could not re-file all of this email's documents to its filing after the email was re-filed. Holds the UTC time it was set, the records the email was filed to, and the ids of the documents still to be moved (or the word overflow). Set by the BFF only; cleared only by the alignment pass once a read-back shows the documents aligned. Empty on every other message. spaarkeai-word-add-in-r1 task 154." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_ErrorMessage">

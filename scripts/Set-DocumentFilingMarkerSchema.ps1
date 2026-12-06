@@ -1,8 +1,8 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Adds the email-document filing retry marker sprk_communication.sprk_documentfilingunfinishedon (DateTime, not required,
-    time zone independent) on an environment that does NOT take it from the SpaarkeMaster import
+    Adds the email-document filing retry marker sprk_communication.sprk_documentfilingpending (Multiline Text, a small JSON
+    value, not required) on an environment that does NOT take it from the SpaarkeMaster import
     (spaarkeai-word-add-in-r1 task 154). Dry run by default; -Apply writes; -Verify checks. Idempotent.
 
 .DESCRIPTION
@@ -22,9 +22,13 @@
     -Verify is read-only and always allowed.
 
     The script provisions, in order:
-      (a) COLUMN    on sprk_communication: DateTime, format DateAndTime, behaviour TimeZoneIndependent, not required, display
-                    name "Document Filing Unfinished On". An existing column with another format, behaviour or requirement
-                    level is REPORTED as a FAIL and never rewritten (a DateTime behaviour cannot be changed in place).
+      (a) COLUMN    on sprk_communication: Multiline Text (a memo column, MemoAttributeMetadata), format TextArea, MaxLength
+                    42000 (the BFF's EmailDocumentFilingPendingMarker.MaxLength), not required, display name "Document Filing
+                    Pending". The value is JSON: when the marker was set, the records the email was filed to, and the ids of
+                    the documents still to move (or the word overflow). An existing column of another TYPE (the earlier DateTime
+                    design), another MaxLength or another requirement level is REPORTED as a FAIL and never rewritten (a column's
+                    type cannot be changed in place: delete the unused column by hand first). A memo column cannot be sorted or
+                    range-filtered; the BFF only reads it and tests it for null.
       (b) SOLUTION  the column is in -SolutionUniqueName (default SpaarkeCore).
       (c) PUBLISH   sprk_communication.
 
@@ -77,10 +81,12 @@ $Api = "$EnvironmentUrl/api/data/v9.2"
 
 # ── Constants ───────────────────────────────────────────────────────────────────────────────────────────────
 $Table = 'sprk_communication'
-$Column = 'sprk_documentfilingunfinishedon'
-$SchemaName = 'sprk_DocumentFilingUnfinishedOn'
-$Display = 'Document Filing Unfinished On'
-$Description = "Retry marker: when the BFF could not re-file all of this email's documents to its filing after the email was re-filed (UTC, time zone independent). Set by the BFF only; cleared only by the alignment pass once a read-back shows the documents aligned. Empty on every other message. spaarkeai-word-add-in-r1 task 154."
+$Column = 'sprk_documentfilingpending'
+$SchemaName = 'sprk_DocumentFilingPending'
+# MUST equal EmailDocumentFilingPendingMarker.MaxLength (C#) and the MaxLength of SpaarkeMaster sprk_Communication/Entity.xml; a test pins all three.
+$MaxLength = 42000
+$Display = 'Document Filing Pending'
+$Description = "Retry marker (JSON): set by the BFF when it could not re-file all of this email's documents to its filing after the email was re-filed. Holds the UTC time it was set, the records the email was filed to, and the ids of the documents still to be moved (or the word overflow). Set by the BFF only; cleared only by the alignment pass once a read-back shows the documents aligned. Empty on every other message. spaarkeai-word-add-in-r1 task 154."
 $ManagedSolutionName = 'SpaarkeMaster'
 
 # ── Auth + helpers ──────────────────────────────────────────────────────────────────────────────────────────
@@ -140,30 +146,37 @@ if ($managedMaster) {
     }
 }
 
-$attrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.DateTimeAttributeMetadata?`$select=LogicalName,SchemaName,Format,DateTimeBehavior,RequiredLevel,MetadataId"
+$attrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.MemoAttributeMetadata?`$select=LogicalName,SchemaName,Format,MaxLength,RequiredLevel,MetadataId"
+# The same attribute read without the memo cast: tells "missing" from "there, but another type".
+$anyAttrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')?`$select=LogicalName,AttributeType,MetadataId"
+$ColumnShape = "Multiline Text, TextArea, MaxLength $MaxLength, not required"
 
 # ── (a) COLUMN ──────────────────────────────────────────────────────────────────────────────────────────────
 Write-Host "`n(a) $Table.$Column"
 $attr = Try-DvGet $attrPath
-if ($attr) {
+$otherType = if (-not $attr) { Try-DvGet $anyAttrPath } else { $null }
+if ($otherType) {
+    Report 'FAIL' "$Table.$Column exists as $($otherType.AttributeType), expected Memo (Multiline Text); a column's type cannot be changed in place, delete the unused column by hand and re-run"
+    $attr = $null
+}
+elseif ($attr) {
     $faults = [System.Collections.Generic.List[string]]::new()
-    if ($attr.Format -ne 'DateAndTime') { $faults.Add("format is $($attr.Format), expected DateAndTime") }
-    if ($attr.DateTimeBehavior.Value -ne 'TimeZoneIndependent') { $faults.Add("behaviour is $($attr.DateTimeBehavior.Value), expected TimeZoneIndependent") }
+    if ([int]$attr.MaxLength -ne $MaxLength) { $faults.Add("MaxLength is $($attr.MaxLength), expected $MaxLength") }
     if ($attr.RequiredLevel.Value -ne 'None') { $faults.Add("required level is $($attr.RequiredLevel.Value), expected None") }
-    if ($faults.Count -eq 0) { Report 'OK' "$Table.$Column (DateTime, DateAndTime, TimeZoneIndependent, not required)" }
-    else { Report 'FAIL' "$Table.$Column exists but $($faults -join '; '); a DateTime column's behaviour cannot be changed in place, resolve it by hand" }
+    if ($faults.Count -eq 0) { Report 'OK' "$Table.$Column ($ColumnShape)" }
+    else { Report 'FAIL' "$Table.$Column exists but $($faults -join '; '); resolve it by hand (this script never rewrites a column)" }
 }
 elseif ($Verify) { Report 'MISSING' "$Table.$Column" }
-elseif ($IsDryRun) { Report 'WOULD' "create $Table.$Column (DateTime, DateAndTime, TimeZoneIndependent, not required)" }
+elseif ($IsDryRun) { Report 'WOULD' "create $Table.$Column ($ColumnShape)" }
 else {
     Invoke-DvWrite POST "EntityDefinitions(LogicalName='$Table')/Attributes" @{
-        '@odata.type'    = 'Microsoft.Dynamics.CRM.DateTimeAttributeMetadata'
-        SchemaName       = $SchemaName
-        DisplayName      = (New-Label $Display)
-        Description      = (New-Label $Description)
-        RequiredLevel    = @{ Value = 'None' }
-        Format           = 'DateAndTime'
-        DateTimeBehavior = @{ Value = 'TimeZoneIndependent' }
+        '@odata.type'  = 'Microsoft.Dynamics.CRM.MemoAttributeMetadata'
+        SchemaName     = $SchemaName
+        DisplayName    = (New-Label $Display)
+        Description    = (New-Label $Description)
+        RequiredLevel  = @{ Value = 'None' }
+        Format         = 'TextArea'
+        MaxLength      = $MaxLength
     } @{ 'MSCRM.SolutionUniqueName' = $SolutionUniqueName } | Out-Null
     Report 'DONE' "created $Table.$Column"
     $attr = Wait-DvRead $attrPath "$Table.$Column metadata"

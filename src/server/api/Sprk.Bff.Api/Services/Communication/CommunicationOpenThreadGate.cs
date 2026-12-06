@@ -74,11 +74,11 @@ internal static class CommunicationOpenThreadGate
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (uac-r2 2026-12-05, review R1-2): the retry marker of an unfinished re-file of the
-    /// communication's email documents (<see cref="EmailDocumentFilingMirror.UnfinishedMarkerColumn"/>), read only by the same
+    /// communication's email documents (<see cref="EmailDocumentFilingMirror.PendingMarkerColumn"/>), read only by the same
     /// opt-in veto as <see cref="AccessPermissionField"/>: while it is set the documents may still be filed to a record the
     /// communication has left, so they are hidden from every external caller, whatever their root.
     /// </summary>
-    internal const string DocumentFilingUnfinishedField = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+    internal const string DocumentFilingPendingField = EmailDocumentFilingMirror.PendingMarkerColumn;
 
     /// <summary>
     /// Stands for a communication link that is present but unreadable (not null, not a GUID). Never read and never in a
@@ -155,7 +155,7 @@ internal static class CommunicationOpenThreadGate
     /// <see cref="AccessPermissionField"/>, and a communication whose own value is Restricted or unreadable (an absent column, a
     /// value that is not an integer, an unknown option; <see cref="ExternalDocumentNarrowing.AccessPermissionOf"/>) is left out of
     /// the set. An explicit null, Standard and Limited change nothing. Task 154 (uac-r2 2026-12-05, review R1-2): the same read also
-    /// selects <see cref="DocumentFilingUnfinishedField"/>, and a communication whose retry marker is set, or whose answer does not
+    /// selects <see cref="DocumentFilingPendingField"/>, and a communication whose retry marker is set, or whose answer does not
     /// carry the column, is left out too (its documents may still sit on a record it has left). No request is added. <c>false</c> is the 065 rule unchanged,
     /// byte for byte (the query included): <see cref="ExternalVisibility"/>'s communication-node rule calls it that way.
     /// </summary>
@@ -168,7 +168,7 @@ internal static class CommunicationOpenThreadGate
         var distinct = communicationIds.Where(id => id != Guid.Empty && id != UnreadableLink).Distinct().ToList();
         var threadOf = new Dictionary<Guid, Guid>();
         var select = $"{CommunicationPkField},{CommunicationInternalOnlyFloor.InternalOnlyField},{MessageThreadLookupValue}"
-                     + (hideRestrictedAccess ? $",{AccessPermissionField},{DocumentFilingUnfinishedField}" : string.Empty);
+                     + (hideRestrictedAccess ? $",{AccessPermissionField},{DocumentFilingPendingField}" : string.Empty);
         var communicationChunks = await ReadChunksAsync(distinct, (chunk, c) => query(CommunicationSet,
             $"$select={select}" +
             $"&$filter={string.Join(" or ", chunk.Select(id => $"{CommunicationPkField} eq {id:D}"))}&$top={chunk.Length}", c),
@@ -242,13 +242,17 @@ internal static class CommunicationOpenThreadGate
     }
 
     /// <summary>
-    /// Task 154 (R1-2): whether the row says its email documents' re-file is finished — <see cref="DocumentFilingUnfinishedField"/>
-    /// read as an explicit JSON null. A set value (any value), and a row that does not carry the column, read as unfinished (fail
-    /// closed: the documents are hidden).
+    /// Task 154 (R1-2): whether the row says its email documents' re-file is finished: <see cref="DocumentFilingPendingField"/>
+    /// (Multiline Text; a JSON value, <see cref="EmailDocumentFilingPendingMarker"/>) read as an explicit JSON null. ANY other
+    /// value hides the documents: a string (a listed marker, the <c>"overflow"</c> marker, an empty or an unreadable one: the gate
+    /// never parses it), a column the answer does not carry, and an undefined element.
+    /// <para>K2 (known limit): a null marker reads as finished. A field-secured column reads as null to a caller the column's
+    /// profile does not grant, so a masked read would look finished. That cannot happen to the BFF: its identity holds CanRead
+    /// on the writer profile (<c>Spaarke BFF-Managed Field Writers</c>), and S28 and procedure 15's p3 verify that lock, so a masked read
+    /// of this column by the BFF is a provisioning defect those checks refuse, not a state this gate must guess at.</para>
     /// </summary>
     private static bool DocumentFilingFinished(Dictionary<string, JsonElement> row) =>
-        row.TryGetValue(DocumentFilingUnfinishedField, out var marker)
-        && marker.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        row.TryGetValue(DocumentFilingPendingField, out var marker) && marker.ValueKind == JsonValueKind.Null;
 
     private static Guid? TryGuid(Dictionary<string, JsonElement> row, string key) =>
         row.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String && Guid.TryParse(v.GetString(), out var g) ? g : null;

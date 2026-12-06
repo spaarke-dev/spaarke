@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// communication C carries C's filing. Run by <see cref="RecordOwnershipResolver.ReparentAsync"/> after a re-file of C that
 /// moves one of C's own ownership-parent lookups (owner 2026-12-05, option B): each email document of C is re-filed to C's
 /// filing as re-read then, through task 159's document re-file core, re-aligned up to <see cref="MaxAlignAttempts"/> times,
-/// and an unfinished result is marked on C (<see cref="UnfinishedMarkerColumn"/>) for task 158's pass.
+/// and an unfinished result is marked on C (<see cref="PendingMarkerColumn"/>) for task 158's pass.
 /// </summary>
 /// <remarks>
 /// <para><b>Email documents</b> (uac-r2 review R2-S4: <c>sprk_isemailarchive</c>, <c>sprk_relatedcommunication</c> and
@@ -54,12 +54,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 public sealed class EmailDocumentFilingMirror
 {
     /// <summary>
-    /// THE retry marker on <c>sprk_communication</c> (uac-r2 marker review 2026-12-05): DateTime, nullable, time zone independent
-    /// (UTC). Set by this mirror when C's email documents could not all be brought to C's filing; cleared ONLY by task 158's pass,
+    /// THE retry marker on <c>sprk_communication</c> (uac-r2 marker review 2026-12-05): Multiline Text, nullable, a small JSON
+    /// value (<see cref="EmailDocumentFilingPendingMarker"/>: when it was set, C's filing records, the documents still to move).
+    /// Set by this mirror when C's email documents could not all be brought to C's filing; cleared ONLY by task 158's pass,
     /// after a read-back shows them aligned. BFF-owned (<c>InheritedAccessPermission.BffOwnedCommunicationColumns</c>) and
     /// field-secured (<c>scripts/Set-ThreadFlagFieldSecurity.ps1</c>); never returned by the external plane.
     /// </summary>
-    public const string UnfinishedMarkerColumn = "sprk_documentfilingunfinishedon";
+    public const string PendingMarkerColumn = "sprk_documentfilingpending";
 
     /// <summary>The stable code of an unfinished re-file of C's documents (review M3).</summary>
     public const string UnfinishedReasonCode = "refile_unfinished";
@@ -282,15 +283,19 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>
     /// The passes (see the class remarks). <see langword="true"/> when the documents hold C's filing (or there is nothing to
     /// mirror); <see langword="false"/> when they still differ after <see cref="MaxAlignAttempts"/> passes. Each re-filed
-    /// document is added to <paramref name="changed"/>. Throws on a read fault (the caller answers unfinished).
+    /// document is added to <paramref name="changed"/>; what the last read showed is left in <paramref name="findings"/> for the
+    /// marker. Throws on a read fault (the caller answers unfinished).
     /// </summary>
-    private async Task<bool> AlignPassesAsync(Guid communicationId, SecureRemovalCaller? refiler, Dictionary<Guid, Entity> changed)
+    private async Task<bool> AlignPassesAsync(
+        Guid communicationId, SecureRemovalCaller? refiler, Dictionary<Guid, Entity> changed, PassFindings findings)
     {
         for (var attempt = 0; ; attempt++)
         {
+            findings.Pending = null; // unknown until this attempt's listing is read
             var communication = await _appOnly
                 .RetrieveAsync(CommunicationTable, communicationId, CommunicationColumns, CancellationToken.None)
                 .ConfigureAwait(false);
+            findings.Filing = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All);
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
                 return true;
 
@@ -304,6 +309,7 @@ public sealed class EmailDocumentFilingMirror
             }
 
             var misaligned = documents.Where(d => !Aligned(d, targets)).ToArray();
+            findings.Pending = misaligned.Select(d => d.Id).ToArray();
             if (misaligned.Length == 0)
                 return true;
             if (attempt >= MaxAlignAttempts)
@@ -397,18 +403,39 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>
     /// Uac-r2 marker conditions 3 and 4: C's inherited access value first (the external document narrowing reads it live), then
     /// the marker, then one Warning naming C by id only. A marker that cannot be written is logged CRITICAL: nothing else would
-    /// bring task 158's pass back to C.
+    /// bring task 158's pass back to C. The marker is the JSON of <see cref="EmailDocumentFilingPendingMarker"/>: now, C's filing
+    /// records and the documents this pass left unmoved (<paramref name="findings"/>). A set that does not fit (or could not be
+    /// read) is written as the capped overflow marker when C holds none, and refused over an existing marker, whose old value
+    /// stays (uac-r2 ruling). Written unconditionally for now (part 2 of task 154 makes it conditional).
     /// </summary>
-    private async Task MarkUnfinishedAsync(Guid communicationId)
+    private async Task MarkPendingAsync(Guid communicationId, PassFindings findings)
     {
         await _restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None)
             .ConfigureAwait(false);
         try
         {
+            var result = EmailDocumentFilingPendingMarker.Serialize(
+                DateTime.UtcNow, findings.Filing, findings.Pending, await ReadMarkerAsync(communicationId).ConfigureAwait(false));
+            if (result.Value is null)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
+                    + "retry marker was not written ({Outcome}); the marker it already holds, if any, stays.",
+                    communicationId, result.Outcome);
+                return;
+            }
+
             await _appOnly.UpdateAsync(
                 CommunicationTable, communicationId,
-                new Dictionary<string, object> { [UnfinishedMarkerColumn] = DateTime.UtcNow },
+                new Dictionary<string, object> { [PendingMarkerColumn] = result.Value },
                 CancellationToken.None).ConfigureAwait(false);
+            if (result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow)
+            {
+                _logger.LogError(
+                    "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
+                    + "marker; it was written as overflow.", communicationId);
+            }
+
             _logger.LogWarning(
                 "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
                 + "for the alignment pass.", communicationId);
@@ -418,6 +445,36 @@ public sealed class EmailDocumentFilingMirror
             _logger.LogCritical(ex,
                 "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
                 + "retry marker could not be written.", communicationId);
+        }
+    }
+
+    /// <summary>
+    /// What the last <see cref="AlignPassesAsync"/> read, for <see cref="MarkPendingAsync"/>: C's filing records, and the ids of the
+    /// documents that still differed from it (<see langword="null"/>: not known — the listing could not be read, or no pass ran).
+    /// </summary>
+    private sealed class PassFindings
+    {
+        internal IReadOnlyList<EntityReference> Filing { get; set; } = [];
+
+        internal IReadOnlyList<Guid>? Pending { get; set; }
+    }
+
+    /// <summary>C's marker as stored now; <see langword="null"/> when none, or when it could not be read (written over, as before).</summary>
+    private async Task<string?> ReadMarkerAsync(Guid communicationId)
+    {
+        try
+        {
+            var row = await _appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn], CancellationToken.None)
+                .ConfigureAwait(false);
+            return row.GetAttributeValue<string>(PendingMarkerColumn);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: the retry marker of communication {CommunicationId} could not be read before it is written.",
+                communicationId);
+            return null;
         }
     }
 
@@ -616,6 +673,7 @@ public sealed class EmailDocumentFilingMirror
         {
             var communicationId = _request.RecordId;
             var changed = new Dictionary<Guid, Entity>();
+            var findings = new PassFindings();
             bool aligned;
             try
             {
@@ -626,7 +684,7 @@ public sealed class EmailDocumentFilingMirror
                     CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false);
 
                 aligned = await CallerMayFileAfterSuggestedAsync(communicationId).ConfigureAwait(false)
-                    && await _mirror.AlignPassesAsync(communicationId, _request.SecureExitCaller, changed).ConfigureAwait(false);
+                    && await _mirror.AlignPassesAsync(communicationId, _request.SecureExitCaller, changed, findings).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -638,7 +696,7 @@ public sealed class EmailDocumentFilingMirror
 
             IndexRefreshesPending = await _mirror.RefreshIndexesAsync(changed.Values).ConfigureAwait(false);
             if (!aligned)
-                await _mirror.MarkUnfinishedAsync(communicationId).ConfigureAwait(false);
+                await _mirror.MarkPendingAsync(communicationId, findings).ConfigureAwait(false);
 
             return aligned;
         }

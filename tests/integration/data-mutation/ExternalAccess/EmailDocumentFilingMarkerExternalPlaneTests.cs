@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 
 public sealed class EmailDocumentFilingMarkerExternalPlaneTests
 {
-    private const string Marker = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+    private const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
 
     [Theory]
     [InlineData(true)]
@@ -38,7 +38,7 @@ public sealed class EmailDocumentFilingMarkerExternalPlaneTests
         {
             ["sprk_communicationid"] = Guid.Parse("15415415-0000-4000-8000-0000000000d1"),
             ["sprk_subject"] = "RE: Discovery schedule",
-            [Marker] = new DateTime(2026, 12, 5, 0, 0, 0, DateTimeKind.Utc),
+            [Marker] = "{\"since\":\"2026-12-05T00:00:00.0000000Z\",\"prior\":[],\"pending\":\"overflow\"}",
         };
 
         var kept = ExternalModuleDataEndpoints.StripToReadableColumns(

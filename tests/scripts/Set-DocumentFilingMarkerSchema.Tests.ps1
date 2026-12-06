@@ -2,7 +2,7 @@
 # CI: .github/workflows/ci-standalone-checks.yml, job owner-teams-script-tests (ubuntu-latest).
 # spaarkeai-word-add-in-r1 task 154: scripts/Set-DocumentFilingMarkerSchema.ps1 over a mocked Dataverse. Every write in -Verify,
 # in a dry run and under the managed-SpaarkeMaster guard is a test failure; -Apply writes are recorded and checked.
-# Must fire (exit 1): -Verify with the column missing, with a wrong format, a wrong behaviour (UserLocal), a required level, or
+# Must fire (exit 1): -Verify with the column missing, of another type (the earlier DateTime design), with a wrong MaxLength, a required level, or
 #   the column outside the solution; a dry run or -Apply on an environment with the managed SpaarkeMaster installed (nothing
 #   written, nothing but the guard's own read made).
 # Must not fire: the correct column exits 0 and writes nothing but the publish; -Verify on a managed-SpaarkeMaster environment
@@ -20,13 +20,14 @@ BeforeAll {
 
     function Reset-World {
         $global:SetDocFilingMarkerTest_Attr = [pscustomobject]@{
-            LogicalName = 'sprk_documentfilingunfinishedon'; SchemaName = 'sprk_DocumentFilingUnfinishedOn'; Format = 'DateAndTime'
-            DateTimeBehavior = [pscustomobject]@{ Value = 'TimeZoneIndependent' }; RequiredLevel = [pscustomobject]@{ Value = 'None' }
+            LogicalName = 'sprk_documentfilingpending'; SchemaName = 'sprk_DocumentFilingPending'; Format = 'TextArea'; MaxLength = 42000
+            RequiredLevel = [pscustomobject]@{ Value = 'None' }
             MetadataId = $global:SetDocFilingMarkerTest_ColumnId
         }
         $global:SetDocFilingMarkerTest_InSolution = [System.Collections.Generic.List[string]]::new()
         $global:SetDocFilingMarkerTest_InSolution.Add($global:SetDocFilingMarkerTest_ColumnId)
         $global:SetDocFilingMarkerTest_ManagedMaster = $false
+        $global:SetDocFilingMarkerTest_OtherType = $null
         $global:SetDocFilingMarkerTest_Writes = [System.Collections.Generic.List[object]]::new()
         $global:SetDocFilingMarkerTest_Reads = [System.Collections.Generic.List[string]]::new()
     }
@@ -47,8 +48,12 @@ BeforeAll {
         if ($Method -eq 'Get') {
             $global:SetDocFilingMarkerTest_Reads.Add($u)
             if ($u -match '/organizations\?') { return @{ value = @([pscustomobject]@{ name = 'test' }) } }
-            if ($u -match "/Attributes\(LogicalName='sprk_documentfilingunfinishedon'\)/Microsoft.Dynamics.CRM.DateTimeAttributeMetadata") {
+            if ($u -match "/Attributes\(LogicalName='sprk_documentfilingpending'\)/Microsoft.Dynamics.CRM.MemoAttributeMetadata") {
                 if ($global:SetDocFilingMarkerTest_Attr) { return $global:SetDocFilingMarkerTest_Attr }
+                throw 'Test: 404 attribute'
+            }
+            if ($u -match "/Attributes\(LogicalName='sprk_documentfilingpending'\)\?") {
+                if ($global:SetDocFilingMarkerTest_OtherType) { return [pscustomobject]@{ AttributeType = $global:SetDocFilingMarkerTest_OtherType; MetadataId = $global:SetDocFilingMarkerTest_ColumnId } }
                 throw 'Test: 404 attribute'
             }
             if ($u -match "/solutions\?.*uniquename eq 'SpaarkeMaster'") {
@@ -69,8 +74,8 @@ BeforeAll {
         if ($u -match "EntityDefinitions\(LogicalName='sprk_communication'\)/Attributes$" -and $Method -eq 'Post') {
             $b = $Body | ConvertFrom-Json
             $global:SetDocFilingMarkerTest_Attr = [pscustomobject]@{
-                LogicalName = 'sprk_documentfilingunfinishedon'; SchemaName = $b.SchemaName; Format = $b.Format
-                DateTimeBehavior = $b.DateTimeBehavior; RequiredLevel = $b.RequiredLevel; MetadataId = $global:SetDocFilingMarkerTest_ColumnId
+                LogicalName = 'sprk_documentfilingpending'; SchemaName = $b.SchemaName; Format = $b.Format
+                RequiredLevel = $b.RequiredLevel; MaxLength = $b.MaxLength; MetadataId = $global:SetDocFilingMarkerTest_ColumnId
             }
             $global:SetDocFilingMarkerTest_InSolution.Add($global:SetDocFilingMarkerTest_ColumnId)
         }
@@ -101,7 +106,7 @@ Describe 'Set-DocumentFilingMarkerSchema.ps1 -Verify (mocked Dataverse; a write 
         $r.Thrown | Should -BeNullOrEmpty
         $r.ExitCode | Should -Be 0
         $r.Output | Should -Match 'VERIFY PASS'
-        $r.Output | Should -Match 'sprk_communication\.sprk_documentfilingunfinishedon \(DateTime, DateAndTime, TimeZoneIndependent, not required\)'
+        $r.Output | Should -Match 'sprk_communication\.sprk_documentfilingpending \(Multiline Text, TextArea, MaxLength 42000, not required\)'
     }
 
     It 'must not fire: -Verify on an environment with the managed SpaarkeMaster installed passes when the column is there (a stamp''s check)' {
@@ -121,26 +126,27 @@ Describe 'Set-DocumentFilingMarkerSchema.ps1 -Verify (mocked Dataverse; a write 
 
         $r.Thrown | Should -BeNullOrEmpty
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match 'MISSING\s+sprk_communication\.sprk_documentfilingunfinishedon'
+        $r.Output | Should -Match 'MISSING\s+sprk_communication\.sprk_documentfilingpending'
         $r.Output | Should -Match 'VERIFY FAIL'
     }
 
-    It 'must fire: a user-local column (the wrong behaviour) fails -Verify' {
-        $global:SetDocFilingMarkerTest_Attr.DateTimeBehavior.Value = 'UserLocal'
+    It 'must fire: a column of another type (the earlier DateTime design) fails -Verify and writes nothing' {
+        $global:SetDocFilingMarkerTest_Attr = $null
+        $global:SetDocFilingMarkerTest_OtherType = 'DateTime'
 
         $r = Invoke-Script @{ Verify = $true }
 
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match ([regex]::Escape('behaviour is UserLocal, expected TimeZoneIndependent'))
+        $r.Output | Should -Match ([regex]::Escape('exists as DateTime, expected Memo'))
     }
 
-    It 'must fire: a date-only column (the wrong format) fails -Verify' {
-        $global:SetDocFilingMarkerTest_Attr.Format = 'DateOnly'
+    It 'must fire: a memo column with the wrong MaxLength fails -Verify' {
+        $global:SetDocFilingMarkerTest_Attr.MaxLength = 4000
 
         $r = Invoke-Script @{ Verify = $true }
 
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match ([regex]::Escape('format is DateOnly, expected DateAndTime'))
+        $r.Output | Should -Match ([regex]::Escape('MaxLength is 4000, expected 42000'))
     }
 
     It 'must fire: a required column fails -Verify' {
@@ -158,7 +164,7 @@ Describe 'Set-DocumentFilingMarkerSchema.ps1 -Verify (mocked Dataverse; a write 
         $r = Invoke-Script @{ Verify = $true }
 
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match 'MISSING\s+sprk_communication\.sprk_documentfilingunfinishedon in SpaarkeCore'
+        $r.Output | Should -Match 'MISSING\s+sprk_communication\.sprk_documentfilingpending in SpaarkeCore'
     }
 }
 
@@ -215,18 +221,19 @@ Describe 'Set-DocumentFilingMarkerSchema.ps1 dry run and -Apply (mocked Datavers
         $r = Invoke-Script @{}
 
         $r.ExitCode | Should -Be 0
-        $r.Output | Should -Match 'WOULD\s+create sprk_communication\.sprk_documentfilingunfinishedon \(DateTime, DateAndTime, TimeZoneIndependent, not required\)'
+        $r.Output | Should -Match 'WOULD\s+create sprk_communication\.sprk_documentfilingpending \(Multiline Text, TextArea, MaxLength 42000, not required\)'
         $r.Output | Should -Match 'DRY RUN complete'
         $global:SetDocFilingMarkerTest_Writes | Should -HaveCount 0
     }
 
-    It 'a dry run reports a wrong behaviour as a problem -Apply cannot fix, exits 1 and writes nothing' {
-        $global:SetDocFilingMarkerTest_Attr.DateTimeBehavior.Value = 'UserLocal'
+    It 'a dry run reports a column of another type (the earlier DateTime design) as a problem -Apply cannot fix, exits 1 and writes nothing' {
+        $global:SetDocFilingMarkerTest_Attr = $null
+        $global:SetDocFilingMarkerTest_OtherType = 'DateTime'
 
         $r = Invoke-Script @{}
 
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match 'cannot be changed in place'
+        $r.Output | Should -Match 'a column''s type cannot be changed in place'
         $global:SetDocFilingMarkerTest_Writes | Should -HaveCount 0
     }
 
@@ -241,10 +248,10 @@ Describe 'Set-DocumentFilingMarkerSchema.ps1 dry run and -Apply (mocked Datavers
         $creates = @($global:SetDocFilingMarkerTest_Writes | Where-Object { $_.Uri -match '/Attributes$' })
         $creates | Should -HaveCount 1
         $b = $creates[0].Body | ConvertFrom-Json
-        $b.'@odata.type' | Should -Be 'Microsoft.Dynamics.CRM.DateTimeAttributeMetadata'
-        $b.SchemaName | Should -Be 'sprk_DocumentFilingUnfinishedOn'
-        $b.Format | Should -Be 'DateAndTime'
-        $b.DateTimeBehavior.Value | Should -Be 'TimeZoneIndependent'
+        $b.'@odata.type' | Should -Be 'Microsoft.Dynamics.CRM.MemoAttributeMetadata'
+        $b.SchemaName | Should -Be 'sprk_DocumentFilingPending'
+        $b.Format | Should -Be 'TextArea'
+        $b.MaxLength | Should -Be 42000
         $b.RequiredLevel.Value | Should -Be 'None'
         # The lock is Set-ThreadFlagFieldSecurity.ps1's: this script never secures the column.
         $creates[0].Body | Should -Not -Match 'IsSecured'

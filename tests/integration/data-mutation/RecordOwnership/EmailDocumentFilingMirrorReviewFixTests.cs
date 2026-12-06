@@ -81,7 +81,7 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure, "the writer sees the original failure");
         world.MarkerWrites.Should().ContainSingle().Which.Id.Should().Be(CommunicationId);
-        world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().NotBeNull();
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().NotBeNullOrEmpty();
         world.MirrorLog.Entries.Should().ContainSingle(e =>
                 e.Level == LogLevel.Warning && e.Message.Contains("marked for the alignment pass"))
             .Which.Message.Should().Contain(CommunicationId.ToString()).And.NotContain(SecureMatter.ToString());

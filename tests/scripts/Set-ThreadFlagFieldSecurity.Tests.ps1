@@ -4,7 +4,7 @@
 # is a test failure). Pins precondition (p0): each of the nine columns must exist before anything else is read or written,
 # in every mode; a missing sprk_directrecipient or private-context column names "import SpaarkeMaster 1.3.6.0 or later"
 # (#3729) FIRST, and its schema script only as the fallback for an environment not on that release (dev), and exits 1; a
-# missing retry marker sprk_documentfilingunfinishedon (task 154) names "import SpaarkeMaster 1.3.7.0 or later" first and
+# missing retry marker sprk_documentfilingpending (task 154) names "import SpaarkeMaster 1.3.7.0 or later" first and
 # scripts/Set-DocumentFilingMarkerSchema.ps1 only as the dev fallback, and never the DirectMessage:* rule.
 # Must not fire: with all nine columns present the script passes (p0) and goes on to the profile reads.
 
@@ -22,7 +22,7 @@ BeforeAll {
     function Reset-World {
         $global:SetThreadFlagFieldSecurityTest_Columns = @{
             sprk_communicationthread = @('sprk_communicationthreadid', 'sprk_name', 'sprk_threadtype', 'sprk_isdefaultthread')
-            sprk_communication       = @('sprk_communicationid', 'sprk_name', 'sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment', 'sprk_documentfilingunfinishedon')
+            sprk_communication       = @('sprk_communicationid', 'sprk_name', 'sprk_sentby', 'sprk_directrecipient', 'sprk_communicationthread', 'sprk_privatecontextmatter', 'sprk_privatecontextproject', 'sprk_privatecontextworkassignment', 'sprk_documentfilingpending')
         }
         $global:SetThreadFlagFieldSecurityTest_Reads = [System.Collections.Generic.List[string]]::new()
     }
@@ -124,13 +124,13 @@ Describe 'Set-ThreadFlagFieldSecurity.ps1 precondition (p0): every target column
         @{ Mode = 'Apply'; Extra = @{ Apply = $true } }
         @{ Mode = 'Verify'; Extra = @{ Verify = $true } }
     ) {
-        $global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] = @($global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] | Where-Object { $_ -ne 'sprk_documentfilingunfinishedon' })
+        $global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] = @($global:SetThreadFlagFieldSecurityTest_Columns['sprk_communication'] | Where-Object { $_ -ne 'sprk_documentfilingpending' })
 
         $r = Invoke-Script $Extra
 
         $r.Thrown | Should -BeNullOrEmpty
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -Match 'sprk_communication\.sprk_documentfilingunfinishedon does not exist in this environment; import SpaarkeMaster 1\.3\.7\.0 or later first'
+        $r.Output | Should -Match 'sprk_communication\.sprk_documentfilingpending does not exist in this environment; import SpaarkeMaster 1\.3\.7\.0 or later first'
         $r.Output | Should -Match 'not on SpaarkeMaster 1\.3\.7\.0 or later, e\.g\. dev: run scripts/Set-DocumentFilingMarkerSchema\.ps1 -Apply'
         $r.Output.IndexOf('Import SpaarkeMaster 1.3.7.0 or later') | Should -BeGreaterThan -1
         $r.Output.IndexOf('Import SpaarkeMaster 1.3.7.0 or later') | Should -BeLessThan $r.Output.IndexOf('run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead')

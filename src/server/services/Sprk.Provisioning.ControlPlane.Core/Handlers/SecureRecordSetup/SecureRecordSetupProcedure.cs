@@ -275,7 +275,7 @@ public sealed class SecureRecordSetupProcedure
         ("sprk_communication", "sprk_privatecontextmatter"),
         ("sprk_communication", "sprk_privatecontextproject"),
         ("sprk_communication", "sprk_privatecontextworkassignment"),
-        ("sprk_communication", "sprk_documentfilingunfinishedon"),
+        ("sprk_communication", "sprk_documentfilingpending"),
     ];
 
     /// <summary>
@@ -285,7 +285,7 @@ public sealed class SecureRecordSetupProcedure
     /// </summary>
     internal const string MessageAccessLockRemedy =
         "SpaarkeMaster creates and locks eight of the nine message-access columns from 1.3.6.0 (#3729; the first four from " +
-        "1.3.1.0) and the ninth, the document-filing retry marker sprk_communication.sprk_documentfilingunfinishedon, from " +
+        "1.3.1.0) and the ninth, the document-filing retry marker sprk_communication.sprk_documentfilingpending, from " +
         "1.3.7.0. " +
         "A run imports at H6 the release the published dataverse-solutions-latest.json names, and a resume does not re-run a " +
         "completed H6. So: (1) this environment holds SpaarkeMaster older than 1.3.7.0 (older than 1.3.6.0 for the other " +

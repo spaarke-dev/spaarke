@@ -46,7 +46,7 @@ public sealed class EmailDocumentFilingMirrorTests
     private static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000014");
     private static readonly Guid Organization = Guid.Parse("15415415-0000-4000-8000-000000000021");
 
-    private const string Marker = EmailDocumentFilingMirror.UnfinishedMarkerColumn;
+    private const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
     private const int ChatType = 100000001;
 
     private static EntityReference MatterRef(Guid id) => new("sprk_matter", id);
@@ -1074,12 +1074,18 @@ public sealed class EmailDocumentFilingMirrorTests
         rig.WritesTo(Eml).Should().HaveCount(EmailDocumentFilingMirror.MaxAlignAttempts).And.OnlyContain(w => !w.Applied);
         ShouldBeFiledOnlyTo(rig.Row(Attachment), NewMatter);
 
-        // The marker: one UTC time on the communication, after its stored Access Permission was refreshed (marker condition 3).
+        // The marker: one JSON value on the communication (when it was set, C's filing, the document that did not move), after
+        // its stored Access Permission was refreshed (marker condition 3).
         var marker = rig.MarkerWrites.Should().ContainSingle().Subject;
         marker.Id.Should().Be(Communication);
-        marker.Value.Should().BeOfType<DateTime>().Which.Kind.Should().Be(DateTimeKind.Utc);
+        var written = EmailDocumentFilingPendingMarker.Parse(marker.Value.Should().BeOfType<string>().Subject);
+        written.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        written.Overflow.Should().BeFalse();
+        written.Since.Kind.Should().Be(DateTimeKind.Utc);
+        written.Prior.Should().ContainSingle().Which.Should().Match<EntityReference>(r => r.LogicalName == "sprk_matter" && r.Id == NewMatter);
+        written.Pending.Should().Equal(Eml);
         marker.AccessRefreshedFirst.Should().BeTrue("the communication's inherited value is refreshed before it is marked");
-        rig.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().NotBeNull();
+        rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be((string)marker.Value);
 
         // Marker condition 4: one Warning, naming the communication by its id only.
         var warning = rig.MirrorLog.Entries.Should().ContainSingle(e =>
@@ -1088,6 +1094,39 @@ public sealed class EmailDocumentFilingMirrorTests
             .And.NotContain(NewMatter.ToString()).And.NotContain(Eml.ToString());
     }
 
+    [Fact]
+    public async Task WhenThePendingDocumentsCannotBeListed_TheFirstMarkerIsTheCappedOverflowMarker_NeverNull()
+    {
+        // No caller: the check before the write lists nothing; the alignment's listing then faults, so the pending set is unknown.
+        var rig = new Rig().StandardDocuments();
+        rig.ListingFault = new TimeoutException("Dataverse timed out.");
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        var marker = rig.MarkerWrites.Should().ContainSingle().Subject;
+        var written = EmailDocumentFilingPendingMarker.Parse(marker.Value.Should().BeOfType<string>().Subject);
+        written.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        written.Overflow.Should().BeTrue();
+        written.Pending.Should().BeEmpty();
+        rig.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("written as overflow"));
+    }
+
+    [Fact]
+    public async Task WhenThePendingDocumentsCannotBeListed_OverAnExistingMarker_TheOldValueStays()
+    {
+        const string existing = "{\"since\":\"2026-12-05T10:00:00.0000000Z\",\"prior\":[],\"pending\":[\"15415415-0000-4000-8000-000000000011\"]}";
+        var rig = new Rig().StandardDocuments();
+        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), (Marker, existing));
+        rig.ListingFault = new TimeoutException("Dataverse timed out.");
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        rig.MarkerWrites.Should().BeEmpty("an overflow over an existing marker is refused");
+        rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(existing);
+        rig.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Critical && e.Message.Contains(Communication.ToString()));
+    }
     [Fact]
     public async Task WhenTheMarkerCannotBeWritten_ItIsLoggedCritical_AndTheReFileIsStillUnfinished()
     {

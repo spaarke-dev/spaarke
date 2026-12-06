@@ -613,7 +613,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
-        dv.RemoveColumn("sprk_communication", "sprk_documentfilingunfinishedon");
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending");
         dv.Writes.Clear();
         var v14Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
             "secure-setup-procedure=14\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();

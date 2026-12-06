@@ -134,7 +134,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
             _world.StampedAccess("sprk_communication", CommunicationId));
         // Task 154 (R1-2): the retry marker as the communication holds it now (unset: an explicit null).
         data.SetColumn("sprk_communications", "sprk_communicationid", CommunicationId.ToString(), Marker,
-            _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker)?.ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            _world.CommunicationRow.GetAttributeValue<string>(Marker));
 
         var filing = new List<(string Column, string Target, Guid Id)>();
         foreach (var (table, column) in RegardingFieldMap.All)
@@ -299,7 +299,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeTrue();
         _world.MarkerWrites.Should().ContainSingle();
-        _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().NotBeNull();
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().NotBeNullOrEmpty();
         foreach (var document in EmailDocuments)
             Held(_world.Row(document), "sprk_project").Should().Be(Project, "the documents are still on the old record");
         _world.StampedAccess("sprk_communication", CommunicationId).Should().Be(Standard);
@@ -365,7 +365,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeFalse();
         _world.MarkerWrites.Should().BeEmpty();
-        _world.CommunicationRow.GetAttributeValue<DateTime?>(Marker).Should().BeNull();
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
         foreach (var document in EmailDocuments)
             Held(_world.Row(document), "sprk_matter").Should().Be(NewMatter);
 

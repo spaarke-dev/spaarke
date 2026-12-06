@@ -760,8 +760,8 @@ internal static class InheritedAccessPermission
     /// (<c>DirectMessageRecipient.WriteThreadFilingAsync</c>). Also the three private-context references
     /// (<c>PrivateContextColumns.All</c>, fm task 056): the core record a private message is about. They only decide where the
     /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.
-    /// And the retry marker <c>sprk_documentfilingunfinishedon</c> (spaarkeai-word-add-in-r1 task 154,
-    /// <c>EmailDocumentFilingMirror.UnfinishedMarkerColumn</c>): set by the email-document mirror when the communication's email
+    /// And the retry marker <c>sprk_documentfilingpending</c> (spaarkeai-word-add-in-r1 task 154,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>): set by the email-document mirror when the communication's email
     /// documents could not all be re-filed with it, cleared only by task 158's alignment pass; no person, mapping or playbook
     /// clears it.</item>
     /// </list>
@@ -787,7 +787,7 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
-                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMarkerColumn,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
             },
         };
 

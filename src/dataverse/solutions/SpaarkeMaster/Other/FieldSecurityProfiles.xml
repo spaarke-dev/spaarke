@@ -916,7 +916,7 @@
       </FieldPermission>
       <FieldPermission>
         <EntityName>sprk_communication</EntityName>
-        <AttributeName>sprk_documentfilingunfinishedon</AttributeName>
+        <AttributeName>sprk_documentfilingpending</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>0</CanUpdate>
         <CanCreate>0</CanCreate>
@@ -2120,7 +2120,7 @@
       </FieldPermission>
       <FieldPermission>
         <EntityName>sprk_communication</EntityName>
-        <AttributeName>sprk_documentfilingunfinishedon</AttributeName>
+        <AttributeName>sprk_documentfilingpending</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
         <CanCreate>4</CanCreate>

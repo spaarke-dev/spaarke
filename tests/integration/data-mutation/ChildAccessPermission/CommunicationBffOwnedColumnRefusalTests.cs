@@ -50,7 +50,7 @@ public class CommunicationBffOwnedColumnRefusalTests
         ("sprk_communication", PrivateContextColumns.Matter),
         ("sprk_communication", PrivateContextColumns.Project),
         ("sprk_communication", PrivateContextColumns.WorkAssignment),
-        ("sprk_communication", Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMarkerColumn),
+        ("sprk_communication", Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn),
     ];
 
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
