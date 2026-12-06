@@ -90,3 +90,26 @@ Recorded in the project `CLAUDE.md` decision log. Next: uac-r2 reviews the desig
 **Consequence for the POML criteria.**
 - Under ruling 1, non-parent-only changes and status-only confirms are aligned at write time, not by the recent-changes pass. That is stronger than "by the next pass".
 - The pass's own triggers are the marker (regardless of recency), the parent-only child stamp, and the backfill.
+
+## 4. Part 2B facts and the hand-linked rule (2026-12-06)
+
+**Facts** (full sheet with file:line references in the session scratchpad; the summary is here):
+- Inbound and outbound email attachments carry `sprk_relatedcommunication` = C. They are not archives and have no parent document. Only `sprk_sourcetype` (659490003 Email Archive, 659490004 Email Attachment) tells them apart from a document linked to C by hand.
+- No BFF route links an existing document to a communication; the generic writers refuse the link columns. A hand link can come only from a Dataverse form or an import.
+- No "Restricted" veto exists in the mirror or the refile core. A document filed on its own is left by `Follows`. A secure exit with no person is refused (`OwnerRefused`). The dry-run report states that no Restricted veto exists.
+- A refile write can change `ownerid`: to the Secure team, or to the parents' ordinary team. The SPE file move happens later, through `DocumentContainerRelocator` on the reconcile job's recent-changes pass. The report counts owner changes.
+
+**Backfill rule (uac-r2 accepted 2026-12-06):**
+- Candidates are exactly the mirror's set.
+- Written: archives, children of an archive, and directly linked documents whose source type is 659490003 or 659490004.
+- Every other candidate is `linkedOnly`: counted, never written.
+- Why this is safe under R2-S4: the backfill writes only a subset of what a mirror re-file of C would write. A source type edited to an email value would be written, but that edit needs Write on the document, and the write never leaves the mirror's set. `sprk_sourcetype` never grants and never widens.
+- Tests: a must-not-write case for a hand-linked document, and a subset case.
+
+**154 gap (owner Q5, open):**
+- The mirror's set includes a hand-linked document D. If D is filed to exactly C's prior records and a person with Write on D re-files C, D follows.
+- uac-r2 has no access objection to either option:
+  - (i) document it as a known limit;
+  - (ii) narrow the mirror by the same source-type rule. R2-S4 allows narrowing.
+- uac-r2 prefers (ii) if the change is small and tested, so that the mirror and the backfill use one rule.
+- **Owner to choose.**
