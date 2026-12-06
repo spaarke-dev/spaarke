@@ -9,7 +9,7 @@
   - BFF: candidate 64 (`4ade5f9186`), uac-r2 GATE PASS on 2026-12-06.
   - SPA: `1d1f0c481e`, from tag `external-spa-dev-1d1f0c481e`. The rollback tag is `external-spa-dev-rollback-f610f1e252`.
   - Since that SPA build, master has changed the SPA in two ways: a test-only change (#3787), and the shared wizard success screen from #3671 (intake wizards).
-- **Retests that passed.** D-57 (#3734), as Tony Howe on 2026-12-06: request documents show in the Documents tab and open and download. D-55 (#3713) and the no-preview download (#3733) passed in earlier rounds.
+- **Retests that passed.** D-57 (#3734): the owner reported a pass as Tony Howe on 2026-12-06 (the request documents show, open and download). uac-r2's logs do not yet show the Documents tab admitting a request, so one reload check is still open (A8). D-55 (#3713) and the no-preview download (#3733) passed in earlier rounds.
 
 ### Closed since the owner triage of 2026-12-03
 
@@ -30,7 +30,7 @@
 
 | # | Item | What is left | Who acts | Next step |
 |---|---|---|---|---|
-| 1 | **D-58 #3744**: a request's Documents section can offer Delete that answers 403 | The request documents list's `canDelete` must apply the delete route's own check: Read on every parent, not only the request. uac-r2 said it belongs with D-52 #3433, which uac-r2 closed with #3606 without covering this list. | spa-r4 implements; uac-r2 gates; BFF deploy via uac-r2 | Confirm ownership with uac-r2, then implement with must-fire and must-not-fire tests |
+| 1 | **D-58 #3744**: a request's Documents section can offer Delete that answers 403 | The request documents list's `canDelete` must apply the delete route's own check: Read on every parent, not only the request. uac-r2 said it belongs with D-52 #3433, which uac-r2 closed with #3606 without covering this list. | spa-r4 implements; uac-r2 gates; BFF deploy via uac-r2 | **Started** (uac-r2 confirmed spa-r4 owns it) |
 | 2 | **D-56 #3719**: flaky `OutsideCounselDashboard.truncated` test | State leaks between cases (no `afterEach(cleanup)`; the mocks are only partly reset). Test-only. | spa-r4 | Fix now |
 | 3 | **D-25 #2960**: move the record Invoices section, Events list and invoice Files onto the shared DataGrid | Unblocked: code-reuse-r1's DataGrid PRs merged on 2026-12-03/04. Each list needs a grid configuration, an apply script, BFF id admission, and the SPA switched to `rowSource`/`rowActions`, as D-27/task 023 did for Documents. | spa-r4; uac-r2 gates the BFF id admission; the owner approves applying the grid configurations on dev | Start now (about 2 days) |
 | 4 | **D-38 #3149**: three low-priority live browser checks | Browser storage blocked (FR-19), a remote image in a message thread (FR-22), Windows contrast theme | **Owner** chooses which to run | Owner action A3 |
@@ -43,12 +43,13 @@
 
 | Issue | Item | Owner | What R4 needs |
 |---|---|---|---|
-| #2800 (D-13) | Retire the external to-do BFF routes | uac-r2 | Was waiting on the R4 deploy and retest. Both are done, so it may be unblocked. |
-| #3153 (D-39) | One entitlement code gates five record tabs | uac-r2 | uac-r2 sends the new shape; spa-r4 changes the SPA's tab gating |
-| #2854 (D-19) | Assignee picker omits workforce contacts with standing access | uac-r2 | Nothing until it lands |
-| #2270, #2278 | Foreign-environment contacts / backfill of the contact owner BU | uac-r2 | #2278 is a dry run, then the owner's go per environment |
-| #3264, #3265, #3315 (D-43, D-44, D-47) | Sign-in 403-on-exception, identifier logging | uac-r2 | Nothing until it lands |
-| #2860 (D-20) | `QueryAsync` turns a malformed 2xx into an empty list | uac-r2 | Nothing |
+| #2800 (D-13) | Retire the external to-do BFF routes | uac-r2 | **Unblocked.** spa-r4 confirmed that the live SPA (`1d1f0c481e`) calls none of the 8 to-do routes. uac-r2 deletes them this week, after #1548 and #3789. Nothing for R4 to do. |
+| #3153 (D-39) | One entitlement code gates five record tabs | uac-r2 | Not started; ETA next week. uac-r2 sends the per-tab entitlement shape in `/me` first. **spa-r4 does not start the SPA side before then.** |
+| #2854 (D-19) | Assignee picker omits workforce contacts with standing access | uac-r2 | Fails closed. No R4 action. |
+| #2270, #2278 | Foreign-environment contacts / backfill of the contact owner BU | uac-r2 | Provisioning and data side. No R4 action. |
+| #3264 (D-43) | Sign-in answers 403 on a Dataverse exception | uac-r2 | uac-r2's next round. It answers 503 `sdap.access.deny.contact_lookup_failed`, an existing binder code, so the SPA's retry already covers it. No SPA change. |
+| #3265, #3315 (D-44, D-47) | Identifier logging | uac-r2 | Log-only. No R4 action. |
+| #2860 (D-20) | `QueryAsync` turns a malformed 2xx into an empty list | uac-r2 | Audit in uac-r2's next round. No R4 action. |
 
 ## 4. Requests from other projects that need R4
 
@@ -82,4 +83,11 @@ Each code step follows the standing rules: must-fire and must-not-fire tests, an
 | A4 | #1840: allow a read-only dev query for references to `sprk_communication_send`, then its removal | yes / no | Yes |
 | A5 | #1562 Model 1 mailbox decision (provisioning-r1); unblocks #1737 | decide in the provisioning-r1 session | Decide when convenient; it is the only blocker for #1737 |
 | A6 | word-add-in-r1 backfill: OK after the dry-run report | OK / hold | Decide on the report; spa-r4 will summarise what external users would see |
-| A7 | Merge notes PR #3745 (D-57 live, retest passed) | merge / hold | Merge (docs only, checks green) |
+| A7 | Merge notes PR #3745 (D-57 live, retest passed, this report) | merge / hold | Merge (docs only) |
+| A8 | **D-57 telemetry check.** uac-r2's logs show no Documents-tab fetch after 17:20Z, and the earlier fetches (16:21–16:22Z) found "0 of 0 own service requests". As Tony Howe, hard-refresh (Ctrl+F5) the workspace **Documents tab**, then send the UTC minute, the row count, and whether the RQST-0019 documents are listed there (not only inside the request) | do it once | Needed: it confirms D-57 really works in the tab, or shows a bug |
+
+## 7. Work started on 2026-12-06
+
+- D-56 #3719, the flaky test (implementer, branch `work/spa-r4-d56-dashboard-flake`).
+- D-58 #3744, the per-row `canDelete` (implementer, branch `work/spa-r4-d58-row-candelete`). uac-r2 confirmed spa-r4 owns it and will gate it.
+- D-25 #2960, the shared grid for Invoices, Events and invoice Files (implementer, branch `work/spa-r4-d25-shared-grid-lists`). No live step until the owner's go.
