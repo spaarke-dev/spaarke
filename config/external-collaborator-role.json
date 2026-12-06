@@ -117,7 +117,7 @@
   ],
   "defaultTeam": {
     "readerProfiles": [],
-    "readerProfilesReason": "Owner question OQ-1 (notes/task-191d-external-collaborator-role.md): the document-link and secure-flag reader profile named by design 3.2 IS 'Spaarke BFF-Managed Field Readers', the same profile ebilling's Stored File columns use (Deploy-EbillingStoredFileSchema.ps1 test of -ReaderBusinessUnits, which says this unit's default team must never hold it). Until the owner decides, the team holds NO profile; -Verify names any profile it holds.",
+    "readerProfilesReason": "Owner question OQ-1 (notes/task-191d-external-collaborator-role.md): the document-link and secure-flag reader profile named by design 3.2 IS 'Spaarke BFF-Managed Field Readers', the same profile ebilling's Stored File columns use (Deploy-EbillingStoredFileSchema.ps1 test of -ReaderBusinessUnits, which says this unit's default team must never hold it). Decided (a), 2026-12-06: the team holds NO field-security profile, reader or writer; -Verify names any profile it holds, and scripts/common/OntologyWriterUnit.ps1 keeps the team out of every 'all default teams' profile script.",
     "storedFileTables": ["sprk_storedfile"]
   }
 }

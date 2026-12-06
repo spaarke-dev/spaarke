@@ -137,7 +137,7 @@ Describe 'Get-Grants (F3 permission rows)' {
 }
 
 # Test-ProfilePreconditions with the Dataverse reads stubbed (no call, no write). Teams: name == its BU's name, as on dev.
-# Test-ProfilePreconditions leaves the ontology writer business unit's default team out (scripts/common/OntologyWriterUnit.ps1): no such unit exists in these worlds.
+# Test-ProfilePreconditions leaves the reserved business units' default teams out (scripts/common/OntologyWriterUnit.ps1): no such unit exists in these worlds.
 # (The exclusion itself is tested in tests/scripts/EbillingDefaultTeamExclusion.Tests.ps1.)
 . (Join-Path $repoRoot 'scripts/common/OntologyWriterUnit.ps1')
 $State = [pscustomobject]@{ ApiBase = 'https://example.invalid/api/data/v9.2' }
@@ -170,7 +170,7 @@ Describe 'Test-ProfilePreconditions (the reader profile is checked against the n
         $ReaderBusinessUnits = $DefaultReaderBusinessUnits
         Set-PreflightWorld $DefaultReaderBusinessUnits $DefaultReaderBusinessUnits
         { Test-ProfilePreconditions } | Should Not Throw
-        @($script:Reports | Where-Object { $_[0] -eq 'INFO' -and $_[1] -notmatch 'ontology writer business unit' }).Count | Should Be 0
+        @($script:Reports | Where-Object { $_[0] -eq 'INFO' -and $_[1] -notmatch 'reserved business units' }).Count | Should Be 0
     }
     It 'escalates (exit 2) when a named business unit default team lacks the profile (must-fire)' {
         $ReaderBusinessUnits = $DefaultReaderBusinessUnits
@@ -180,12 +180,12 @@ Describe 'Test-ProfilePreconditions (the reader profile is checked against the n
     }
     It 'does NOT fail on an extra business unit whose default team lacks the profile, and names it in one INFO line (must-not-fire)' {
         $ReaderBusinessUnits = $DefaultReaderBusinessUnits
-        Set-PreflightWorld (@($DefaultReaderBusinessUnits) + 'External Collaborators') $DefaultReaderBusinessUnits
+        Set-PreflightWorld (@($DefaultReaderBusinessUnits) + 'Partner Unit') $DefaultReaderBusinessUnits
         { Test-ProfilePreconditions } | Should Not Throw
-        $info = @($script:Reports | Where-Object { $_[0] -eq 'INFO' -and $_[1] -notmatch 'ontology writer business unit' })
+        $info = @($script:Reports | Where-Object { $_[0] -eq 'INFO' -and $_[1] -notmatch 'reserved business units' })
         $info.Count | Should Be 1
-        $info[0][1] | Should Match "'External Collaborators'"
-        @($script:Reports | Where-Object { $_[1] -match 'External Collaborators' -and $_[0] -eq 'OK' }).Count | Should Be 0
+        $info[0][1] | Should Match "'Partner Unit'"
+        @($script:Reports | Where-Object { $_[1] -match 'Partner Unit' -and $_[0] -eq 'OK' }).Count | Should Be 0
     }
     It 'escalates when a named business unit has no default team (a misspelt name must not pass silently) (must-fire)' {
         $ReaderBusinessUnits = @($DefaultReaderBusinessUnits) + 'Spaarke Dvo 1'

@@ -1030,6 +1030,16 @@ differs by script, so do not read an `-Apply` exit 0 as "the team is clean":** `
 `Set-ChildRecordCreatorContactSchema.ps1` (every mode); the three read-only checks refuse `-Apply` (exit 1, nothing written).
 Two units with that name stop the script before any write.
 
+**The External Collaborators unit stays out too (owner decision OQ-1 (a), 2026-12-06; unified-access-control-r2 191d).**
+The default team of the business unit every flagged external user sits in (`businessUnit.name` in
+`config/external-collaborator-role.json`, `External Collaborators`) holds **no** field-security profile, reader or writer:
+flagged users work only in the partner SPA, which reads through the BFF app-only. The same helper treats it exactly like the
+ontology writer's unit in every script above (and the access-marker, thread-flag, ebilling and Direct-message scripts): never
+added, never demanded, a `FAIL` row in every mode when it IS on a profile (remove it by hand), and two units with the name
+stop the script. **H7b does not skip it yet (#3780):** S11/S16 still add every default team but the ontology writer unit's, so on a
+stamp where the External Collaborators unit exists before H7b runs, remove its team from `Spaarke BFF-Managed Field Readers`
+and `Spaarke Identity Link Readers` by hand afterwards (the scripts' `-Verify` then passes; H7b's own verify reports the team missing until #3780 lands).
+
 ```powershell
 .\scripts\Set-ContactIdentityBindingSchema.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com `
   -BffApplicationIds <bff-uami-client-id>[,<bff-app-registration-id>]            # dry run: read-only
@@ -2214,11 +2224,12 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
 - the BFF-managed field-security memberships: `Spaarke BFF-Managed Field Writers` holds the stamp's BFF application
   users only, and `Spaarke BFF-Managed Field Readers` holds the default team of every business unit that exists when
   H7b runs except the ontology writer's unit (task 267: that team is in no profile) (ACME, 2026-11-06: 2 BFF users; 3 of
-  3 default teams). **When the customer adds a business unit later**, its
+  3 default teams). The External Collaborators unit's team must not be there either (OQ-1 (a), 2026-12-06), but H7b does
+  not skip it yet: if that unit existed when H7b ran, remove its team from the Readers profiles by hand. **When the customer adds a business unit later**, its
   default team is not a Reader until H7b runs again or an operator runs
   `scripts/Deploy-ExternalRecordAccessContactGrantor.ps1` (dry run, then `-Apply`); until then that unit's users cannot
-  read the BFF-managed fields. That script, like H7b, skips the ontology writer unit's default team, and its `-Verify`
-  fails if that team is on the Readers profile (remove it by hand);
+  read the BFF-managed fields. That script, like H7b, skips the ontology writer unit's default team (and, unlike H7b,
+  the External Collaborators unit's), and its `-Verify` fails if either team is on the Readers profile (remove it by hand);
 - the contact identity-link memberships;
 - the BFF's two application users as members of the `Standing Grant Administrators` field-security profile (without
   it the platform hides `contact.sprk_standinggrant` from the BFF and every standing grant reads as not held; ISS-020 /
@@ -2949,8 +2960,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # until it is settled (§7.7): an outsider gets Yes by hand; customer staff go in -InternalUserIds (same list every run).
 # ORDER: in an EXISTING environment this runs BEFORE Phase 6 deploys the BFF carrying task 114 (the BFF before it already
 # treats a blank flag as external, so running this first changes nothing for it). If that BFF was deployed first: run
-# this at once, and allow 10 minutes after -Apply — the identity resolver caches sprk_isexternal for 10 minutes, and that
-# cached answer also decides a licensed user's Restricted-record access on the SPA/Teams plane.
+# this at once. Flagging a user external (what -Apply does) takes effect on the next check, with no wait: the identity
+# resolver never caches an internal answer. Un-flagging (setting a user back to No by hand) can take up to 10 minutes,
+# because an external answer is cached for 10 minutes — and that answer also decides a licensed user's Restricted-record
+# access on the SPA/Teams plane.
 # Within 5 minutes of -Apply the BFF removes each newly flagged guest's share on every Restricted record.
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>"   # Model 1 dry run (read-only)
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>" -Apply
