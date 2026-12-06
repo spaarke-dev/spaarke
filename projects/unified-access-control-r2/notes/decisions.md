@@ -515,3 +515,13 @@ Fix of the placement unit lookup (branch fix/uac-191e-placement-unit-guard). The
 ## K8: a service request's requester sees the emails filed to their request (owner, 2026-12-06)
 
 Raised at the uac-r2 access gate of #3777 (word-add-in task 154). Owner ruling, confirmed in uac-r2: "Yes requester should be able to see email and attachments." A service request's requester sees the .eml and the attachments of emails filed to their request (through `sprk_relatedservicerequest`). Every existing veto still applies (deny list, Restricted, Secure, internal-only). The behaviour that shipped in #3777 (18c8aa0d1c) stands; no code change.
+
+## ebilling-r1 task 121: uac-r2 agrees to flip `UntilTask191`, with conditions (main session, 2026-12-06)
+
+The owner chose to finish 191i steps 5–7 on dev before uac-r2 agrees (2026-12-06, "Run 191i steps 5–7"). All three passed on dev (`notes/task-191i-migration-and-live-gate.md`). Dev's one flagged user now holds only the External Collaborator role, in its own unit, with no other team. So an internal role's Read on the Procedure tables no longer reaches it. uac-r2 agrees to the flip under these conditions:
+1. **O-6 Read** (Global) on `sprk_procedure` and `sprk_procedureversion` goes to **Spaarke Core User**. A flagged user who still holds Core User beside the External Collaborator role is a placement failure that the placement job (`otherRoles`, Critical) and the secure census (Placement findings) both alert on.
+2. **The External Collaborator role**, and any role 191 marks external, holds nothing on the three Procedure tables or on `sprk_storedfile`. This is a guard fact with a must-fire, as 121's constraint says.
+3. **`sprk_procedureassignment`:** no role gets any privilege. uac-r2 directs none.
+4. **`sprk_storedfile` stays dark.** The flip removes the until-191 rule for the Procedure tables only. The Stored File rule stays in the guard, renamed, until a separate uac-r2 agreement, because 121 grants nothing on it.
+5. **Dev live run:** only after the BFF build with 191e (#3786, candidate 65) is live on dev, and with the owner's OK in ebilling-r1.
+6. **Any other environment:** import the grants only where `ExternalAccess:FlaggedUserPlacement:WritesEnabled` is on and the secure census shows 0 Placement findings. Otherwise an unplaced flagged user holding Core User would read every Procedure.
