@@ -424,6 +424,66 @@ class HardeningTests(Base):
         _, internal, ext, cln = self.package(plan, src)
         self.assertEqual(failed(check_outputs.check(plan, internal, cln, src, ext)), {})
 
+    def test_move_and_inserted_paragraph_marks_join_as_word_does(self):
+        """#3783: a moved-away mark joins on accept; a moved-here or inserted mark joins on reject."""
+        def mark(tag, rid):
+            return '<w:pPr><w:rPr><w:%s w:id="%s" %s/></w:rPr></w:pPr>' % (tag, rid, fx.REV)
+        mfrom = ('<w:moveFromRangeStart w:id="2" w:name="m1" %s/><w:moveFrom w:id="3" %s>%s</w:moveFrom>'
+                 '<w:moveFromRangeEnd w:id="2"/>') % (fx.REV, fx.REV, fx.R("Moved."))
+        mto = ('<w:moveToRangeStart w:id="5" w:name="m1" %s/><w:moveTo w:id="6" %s>%s</w:moveTo>'
+               '<w:moveToRangeEnd w:id="5"/>') % (fx.REV, fx.REV, fx.R("Moved."))
+        src = fx.build_raw(self.path("moves.docx"), fx.P(fx.R("One.")) + fx.P(mfrom, ppr=mark("moveFrom", 1))
+                           + fx.P(fx.R("Two.")) + fx.P(mto, ppr=mark("moveTo", 4)) + fx.P(fx.R("Three.")))
+        accepted = ["One.", "Two.", "Moved.", "Three."]
+        self.assertEqual(check_outputs.para_texts(ooxml_redline.accept_all(fx.document_root(src))), accepted)
+        self.assertEqual(check_outputs.accepted_texts(fx.document_root(src)), accepted)
+        self.assertEqual(check_outputs.para_texts(check_outputs.reject_all(fx.document_root(src))),
+                         ["One.", "Moved.", "Two.", "Three."])
+        root = ooxml_redline.accept_all(fx.document_root(src))
+        self.assertEqual([e for e in root.iter() if isinstance(e.tag, str) and e.tag in
+                          {fx.q(t) for t in ("ins", "del", "moveFrom", "moveTo")}], [])
+        ins = fx.build_raw(self.path("ins.docx"), fx.P(fx.R("One.")) + fx.P(fx.INS("New.", 2), ppr=mark("ins", 1))
+                           + fx.P(fx.R("Two.")))
+        self.assertEqual(check_outputs.para_texts(check_outputs.reject_all(fx.document_root(ins))), ["One.", "Two."])
+        self.assertEqual(check_outputs.para_texts(ooxml_redline.accept_all(fx.document_root(ins))),
+                         ["One.", "New.", "Two."])  # must-not-fire: accepting keeps an inserted paragraph
+        split = fx.build_raw(self.path("split.docx"), fx.P(fx.R("5. Law. New York."), ppr=mark("ins", 1))
+                             + fx.P(fx.R(" Courts of New York.")))
+        self.assertEqual(check_outputs.para_texts(check_outputs.reject_all(fx.document_root(split))),
+                         ["5. Law. New York. Courts of New York."])
+        joined = fx.build_raw(self.path("join.docx"), fx.P(fx.R("6. Term. One year"), ppr=mark("del", 1))
+                              + fx.P(fx.R(" from signing.")))  # must-not-fire: rejecting keeps a deleted mark
+        self.assertEqual(check_outputs.para_texts(check_outputs.reject_all(fx.document_root(joined))),
+                         ["6. Term. One year", " from signing."])
+        plan = dict(MIN, edits=[{"para": "Three.", "find": "Three", "replace": "Four"}])
+        _, internal, ext, cln = self.package(plan, src)
+        self.assertEqual(failed(check_outputs.check(plan, internal, cln, src, ext)), {})
+        self.assertEqual(texts(cln, None), ["One.", "Two.", "Moved.", "Four."])
+
+    def test_reject_all_removes_inserted_rows_and_cells(self):
+        tbl = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/>'
+               '<w:gridCol w:w="4000"/></w:tblGrid>'
+               '<w:tr><w:tc>' + fx.P(fx.R("Cell kept")) + '</w:tc>'
+               '<w:tc><w:tcPr><w:cellIns w:id="51" ' + fx.REV + '/></w:tcPr>' + fx.P(fx.INS("Cell inserted", 52)) + '</w:tc></w:tr>'
+               '<w:tr><w:trPr><w:ins w:id="40" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.INS("Row inserted", 41)) + '</w:tc></w:tr>'
+               '<w:tr><w:trPr><w:del w:id="42" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.DEL("Row deleted", 43)) + '</w:tc></w:tr>'
+               # must-fire: untracked text in an inserted row stays, so the untracked-edit check still sees it
+               '<w:tr><w:trPr><w:ins w:id="44" ' + fx.REV + '/></w:trPr><w:tc>' + fx.P(fx.INS("Tracked ", 45), fx.R("Stray"))
+               + '</w:tc></w:tr></w:tbl>')
+        src = fx.build_raw(self.path("rows.docx"), fx.P(fx.R("1. Scope.")) + tbl + fx.P(fx.R("9. Law.")))
+        root = check_outputs.reject_all(fx.document_root(src))
+        self.assertEqual(check_outputs.para_texts(root), ["1. Scope.", "Cell kept", "Row deleted", "Stray", "9. Law."])
+        self.assertEqual((len(root.findall(".//" + fx.q("tr"))), len(root.findall(".//" + fx.q("tc")))), (3, 3))
+
+    def test_segment_does_not_show_moved_away_text(self):
+        mfrom = ('<w:moveFromRangeStart w:id="2" w:name="m1" %s/><w:moveFrom w:id="3" %s>%s</w:moveFrom>'
+                 '<w:moveFromRangeEnd w:id="2"/>') % (fx.REV, fx.REV, fx.R(" Pay in thirty days."))
+        mto = ('<w:moveToRangeStart w:id="5" w:name="m1" %s/><w:moveTo w:id="6" %s>%s</w:moveTo>'
+               '<w:moveToRangeEnd w:id="5"/>') % (fx.REV, fx.REV, fx.R(" Pay in thirty days."))
+        src = fx.build_raw(self.path("seg.docx"), fx.P(fx.R("2. Fees."), mfrom) + fx.P(fx.R("3. Invoices."), mto))
+        self.assertEqual([s["text"] for s in segment_clauses.segment(src)["sections"]],
+                         ["2. Fees.", "3. Invoices. Pay in thirty days."])
+
     def test_moves_and_formatting_revisions_are_kept_and_not_copied(self):
         move = ('<w:moveToRangeStart w:id="20" %s w:name="move1"/><w:moveTo w:id="21" %s>%s</w:moveTo>'
                 '<w:moveToRangeEnd w:id="22"/>') % (fx.REV, fx.REV, fx.R("(moved text) "))

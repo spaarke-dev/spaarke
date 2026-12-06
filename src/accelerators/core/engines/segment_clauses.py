@@ -79,8 +79,8 @@ def hidden_text(p):
 def visible_text(p):
     out = []
     for el in p.iter(q("t"), q("tab"), q("br")):
-        if any(a.tag == q("del") for a in el.iterancestors()):
-            continue
+        if any(a.tag in (q("del"), q("moveFrom")) for a in el.iterancestors()):
+            continue  # deleted or moved away: not shown, as in Redliner.visible_text
         if el.tag == q("t"):
             out.append(el.text or "")
         else:
