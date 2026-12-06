@@ -35,6 +35,8 @@ Work through these in order. Tell the intake session when you finish each one (w
 - [ ] **C3. Staging retention on customer stamps** (7-day TTL today; confirm or change).
 - [ ] **C4. Threaded-reply test send (task 006):** an address for one live test of the threaded reply from the shared legal mailbox.
 
+- [x] **C5. NDA standard v1.2 → v1.3** — DECIDED 2026-12-06: yes, move the server to v1.3 and align every resource (owner: "yes ensure all resources are aligned"); mutual-only for r1. (acclerator-r1 proposal, 2026-12-06): accelerator ships "Spaarke NDA – Mutual v1.3" (plus one-sided Receiving/Disclosing v1.0). Our standing decision Q6 pins the server at v1.2. Go to move the server pin to v1.3 (our BFF PR, after their content PR merges)? And confirm mutual-only for r1 (side selection deferred).
+
 ## D. Before customer rollout / later phases
 
 - [ ] **D1. Counsel ratification** of the NDA standard (v1.2) before any customer uses the NDA harness.
