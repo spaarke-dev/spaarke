@@ -353,7 +353,8 @@ public static class FinanceModule
         // Scoped: composes financial summary for a matter from multiple sources
         // Sources: latest ToDate snapshot, active signals (last 30 days), recent invoices (last 5)
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)
-        // Invalidation: explicit via InvalidateSummaryAsync after snapshot updates
+        // Invalidation: TTL only. InvalidateSummaryAsync has had no caller since the snapshot job was retired
+        // (ebilling-r1 task 197); nothing writes snapshots any more, tracked as ISS-063 (#3832).
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
         // ============================================================================
