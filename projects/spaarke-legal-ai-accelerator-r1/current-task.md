@@ -20,7 +20,7 @@
 
 **Gap 1 file probe (#3257)** — `notes/poc-e2e/spe-file-probe/README.md`. Part A (Cowork script egress) can run now. Part B waits on owner's per-SHA deploy go for `spike_return_file` (`9e8f0ca8e0`, mcp-r2 / uac-r2).
 
-**Backlog (not started):** `/spaarke-accelerator-setup` should record the installed playbook (a stale "Spaarke baseline" profile makes the review skills ask); three approval cards per library save (gap #24); D-2c `[file_N]` placeholders; loose `.review.json` files in the Output panel; card order. Legal Hold: next run is the first on the current skill.
+**Backlog (not started):** #3772 (filed by specialist 2026-12-05): accelerator test suites (build/tests, core/engines/tests) run in no CI workflow, so D-A13 guards are only checked locally; ours to fix by PR to master; required-check status is the owner's call. `/spaarke-accelerator-setup` should record the installed playbook (a stale "Spaarke baseline" profile makes the review skills ask); three approval cards per library save (gap #24); D-2c `[file_N]` placeholders; loose `.review.json` files in the Output panel; card order. Legal Hold: next run is the first on the current skill.
 
 **Intake fixtures:** #3592 changed `tests/fixtures/intake/nda-harness/generate_fixtures.py` to the new asset path but did not regenerate the fixtures (regeneration rewrote 45 files with noise); intake-pipeline-r1 owns that.
 
