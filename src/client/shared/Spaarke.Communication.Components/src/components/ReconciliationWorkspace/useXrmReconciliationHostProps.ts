@@ -114,7 +114,7 @@ export function useXrmReconciliationHostProps({
 
   // E1c: materialize the reconciled email's archived `.eml` into a chat session so the launched wizard's AI-prepopulate
   // step opens pre-seeded. Best-effort (NFR-04): any failure → undefined and the wizard opens un-seeded (E1b still confirms).
-  // uthenticatedFetch throws on a non-2xx answer (AuthenticatedFetchFn), so a failed call lands in the catch.
+  // `authenticatedFetch` throws on a non-2xx answer (AuthenticatedFetchFn), so a failed call lands in the catch.
   const buildEmlFileArgs = React.useCallback(async (emlSource?: EmlSource): Promise<ChooserFileArgs | undefined> => {
     const idBody = emlSource?.communicationId
       ? { communicationId: emlSource.communicationId }

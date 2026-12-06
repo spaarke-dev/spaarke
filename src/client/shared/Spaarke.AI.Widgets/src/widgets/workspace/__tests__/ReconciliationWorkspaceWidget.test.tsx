@@ -10,7 +10,7 @@
  */
 import '@testing-library/jest-dom';
 import * as React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 const mockSharedViews = [
   { id: 'view-needs-review', name: 'Needs review', isDefault: true },
@@ -24,10 +24,21 @@ const mockWorkspace = jest.fn((_props: Record<string, unknown>) =>
   React.createElement('div', { 'data-testid': 'mock-reconciliation-workspace' })
 );
 
+// Counts mounts and unmounts of the workspace, so a test can tell a re-render from a remount.
+const mockLifecycle = { mounts: 0, unmounts: 0 };
+
 jest.mock('@spaarke/communication-components', () => ({
   __esModule: true,
   RECONCILIATION_VIEWS: mockSharedViews,
-  ReconciliationWorkspace: (props: Record<string, unknown>) => mockWorkspace(props),
+  ReconciliationWorkspace: (props: Record<string, unknown>) => {
+    React.useEffect(() => {
+      mockLifecycle.mounts++;
+      return () => {
+        mockLifecycle.unmounts++;
+      };
+    }, []);
+    return mockWorkspace(props);
+  },
   useXrmReconciliationHostProps: (options: Record<string, unknown>) => mockHostProps(options),
 }));
 
@@ -60,6 +71,8 @@ describe('ReconciliationWorkspaceWidget', () => {
     mockHostProps.mockClear();
     mockWorkspace.mockClear();
     mockSetChatSessionId.mockClear();
+    mockLifecycle.mounts = 0;
+    mockLifecycle.unmounts = 0;
   });
 
   it('mounts the shared workspace with the shared host props', () => {
@@ -92,6 +105,18 @@ describe('ReconciliationWorkspaceWidget', () => {
     render(<ReconciliationWorkspaceWidget data={null} widgetType="communications-reconciliation" />);
 
     expect(mockWorkspace.mock.calls[0][0].views).toBe(mockSharedViews);
+  });
+
+  // Review F1 (#3099): a remount resets the chosen view and closes the browse shell. The workspace refreshes the confirmed row
+  // in place, so a confirm must not remount it (the code page behaves the same way).
+  it('keeps the workspace mounted when an association is confirmed, so the chosen view survives', () => {
+    render(<ReconciliationWorkspaceWidget data={null} widgetType="communications-reconciliation" />);
+    const options = mockHostProps.mock.calls[0][0] as { onAssociationsChanged: () => void };
+
+    act(() => options.onAssociationsChanged());
+
+    expect(mockLifecycle.mounts).toBe(1);
+    expect(mockLifecycle.unmounts).toBe(0);
   });
 
   it('fails closed (renders nothing) without an Xrm.WebApi', () => {

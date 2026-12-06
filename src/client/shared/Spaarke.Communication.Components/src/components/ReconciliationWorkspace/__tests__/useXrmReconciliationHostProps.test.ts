@@ -53,7 +53,9 @@ function options(over: Partial<UseXrmReconciliationHostPropsOptions> = {}): UseX
 }
 
 /**
- * Open the chooser from the host's launcher. Returns the promise the workspace is awaiting inside an object: it settles only on a\n * chooser result, so awaiting it directly would hang.\n */
+ * Open the chooser from the host's launcher. Returns the promise the workspace is awaiting inside an object: it settles only on a
+ * chooser result, so awaiting it directly would hang.
+ */
 async function launch(result: { current: ReturnType<typeof useXrmReconciliationHostProps> }) {
   let pending!: Promise<unknown>;
   await act(async () => {

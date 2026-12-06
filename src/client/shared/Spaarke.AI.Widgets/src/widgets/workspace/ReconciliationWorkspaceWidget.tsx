@@ -80,11 +80,9 @@ export const ReconciliationWorkspaceWidget: React.FC<WorkspaceWidgetProps> = () 
   const styles = useStyles();
   const { authenticatedFetch, bffBaseUrl, chatSessionId, setChatSessionId } = useAiSession();
 
-  // Bumped after an association is confirmed so the grid re-loads and
-  // `resolveRegarding` reflects the new association (the prop's documented
-  // "host refreshes the grid" contract). Used as a React `key` remount signal.
-  const [refreshKey, setRefreshKey] = React.useState(0);
-  const handleAssociationsChanged = React.useCallback(() => setRefreshKey(n => n + 1), []);
+  // A no-op, as on the code page (UAT Fix #3): `ReconciliationWorkspace` refreshes the confirmed row in place. Remounting
+  // it here (the old `key` bump) reset the chosen view and closed the browse shell on every confirm.
+  const handleAssociationsChanged = React.useCallback(() => {}, []);
 
   // Xrm.WebApi-compatible bridge for the associations additive-write path (052)
   // + the embedded PolymorphicPicker — the same object shape a PCF host passes as
@@ -116,7 +114,7 @@ export const ReconciliationWorkspaceWidget: React.FC<WorkspaceWidgetProps> = () 
 
   return (
     <div className={styles.host} data-testid="reconciliation-widget-scroll-host">
-      <ReconciliationWorkspace key={refreshKey} views={RECONCILIATION_VIEWS} {...workspaceProps} />
+      <ReconciliationWorkspace views={RECONCILIATION_VIEWS} {...workspaceProps} />
       <CreateRecordChooserModal {...chooserProps} bffBaseUrl={bffBaseUrl ?? ''} />
     </div>
   );
