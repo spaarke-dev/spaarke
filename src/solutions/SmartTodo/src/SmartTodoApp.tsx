@@ -49,7 +49,7 @@ import {
   Mail20Regular,
   Pin20Regular,
 } from "@fluentui/react-icons";
-import { resolveRuntimeConfig, initAuth, authenticatedFetch } from "@spaarke/auth";
+import { ensureAuthFromRuntimeConfig, authenticatedFetch } from "@spaarke/auth";
 // #2907 — the board is the shared `SmartToDo` (compact cards, page-owned chrome); the page's fork is gone.
 import { Header, SmartToDo, useCurrentContactId } from "@spaarke/smart-todo-components";
 import { useSmartTodoBridge } from "./hooks/useSmartTodoBridge";
@@ -559,7 +559,7 @@ function SmartTodoLayout(): React.ReactElement {
 //   • Outlook "Create To Do"     → initialRegarding = sprk_communication triple
 //
 // Auth: the wizard's `authenticatedFetch` + `bffBaseUrl` come from `@spaarke/auth`
-// via `initAuth`. The auth init runs lazily — only when a launch context is
+// via `ensureAuthFromRuntimeConfig`. The auth init runs lazily — only when a launch context is
 // present — so normal kanban loads don't pay the MSAL bootstrap cost.
 //
 // See: projects/smart-todo-decoupling-r3/notes/createtodo-launch-contract.md
@@ -586,16 +586,9 @@ function LaunchCreateTodoWizardHost(): React.ReactElement | null {
     let cancelled = false;
     void (async () => {
       try {
-        const config = await resolveRuntimeConfig();
-        await initAuth({
-          clientId: config.msalClientId,
-          bffBaseUrl: config.bffBaseUrl,
-          bffApiScope: config.bffOAuthScope,
-          tenantId: config.tenantId || undefined,
-          proactiveRefresh: true,
-        });
+        const url = await ensureAuthFromRuntimeConfig();
         if (!cancelled) {
-          setBffBaseUrl(config.bffBaseUrl);
+          setBffBaseUrl(url);
           setIsAuthReady(true);
         }
       } catch (err) {

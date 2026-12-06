@@ -7,10 +7,11 @@
 const mockUpdateChildRecordViaBff = jest.fn();
 const mockCreateChildRecordViaBff = jest.fn();
 const mockAuthenticatedFetch = jest.fn();
+const mockEnsureAuth = jest.fn(async (): Promise<string> => 'https://bff.example');
 
 jest.mock('@spaarke/auth', () => ({
   authenticatedFetch: (...args: unknown[]) => mockAuthenticatedFetch(...args),
-  ensureAuthFromRuntimeConfig: jest.fn(async () => 'https://bff.example'),
+  ensureAuthFromRuntimeConfig: () => mockEnsureAuth(),
 }));
 
 const mockRealAdapter = jest.fn((): boolean => false);
@@ -24,7 +25,8 @@ jest.mock('@spaarke/ui-components', () => {
   };
 });
 
-import { updateTodoThroughBff } from '../childRecordWrites';
+import { authenticatedFetch } from '@spaarke/auth';
+import { createTodoThroughBff, updateTodoThroughBff } from '../childRecordWrites';
 
 describe('updateTodoThroughBff (task 234)', () => {
   beforeEach(() => jest.clearAllMocks());
@@ -57,5 +59,37 @@ describe('updateTodoThroughBff (task 234)', () => {
     });
     expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1);
     mockRealAdapter.mockReturnValue(false);
+  });
+
+  it('rejects with the auth bootstrap error and writes nothing when auth cannot start (#3097)', async () => {
+    const err = new Error('auth bootstrap failed');
+    mockEnsureAuth.mockRejectedValueOnce(err);
+
+    await expect(updateTodoThroughBff('t-1', { statecode: 1 })).rejects.toBe(err);
+    expect(mockUpdateChildRecordViaBff).not.toHaveBeenCalled();
+  });
+});
+
+describe('createTodoThroughBff (#3097 wiring)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('creates the to-do with the bootstrapped BFF URL and the authenticated fetch', async () => {
+    mockEnsureAuth.mockResolvedValueOnce('https://bff.from-auth.test');
+    mockCreateChildRecordViaBff.mockResolvedValueOnce('todo-1');
+
+    await expect(createTodoThroughBff({ sprk_name: 'n' })).resolves.toBe('todo-1');
+
+    expect(mockCreateChildRecordViaBff).toHaveBeenCalledTimes(1);
+    expect(mockCreateChildRecordViaBff).toHaveBeenCalledWith(authenticatedFetch, 'https://bff.from-auth.test', 'sprk_todo', {
+      sprk_name: 'n',
+    });
+  });
+
+  it('rejects with the auth bootstrap error and creates nothing when auth cannot start', async () => {
+    const err = new Error('auth bootstrap failed');
+    mockEnsureAuth.mockRejectedValueOnce(err);
+
+    await expect(createTodoThroughBff({ sprk_name: 'n' })).rejects.toBe(err);
+    expect(mockCreateChildRecordViaBff).not.toHaveBeenCalled();
   });
 });
