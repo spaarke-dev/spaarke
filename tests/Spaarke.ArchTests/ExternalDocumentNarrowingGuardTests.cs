@@ -1503,7 +1503,13 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::WriteMarkerAsync"] =
             "Writes sprk_communication only, one literal key (PendingMarkerColumn, sprk_documentfilingpending): the marker's JSON " +
             "or DBNull, conditional on the communication's row version; never a document column. The documents themselves are " +
-            "written through DocumentRefileCore after RefuseAppOnlyWrite (RefileDocumentAsync).",
+            "written through DocumentRefileCore after RefuseAppOnlyWrite (WriteDocumentAsync).",
+        // spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 condition k): the parent-only child stamp, a copy of the sweep job's LinkAsync.
+        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::StampOneAsync"] =
+            "the BFF's own typed link writer (a copy of EmailArchiveCommunicationLinkSweepJob.LinkAsync): sets an EMPTY " +
+            "sprk_relatedcommunication of a document saved under an archive of the communication to that communication, one literal " +
+            "key; the scope is the mirror's listing filtered by the one classifier to ArchiveChild with the column empty; never " +
+            "clears or re-points; conditional on row version",
         // #2237: IDocumentDataverseService.UpdateDocumentFieldsAsync is scanned. The AI document-profile writers write
         // DocumentProfileOutputMapper.BuildFields's output, which asks the refusal per key and drops every refused one
         // (DocumentProfileWriters below holds each to that: it must reach BuildFields).

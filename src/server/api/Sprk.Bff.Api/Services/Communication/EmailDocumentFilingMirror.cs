@@ -143,6 +143,7 @@ public sealed class EmailDocumentFilingMirror
     private const string RegardingRecordIdColumn = "sprk_regardingrecordid";
     private const string EmailActivityColumn = "sprk_email";
     private const string CanonicalDocumentColumn = "sprk_canonicaldocument";
+    private const string OwnerColumn = "ownerid";
 
     private static readonly string[] CommunicationColumns = RegardingFieldMap.AllRegardingFields
         .Append(RegardingRecordIdColumn).Append(CommunicationTypeColumn).Append(AssociationStatusColumn).ToArray();
@@ -413,6 +414,277 @@ public sealed class EmailDocumentFilingMirror
             : MarkerRetryOutcome.InvalidMarker;
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 conditions f-i, m; owner rulings 2026-12-06): the fill-empty backfill of
+    /// ONE communication C. A document of C filed to NO record is filed to C's filing (<see cref="BackfillDocumentOutcome.Filled"/>);
+    /// one filed to exactly C's records in other columns gets the create-path columns
+    /// (<see cref="BackfillDocumentOutcome.Reshaped"/>); one already aligned is left (<see cref="BackfillDocumentOutcome.LeftEqual"/>);
+    /// one filed to any other record is left and counted (<see cref="BackfillDocumentOutcome.LeftFiled"/>), never written. In report
+    /// mode (<paramref name="apply"/> false) NOTHING is written (no document, no marker, no restamp, no index job): the same
+    /// decision code (<see cref="FillEmptyScope"/>) answers the "would" forms.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Skipped, counted</b> (<see cref="BackfillSkipReason"/>): C is Suggested (<see cref="TargetsOf"/> is
+    /// <see langword="null"/>), is no email, carries a <c>sprk_documentfilingpending</c> marker (the scheduled retry's work), or one
+    /// of its documents is an invoice submission's (<c>sprk_restrictedbysubmission</c>, as <see cref="AlignPassesAsync"/> tests it).</para>
+    /// <para><b>Hand-linked documents never follow</b> (owner Q5, uac-r2 accepted 2026-12-06; R2-S4). The candidates are exactly the
+    /// documents <see cref="ReadEmailDocumentsAsync"/> lists for C, which is the mirror's own set, and each is classified by the ONE
+    /// classifier (<see cref="EmailDocumentClassifier.Classify"/>; this method keeps no copy of its rule). A
+    /// <see cref="EmailDocumentClass.LinkedOnly"/> document is never written: it is counted
+    /// (<see cref="BackfillDocumentOutcome.LinkedOnly"/>). So the backfill writes only a SUBSET of what a mirror re-file of C would
+    /// write. A hand-linked document whose <c>sprk_sourcetype</c> someone edited to an email value WOULD be written, and that is still
+    /// safe: editing it needs Write on the document, and the write never leaves the mirror's set. <c>sprk_sourcetype</c> never grants
+    /// and never widens; a missing or unknown value fails closed (linked only).</para>
+    /// <para><b>The write</b> is <see cref="WriteDocumentAsync"/>, the per-document write every alignment pass runs: task 159's
+    /// <see cref="DocumentRefileCore"/> with <see cref="DocumentRefileCaller.None"/> (no person), <see cref="EmailDocumentFilingMap"/>
+    /// columns in ONE update conditional on the document's row version, the app-only column refusal, then the restamp and the index
+    /// refresh. It is not a session: no <c>Begin</c>, no <c>AlignAsync</c>, no write of C (its marker and row version are never touched),
+    /// so <c>EmailDocumentFilingMirrorSessionGuardTests</c> keeps it out of the session entries and asserts it runs none. Outcomes: a
+    /// row-version conflict, and any core outcome this code does not recognise, are <see cref="BackfillDocumentOutcome.Conflict"/>
+    /// (skipped, counted, never retried: uac-r2's #3789 will add "record changed since the plan"); a secure exit with no F3 caller is
+    /// <see cref="BackfillDocumentOutcome.HeldSecureExit"/>; a fault on one document is <see cref="BackfillDocumentOutcome.Failed"/>
+    /// and the pass continues. A listing over <see cref="MaxEmailDocuments"/> is unfinished for C
+    /// (<see cref="EmailDocumentBackfillResult.ListingTooLarge"/>), never partly applied.</para>
+    /// <para><b>Does <c>ownerid</c> change?</b> The owner decision is the core's reparent (the resolver's owner rule, the secure and F3
+    /// checks, the thread filing) and has no answer-without-writing entry, so report mode records
+    /// <see cref="BackfillOwnerChange.Unknown"/>; apply mode reads the document's owner before and after its write.</para>
+    /// <para>Throws when C or its listing cannot be read (the caller counts the communication as failed and goes on).</para>
+    /// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="AlignPassesAsync"/> aligns documents of a C that was
+    /// just re-filed, and moves only what follows it. (2) Extension — it reuses its per-document write and listing and the one
+    /// classifier; only the decision (fill empty, reshape equal) and the absence of a prior filing are new. (3) Cost of doing nothing —
+    /// the documents of communications filed before E-1 stay filed to nothing, so the Console and the external grids never show them.</para>
+    /// </remarks>
+    public async Task<EmailDocumentBackfillResult> BackfillAsync(Guid communicationId, bool apply, CancellationToken ct)
+    {
+        var current = await ReadCurrentAsync(communicationId, ct).ConfigureAwait(false);
+        var result = new EmailDocumentBackfillResult { CommunicationId = communicationId, Applied = apply };
+
+        if (TargetsOf(current) is not { } targets)
+            return result with { Skipped = BackfillSkipReason.Suggested };
+        if (!IsEmail(current))
+            return result with { Skipped = BackfillSkipReason.NotEmail };
+        if (EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn)).State
+            != EmailDocumentFilingPendingMarker.MarkerState.Absent)
+        {
+            return result with { Skipped = BackfillSkipReason.Marker };
+        }
+
+        IReadOnlyList<Entity> listed;
+        try
+        {
+            listed = await ReadEmailDocumentsAsync(communicationId, ct).ConfigureAwait(false);
+        }
+        catch (ListingTooLargeException ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document backfill: communication {CommunicationId} has more than {Max} email documents; none was decided or written.",
+                communicationId, MaxEmailDocuments);
+            return result with { ListingTooLarge = true };
+        }
+
+        if (listed.Any(IsSubmissionDocument))
+        {
+            _logger.LogInformation(
+                "Email-document backfill: communication {CommunicationId} is an invoice-submission email; its documents are not backfilled.",
+                communicationId);
+            return result with { Skipped = BackfillSkipReason.Submission };
+        }
+
+        var classes = EmailDocumentClassifier.Classify(listed, communicationId);
+        var scope = new FillEmptyScope(targets);
+        var governing = EmailDocumentFilingMap.GoverningOf(current, RegardingFieldMap.All);
+        var targetColumn = (EmailDocumentFilingMap.DirectFieldOfGoverning(governing)
+                            ?? EmailDocumentFilingMap.RelatedFieldFor(governing?.LogicalName))?.LogicalName;
+        var facts = new List<EmailDocumentBackfillFact>(listed.Count);
+        var changed = new Dictionary<Guid, Entity>();
+        foreach (var document in listed)
+        {
+            ct.ThrowIfCancellationRequested();
+            var documentClass = classes[document.Id];
+            var decision = scope.Decide(document, documentClass);
+            var changes = decision is FillDecision.Fill or FillDecision.Reshape
+                ? ChangesFor(document, targets)
+                : new Dictionary<string, EntityReference?>();
+            var owner = BackfillOwnerChange.Unknown;
+            BackfillDocumentOutcome outcome;
+            switch (decision)
+            {
+                case FillDecision.LinkedOnly:
+                    outcome = BackfillDocumentOutcome.LinkedOnly;
+                    break;
+                case FillDecision.LeaveEqual:
+                    outcome = BackfillDocumentOutcome.LeftEqual;
+                    break;
+                case FillDecision.LeaveFiled:
+                    outcome = BackfillDocumentOutcome.LeftFiled;
+                    break;
+                default:
+                    var fill = decision == FillDecision.Fill;
+                    if (!apply)
+                    {
+                        outcome = fill ? BackfillDocumentOutcome.WouldFill : BackfillDocumentOutcome.WouldReshape;
+                        break;
+                    }
+
+                    var ownerBefore = await OwnerOfAsync(document.Id).ConfigureAwait(false);
+                    var write = await WriteDocumentAsync(communicationId, document, targets, governing, refiler: null)
+                        .ConfigureAwait(false);
+                    outcome = write switch
+                    {
+                        DocumentWrite.Written => fill ? BackfillDocumentOutcome.Filled : BackfillDocumentOutcome.Reshaped,
+                        DocumentWrite.HeldSecureExit => BackfillDocumentOutcome.HeldSecureExit,
+                        DocumentWrite.Conflict => BackfillDocumentOutcome.Conflict,
+                        _ => BackfillDocumentOutcome.Failed,
+                    };
+                    if (write == DocumentWrite.Written)
+                    {
+                        changed[document.Id] = document;
+
+                        // As every alignment pass does: the document's stored Access Permission follows its new filing now, not a
+                        // reconcile cycle later. Never throws.
+                        await _restamper.RefreshInheritedAccessPermissionAsync(DocumentTable, document.Id, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        var ownerAfter = await OwnerOfAsync(document.Id).ConfigureAwait(false);
+                        owner = ownerBefore is null || ownerAfter is null
+                            ? BackfillOwnerChange.Unknown
+                            : ownerBefore == ownerAfter ? BackfillOwnerChange.Unchanged : BackfillOwnerChange.Changed;
+                    }
+
+                    break;
+            }
+
+            facts.Add(new EmailDocumentBackfillFact(
+                document.Id,
+                documentClass,
+                outcome,
+                IsEml: documentClass == EmailDocumentClass.Archive,
+                TargetTable: governing?.LogicalName,
+                TargetRecordId: governing?.Id,
+                TargetColumn: targetColumn,
+                ColumnsChanged: changes.Keys.Order(StringComparer.Ordinal).ToArray(),
+                SetsRelatedServiceRequest: changes.TryGetValue("sprk_relatedservicerequest", out var serviceRequest) && serviceRequest is not null,
+                GraphDriveId: document.GetAttributeValue<string>(DriveIdColumn),
+                OwnerChange: owner));
+        }
+
+        var handLinked = facts.Where(f => f.Outcome == BackfillDocumentOutcome.LinkedOnly).Select(f => f.DocumentId).ToArray();
+        if (handLinked.Length > 0)
+        {
+            _logger.LogInformation(
+                "Email-document backfill: {Count} document(s) linked to communication {CommunicationId} are hand-linked (no email "
+                + "archive, no archive parent, and no email source type) and were left alone: {DocumentIds}.",
+                handLinked.Length, communicationId, string.Join(",", handLinked));
+        }
+
+        var pendingIndexes = apply ? await RefreshIndexesAsync(changed.Values).ConfigureAwait(false) : 0;
+        return result with { Documents = facts, IndexRefreshesPending = pendingIndexes };
+    }
+
+    /// <summary>The document's <c>ownerid</c> now (<see langword="null"/>: not readable), for the backfill's owner-change fact.</summary>
+    private async Task<Guid?> OwnerOfAsync(Guid documentId)
+    {
+        try
+        {
+            var row = await _appOnly.RetrieveAsync(DocumentTable, documentId, [OwnerColumn], CancellationToken.None)
+                .ConfigureAwait(false);
+            return row.GetAttributeValue<EntityReference>(OwnerColumn)?.Id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Email-document backfill: the owner of document {DocumentId} could not be read.", documentId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 condition k, M9): stamps <c>sprk_relatedcommunication</c> = C on every
+    /// document saved under an .eml archive of C that carries no communication link of its own (a parent-only child:
+    /// <see cref="EmailDocumentClass.ArchiveChild"/> with the column empty). Run BEFORE <see cref="BackfillAsync"/>, so a stamped child is
+    /// a candidate with its link in the same run. Report mode (<paramref name="apply"/> false) writes nothing and counts
+    /// <see cref="ArchiveChildStampOutcome.WouldStamp"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Never overwrites</b> a non-empty value: only a child whose column is empty is in scope, and the write is conditional
+    /// on the row version read with it (a link set since then is a <see cref="ArchiveChildStampOutcome.Conflict"/>, never overwritten).</para>
+    /// <para><b>The write</b> copies <c>EmailArchiveCommunicationLinkSweepJob.LinkAsync</c>: <c>sprk_relatedcommunication</c> only,
+    /// through <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>. That column is a D7 link, which the GENERIC
+    /// app-only refusal (<c>InheritedAccessPermission.RefuseAppOnlyWrite</c>) does refuse by design — it guards a playbook's or a
+    /// mapping's payload, and says "the BFF's own typed writers" (the Office create, the archive create, this sweep) do not use that
+    /// path. So, as the sweep job does, this typed writer does not ask it; the column and the value are fixed here, never from a
+    /// request. No restamp follows, as none follows the sweep's link.</para>
+    /// <para>Throws when the listing cannot be read other than by size (the caller counts the communication as failed).</para>
+    /// </remarks>
+    public async Task<ArchiveChildStampResult> StampArchiveChildrenAsync(Guid communicationId, bool apply, CancellationToken ct)
+    {
+        var result = new ArchiveChildStampResult { CommunicationId = communicationId, Applied = apply };
+        IReadOnlyList<Entity> listed;
+        try
+        {
+            listed = await ReadEmailDocumentsAsync(communicationId, ct).ConfigureAwait(false);
+        }
+        catch (ListingTooLargeException ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document backfill: communication {CommunicationId} has more than {Max} email documents; no child was stamped.",
+                communicationId, MaxEmailDocuments);
+            return result with { ListingTooLarge = true };
+        }
+
+        var classes = EmailDocumentClassifier.Classify(listed, communicationId);
+        var facts = new List<ArchiveChildStampFact>();
+        foreach (var child in listed.Where(d =>
+                     classes[d.Id] == EmailDocumentClass.ArchiveChild
+                     && (d.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id ?? Guid.Empty) == Guid.Empty))
+        {
+            ct.ThrowIfCancellationRequested();
+            facts.Add(new ArchiveChildStampFact(
+                child.Id, apply ? await StampOneAsync(communicationId, child, ct).ConfigureAwait(false) : ArchiveChildStampOutcome.WouldStamp));
+        }
+
+        return result with { Documents = facts };
+    }
+
+    private async Task<ArchiveChildStampOutcome> StampOneAsync(Guid communicationId, Entity child, CancellationToken ct)
+    {
+        if (VersionOf(child) is not { } version)
+        {
+            // An unconditional write could overwrite a link set since the read: refused (as the sweep job does).
+            _logger.LogWarning(
+                "Email-document backfill: document {DocumentId} carries no row version, so its communication link cannot be written "
+                + "conditionally; not stamped.", child.Id);
+            return ArchiveChildStampOutcome.Failed;
+        }
+
+        try
+        {
+            await _appOnly.UpdateIfRowVersionMatchesAsync(
+                DocumentTable,
+                child.Id,
+                version,
+                new Dictionary<string, object> { [RelatedCommunicationColumn] = new EntityReference(CommunicationTable, communicationId) },
+                ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation(
+                "Email-document backfill: document {DocumentId} changed since it was read; not stamped, the next run looks again.",
+                child.Id);
+            return ArchiveChildStampOutcome.Conflict;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Email-document backfill: stamping document {DocumentId} with communication {CommunicationId} failed; counted, the run "
+                + "continues.", child.Id, communicationId);
+            return ArchiveChildStampOutcome.Failed;
+        }
+
+        _logger.LogInformation(
+            "Email-document backfill: document {DocumentId} saved under an archive of communication {CommunicationId} was linked to it.",
+            child.Id, communicationId);
+        return ArchiveChildStampOutcome.Stamped;
+    }
+
     /// <summary>What <see cref="AroundPlainWriteAsync"/> answers when it refused nothing (no owner decision is made).</summary>
     private static readonly RecordOwnerResolution PlainWriteDone =
         RecordOwnerResolution.Unchanged("a change to the communication's filing that is no re-file of its owner");
@@ -600,6 +872,66 @@ public sealed class EmailDocumentFilingMirror
         }
     }
 
+    /// <summary>What <see cref="FillEmptyScope"/> decides for one document of C.</summary>
+    internal enum FillDecision
+    {
+        /// <summary>Hand-linked (<see cref="EmailDocumentClass.LinkedOnly"/>): never written.</summary>
+        LinkedOnly,
+
+        /// <summary>Already holds C's filing in every owned column: nothing to write.</summary>
+        LeaveEqual,
+
+        /// <summary>Filed to no record: written C's filing.</summary>
+        Fill,
+
+        /// <summary>Filed to exactly C's records, in other columns: written the create-path columns.</summary>
+        Reshape,
+
+        /// <summary>Filed to any other record: never written.</summary>
+        LeaveFiled,
+    }
+
+    /// <summary>
+    /// Task 158 part 2C (owner rulings: fill empty only; hand-linked documents never follow): what the backfill may write, decided
+    /// per document, in report and apply mode by this one piece of code. It vouches ONLY the documents the one classifier calls
+    /// <see cref="EmailDocumentClass.Archive"/>, <see cref="EmailDocumentClass.ArchiveChild"/> or
+    /// <see cref="EmailDocumentClass.EmailAttachment"/>, and of those only one filed to NO record (<see cref="FillDecision.Fill"/>)
+    /// or to exactly C's records as (table, id) keys (<see cref="FillDecision.Reshape"/>, when its columns differ from the
+    /// create-path shape); a document filed to any other record is left, whatever follows or does not (<see cref="Follows"/> and
+    /// <see cref="PriorFiling"/> are about a re-file of C, which a backfill is not). The scope never names a document the listing
+    /// did not read, so the backfill writes a subset of what a mirror re-file of C would write.
+    /// </summary>
+    internal sealed class FillEmptyScope
+    {
+        private readonly IReadOnlyDictionary<string, EntityReference?> _targets;
+        private readonly IReadOnlySet<(string Table, Guid Id)> _recordsOfC;
+
+        /// <param name="targets"><see cref="TargetsOf"/> of C (never Suggested here).</param>
+        internal FillEmptyScope(IReadOnlyDictionary<string, EntityReference?> targets)
+        {
+            _targets = targets ?? throw new ArgumentNullException(nameof(targets));
+            _recordsOfC = targets.Values.OfType<EntityReference>()
+                .Where(t => t.Id != Guid.Empty)
+                .Select(t => PriorFiling.KeyOf(t.LogicalName, t.Id))
+                .ToHashSet();
+        }
+
+        internal FillDecision Decide(Entity document, EmailDocumentClass documentClass)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            if (documentClass == EmailDocumentClass.LinkedOnly)
+                return FillDecision.LinkedOnly;
+            if (Aligned(document, _targets))
+                return FillDecision.LeaveEqual;
+
+            var filed = FiledRecordsOf(document);
+            if (filed.Count == 0)
+                return FillDecision.Fill;
+
+            return filed.SetEquals(_recordsOfC) ? FillDecision.Reshape : FillDecision.LeaveFiled;
+        }
+    }
+
     /// <summary>Whether two filings name the same records, as (lower-case table, id) sets (order and column do not matter).</summary>
     private static bool SameRecords(IReadOnlyList<EntityReference> before, IReadOnlyList<EntityReference> after) =>
         before.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
@@ -650,7 +982,7 @@ public sealed class EmailDocumentFilingMirror
         own.Criteria.AddCondition(RelatedCommunicationColumn, ConditionOperator.Equal, communicationId);
         var linked = await _appOnly.RetrieveMultipleAsync(own, ct).ConfigureAwait(false);
         if (linked.MoreRecords)
-            throw new InvalidOperationException($"More than {MaxEmailDocuments} documents link to the communication.");
+            throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents link to the communication.");
 
         var documents = linked.Entities.ToDictionary(d => d.Id);
         var archives = linked.Entities
@@ -667,7 +999,7 @@ public sealed class EmailDocumentFilingMirror
             children.Criteria.AddCondition(ParentDocumentColumn, ConditionOperator.In, archives);
             var saved = await _appOnly.RetrieveMultipleAsync(children, ct).ConfigureAwait(false);
             if (saved.MoreRecords)
-                throw new InvalidOperationException($"More than {MaxEmailDocuments} documents are saved under the communication's archives.");
+                throw new ListingTooLargeException($"More than {MaxEmailDocuments} documents are saved under the communication's archives.");
 
             foreach (var child in saved.Entities)
                 documents.TryAdd(child.Id, child);
@@ -680,6 +1012,10 @@ public sealed class EmailDocumentFilingMirror
             .ThenBy(d => d.Id)
             .ToArray();
     }
+
+    /// <summary>More than <see cref="MaxEmailDocuments"/> documents in one listing (task 158 part 2C: the backfill reports it as
+    /// unfinished for that communication, never a partly applied prefix).</summary>
+    private sealed class ListingTooLargeException(string message) : InvalidOperationException(message);
 
     /// <summary>
     /// The passes (see the class remarks). <see langword="true"/> when every document that follows C (<see cref="Follows"/>,
@@ -810,6 +1146,33 @@ public sealed class EmailDocumentFilingMirror
     /// </summary>
     private async Task<bool> RefileDocumentAsync(
         Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? governing,
+        SecureRemovalCaller? refiler) =>
+        await WriteDocumentAsync(communicationId, document, targets, governing, refiler).ConfigureAwait(false) == DocumentWrite.Written;
+
+    /// <summary>How <see cref="WriteDocumentAsync"/> ended. The alignment passes read only <see cref="Written"/>; the backfill
+    /// counts the others.</summary>
+    private enum DocumentWrite
+    {
+        /// <summary>The document holds C's filing now.</summary>
+        Written,
+
+        /// <summary>The core refused a move out of a secure record because no person's F3 rights are available (nothing written).</summary>
+        HeldSecureExit,
+
+        /// <summary>The row version moved since the listing, or the core answered with an outcome this code does not recognise (a
+        /// denial, another refusal): nothing written, never retried here (uac-r2's #3789 will add "record changed since the plan").</summary>
+        Conflict,
+
+        /// <summary>No row version, a refused column, or a fault: nothing written.</summary>
+        Failed,
+    }
+
+    /// <summary>
+    /// THE per-document write (task 158 part 2C: the alignment passes and the backfill both run it; there is no second copy). See
+    /// <see cref="RefileDocumentAsync"/>; this returns how it ended instead of whether it was written.
+    /// </summary>
+    private async Task<DocumentWrite> WriteDocumentAsync(
+        Guid communicationId, Entity document, IReadOnlyDictionary<string, EntityReference?> targets, EntityReference? governing,
         SecureRemovalCaller? refiler)
     {
         var changes = ChangesFor(document, targets);
@@ -818,7 +1181,7 @@ public sealed class EmailDocumentFilingMirror
             _logger.LogWarning(
                 "Email-document mirror: document {DocumentId} of communication {CommunicationId} carries no row version, so it is "
                 + "not written (a conditional write needs one).", document.Id, communicationId);
-            return false;
+            return DocumentWrite.Failed;
         }
 
         var fields = changes.ToDictionary(c => c.Key, c => c.Value is null ? (object)DBNull.Value : c.Value);
@@ -830,7 +1193,7 @@ public sealed class EmailDocumentFilingMirror
             _logger.LogError(
                 "Email-document mirror: the change to document {DocumentId} of communication {CommunicationId} was refused ({Code}); "
                 + "nothing was written.", document.Id, communicationId, refused.RefusalCode);
-            return false;
+            return DocumentWrite.Failed;
         }
 
         try
@@ -854,20 +1217,37 @@ public sealed class EmailDocumentFilingMirror
                 },
                 CancellationToken.None).ConfigureAwait(false);
             if (outcome.IsWritten)
-                return true;
+                return DocumentWrite.Written;
 
             _logger.LogWarning(
                 "Email-document mirror: document {DocumentId} of communication {CommunicationId} was not re-filed ({Code}).",
                 document.Id, communicationId, outcome.DeniedReasonCode ?? outcome.Refusal?.RefusalCode);
-            return false;
+
+            // A secure exit with no F3 caller is the one refusal this code knows (held); every other outcome is skipped and counted
+            // as a conflict, never retried.
+            return outcome.Refusal?.SecureRemovalRefusal is not null ? DocumentWrite.HeldSecureExit : DocumentWrite.Conflict;
         }
         catch (Exception ex)
         {
+            var conflict = IsVersionConflict(ex);
             _logger.LogWarning(ex,
-                "Email-document mirror: the re-file of document {DocumentId} of communication {CommunicationId} faulted; it is read "
-                + "again on the next pass.", document.Id, communicationId);
-            return false;
+                "Email-document mirror: the re-file of document {DocumentId} of communication {CommunicationId} {Reason}; it is read "
+                + "again on the next pass.", document.Id, communicationId, conflict ? "met a newer row version" : "faulted");
+            return conflict ? DocumentWrite.Conflict : DocumentWrite.Failed;
         }
+    }
+
+    /// <summary>Whether <paramref name="ex"/> is a conditional write meeting a newer row version (the write throws it, possibly
+    /// wrapped by the step that ran it).</summary>
+    private static bool IsVersionConflict(Exception ex)
+    {
+        for (var inner = ex; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is System.Data.DBConcurrencyException)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>

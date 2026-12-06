@@ -310,6 +310,125 @@ public class EmailDocumentFilingMirrorSessionGuardTests
             """));
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Task 158 part 2C: the fill-empty backfill and the parent-only child stamp run NO session
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// The mirror's two entries of the manual run (task 158 part 2C). They are NOT in <see cref="AllowedMirrorEntries"/>: that list
+    /// is the entries that run a session (<c>Begin</c>, <c>RefuseBeforeWriteAsync</c>, <c>AlignAsync</c>, the parent-move flags),
+    /// and these run none. The backfill writes through the per-document write every pass shares (<c>WriteDocumentAsync</c>) and the
+    /// stamp through its own conditional single-column write; neither writes C. This guard fails if either ever starts a session
+    /// (which would put it under gate F1's prior-filing rules without a check before the write), or if the backfill grows a copy of
+    /// the per-document write.
+    /// </summary>
+    internal static readonly string[] SessionlessEntries = ["BackfillAsync", "StampArchiveChildrenAsync"];
+
+    /// <summary>The problems with <paramref name="source"/> (the mirror's file) about <see cref="SessionlessEntries"/>.</summary>
+    internal static IReadOnlyList<string> SessionlessEntryProblemsIn(string source)
+    {
+        var problems = new List<string>();
+        var sessionHits = SessionCallSitesByMethod(source);
+        foreach (var entry in SessionlessEntries)
+        {
+            var body = BodyOf(source, entry);
+            if (body.Length == 0)
+            {
+                problems.Add($"{entry}: the entry is not in the file (the guard lost its signal).");
+                continue;
+            }
+
+            problems.AddRange(sessionHits.Where(h => h.Method == entry).Select(h => $"{entry}: runs a session ({h.Hit})"));
+            if (Regex.IsMatch(body, @"\bBegin\s*\(|\.\s*RefuseBeforeWriteAsync\s*\("))
+                problems.Add($"{entry}: begins or asks a session (Begin / RefuseBeforeWriteAsync)");
+        }
+
+        var backfill = BodyOf(source, "BackfillAsync");
+        if (backfill.Length > 0)
+        {
+            if (!backfill.Contains("WriteDocumentAsync(", StringComparison.Ordinal))
+                problems.Add("BackfillAsync: must write through WriteDocumentAsync (the one per-document write)");
+            if (Regex.IsMatch(backfill, @"new\s+DocumentRefileCore\s*\(|UpdateIfRowVersionMatchesAsync\s*\(|\.\s*UpdateAsync\s*\("))
+                problems.Add("BackfillAsync: holds its own copy of the per-document write; it calls WriteDocumentAsync only");
+            if (!backfill.Contains("EmailDocumentClassifier.Classify(", StringComparison.Ordinal))
+                problems.Add("BackfillAsync: must classify through EmailDocumentClassifier.Classify (the one classifier)");
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "158 part 2C: BackfillAsync and StampArchiveChildrenAsync exist in the mirror's file, run no session, and the backfill writes only through the shared per-document write")]
+    public void TheBackfillAndTheStamp_RunNoSession_AndTheBackfillHoldsNoCopyOfTheWrite()
+    {
+        var path = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
+        var source = File.ReadAllText(path);
+
+        Assert.Empty(SessionlessEntryProblemsIn(source));
+        Assert.Empty(MirrorEntryProblemsIn(source)); // and neither entry shows up as a session site
+        Assert.DoesNotContain(SessionlessEntries, e => AllowedMirrorEntries.Contains(e));
+    }
+
+    [Fact(DisplayName = "158 part 2C control (must fire): a backfill that begins a session, keeps its own copy of the write, or skips the classifier is flagged")]
+    public void Control_ABackfillThatRunsASession_OrCopiesTheWrite_IsFlagged()
+    {
+        var rogue = """
+            public sealed class EmailDocumentFilingMirror
+            {
+                public async Task<int> BackfillAsync(Guid id, bool apply, CancellationToken ct)
+                {
+                    var session = Begin(null);
+                    await session.AlignAsync();
+                    await new DocumentRefileCore(a, b, c, d).RefileAsync(null, ct);
+                    return 0;
+                }
+
+                public async Task<int> StampArchiveChildrenAsync(Guid id, bool apply, CancellationToken ct)
+                {
+                    return 0;
+                }
+            }
+            """;
+
+        var problems = SessionlessEntryProblemsIn(rogue);
+        Assert.Contains(problems, p => p.StartsWith("BackfillAsync: runs a session", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("begins or asks a session", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("own copy of the per-document write", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("must write through WriteDocumentAsync", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("EmailDocumentClassifier.Classify", StringComparison.Ordinal));
+        Assert.Contains(MirrorEntryProblemsIn(rogue), p => p.StartsWith("BackfillAsync:", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("StampArchiveChildrenAsync", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "158 part 2C control (must not fire): a backfill that classifies and writes through the shared write, and a stamp with its own single-column write, are not flagged")]
+    public void Control_ASessionlessBackfillAndStamp_AreNotFlagged()
+    {
+        Assert.Empty(SessionlessEntryProblemsIn("""
+            public sealed class EmailDocumentFilingMirror
+            {
+                public async Task<int> BackfillAsync(Guid id, bool apply, CancellationToken ct)
+                {
+                    var classes = EmailDocumentClassifier.Classify(listed, id);
+                    var write = await WriteDocumentAsync(id, document, targets, governing, refiler: null);
+                    return 0;
+                }
+
+                private async Task<Guid?> OwnerOfAsync(Guid documentId) => null;
+
+                public async Task<int> StampArchiveChildrenAsync(Guid id, bool apply, CancellationToken ct)
+                {
+                    await StampOneAsync(id, child, ct);
+                    return 0;
+                }
+
+                private async Task<int> StampOneAsync(Guid id, Entity child, CancellationToken ct)
+                {
+                    await _appOnly.UpdateIfRowVersionMatchesAsync("sprk_document", child.Id, "1", null, ct);
+                    return 0;
+                }
+            }
+            """));
+    }
+
     [Fact(DisplayName = "158 control (must fire): a writer that begins a mirror session and aligns it is flagged")]
     public void Control_ASeededSessionOutsideTheAllowedFiles_IsFlagged()
     {

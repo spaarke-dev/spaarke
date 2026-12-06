@@ -4,7 +4,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>What kind of email document a document read for a communication C is (task 158, owner ruling 2026-12-06 "Narrow the
 /// mirror"; uac-r2 accepted).</summary>
-internal enum EmailDocumentClass
+public enum EmailDocumentClass
 {
     /// <summary>An .eml archive of C: <c>sprk_isemailarchive</c> is true and <c>sprk_relatedcommunication</c> is C.</summary>
     Archive,
