@@ -136,6 +136,30 @@
       "sprk_classificationcue": null,
       "sprk_confidencethreshold": null,
       "$comment": "NEW row created by task 001 (2026-07-31). Identity-only per hub Part D contract list."
+    },
+    {
+      "sprk_agreementtypeid": "85db7aae-4bfe-4156-9f9d-7b1e6eba79aa",
+      "sprk_key": "msa",
+      "sprk_name": "Master Agreement (MSA)",
+      "sprk_isselectable": true,
+      "sprk_isfallback": false,
+      "sprk_sortorder": 110,
+      "sprk_knowledgepackref": null,
+      "sprk_classificationcue": null,
+      "sprk_confidencethreshold": null,
+      "$comment": "NEW row authored by specialist-legal-agents-contracts-r2 task 002 (2026-12-06), NOT YET LOADED to DEV (the load is task 040 and needs the owner's go). The id is pre-minted so the mirror and the seed file stay stable; if DEV already holds a row with this key, task 040 must reconcile the id, not insert a second row. Identity-only like the other new rows: behavior columns (pack, cue, threshold) stay null until a pack is authored. Maps to practice 'msa' in infra/dataverse/agreement-practice-map.json."
+    },
+    {
+      "sprk_agreementtypeid": "0969226e-1c1f-4eef-8acf-2445d4515324",
+      "sprk_key": "dpa",
+      "sprk_name": "Data Processing (DPA)",
+      "sprk_isselectable": true,
+      "sprk_isfallback": false,
+      "sprk_sortorder": 120,
+      "sprk_knowledgepackref": null,
+      "sprk_classificationcue": null,
+      "sprk_confidencethreshold": null,
+      "$comment": "NEW row authored by specialist-legal-agents-contracts-r2 task 002 (2026-12-06), NOT YET LOADED to DEV (the load is task 040 and needs the owner's go). The id is pre-minted so the mirror and the seed file stay stable; if DEV already holds a row with this key, task 040 must reconcile the id, not insert a second row. Identity-only like the other new rows: behavior columns (pack, cue, threshold) stay null until a pack is authored. Maps to practice 'dpa' in infra/dataverse/agreement-practice-map.json."
     }
   ]
 }

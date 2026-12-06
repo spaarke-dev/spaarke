@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 /// Baseline DI count before this module: 89 (per ADR-010 tracking comment in CLAUDE.md).
 /// This module adds non-framework singleton/scoped registrations (ADR-010: ≤15 unconditional):
 ///
-/// UNCONDITIONAL (always registered when AddAiModule is invoked) — 11 total
+/// UNCONDITIONAL (always registered when AddAiModule is invoked) — 12 total
 /// (task 035 / FR-P2-06 deleted the keyed "raw" IChatClient, the FR-12 validation gate,
 /// the FR-13 hash calculator + nightly drift-detection job, and the playbook-embeddings
 /// hosted indexer with the dispatcher stack):
@@ -34,6 +34,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///   9. AddScoped&lt;ChatContextMappingService&gt;             — ADR-010 (AIPL-053) — Scoped: context mapping resolution (Redis + Dataverse)
 ///  10. AddScoped&lt;PendingPlanManager&gt;                    — ADR-010 (task 071; generalized to THE unified gate store in task 031)
 ///  11. AddSingleton&lt;IRecentlyDiscussedTracker, RecentlyDiscussedTracker&gt; — ADR-010 (chat-routing-redesign-r1 task 091 MVP) — Redis-backed per-session recent-files cue (architecture §6.3 / §11.1)
+///  12. AddSingleton&lt;AgentProfileCompiler&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 003) — pure profile layer compiler with the ratchet
 ///
 /// PROMOTED TO UNCONDITIONAL (registered by AnalysisServicesModule.AddUnconditionalChatAndNotificationServices —
 /// task 011 Phase 1b Tier 1, D-09 §2 B4/B5/L5, 2026-06-01):
@@ -54,7 +55,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 /// are registered in AnalysisServicesModule and ConfigurationModule per the feature module pattern
 /// (ADR-010) — they are NOT duplicated here (AIPU-075 audit: 2026-05-16).
 ///
-/// DI count: 11 unconditional / 15 limit (ADR-010 compliant). See bottom of file for full registration list.
+/// DI count: 12 unconditional / 15 limit (ADR-010 compliant). See bottom of file for full registration list.
 ///
 /// Prerequisites (must already be registered before calling AddAiModule):
 /// - <c>ITextExtractor</c> — registered in Program.cs when <c>DocumentIntelligence:Enabled = true</c>
@@ -284,6 +285,11 @@ public static class AiModule
         // wrapping this registration in a feature flag (per CLAUDE.md §10 F.1).
         services.AddSingleton<IRecentlyDiscussedTracker, RecentlyDiscussedTracker>();
 
+        // AgentProfileCompiler — specialist-legal-agents-contracts-r2 task 003 (FR-15/FR-04/FR-16).
+        // Pure, deterministic layer compiler with the escalate-only ratchet; stateless, so singleton.
+        // ADR-010: concrete type, no interface (no seam needed — tests call it directly).
+        services.AddSingleton<Services.Ai.AgentProfiles.AgentProfileCompiler>();
+
         return services;
     }
 }
@@ -295,7 +301,7 @@ public static class AiModule
 //                                            updated chat-routing-redesign-r1 task 091 MVP, 2026-06-23)
 // ADR-010 Limit: 15 non-framework registrations per module
 // =============================================================================
-// UNCONDITIONAL REGISTRATIONS — 11 / 15 (5 promoted out — see Promoted block below;
+// UNCONDITIONAL REGISTRATIONS — 12 / 15 (5 promoted out — see Promoted block below;
 //   4 deleted by spaarke-ai-architecture-redesign-r1 task 035 / FR-P2-06 with the
 //   dispatcher stack: the keyed "raw" IChatClient, the FR-12 validation gate, the
 //   FR-13 hash calculator, and the FR-13 IJobHandler drift-detection job)
@@ -311,6 +317,7 @@ public static class AiModule
 //  9. AddScoped<ChatContextMappingService>                 — context mapping (AIPL-053)
 // 10. AddScoped<PendingPlanManager>                        — THE unified gate store (task 071; generalized task 031)
 // 11. AddSingleton<IRecentlyDiscussedTracker, RecentlyDiscussedTracker> — per-session recent-files cue layer (chat-routing-redesign-r1 task 091 MVP)
+// 12. AddSingleton<AgentProfileCompiler>                   — profile layer compiler + ratchet (specialist-legal-agents-contracts-r2 task 003)
 // -----------------------------------------------------------------------------
 // PROMOTED TO UNCONDITIONAL (in AnalysisServicesModule.AddUnconditionalChatAndNotificationServices)
 //   — D-09 §2 B4/B5/L5, task 011 Phase 1b Tier 1, 2026-06-01

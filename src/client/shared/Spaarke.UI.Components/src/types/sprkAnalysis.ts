@@ -284,7 +284,8 @@ export interface ISprkAgreementTypeRecord {
 }
 
 /**
- * The 10 seeded `sprk_key` values (agreements-r1 task 001 seed —
+ * The 12 seeded `sprk_key` values (agreements-r1 task 001 seed, plus `msa` and `dpa`
+ * from specialist-legal-agents-contracts-r2 task 002 —
  * `infra/dataverse/sprk_agreementtype-rows.json`), as a closed literal union.
  * Mirrors the row identities only — NOT a parallel business-logic list; the
  * live table remains the source of truth for anything beyond the key string
@@ -300,7 +301,9 @@ export type SprkAgreementTypeKey =
   | 'licensing'
   | 'vendor'
   | 'partnership'
-  | 'loan';
+  | 'loan'
+  | 'msa'
+  | 'dpa';
 
 /** All seeded `sprk_key` values, in the Part D contract order. */
 export const SPRK_AGREEMENT_TYPE_KEYS: readonly SprkAgreementTypeKey[] = [
@@ -314,6 +317,8 @@ export const SPRK_AGREEMENT_TYPE_KEYS: readonly SprkAgreementTypeKey[] = [
   'vendor',
   'partnership',
   'loan',
+  'msa',
+  'dpa',
 ] as const;
 
 /** The one `sprk_key` seeded with `sprk_isfallback = true` — the classifier/picker fallback. */

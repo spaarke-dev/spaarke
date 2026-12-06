@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spaarke.com/schemas/accelerators/agent-positions/0.1.json",
+  "title": "Spaarke agent positions (one profile layer)",
+  "description": "One layer of an attorney's positions: overrides on catalogue topic ids (practices/<type>/topics.yaml), each with an explicit 'on behalf of' side and one plain-text position. Shared by the accelerator, intake and the Spaarke agent profile (sprk_agentprofileversion keeps one body per layer: firm, role, person, matter). The accelerator's Markdown positions (playbook baselines and the profile's '## House positions' section) map onto it: topic id -> topicId, playbook Side -> onBehalfOf, Preferred / the house line -> text. A position states ONE thing; scripts/legal-agents/positions_seed_lint.py flags joined ones. The AgentPosition fields are mirrored by the C# model in the Spaarke BFF; change both together.",
+  "type": "object",
+  "required": ["layer", "positions"],
+  "additionalProperties": false,
+  "properties": {
+    "layer": {
+      "description": "Which layer this body belongs to. Layers compile firm -> role -> person -> matter under a ratchet: a lower layer can only tighten.",
+      "enum": ["firm", "role", "person", "matter"]
+    },
+    "profileVersion": {
+      "description": "The sprk_agentprofileversion number this body was stored with. Absent on a seed that has not been stored yet.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "positions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/agentPosition" }
+    }
+  },
+  "allOf": [
+    {
+      "description": "Only the firm layer may lock a position.",
+      "if": { "properties": { "layer": { "const": "firm" } }, "required": ["layer"] },
+      "else": {
+        "properties": {
+          "positions": { "items": { "properties": { "locked": { "const": false } } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "agentPosition": {
+      "type": "object",
+      "required": ["topicId", "onBehalfOf", "text", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "topicId": {
+          "description": "A catalogue topic id (practices/<type>/topics.yaml). Whether the id exists in the catalogue is checked by the seed lint, not by this pattern.",
+          "type": "string",
+          "pattern": "^[a-z]+\\.[a-z0-9-]+$"
+        },
+        "onBehalfOf": {
+          "description": "The side the position is held for. The union of playbook_parse SIDES (NDA: mutual, disclosing, receiving) and the party_sides of the contract catalogues; the same list as legal-playbook.schema.json meta.side.",
+          "enum": [
+            "mutual",
+            "disclosing",
+            "receiving",
+            "customer",
+            "supplier",
+            "provider",
+            "licensor",
+            "licensee",
+            "controller",
+            "processor"
+          ]
+        },
+        "text": {
+          "description": "Plain text, one thing: a single line with no leading or trailing space and no control characters.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "pattern": "^\\S(?:[^\\u0000-\\u001f]*\\S)?$"
+        },
+        "locked": {
+          "description": "Firm layer only: a locked position cannot be loosened by a lower layer. Absent means false.",
+          "type": "boolean",
+          "default": false
+        },
+        "source": {
+          "description": "The layer the position comes from. In a layer body it equals the body's layer; in a compiled profile it names the layer that won.",
+          "enum": ["firm", "role", "person", "matter"]
+        }
+      },
+      "if": { "properties": { "locked": { "const": true } }, "required": ["locked"] },
+      "then": { "properties": { "source": { "const": "firm" } } }
+    }
+  }
+}

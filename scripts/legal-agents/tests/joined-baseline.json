@@ -1,0 +1,80 @@
+{
+  "src/accelerators/practices/nda/positions/Spaarke NDA – Mutual v1.2.md": [
+    "nda.copying-and-breach-notice",
+    "nda.no-licence-no-warranty",
+    "nda.purpose-limited-use",
+    "nda.remedies",
+    "nda.representatives",
+    "nda.return-destruction",
+    "nda.term",
+    "nda.whistleblower-dtsa"
+  ],
+  "src/accelerators/practices/nda/positions/baseline-mutual.md": [
+    "nda.copying-and-breach-notice",
+    "nda.no-licence-no-warranty",
+    "nda.purpose-limited-use",
+    "nda.remedies",
+    "nda.representatives",
+    "nda.return-destruction",
+    "nda.term",
+    "nda.whistleblower-dtsa"
+  ],
+  "src/accelerators/practices/msa/positions/baseline-customer.md": [
+    "msa.assignment",
+    "msa.audit",
+    "msa.data-protection",
+    "msa.fees-payment",
+    "msa.force-majeure",
+    "msa.governing-law-disputes",
+    "msa.indemnity-ip",
+    "msa.indemnity-other",
+    "msa.ip-ownership",
+    "msa.post-termination",
+    "msa.price-changes",
+    "msa.restrictive-covenants",
+    "msa.structure-precedence",
+    "msa.subcontracting",
+    "msa.taxes",
+    "msa.term-renewal",
+    "msa.warranties"
+  ],
+  "src/accelerators/practices/services/positions/baseline-customer.md": [
+    "svc.acceptance",
+    "svc.change-control",
+    "svc.confidentiality-data",
+    "svc.customer-dependencies",
+    "svc.fees-expenses",
+    "svc.governing-law-disputes",
+    "svc.ip-deliverables",
+    "svc.liability",
+    "svc.payment-terms",
+    "svc.personnel",
+    "svc.service-levels",
+    "svc.subcontractors",
+    "svc.term-termination",
+    "svc.warranties"
+  ],
+  "src/accelerators/practices/licence/positions/baseline-licensee.md": [
+    "lic.assignment",
+    "lic.data-use",
+    "lic.export-compliance",
+    "lic.fees-true-up",
+    "lic.governing-law-disputes",
+    "lic.housekeeping",
+    "lic.ip-indemnity",
+    "lic.liability",
+    "lic.ownership-feedback",
+    "lic.restrictions",
+    "lic.source-code-escrow",
+    "lic.support-maintenance",
+    "lic.termination-effects",
+    "lic.warranty"
+  ],
+  "src/accelerators/practices/dpa/positions/baseline-controller.md": [
+    "dpa.audit",
+    "dpa.deletion-return",
+    "dpa.international-transfers",
+    "dpa.records-compliance",
+    "dpa.sub-processors"
+  ]
+}

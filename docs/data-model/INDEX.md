@@ -35,6 +35,12 @@ This directory contains authoritative documentation for Dataverse entity schemas
 |----------|-------------|--------------|---------------|--------|
 | [sprk_processingjob.md](sprk_processingjob.md) | Processing Job run record: Office save jobs and intake pipeline runs (job type "Intake run"); request and output-document lookups, harness key, engine execution id, staging prefix, re-drive marker; one request has many runs; BFF-only writers; no content | 2026-11-26 | 2026-11-26 | Current |
 
+### Entity Documentation — Specialist Legal Agents
+
+| Document | Description | Last Updated | Last Reviewed | Status |
+|----------|-------------|--------------|---------------|--------|
+| [sprk_agentprofile.md](sprk_agentprofile.md) | Agent Profile and Agent Profile Version (layered attorney profile, written only by the BFF), the six run-record columns on `sprk_playbookrun`, the `msa` and `dpa` agreement types with the practice map, and the security-role intent. Solution source only; not yet imported to DEV (contracts-r2 task 002) | 2026-12-06 | 2026-12-06 | Draft |
+
 ### Entity Documentation — Notification Spine
 
 | Document | Description | Last Updated | Last Reviewed | Status |

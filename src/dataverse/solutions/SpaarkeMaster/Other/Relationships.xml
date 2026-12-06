@@ -1,5 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <EntityRelationships xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <EntityRelationship Name="business_unit_sprk_agentprofile" />
+  <EntityRelationship Name="business_unit_sprk_agentprofileversion" />
   <EntityRelationship Name="business_unit_sprk_agreement" />
   <EntityRelationship Name="business_unit_sprk_aichatcontextmap" />
   <EntityRelationship Name="business_unit_sprk_aichatmessage" />
@@ -99,6 +101,10 @@
   <EntityRelationship Name="lk_sprk_accounttype_ref_modifiedby" />
   <EntityRelationship Name="lk_sprk_affinity_createdby" />
   <EntityRelationship Name="lk_sprk_affinity_modifiedby" />
+  <EntityRelationship Name="lk_sprk_agentprofile_createdby" />
+  <EntityRelationship Name="lk_sprk_agentprofile_modifiedby" />
+  <EntityRelationship Name="lk_sprk_agentprofileversion_createdby" />
+  <EntityRelationship Name="lk_sprk_agentprofileversion_modifiedby" />
   <EntityRelationship Name="lk_sprk_agreement_createdby" />
   <EntityRelationship Name="lk_sprk_agreement_modifiedby" />
   <EntityRelationship Name="lk_sprk_agreementtype_createdby" />
@@ -414,6 +420,8 @@
   <EntityRelationship Name="organization_sprk_triagecategory" />
   <EntityRelationship Name="organization_sprk_userentityassociation" />
   <EntityRelationship Name="organization_sprk_usertype_ref" />
+  <EntityRelationship Name="owner_sprk_agentprofile" />
+  <EntityRelationship Name="owner_sprk_agentprofileversion" />
   <EntityRelationship Name="owner_sprk_agreement" />
   <EntityRelationship Name="owner_sprk_aichatcontextmap" />
   <EntityRelationship Name="owner_sprk_aichatmessage" />
@@ -509,6 +517,10 @@
   <EntityRelationship Name="owner_sprk_workassignment" />
   <EntityRelationship Name="owner_sprk_workoffice" />
   <EntityRelationship Name="owner_sprk_workspacelayout" />
+  <EntityRelationship Name="sprk_agentprofile_currentversion" />
+  <EntityRelationship Name="sprk_agentprofile_matter" />
+  <EntityRelationship Name="sprk_agentprofileversion_agentprofile" />
+  <EntityRelationship Name="sprk_agentprofileversion_playbookrun_profileversion" />
   <EntityRelationship Name="sprk_agreement_AgreementType_sprk_agreementtype" />
   <EntityRelationship Name="sprk_agreement_AISearchIndex_sprk_aisearchindex" />
   <EntityRelationship Name="sprk_agreement_AssignedAttorney1_contact_n1" />
@@ -1015,6 +1027,7 @@
   <EntityRelationship Name="sprk_systemuser_PrimaryContact_contact" />
   <EntityRelationship Name="sprk_systemuser_PrimaryWorkOffice_sprk_workoffice" />
   <EntityRelationship Name="sprk_systemuser_rr_reviewedby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_agentprofile_owneruser" />
   <EntityRelationship Name="sprk_systemuser_sprk_analysis_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_analysisoutput_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_assignedaccess_subjectsystemuser" />
@@ -1099,6 +1112,8 @@
   <EntityRelationship Name="sprk_workassignment_ruleset_workassignment" />
   <EntityRelationship Name="sprk_workassignment_SecurityBU_businessunit_n1" />
   <EntityRelationship Name="sprk_workassignment_sprk_communication_privatecontext" />
+  <EntityRelationship Name="team_sprk_agentprofile" />
+  <EntityRelationship Name="team_sprk_agentprofileversion" />
   <EntityRelationship Name="team_sprk_agreement" />
   <EntityRelationship Name="team_sprk_aichatcontextmap" />
   <EntityRelationship Name="team_sprk_aichatmessage" />
@@ -1206,6 +1221,8 @@
   <EntityRelationship Name="TransactionCurrency_sprk_Project" />
   <EntityRelationship Name="TransactionCurrency_sprk_ratecardrate" />
   <EntityRelationship Name="TransactionCurrency_sprk_SpendSnapshot" />
+  <EntityRelationship Name="user_sprk_agentprofile" />
+  <EntityRelationship Name="user_sprk_agentprofileversion" />
   <EntityRelationship Name="user_sprk_agreement" />
   <EntityRelationship Name="user_sprk_aichatcontextmap" />
   <EntityRelationship Name="user_sprk_aichatmessage" />

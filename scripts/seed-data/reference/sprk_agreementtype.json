@@ -15,6 +15,18 @@
   ],
   "rows": [
     {
+      "sprk_agreementtypeid": "0969226e-1c1f-4eef-8acf-2445d4515324",
+      "sprk_classificationcue": null,
+      "sprk_confidencethreshold": null,
+      "sprk_description": null,
+      "sprk_isfallback": false,
+      "sprk_isselectable": true,
+      "sprk_key": "dpa",
+      "sprk_knowledgepackref": null,
+      "sprk_name": "Data Processing (DPA)",
+      "sprk_sortorder": 120
+    },
+    {
       "sprk_agreementtypeid": "433e1688-908c-f111-8077-7ced8ddc4cc6",
       "sprk_classificationcue": "Fallback classification for any agreement that is clearly a contract between parties creating enforceable obligations, but whose primary subject matter does not clearly match one of the specific registered sub-domains (nda, employment, lease, asset-purchase, services, licensing, vendor, partnership, loan). Use for settlement agreements, novel or hybrid arrangements, multi-subject documents with no single dominant type, or any agreement type not yet given its own registry row. This is the deliberately lower-value, broad-guidance fallback -- never prefer it over a specific sub-domain whose distinguishing characteristics are actually present in the document.",
       "sprk_confidencethreshold": null,
@@ -25,6 +37,18 @@
       "sprk_knowledgepackref": "KNW-012",
       "sprk_name": "General",
       "sprk_sortorder": null
+    },
+    {
+      "sprk_agreementtypeid": "85db7aae-4bfe-4156-9f9d-7b1e6eba79aa",
+      "sprk_classificationcue": null,
+      "sprk_confidencethreshold": null,
+      "sprk_description": null,
+      "sprk_isfallback": false,
+      "sprk_isselectable": true,
+      "sprk_key": "msa",
+      "sprk_knowledgepackref": null,
+      "sprk_name": "Master Agreement (MSA)",
+      "sprk_sortorder": 110
     },
     {
       "sprk_agreementtypeid": "92b3c59a-908c-f111-8077-7ced8ddc4cc6",

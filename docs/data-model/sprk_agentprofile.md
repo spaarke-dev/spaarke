@@ -1,0 +1,92 @@
+# sprk_agentprofile, sprk_agentprofileversion and the contracts-agent run columns
+
+> **Project**: specialist-legal-agents-contracts-r2, task 002 (FR-05, FR-15, FR-17; design section 3.2)
+> **Last Updated**: 2026-12-06
+> **Status**: Authored in the solution source only. **Nothing is imported to DEV.** The DEV import is task 040 and needs the owner's go.
+> **Solution files**: `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_agentprofile/`, `.../sprk_agentprofileversion/`, the new columns in `.../Entities/sprk_playbookrun/Entity.xml`, relationships under `.../Other/Relationships/`, root components in `.../Other/Solution.xml`.
+> **Data files**: `infra/dataverse/sprk_agreementtype-rows.json`, `scripts/seed-data/reference/sprk_agreementtype.json`, `infra/dataverse/agreement-practice-map.json`.
+
+The layered attorney profile (firm, role, person, matter) is stored in two new tables. A run record names the profile version it used. The tables are **written only by the BFF** (ADR-002, no Dataverse plugins): the layer compiler, the ratchet check and rollback live in the BFF write path (task 030 and the profile tasks), never in the client or in Dataverse. A client write cannot raise authority because users have no Create or Write privilege on either table.
+
+## sprk_agentprofile (Agent Profile)
+
+User-owned (like `sprk_policy`), entity set `sprk_agentprofiles`, primary name `sprk_name`, audit on. One row per layer instance. A row holds identity only; the content is in versions.
+
+| Logical name | Type | Notes |
+|---|---|---|
+| `sprk_name` | Text (200), primary name, application-required | A short label (the firm, role or attorney name). |
+| `sprk_layer` | Choice (local `sprk_agentprofile_sprk_layer`), application-required | Firm 100000000, Role 100000001, Person 100000002, Matter 100000003. A lower layer can only tighten the layers above it (the ratchet is enforced in the BFF compiler, not here). |
+| `sprk_owneruser` | Lookup -> `systemuser` (delete RemoveLink) | The signed-in user a **Person**-layer profile applies to; the caller resolver matches on it. Empty on the other layers. Not the record owner (`ownerid`). Relationship `sprk_systemuser_sprk_agentprofile_owneruser`. |
+| `sprk_matter` | Lookup -> `sprk_matter` (delete RemoveLink) | Set only on a **Matter**-layer profile. RemoveLink: if the matter is deleted the profile is inert (the resolver skips a Matter layer with no matter). Relationship `sprk_agentprofile_matter`. |
+| `sprk_practicekey` | Text (50) | The practice as the topic-id prefix: `nda`, `msa`, `svc`, `lic`, `dpa`. See the practice map below. |
+| `sprk_currentversion` | Lookup -> `sprk_agentprofileversion` (delete RemoveLink) | The version in force. Set by the BFF only, in the same request that activates or rolls back a version. Relationship `sprk_agentprofile_currentversion`. |
+| `statecode` / `statuscode` | State / Status | Active (state 0, status 1), Inactive (state 1, status 2). Retire a profile by deactivating it; a profile with versions cannot be deleted. |
+
+## sprk_agentprofileversion (Agent Profile Version)
+
+User-owned, entity set `sprk_agentprofileversions`, primary name `sprk_name`, audit on (the JSON columns have field audit off: the version row is itself immutable history and the bodies are large). A version is **immutable once written**; a change writes a new version and moves `sprk_currentversion`.
+
+| Logical name | Type | Notes |
+|---|---|---|
+| `sprk_name` | Text (200), primary name, application-required | A short label (the profile name and version number). |
+| `sprk_agentprofile` | Lookup -> `sprk_agentprofile` (delete **Restrict**), application-required | The profile the version belongs to. Restrict: a profile that has versions is retired, not deleted. Relationship `sprk_agentprofileversion_agentprofile`. |
+| `sprk_versionnumber` | Whole number 1 to 10000, application-required | Version within the profile, starting at 1. |
+| `sprk_layerjson` | Multiline text (1,000,000) | This layer's body in this version: positions, authority limits and the other settings the layer sets. |
+| `sprk_compiledjson` | Multiline text (1,000,000) | The profile compiled under the ratchet (all layers merged). What a run reads. |
+| `sprk_ratchetresult` | Multiline text (100,000) | What the ratchet check found when the version was compiled (JSON: passed or refused, and any position a lower layer tried to loosen). Interpreted as JSON, not a choice, because it must name the positions involved. |
+| `sprk_modeltier` | Choice, global `sprk_aimodeltier` (Fast / Standard / Reasoning) | The tier every run of the version uses (FR-03). **No default**: an empty tier refuses at run time. Reuses the existing global option set. |
+| `createdon` | Date and time (system column) | "Created on". The system column is used; no custom column is added. |
+| `statecode` / `statuscode` | State / Status | Active / Inactive. |
+
+The shape of the JSON bodies is owned by the BFF compiler (the profile tasks), not by this schema.
+
+## New columns on sprk_playbookrun (AI Run)
+
+`sprk_playbookrun` stays the one AI-run record, written only through `PlaybookRunRecordStore` (FR-05, ADR-039 amendment 2026-11-25). Six columns are added; **all optional**, so every existing writer and row is unaffected.
+
+| Logical name | Type | Notes |
+|---|---|---|
+| `sprk_profileversion` | Lookup -> `sprk_agentprofileversion` (delete **Restrict**) | The profile version the run used. Restrict: a version a run names cannot be deleted (provenance). Relationship `sprk_agentprofileversion_playbookrun_profileversion`. Empty when the run used no profile. Note: `sprk_userprofile` also has a `sprk_profileversion` (a whole number, the questionnaire schema version); the two are on different tables and unrelated. |
+| `sprk_gatedecision` | Text (100) | What the one confirmation gate decided: the `GateOutcome` name (`Execute`, `ExecuteWithUndo`, `ConfirmDialog`, `Elicit`, `HonestBlock`). Empty when no gated step ran. Text rather than a choice so a new outcome needs no schema change. |
+| `sprk_routecode` | Text (50) | The server-issued route code, derived from the run id and checked by lookup (FR-13). Filterable. |
+| `sprk_reviewid` | Text (100) | The server-issued review id returned with a contract review result (FR-06). Filterable. |
+| `sprk_conversationhash` | Text (128) | Keyed hash of `X-Microsoft-AI-ConversationId`. The raw value is never stored (NFR-02). |
+| `sprk_agenthash` | Text (128) | Keyed hash of `X-Microsoft-AI-AgentId`. Empty when the caller sent none (Cowork). The raw value is never stored (NFR-02). |
+
+The names are the ones proposed in the task. They are **proposed to the successor of spaarkeai-mcp-bff-api-r2 (the owner of `sprk_playbookrun` columns)** and are not final until that owner confirms (project CLAUDE.md section 4). A git search on master and the active branches on 2026-12-06 found no other use of these names on `sprk_playbookrun`.
+
+## Agreement types and the practice map
+
+`sprk_agreementtype` gains two rows, `msa` ("Master Agreement (MSA)", sort order 110) and `dpa` ("Data Processing (DPA)", sort order 120). Both are selectable, not the fallback, and identity-only (no knowledge pack, cue or threshold). The ids are pre-minted in the mirror and the seed file; they are **not in DEV** until task 040 loads them.
+
+`infra/dataverse/agreement-practice-map.json` maps each practice (the topic-id prefix, also `sprk_agentprofile.sprk_practicekey`) to the agreement type it reviews:
+
+| Practice | Agreement type key | Accelerator practice folder |
+|---|---|---|
+| `nda` | `nda` | `nda` |
+| `msa` | `msa` (new) | `msa` |
+| `svc` | `services` | `services` |
+| `lic` | `licensing` | `licence` |
+| `dpa` | `dpa` (new) | `dpa` |
+
+Consulting agreements review under `svc` (FR-17).
+
+## Security-role intent
+
+Security roles for this solution are defined in `src/dataverse/solutions/SpaarkeMaster/Roles/*.xml` (one file per role, `<RolePrivilege name="prvRead<table>" level="..." />`). **This task does not edit them**; the entries below are the intent for task 040 or the role owner.
+
+| Principal | `sprk_agentprofile` | `sprk_agentprofileversion` | `sprk_playbookrun` new columns |
+|---|---|---|---|
+| Users (`Spaarke Core User`, `Spaarke Basic User`, which already hold `prvReadsprk_playbookrun` at Global) | **Read only** | **Read only** | Read (already granted) |
+| BFF application user | Create, Write, Read, Append, AppendTo (it is a System Administrator, see `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`; no role file is needed) | the same | Create, Write through `PlaybookRunRecordStore` |
+| Any other role | none | none | none |
+
+- **No user holds Create, Write, Delete, Assign or Share** on either table. That is what stops a client write from raising authority (FR-15, ADR-002 WP-3).
+- **Read depth is a decision to confirm before the import.** A person-layer version carries an attorney's positions. Read at Global would let every user read every attorney's layer through the Web API. The recommendation is **Read at User (Basic) depth**, with the Firm and Role layers read through the BFF (the profile Code Page and the resolver both go through the BFF, so no direct user read of another layer is needed).
+- The table is not yet in the write-path invariant registry (`DATAVERSE-WRITE-PATH-ARCHITECTURE.md` section 5). Task 030 registers the invariants (one server-side owner each) when it adds the write path.
+
+## What is not in the solution files yet
+
+- **No form and no view** is authored for either table. Both are written and read through the BFF and the profile Code Page, not a model-driven form. If the import shows the tables need a default view in an app, add it then.
+- The solution `Version` in `Other/Solution.xml` is not bumped here; the bump belongs to the import task (040).
+- `sprk_agentprofile.sprk_currentversion` and `sprk_agentprofileversion.sprk_agentprofile` reference each other. The import creates both tables first and the lookups after; no manual step is expected, but check the import log.
