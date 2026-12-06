@@ -2,9 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Services.Ai.Context;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Communication;
@@ -49,7 +54,7 @@ public class CommunicationTemplateListContractTests : IClassFixture<Communicatio
         status.Should().Be(HttpStatusCode.OK);
         _host.Query.Calls.Should().ContainSingle().Which.Should().Be((
             CommunicationRecordAuthorizationFilter.TemplateEntitySet,
-            "$select=templateid,title&$orderby=title asc&$top=500",
+            "$select=templateid,title&$orderby=title asc&$top=501",
             CommunicationTemplateListHost.CallerSystemUserId));
 
         var root = JsonDocument.Parse(body).RootElement;
@@ -76,6 +81,22 @@ public class CommunicationTemplateListContractTests : IClassFixture<Communicatio
     }
 
     [Fact]
+    public async Task TheStrictAppOnlyGuard_CoversTheAppOnlyCommunicationQuery_ARegisteredStrictMockThatTheCheckVerifies()
+    {
+        // F2 (PR #3827 review): IAppOnlyCommunicationQuery (CommunicationModule.cs) was neither mocked nor verified, so an
+        // app-only read through it would have gone unseen. The running app must resolve the strict mock, and a call to it
+        // must fail BOTH the call itself and the host's no-call verification.
+        var resolved = _host.ResolveAppOnlyCommunicationQuery();
+        resolved.Should().BeSameAs(_host.AppOnlyCommunicationQuery.Object);
+
+        var call = () => resolved.QueryAsync("templates", null, CancellationToken.None);
+        await call.Should().ThrowAsync<MockException>();
+
+        var verify = _host.VerifyNoAppOnlyOrDelegatedCall;
+        verify.Should().Throw<MockException>();
+    }
+
+    [Fact]
     public async Task ListTemplates_BlankOrMissingTitle_IsListedAsUntitled_AndARowWithoutAnIdIsDropped()
     {
         var blank = Guid.NewGuid();
@@ -94,9 +115,11 @@ public class CommunicationTemplateListContractTests : IClassFixture<Communicatio
     }
 
     [Theory]
-    [InlineData(500, true)]
-    [InlineData(499, false)]
-    public async Task ListTemplates_TheQueryReturnsTheLimit_IsTruncated_AndFewerIsNot(int rows, bool truncated)
+    [InlineData(501, true, 500)]   // the query asks for 501: one extra row proves more exist; only 500 are returned
+    [InlineData(500, false, 500)]  // exactly the limit: nothing is cut, so the list is NOT truncated
+    [InlineData(499, false, 499)]
+    public async Task ListTemplates_TruncatedOnlyWhenMoreThanTheLimitExist_AndAtMostTheLimitIsReturned(
+        int rows, bool truncated, int returned)
     {
         for (var i = 0; i < rows; i++)
         {
@@ -108,7 +131,7 @@ public class CommunicationTemplateListContractTests : IClassFixture<Communicatio
         status.Should().Be(HttpStatusCode.OK);
         var root = JsonDocument.Parse(body).RootElement;
         root.GetProperty("truncated").GetBoolean().Should().Be(truncated);
-        root.GetProperty("templates").GetArrayLength().Should().Be(rows);
+        root.GetProperty("templates").GetArrayLength().Should().Be(returned);
     }
 
     // ── callers that do not resolve: no query at all ─────────────────────────────────────────
@@ -178,6 +201,122 @@ public class CommunicationTemplateListContractTests : IClassFixture<Communicatio
         ProblemCode(body).Should().Be("TEMPLATE_LIST_UNAVAILABLE");
         body.Should().NotContain("dv-text-189").And.NotContain("prvRead").And.NotContain("connection reset");
         _host.VerifyNoAppOnlyOrDelegatedCall();
+    }
+
+    // ── the caller lookup and the token are part of the outage story too ────────────────────────────
+
+    [Fact]
+    public async Task ListTemplates_TheCallerLookupThrows_Is503Unavailable_NotCallerNotResolved_AndNoQueryRuns()
+    {
+        // CallerSystemUserResolver swallows this into Unresolved("lookup-failed"): that must not read as "no templates".
+        _host.Identity.Setup(i => i.ResolveSystemUserIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException(DataverseText, new IOException("connection reset by peer")));
+
+        var (status, body) = await GetAsync();
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        ProblemCode(body).Should().Be("TEMPLATE_LIST_UNAVAILABLE");
+        body.Should().NotContain("dv-text-189").And.NotContain("connection reset").And.NotContain("CALLER_NOT_RESOLVED");
+        _host.Query.Calls.Should().BeEmpty();
+        _host.VerifyNoAppOnlyOrDelegatedCall();
+    }
+
+    [Fact]
+    public async Task ListTemplates_TheCallerLookupTimesOut_Is503Unavailable_AndNoQueryRuns()
+    {
+        // An HttpClient timeout the request did not ask for: the resolver rethrows cancellations.
+        _host.Identity.Setup(i => i.ResolveSystemUserIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException(DataverseText, new TimeoutException("The request timed out")));
+
+        var (status, body) = await GetAsync();
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        ProblemCode(body).Should().Be("TEMPLATE_LIST_UNAVAILABLE");
+        body.Should().NotContain("dv-text-189");
+        _host.Query.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ListTemplates_TheDataverseTokenCannotBeObtained_Is503Unavailable_WithoutTheExceptionText(bool credentialUnavailable)
+    {
+        const string secretText = "ManagedIdentityCredential authentication failed: AADSTS700016 app 9f9f9f9f-0000-4000-8000-000000000189";
+        _host.Query.Fault = credentialUnavailable
+            ? new Azure.Identity.CredentialUnavailableException(secretText)
+            : new Azure.Identity.AuthenticationFailedException(secretText);
+
+        var (status, body) = await GetAsync();
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        ProblemCode(body).Should().Be("TEMPLATE_LIST_UNAVAILABLE");
+        body.Should().NotContain("AADSTS").And.NotContain("9f9f9f9f").And.NotContain("ManagedIdentityCredential");
+        _host.VerifyNoAppOnlyOrDelegatedCall();
+    }
+
+    [Fact]
+    public async Task ListTemplates_AClientAbortDuringTheCallerLookup_IsNotAnOutage_ItPropagates()
+    {
+        using var aborted = new CancellationTokenSource();
+        await aborted.CancelAsync();
+        var resolver = new Mock<ICallerSystemUserResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException(aborted.Token));
+
+        var act = () => CommunicationTemplateEndpoints.ListTemplatesAsync(
+            _host.Query, resolver.Object, NullLogger<CommunicationTemplateListResponse>.Instance,
+            new DefaultHttpContext(), aborted.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _host.Query.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ListTemplates_AClientAbortDuringTheQuery_IsNotAnOutage_ItPropagates()
+    {
+        using var aborted = new CancellationTokenSource();
+        await aborted.CancelAsync();
+        var resolver = new Mock<ICallerSystemUserResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CallerSystemUserResolution.Resolved(CommunicationTemplateListHost.CallerSystemUserId.ToString("D")));
+        _host.Query.Fault = new OperationCanceledException(aborted.Token);
+
+        var act = () => CommunicationTemplateEndpoints.ListTemplatesAsync(
+            _host.Query, resolver.Object, NullLogger<CommunicationTemplateListResponse>.Instance,
+            new DefaultHttpContext(), aborted.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ── a 403 that names the impersonation privilege is the BFF's fault: same response, louder log ─────────────────
+
+    [Theory]
+    [InlineData("0x80040220", "Principal user (Id=dv-text-189, type=8) is missing prvActOnBehalfOfAnotherUser privilege")]
+    [InlineData("0x8004A110", "The caller cannot act on behalf of another user")]
+    public async Task ListTemplates_ADataverse403NamingTheImpersonationPrivilege_IsStill403_ButLoggedAsAWarning(string code, string message)
+    {
+        _host.Query.Fault = new DataverseForbiddenException(code, message);
+
+        var (status, body) = await GetAsync();
+
+        status.Should().Be(HttpStatusCode.Forbidden);
+        ProblemCode(body).Should().Be("TEMPLATE_LIST_FORBIDDEN");
+        body.Should().NotContain("dv-text-189").And.NotContain("prvActOnBehalf");
+        _host.Logs.Entries.Should().Contain(e =>
+            e.Level == LogLevel.Warning && e.Message.Contains("impersonation privilege") && e.Message.Contains(code));
+        _host.Logs.Entries.Should().NotContain(e => e.Message.Contains("dv-text-189"));
+    }
+
+    [Fact]
+    public async Task ListTemplates_AnOrdinaryDataverse403_IsLoggedAtInformation_NotWarning()
+    {
+        _host.Query.Fault = new DataverseForbiddenException("0x80040220", DataverseText);
+
+        var (status, _) = await GetAsync();
+
+        status.Should().Be(HttpStatusCode.Forbidden);
+        var refusal = _host.Logs.Entries.Where(e => e.Message.StartsWith("Template list refused by Dataverse")).ToList();
+        refusal.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
     }
 
     [Fact]

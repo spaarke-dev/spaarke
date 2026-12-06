@@ -2306,8 +2306,8 @@ public partial class RouteAuthorizationGuardTests
             "The thread list is a query run AS the caller (CommunicationThreadReadService.cs:747): the query is "
             + "the gate."),
         new HandlerDecision("GET /api/communications/templates", "ListTemplatesAsync", "IImpersonatedCommunicationQuery", Array.Empty<string>(),
-            "The template list is ONE query run AS the caller (CommunicationTemplateEndpoints.cs:364, caller resolved "
-            + ":349, unresolved = 403 CALLER_NOT_RESOLVED before any read): the query is the gate, no app-only read, no "
+            "The template list is ONE query run AS the caller (CommunicationTemplateEndpoints.cs:385, caller resolved "
+            + ":352, unresolved = 403 CALLER_NOT_RESOLVED and a failed caller lookup = 503, both before any read): the query is the gate, no app-only read, no "
             + "post-filter. Takes no id (CallerScopedOnly): it selects nothing by a caller-chosen id (ontology task 189, #3806)."),
         new HandlerDecision("GET /api/communications/by-regarding/{entityType}/{id:guid}", "GetCommunicationsByRegardingAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ReadByRegardingAsync" },
             "Threads and messages for the caller-chosen record are queried AS the caller "

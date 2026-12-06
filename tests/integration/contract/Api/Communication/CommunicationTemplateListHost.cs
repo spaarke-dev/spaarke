@@ -54,9 +54,13 @@ public sealed class CommunicationTemplateListHost : IDisposable
     public Mock<ICommunicationDataverseService> AppOnlyCommunicationData { get; } = new(MockBehavior.Strict);
     public Mock<IEmailTemplateService> AppOnlyTemplates { get; } = new(MockBehavior.Strict);
     public Mock<IDataverseService> AppOnlyDataverse { get; } = new(MockBehavior.Strict);
+    public Mock<IAppOnlyCommunicationQuery> AppOnlyCommunicationQuery { get; } = new(MockBehavior.Strict);
     public Mock<IDataverseUserClient> DelegatedUserClient { get; } = new(MockBehavior.Strict);
     public Mock<IFieldMappingDataverseService> ImpersonatedWrites { get; } = new(MockBehavior.Strict);
     public RecordingDraftAi DraftAi { get; } = new();
+
+    /// <summary>Every log entry the BFF wrote since the last <see cref="Reset"/> (level, message).</summary>
+    public TemplateListLogProvider Logs { get; } = new();
 
     /// <summary>The caller resolves to <see cref="CallerSystemUserId"/>; nothing is listed; every strict mock is fresh.</summary>
     public void Reset()
@@ -70,8 +74,10 @@ public sealed class CommunicationTemplateListHost : IDisposable
         AppOnlyCommunicationData.Reset();
         AppOnlyTemplates.Reset();
         AppOnlyDataverse.Reset();
+        AppOnlyCommunicationQuery.Reset();
         DelegatedUserClient.Reset();
         ImpersonatedWrites.Reset();
+        Logs.Clear();
     }
 
     /// <summary>Asserts no app-only, delegated or impersonated-write Dataverse client was called.</summary>
@@ -81,11 +87,19 @@ public sealed class CommunicationTemplateListHost : IDisposable
         AppOnlyCommunicationData.VerifyNoOtherCalls();
         AppOnlyTemplates.VerifyNoOtherCalls();
         AppOnlyDataverse.VerifyNoOtherCalls();
+        AppOnlyCommunicationQuery.VerifyNoOtherCalls();
         DelegatedUserClient.VerifyNoOtherCalls();
         ImpersonatedWrites.VerifyNoOtherCalls();
     }
 
     public HttpClient CreateClient() => Factory.CreateClient();
+
+    /// <summary>The <see cref="IAppOnlyCommunicationQuery"/> the running app resolves (proves the strict mock is the registered one).</summary>
+    public IAppOnlyCommunicationQuery ResolveAppOnlyCommunicationQuery()
+    {
+        using var scope = Factory.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<IAppOnlyCommunicationQuery>();
+    }
 
     private WebApplicationFactory<Program> Factory => _factory ??= _base.WithWebHostBuilder(builder =>
         builder.ConfigureTestServices(services =>
@@ -116,8 +130,11 @@ public sealed class CommunicationTemplateListHost : IDisposable
             services.AddSingleton(AppOnlyTemplates.Object);
             services.RemoveAll<IDataverseService>();
             services.AddSingleton(AppOnlyDataverse.Object);
+            services.RemoveAll<IAppOnlyCommunicationQuery>();
+            services.AddSingleton(AppOnlyCommunicationQuery.Object);
             services.RemoveAll<IDataverseUserClient>();
             services.AddSingleton(DelegatedUserClient.Object);
+            services.AddLogging(logging => logging.AddProvider(Logs));
             services.RemoveAll<IFieldMappingDataverseService>();
             services.AddSingleton(ImpersonatedWrites.Object);
         }));
@@ -191,6 +208,34 @@ public sealed class ScriptedTemplateQuery : IImpersonatedCommunicationQuery
         }
 
         return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(Rows.ToArray());
+    }
+}
+
+/// <summary>Records every log entry (level and rendered message) so a test can assert the level an operator would see.</summary>
+public sealed class TemplateListLogProvider : ILoggerProvider
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Message)> _entries = new();
+
+    public IReadOnlyList<(LogLevel Level, string Message)> Entries => _entries.ToArray();
+
+    public void Clear() => _entries.Clear();
+
+    public ILogger CreateLogger(string categoryName) => new TemplateListLog(_entries);
+
+    public void Dispose() { }
+
+    private sealed class TemplateListLog : ILogger
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(LogLevel, string)> _sink;
+
+        public TemplateListLog(System.Collections.Concurrent.ConcurrentQueue<(LogLevel, string)> sink) => _sink = sink;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _sink.Enqueue((logLevel, formatter(state, exception)));
     }
 }
 
