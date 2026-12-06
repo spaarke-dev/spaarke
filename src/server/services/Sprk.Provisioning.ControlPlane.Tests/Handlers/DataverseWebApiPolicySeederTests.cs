@@ -1189,7 +1189,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.Policies);
         AppConfigSeedScopes.Policies.Should().Be("policies");
         order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
-        order.Should().HaveCount(10);
+        order.Should().HaveCount(11, "#2960 added the external-record-invoices scope");
         order.Should().OnlyHaveUniqueItems();
     }
 

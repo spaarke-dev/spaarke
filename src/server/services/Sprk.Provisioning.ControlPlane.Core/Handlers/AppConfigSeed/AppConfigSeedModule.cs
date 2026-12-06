@@ -180,6 +180,17 @@ public static class AppConfigSeedModule
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
             logger: sp.GetRequiredService<ILogger<DataverseWebApiFixedGridConfigSeeder>>()));
 
+        // (1e) External record Invoices row — #2960 / D-25. The sprk_gridconfiguration row (5697ed77-...) the external SPA's
+        // record template loads for every record's Invoices section (the shared DataGrid reads its configuration). The same
+        // generic seeder as (1b) and (1d) with this row's definition. Independent of the other scopes; the BFF read side admits
+        // its id in ExternalAccessModule.
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiFixedGridConfigSeeder(
+            scopeName: AppConfigSeedScopes.ExternalRecordInvoices,
+            definition: () => ExternalRecordInvoicesGridConfiguration.Embedded,
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiFixedGridConfigSeeder.HttpClientName),
+            options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiFixedGridConfigSeeder>>()));
+
         // (2) System workspace layouts — task 151 (Wave G-5) ported from
         // PowerShellAppConfigSeeder (shell-out to
         // scripts/Deploy-SystemWorkspaceLayouts.ps1, now RETIRED +

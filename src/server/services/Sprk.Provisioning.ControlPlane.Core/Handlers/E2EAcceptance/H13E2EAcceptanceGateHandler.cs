@@ -685,6 +685,24 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             externalDocumentsOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record documents row check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7h) External record Invoices row (#2960, D-25): H12b's external-record-invoices scope created it; it must still be
+        //      present, active and in sync with config/external-record-invoices.gridconfiguration.json, or every external
+        //      record's Invoices section shows a load error. Same verifier as (7d) and (7g), called with this row's definition.
+        //      Read-only. Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome externalInvoicesOutcome;
+        try
+        {
+            externalInvoicesOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => ExternalRecordInvoicesGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 external record invoices row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            externalInvoicesOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record invoices row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -696,6 +714,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a5) Customer owner teams drifted (#2429) → QuarantineRequired.
         //       (a6) Ontology policy absent / inactive / drifting (#2300) → QuarantineRequired.
         //       (a7) External record Documents row absent / inactive / drifting (#3426) → QuarantineRequired.
+        //       (a8) External record Invoices row absent / inactive / drifting (#2960) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
@@ -706,6 +725,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (d6) Customer owner teams check Inconclusive → Resumable (#2429).
         //       (d7) Ontology policy check Inconclusive → Resumable (#2300).
         //       (d8) External record Documents row check Inconclusive → Resumable (#3426).
+        //       (d9) External record Invoices row check Inconclusive → Resumable (#2960).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -783,6 +803,16 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 // H12b completed in this run, so a resume does not run it again: the remedy is the script.
                 $"The external record Documents grid is not configured (#3426): {externalDocumentsFailed.Problem}. Run " +
                 "scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is GridConfigurationRowOutcome.Failed externalInvoicesFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordInvoicesConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The external record Invoices grid is not configured (#2960): {externalInvoicesFailed.Problem}. Run " +
+                "scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
                 "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
@@ -900,6 +930,21 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.ExternalRecordDocumentsConfigurationFailed,
                 $"The external record Documents row check returned an unhandled outcome '{externalDocumentsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is GridConfigurationRowOutcome.Inconclusive externalInvoicesInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.ExternalRecordInvoicesConfigurationInconclusive,
+                $"The external record Invoices row check reached no verdict (#2960): {externalInvoicesInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordInvoicesConfigurationFailed,
+                $"The external record Invoices row check returned an unhandled outcome '{externalInvoicesOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Inconclusive ownerTeamsInconclusive)
@@ -1436,6 +1481,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
         run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
         run.GateStates[H13Gates.ExternalRecordDocumentsConfigurationVerified] = verified;   // #3426
+        run.GateStates[H13Gates.ExternalRecordInvoicesConfigurationVerified] = verified;   // #2960
         run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
         run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;

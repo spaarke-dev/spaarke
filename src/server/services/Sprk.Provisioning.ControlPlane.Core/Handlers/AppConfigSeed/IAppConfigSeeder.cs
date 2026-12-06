@@ -169,6 +169,15 @@ public static class AppConfigSeedScopes
     public const string ExternalRecordDocuments = "external-record-documents";
 
     /// <summary>
+    /// The external record Invoices row (<c>sprk_gridconfiguration</c> <c>5697ed77-9be7-431d-b786-ee03d2040e7d</c>, #2960 / D-25) the
+    /// external SPA's record template loads for every record's Invoices section. Seeded by
+    /// <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-record-invoices.gridconfiguration.json</c>
+    /// (only its <c>configJson</c> member is written): create, update on drift, read back (the port of
+    /// <c>scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string ExternalRecordInvoices = "external-record-invoices";
+
+    /// <summary>
     /// The ontology policies (<c>sprk_policy</c> + <c>sprk_policyversion</c>, #2300) the stamp's nightly signal evaluator runs: the three
     /// definition files <c>config/do-lane.policies.json</c>, <c>config/know-promotion.policies.json</c>, <c>config/intake-approval.policies.json</c>.
     /// Seeded by <see cref="DataverseWebApiPolicySeeder"/> (the port of <c>scripts/Apply-DoLanePolicies.ps1</c> with

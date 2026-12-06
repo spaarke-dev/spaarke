@@ -313,7 +313,10 @@ public sealed class WorklistGridConfigurationTests
         // #3426: the external record Documents row (1d) follows the policies; the workspace layouts follow it.
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalRecordDocuments);
         order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments).Should().Be(order.IndexOf(AppConfigSeedScopes.Policies) + 1);
-        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments) + 1);
+        // #2960: the external record Invoices row (1e) follows the Documents row; the workspace layouts follow it.
+        order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalRecordInvoices);
+        order.IndexOf(AppConfigSeedScopes.ExternalRecordInvoices).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments) + 1);
+        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordInvoices) + 1);
 
         // Each registration seeds its own row: a scope wired to the other row's definition would write one row twice.
         var rowByScope = scope.ServiceProvider.GetServices<IAppConfigSeeder>()
@@ -323,6 +326,7 @@ public sealed class WorklistGridConfigurationTests
         {
             [AppConfigSeedScopes.Worklist] = WorklistGridConfiguration.FixedRowId,
             [AppConfigSeedScopes.ExternalRecordDocuments] = ExternalRecordDocumentsGridConfiguration.FixedRowId,
+            [AppConfigSeedScopes.ExternalRecordInvoices] = ExternalRecordInvoicesGridConfiguration.FixedRowId,
         });
     }
 
