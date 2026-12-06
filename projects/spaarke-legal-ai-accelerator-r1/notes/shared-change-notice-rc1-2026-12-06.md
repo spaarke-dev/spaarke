@@ -20,6 +20,13 @@ None of these changes lands on master until the affected owners have replied.
 | New one-sided baselines: **Receiving v1.0** (20 topics) and **Disclosing v1.0** (24 topics) | Draft, same folder | The server reviews mutual only today. It must either add side selection or record this as a known difference between the editions |
 | Order: (1) accelerator cleanup PR; (2) content PR adds v1.3 and the side baselines and keeps the v1.2 file; (3) BFF PR moves to v1.3; (4) the accelerator deletes v1.2 | **Agreed by intake, 2026-12-06.** Step 3 belongs to intake; the specialist reviews only where it touches `IAgreementAi`. **The owner decided on 2026-12-06, in intake's session: "yes ensure all resources are aligned".** The server moves to Mutual v1.3, mutual-only for R1 (recorded in intake's `notes/decisions.md`). Intake starts step 3 when we tell it step 2 has merged. Step 4 (delete v1.2) comes only after intake's step-3 PR merges. Send intake the topic-id diff with the content PR | — |
 
+**Closing the gap between steps 2 and 3** (consolidation pointed it out on 2026-12-06: from step 2 until step 3, the accelerator would ship v1.3 while the server still reviews against v1.2, and nothing would fail):
+- Steps 2 and 3 merge back to back. Intake prepares its step-3 PR in parallel, from the content PR's branch, and it merges straight after ours.
+- The content PR declares the shipped NDA standard in one place, `practices/nda/accelerator.yaml`. Today the path is hard-coded in `build_package.py:82` and `:95`.
+- `build_package.py`, the skills' `references/baseline-mutual.md` and the parser's provenance line all read that declaration.
+- Consolidation's D7-1 check compares the BFF pin with that declaration, not with a file name.
+- No UAT build is made from master between the two merges.
+
 **Topic ids, Mutual v1.2 → v1.3:** the same 24 ids. None renamed, added or removed (checked 2026-12-06 against the `## topic:` headings). Disclosing v1.0 uses the same 24 ids. Receiving v1.0 omits four by design: `nda.one-sided-carveouts`, `nda.reverse-engineering`, `nda.data-use-licence-back`, `nda.trade-secret-preservation`.
 
 **Known difference between the editions (agreed with intake, 2026-12-06):** the server stays mutual-only for R1. Picking a Receiving or Disclosing standard needs a request-level "our side" input, and the server's entry points don't collect one yet. The accelerator picks the side baseline in its standards protocol. Applies unless the owner decides otherwise.
