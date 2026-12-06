@@ -3,7 +3,7 @@
  * (Custom Page), via the shared cross-frame walker (`getXrm` in
  * @spaarke/ui-components, task 081 / C-8).
  *
- * Mirrors `src/solutions/LegalWorkspace/src/services/xrmProvider.ts` (per
+ * Mirrors `getUserId` in `@spaarke/ui-components` (`utils/xrmProvider.ts`) (per
  * ADR-026: standalone HTML web resources use this frame-walk pattern instead
  * of the PCF `context.userSettings` mechanism). Only the single accessor this
  * page needs is ported: the caller's own `systemuserid`, fed into

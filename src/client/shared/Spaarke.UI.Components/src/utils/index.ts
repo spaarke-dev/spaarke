@@ -17,6 +17,7 @@ export * from './adaptEmailColoursForDark';
 export * from './sanitizeEmailHtml';
 export * from './themeStorage';
 export * from './xrmContext';
+export * from './xrmProvider';
 export * from './relationshipColors';
 export * from './adapters';
 export * from './todoScoreMappings';
