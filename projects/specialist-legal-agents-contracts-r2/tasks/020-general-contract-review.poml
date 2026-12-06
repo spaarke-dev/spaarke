@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>General contract review with SIDE_MISMATCH</title>
+    <phase>3 Functions</phase>
+    <gate>after wave 2</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code; tags include bff-api</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Composes the wave-2 core; establishes the tool pattern for 021-025</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W3a</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sets the MCP tool pattern the other functions copy</parallel-reason>
+    <deps>002,010,011,012,013</deps>
+    <tags>bff-api, ai, mcp, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the review function for nda, msa, services, licence and dpa through IAgreementAi with the caller&apos;s compiled positions, type and party side. A one-sided playbook used for the opposite side fails closed with SIDE_MISMATCH. Expose it as one MCP tool returning the review id, per-position outcomes and the route code.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>The review tool runs every Phase 1 type server-side with the caller&apos;s profile, refuses side mismatches, and returns id, outcomes and route code; tests pass on the accelerator golden fixtures.</goal>
+
+  <context>
+    <background>Spec FR-17, FR-07, FR-13; practice map from task 002. Golden fixtures: the accelerator contract golden sets (src/accelerators/build/tests/test_contract_golden.py) - never the restricted material.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/ShowDecisionsTool.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs</file>
+      <file role="output-of-002">infra/dataverse/agreement-practice-map.json</file>
+      <file role="canonical-reference">src/accelerators/build/tests/test_contract_golden.py</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/ReviewAgreementTool.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Prerequisite task output</dependency>
+      <dependency task="010" status="pending">Prerequisite task output</dependency>
+      <dependency task="011" status="pending">Prerequisite task output</dependency>
+      <dependency task="012" status="pending">Prerequisite task output</dependency>
+      <dependency task="013" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-043">Actions (scope: this function): the model step is a prompted Action behind a PublicContracts facade; MCP code calls the facade only (FR-01).</constraint>
+    <constraint source="ADR-039">Tool (scope: the new MCP tool): cataloged in the legal-operations area with the ShowDecisionsTool shape; read-only unless stated.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="MCP tool" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/ShowDecisionsTool.cs">Tool definition and result shape</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; read the McpToolCatalog naming convention</step>
+    <step order="2">Implement ReviewAgreementTool: resolve profile (011), map practice to type, check side, call IAgreementAi with positions and tier, record run (012)</step>
+    <step order="3">Return SIDE_MISMATCH when the requested side is not a side the positions are written for</step>
+    <step order="4">Tests per type with golden fixtures; side mismatch; outcomes count; route code present</step>
+    <step order="5">dotnet build and dotnet test</step>
+    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>IAgreementAi review path (reuse-scan §1)</existing>
+    <extension>Yes: one MCP tool over the extended facade; no new facade</extension>
+    <cost-of-doing-nothing>Without it attorneys cannot run MSA, services, licence or DPA reviews against their positions (FR-17)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/ReviewAgreementTool.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Mcp/LegalOperations/ReviewAgreementToolTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of nda, msa, services, licence and dpa reviews returns a review id, outcomes for every position in force and a route code.</criterion>
+    <criterion testable="true">Negative: an opposite-side request is refused with SIDE_MISMATCH and makes no model call.</criterion>
+    <criterion testable="true">Negative: no profile gives NO_PROFILE.</criterion>
+    <criterion testable="true">dotnet build and dotnet test pass.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>021-025 copy this tool&apos;s shape.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

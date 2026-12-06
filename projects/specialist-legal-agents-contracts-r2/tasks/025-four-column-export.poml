@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Four-column Word playbook export</title>
+    <phase>3 Functions</phase>
+    <gate>after 014 and 011</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Uses an existing renderer through the engine job</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W3b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Own tool</parallel-reason>
+    <deps>011,014</deps>
+    <tags>bff-api, mcp, job, testing</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Export the caller&apos;s compiled positions to Microsoft&apos;s Word playbook format (Topic, Instructions, Example Text, Compromise Positions) through the export-playbook operation over render_word_playbook.render_table.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>The export tool returns a file that passes the renderer&apos;s checker and reflects the caller&apos;s layers.</goal>
+
+  <context>
+    <background>Spec FR-22. W-1 style manual check in Word Run Review happens in task 043.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/ShowDecisionsTool.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs</file>
+      <file role="canonical-reference">src/accelerators/build/render_word_playbook.py</file>
+      <file role="canonical-reference">src/accelerators/core/schemas/legal-playbook.schema.json</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/ExportPlaybookTool.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">Prerequisite task output</dependency>
+      <dependency task="014" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-043">Actions (scope: this function): the model step is a prompted Action behind a PublicContracts facade; MCP code calls the facade only (FR-01).</constraint>
+    <constraint source="ADR-039">Tool (scope: the new MCP tool): cataloged in the legal-operations area with the ShowDecisionsTool shape; read-only unless stated.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Renderer" location="src/accelerators/build/render_word_playbook.py">render_table()</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check</step>
+    <step order="2">Map CompiledAgentProfile positions to legal-playbook.schema.json rows</step>
+    <step order="3">Add ExportPlaybookTool calling export-playbook</step>
+    <step order="4">Tests: checker passes; person-layer override appears in output</step>
+    <step order="5">dotnet build and dotnet test</step>
+    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>render_word_playbook.render_table (reuse-scan §3)</existing>
+    <extension>Renderer reused through the engine job; only a mapping and a tool are new</extension>
+    <cost-of-doing-nothing>Without it attorneys cannot use their positions in Word&apos;s Run Review (FR-22)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/ExportPlaybookTool.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Mcp/LegalOperations/ExportPlaybookToolTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The exported file passes the renderer&apos;s checker.</criterion>
+    <criterion testable="true">The export reflects the caller&apos;s layers (a person-layer override appears).</criterion>
+    <criterion testable="true">Negative: no profile gives NO_PROFILE.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

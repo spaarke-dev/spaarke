@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Redline summary through the markup operation (start-then-status)</title>
+    <phase>3 Functions</phase>
+    <gate>after 014 and 020</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code; tags include bff-api</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Composes existing engine and pattern; latency handled by the known start-then-status pattern</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W3b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Own tool and Action files; catalogue registration is a one-line additive edit</parallel-reason>
+    <deps>010,012,014,020</deps>
+    <tags>bff-api, ai, mcp, job, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Summarise a counterparty&apos;s tracked changes (.docx) or text markup: run the markup engine operation (schema markup-changes 0.1.x), then a new agreement-redline-summary Action rates each change against the caller&apos;s positions by clause. Format-only changes are reported separately. The interactive path uses MCP start-then-status.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>The redline tool returns per-change summaries with clause, topic and rating, with format-only changes apart; it starts and reports status within the MCP budget; no BFF tracked-change parser exists.</goal>
+
+  <context>
+    <background>Spec FR-18, NFR-04; reuse-scan §2 (owner-decided: the markup reader is superior; Compose keeps DocxAnnotationReader for its own purpose). Start-then-status: CAPABILITY-INDEX row 40.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/ShowDecisionsTool.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs</file>
+      <file role="canonical-reference">src/accelerators/core/engines/markup_reader.py</file>
+      <file role="canonical-reference">infra/dataverse/actions/compose-defined-terms.action.json</file>
+      <file role="new">infra/dataverse/actions/agreement-redline-summary.action.json</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/SummarizeRedlineTool.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Prerequisite task output</dependency>
+      <dependency task="012" status="pending">Prerequisite task output</dependency>
+      <dependency task="014" status="pending">Prerequisite task output</dependency>
+      <dependency task="020" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-043">Actions (scope: this function): the model step is a prompted Action behind a PublicContracts facade; MCP code calls the facade only (FR-01).</constraint>
+    <constraint source="ADR-039">Tool (scope: the new MCP tool): cataloged in the legal-operations area with the ShowDecisionsTool shape; read-only unless stated.</constraint>
+    <constraint source="project">Reader (scope: BFF): add no tracked-change parser; do not call DocxAnnotationReader.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Start-then-status" location=".claude/patterns/CAPABILITY-INDEX.md">Row 40</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; read CAPABILITY-INDEX row 40 and the markup-changes schema</step>
+    <step order="2">Author agreement-redline-summary.action.json with input and output schemas</step>
+    <step order="3">Add the summary method to the agreement facade (additive) and the tool with start and status</step>
+    <step order="4">Tests with the golden-set markup lists: per-change clause and topic; format-only separate</step>
+    <step order="5">dotnet build and dotnet test</step>
+    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>markup_reader.py via engine job; compose-summarize-word-changes (different scope, no positions) - reuse-scan §2</existing>
+    <extension>The engine is reused unchanged; a new Action is needed because the existing one has no positions input</extension>
+    <cost-of-doing-nothing>Without it redlines cannot be rated against the attorney&apos;s positions (FR-18)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="data">infra/dataverse/actions/agreement-redline-summary.action.json (+ schemas)</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/SummarizeRedlineTool.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Mcp/LegalOperations/SummarizeRedlineToolTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Golden-set markup lists are summarised per change with clause and topic.</criterion>
+    <criterion testable="true">Format-only changes are reported separately.</criterion>
+    <criterion testable="true">Negative: the BFF contains no new w:ins/w:del parser (grep guard in the test).</criterion>
+    <criterion testable="true">Start returns within the MCP budget; status returns the result.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Profile Code Page</title>
+    <phase>4 Page and agent</phase>
+    <gate>after 030</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Standard code page over defined endpoints</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>New code page folder</parallel-reason>
+    <deps>030</deps>
+    <tags>frontend, fluent-ui, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the profile Code Page: compiled profile and each layer with a diff against the firm layer, versions and rollback, editing of person and matter layers, and import of legal-profile.md, all through the task 030 endpoints. Register the Navigator side pane.</prompt>
+  <role>SPAARKE frontend developer. Expert in React 19 code pages, Fluent UI v9 and @spaarke/auth.</role>
+  <goal>The page builds, calls the endpoints with SSO, shows layers and diffs, edits and rolls back, and passes accessibility checks.</goal>
+
+  <context>
+    <background>Spec FR-26. Copy an existing code page structure. Server-side refusals are shown, never re-implemented in the client.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/solutions/AllDocuments/src/main.tsx</file>
+      <file role="new">src/solutions/AgentProfile/src/main.tsx</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="ADR-021">UI (scope: page): Fluent v9 tokens; no hard-coded colours.</constraint>
+    <constraint source="project">Auth (scope: page): @spaarke/auth SSO; no login prompt in steady state.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/constraints/react-versioning.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Code page" location="src/solutions/AllDocuments/src/main.tsx">Entry and auth bootstrap</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Scaffold src/solutions/AgentProfile from the reference page</step>
+    <step order="2">Build the layer view, firm diff, versions, rollback, edit and import</step>
+    <step order="3">Call ensureNavigatorSidePane()</step>
+    <step order="4">Run the ui-tests and accessibility checks</step>
+    <step order="5">npm run build for the page</step>
+    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>Existing code pages (structure only)</existing>
+    <extension>A new page is needed; no existing page shows agent profiles</extension>
+    <cost-of-doing-nothing>Without it attorneys cannot see or edit their profile (FR-26)</cost-of-doing-nothing>
+  </justification>
+  <ui-tests>
+    <test>Layer view shows firm, role, person and matter with the compiled result</test>
+    <test>Edit that loosens a firm position shows the server refusal</test>
+    <test>Rollback restores the previous version</test>
+    <test>Keyboard navigation and screen-reader labels pass</test>
+  </ui-tests>
+  <tools>
+    <tool name="npm">Build and tests</tool>
+    <tool name="browser">Manual UI check</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/AgentProfile/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The page builds and loads with SSO.</criterion>
+    <criterion testable="true">Negative: a loosening edit shows the server refusal and changes nothing.</criterion>
+    <criterion testable="true">Rollback and import work end to end against the endpoints.</criterion>
+    <criterion testable="true">Accessibility and Fluent v9 checks pass; the Navigator side pane is registered.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>Deploy is task 042.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

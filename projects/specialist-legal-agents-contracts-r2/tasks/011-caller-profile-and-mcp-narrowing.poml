@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Caller profile resolution (fail-closed) and per-caller MCP narrowing</title>
+    <phase>2 Server core</phase>
+    <gate>after 002 and 003</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Brownfield caller path with explicit fail-closed codes</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W2a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>New AgentProfiles store files plus the catalogue filter</parallel-reason>
+    <deps>002,003</deps>
+    <tags>bff-api, auth, mcp, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add AgentProfileStore (reads sprk_agentprofile and sprk_agentprofileversion for the signed-in caller and the optional matter) and AgentProfileResolver (caller via CallerSystemUserResolver, compile via AgentProfileCompiler). Unresolved caller returns CALLER_UNRESOLVED; no profile returns NO_PROFILE; never a default. Narrow tools/list per caller from the compiled allowed tools as a deterministic pre-filter that never widens.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>Every MCP call in the legal-operations area resolves the caller&apos;s compiled profile or refuses with a fail-closed code; the tool list is narrowed per caller; tests prove no bleed between two callers.</goal>
+
+  <context>
+    <background>Spec FR-09, FR-16, NFR-01. mcp-r2 owns Api/Mcp on master: the catalogue change is additive and reviewed by mcp-r2&apos;s successor.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Context/CallerSystemUserResolver.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Decisions/ShowDecisionsTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileStore.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileResolver.cs</file>
+      <file role="canonical-reference">tests/integration/auth/Mcp/McpCallerPathTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Prerequisite task output</dependency>
+      <dependency task="003" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-028">Caller (scope: resolver): the profile comes only from the signed-in caller&apos;s token through CallerSystemUserResolver, never from an agent id, argument or header.</constraint>
+    <constraint source="ADR-039">Catalogue (scope: tools/list): narrowing only removes cataloged tools; a profile never adds one.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Caller resolution" location="src/server/api/Sprk.Bff.Api/Services/Ai/Context/CallerSystemUserResolver.cs">Unresolved, never a guess</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; read CallerSystemUserResolver, McpToolCatalog and McpModule</step>
+    <step order="2">Implement AgentProfileStore (read-only Dataverse reads, caller-scoped)</step>
+    <step order="3">Implement AgentProfileResolver returning CompiledAgentProfile or a typed refusal</step>
+    <step order="4">Add the per-caller pre-filter to tools/list in the legal-operations area</step>
+    <step order="5">Tests: two callers see only their own profile (0 bleed); CALLER_UNRESOLVED; NO_PROFILE; excluded tool not listed; profile never widens</step>
+    <step order="6">dotnet build and dotnet test</step>
+    <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the catalogue has no per-caller hook and adding one is not additive, STOP and escalate to mcp-r2&apos;s successor.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>CallerSystemUserResolver, McpToolCatalog (scope draft §6)</existing>
+    <extension>Yes: the resolver wraps the existing caller resolver and compiler; narrowing is a filter on the existing catalogue</extension>
+    <cost-of-doing-nothing>Without it the agent could serve another attorney&apos;s profile or a default, breaking FR-09&apos;s fail-closed rule</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileStore.cs, AgentProfileResolver.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs (filter)</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AgentProfiles/AgentProfileResolverTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A resolved caller with a profile gets that caller&apos;s compiled profile.</criterion>
+    <criterion testable="true">Negative: an unresolved caller gets CALLER_UNRESOLVED and a caller without a profile gets NO_PROFILE; neither gets any profile.</criterion>
+    <criterion testable="true">Negative: user A never receives user B&apos;s profile (test).</criterion>
+    <criterion testable="true">An excluded tool is not listed; no profile adds a tool.</criterion>
+    <criterion testable="true">dotnet build and dotnet test pass; mcp-r2 successor review requested.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

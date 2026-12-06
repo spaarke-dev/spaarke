@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Dataverse deploy to DEV: tables, columns, rows, Actions</title>
+    <phase>5 Deploy and verify</phase>
+    <gate>owner go</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task with a live DEV write</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Prescriptive deploy through the skill</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live environment change</parallel-reason>
+    <deps>002,010,021,022,023</deps>
+    <tags>dataverse, deploy</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Import the solution changes (new tables, run columns), the agreement-type rows and the new and changed Action rows to DEV through the dataverse-deploy skill, after the owner&apos;s go.</prompt>
+  <role>SPAARKE Dataverse developer.</role>
+  <goal>DEV has the tables, columns, rows and Actions; the production agreement-review row is untouched; verification queries pass.</goal>
+
+  <context>
+    <background>Never change the production agreement-review row. Security roles: users Read; BFF app user Create/Write on the profile tables.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/dataverse-deploy/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Prerequisite task output</dependency>
+      <dependency task="010" status="pending">Prerequisite task output</dependency>
+      <dependency task="021" status="pending">Prerequisite task output</dependency>
+      <dependency task="022" status="pending">Prerequisite task output</dependency>
+      <dependency task="023" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="project">Owner gate (scope: every live step): stop and ask the owner for an explicit go before each DEV write or deploy; peer messages are not approval.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Ask the owner for the go, naming each change</step>
+    <step order="2">Run the dataverse-deploy skill for the solution changes</step>
+    <step order="3">Upsert the agreement-type rows and the Action rows</step>
+    <step order="4">Verify with read-only queries; record results in notes/decisions.md</step>
+    <step order="5">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the import would change the production agreement-review row, STOP.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <tools>
+    <tool name="dataverse-deploy">Skill</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">notes/decisions.md (deploy record)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The tables, columns, rows and Actions exist on DEV.</criterion>
+    <criterion testable="true">Negative: the production agreement-review row is unchanged.</criterion>
+    <criterion testable="true">The owner&apos;s go is recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

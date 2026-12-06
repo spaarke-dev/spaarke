@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Engine-job operations markup, library-grid, export-playbook (both sides)</title>
+    <phase>2 Server core</phase>
+    <gate>intake-r1 agrees the operation contract</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs and .py code in intake-owned files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical allowlist and dispatch change with contract tests</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Engine-job files only</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, job, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the operations markup, library-grid and export-playbook to the intake engine job on both sides: the BFF allowlist in IntakeEngineContract.cs and the job&apos;s envelope.py OPERATIONS and main.py dispatch, spawning the accelerator engines unchanged (markup_reader.py, library_grid.py, render_word_playbook.render_table). The doc-checks operation is added in task 024 when its engines exist.</prompt>
+  <role>SPAARKE platform developer. Expert in the intake engine job (Python 3.11 Container Apps Job) and the BFF intake engine contract.</role>
+  <goal>Each new operation is accepted on both sides, runs its engine and returns its output; unknown operations are still refused; contract tests exist on both sides; intake-r1 approved the diff.</goal>
+
+  <context>
+    <background>Spec FR-23, D7-2, NFR-04, NFR-05; reuse-scan §2-§4. render_word_playbook.py lives in src/accelerators/build/, not core/engines: agree with acclerator-r1 whether it moves or the Dockerfile copy list adds it.</background>
+    <relevant-files>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Intake/Engine/IntakeEngineContract.cs</file>
+      <file role="modified">src/server/services/Sprk.Intake.EngineJob/entrypoint/envelope.py</file>
+      <file role="modified">src/server/services/Sprk.Intake.EngineJob/entrypoint/main.py</file>
+      <file role="modified">src/server/services/Sprk.Intake.EngineJob/entrypoint/engines.py</file>
+      <file role="modified">src/server/services/Sprk.Intake.EngineJob/Dockerfile</file>
+      <file role="canonical-reference">src/server/services/Sprk.Intake.EngineJob/tests/test_envelope_and_marker.py</file>
+      <file role="canonical-reference">tests/integration/seam/Intake/IntakeEngineDispatchSeamTests.cs</file>
+      <file role="canonical-reference">src/accelerators/core/engines/markup_reader.py</file>
+      <file role="canonical-reference">src/accelerators/core/engines/library_grid.py</file>
+      <file role="canonical-reference">src/accelerators/build/render_word_playbook.py</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/intake-engine-job.bicep</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="n/a">No task prerequisite</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-052">Placement (scope: engines): the engines run in the existing engine job, not in the BFF.</constraint>
+    <constraint source="project">Engines (scope: src/accelerators/**): copied unchanged; no edits to accelerator files.</constraint>
+    <constraint source="project">Tooling (scope: this task): run Python as python from PowerShell, never python3 in Bash.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Operation dispatch" location="src/server/services/Sprk.Intake.EngineJob/entrypoint/main.py">The segment and redline branches</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; send intake-r1 the operation names and payload shapes; record agreement</step>
+    <step order="2">Add the three operations to IntakeEngineContract.cs and envelope.py OPERATIONS</step>
+    <step order="3">Add main.py dispatch branches and engines.py spawn wrappers</step>
+    <step order="4">Update the Dockerfile copy list for the renderer as agreed with acclerator-r1</step>
+    <step order="5">Contract tests both sides: each operation accepted; unknown operation refused</step>
+    <step order="6">python -m pytest the engine-job tests; dotnet build and dotnet test</step>
+    <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If intake-r1 wants a different operation contract, STOP and escalate with both proposals.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>IntakeEngineContract, envelope.py OPERATIONS, main.py dispatch (reuse-scan §2)</existing>
+    <extension>Yes: three allowlist entries and dispatch branches on the existing job</extension>
+    <cost-of-doing-nothing>Without them the markup reader, library grid and renderer cannot run server-side (FR-18, FR-19, FR-22)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+    <tool name="python">pytest for the engine-job tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Intake/Engine/IntakeEngineContract.cs</output>
+    <output type="code">src/server/services/Sprk.Intake.EngineJob/entrypoint/ (envelope.py, main.py, engines.py), src/server/services/Sprk.Intake.EngineJob/Dockerfile</output>
+    <output type="test">src/server/services/Sprk.Intake.EngineJob/tests/test_new_operations.py</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Intake/Engine/IntakeEngineContractOperationsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">markup, library-grid and export-playbook are accepted on both sides and return their engine output.</criterion>
+    <criterion testable="true">Negative: an unknown operation is still refused on both sides.</criterion>
+    <criterion testable="true">The engines are byte-identical to src/accelerators (no edits).</criterion>
+    <criterion testable="true">intake-r1 approval is recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>Engine-job image build and deploy ride with task 041.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

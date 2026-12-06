@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>6 Wrap-up</phase>
+    <gate>all tasks done</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation and close-out</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Close-out checklist</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Runs last</parallel-reason>
+    <deps>001,002,003,010,011,012,013,014,020,021,022,023,024,025,030,031,032,033,040,041,042,043,044</deps>
+    <tags>docs</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: lessons learned, /test-diet gate, promote durable lessons, final README status, portfolio sync, merge readiness.</prompt>
+  <role>SPAARKE project lead.</role>
+  <goal>The project is closed with lessons recorded and the test-diet gate passed.</goal>
+
+  <context>
+    <background>task-execute Steps 10-11 own completion and the /test-diet gate for 090 tasks.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/specialist-legal-agents-contracts-r2/README.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Prerequisite task output</dependency>
+      <dependency task="002" status="pending">Prerequisite task output</dependency>
+      <dependency task="003" status="pending">Prerequisite task output</dependency>
+      <dependency task="010" status="pending">Prerequisite task output</dependency>
+      <dependency task="011" status="pending">Prerequisite task output</dependency>
+      <dependency task="012" status="pending">Prerequisite task output</dependency>
+      <dependency task="013" status="pending">Prerequisite task output</dependency>
+      <dependency task="014" status="pending">Prerequisite task output</dependency>
+      <dependency task="020" status="pending">Prerequisite task output</dependency>
+      <dependency task="021" status="pending">Prerequisite task output</dependency>
+      <dependency task="022" status="pending">Prerequisite task output</dependency>
+      <dependency task="023" status="pending">Prerequisite task output</dependency>
+      <dependency task="024" status="pending">Prerequisite task output</dependency>
+      <dependency task="025" status="pending">Prerequisite task output</dependency>
+      <dependency task="030" status="pending">Prerequisite task output</dependency>
+      <dependency task="031" status="pending">Prerequisite task output</dependency>
+      <dependency task="032" status="pending">Prerequisite task output</dependency>
+      <dependency task="033" status="pending">Prerequisite task output</dependency>
+      <dependency task="040" status="pending">Prerequisite task output</dependency>
+      <dependency task="041" status="pending">Prerequisite task output</dependency>
+      <dependency task="042" status="pending">Prerequisite task output</dependency>
+      <dependency task="043" status="pending">Prerequisite task output</dependency>
+      <dependency task="044" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write notes/lessons-learned.md</step>
+    <step order="2">Run /test-diet</step>
+    <step order="3">Promote durable lessons to repo docs</step>
+    <step order="4">Update README status; sync the portfolio</step>
+    <step order="5">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <tools>
+    <tool name="terminal">git and gh</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Lessons learned written; /test-diet passed.</criterion>
+    <criterion testable="true">README status final; portfolio synced.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

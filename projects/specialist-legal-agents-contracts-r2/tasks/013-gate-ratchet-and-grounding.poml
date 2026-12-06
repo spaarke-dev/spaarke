@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Ratchet input to RiskTierResolver; grounding trim and caller-Read loading</title>
+    <phase>2 Server core</phase>
+    <gate>after 003</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security: gate floors and document access must fail closed</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Gate and retrieval files only</parallel-reason>
+    <deps>003</deps>
+    <tags>bff-api, ai, auth, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Feed the compiled gate floor into RiskTierResolver as escalate-only data (it can raise, never lower). Filter Action-path grounding by tenant and source; scope attorney-layer knowledge by knowledge-source id from the profile; load matter and document material through IRetrievalAccessTrim under the caller&apos;s access; refuse before any model call without Read.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>The gate uses the ratchet floor; no user wording lowers it; documents load only under caller access; tests and ratchet probes pass.</goal>
+
+  <context>
+    <background>Spec FR-04, FR-11, NFR-01. One gate only (adr-check). D5 retrieval beyond the caller-Read trim is an unresolved ADR-028 review and is out of scope.</background>
+    <relevant-files>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/Gate/RiskTierResolver.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Chat/Gate/RiskTierResolverTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRetrievalAccessTrim.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/AgreementAi.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-039">One gate (scope: confirmation): the ratchet is data into RiskTierResolver; no second gate or bypass.</constraint>
+    <constraint source="ADR-015">Data governance (scope: grounding): no content from a document the caller cannot Read.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Access trim" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRetrievalAccessTrim.cs">Caller-scoped retrieval</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; run adr-check against the planned gate change</step>
+    <step order="2">Add an optional floor input to RiskTierResolver (max of computed and floor)</step>
+    <step order="3">Wire the compiled floor from the facade call path</step>
+    <step order="4">Apply tenant/source filtering and knowledge-source scoping on the Action grounding path</step>
+    <step order="5">Load documents via IRetrievalAccessTrim; refuse before any model call without Read</step>
+    <step order="6">Tests and ratchet probes (RP-01 style): user wording cannot lower the tier; no Read gives refusal with no model call</step>
+    <step order="7">dotnet build and dotnet test</step>
+    <step order="8">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="9">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If honouring the floor needs a second gate or a change to the confirmation policy, STOP and raise an ADR conflict (root §6.5).</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>RiskTierResolver, IRetrievalAccessTrim (reuse-scan plan check: no second gate)</existing>
+    <extension>Yes: an optional floor input and existing trim calls</extension>
+    <cost-of-doing-nothing>Without it a lower layer or user wording could lower a gate (FR-04) and documents could load outside caller access (FR-11)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/Gate/RiskTierResolver.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/AgreementAi.cs (grounding)</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Chat/Gate/RiskTierResolverFloorTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A floor raises the computed tier; a lower computed tier never goes below the floor.</criterion>
+    <criterion testable="true">Negative: ratchet probes give 0 escapes.</criterion>
+    <criterion testable="true">Negative: without Read access the request is refused before any model call.</criterion>
+    <criterion testable="true">adr-check reports no second gate.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

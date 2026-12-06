@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Positions schema, validator and seed lint</title>
+    <phase>1 Foundations</phase>
+    <gate>wave 1</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new code and tests; the schema is a contract shared by three projects</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified schema with canonical input files and a fixed field list</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W1</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>New files only; no overlap with 002 or 003</parallel-reason>
+    <deps>none</deps>
+    <tags>schema, ai, testing</tags>
+    <estimated-effort>3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define the agent positions JSON Schema (FR-08), a Python seed lint that flags joined positions (FR-12) and unknown topic ids, and tests that validate the accelerator house positions for nda, msa, services, licence and dpa. AgentPosition fields (identical in tasks 001 and 003): topicId (catalogue id matching ^[a-z]+\.[a-z0-9-]+$), onBehalfOf (one of the playbook_parse SIDES values), text (plain text, one thing), locked (bool, firm layer only), source (layer name).</prompt>
+  <role>SPAARKE platform developer. Expert in JSON Schema and the accelerator playbook_parse engine.</role>
+  <goal>agent-positions.schema.json exists at the agreed location; the seed lint runs from PowerShell with python; tests pass against all five practice positions files; acclerator-r1 and intake-r1 have the schema (agreement recorded in notes/decisions.md).</goal>
+
+  <context>
+    <background>Spec FR-08, FR-12; assumptions Q7 (plain text per position) and Q8 (this program owns the schema, shared with intake-r1, accelerator aligns). playbook_parse.py already defines SIDES and parses ## House positions; reuse it read-only. legal-playbook.schema.json is the four-column renderer input and is not the positions store.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/accelerators/core/engines/playbook_parse.py</file>
+      <file role="canonical-reference">src/accelerators/core/engines/tests/test_house_positions.py</file>
+      <file role="canonical-reference">src/accelerators/core/schemas/key-term-columns.schema.json</file>
+      <file role="canonical-reference">src/accelerators/core/schemas/legal-playbook.schema.json</file>
+      <file role="canonical-reference">src/accelerators/practices/msa/positions/baseline-customer.md</file>
+      <file role="canonical-reference">src/accelerators/practices/nda/positions/baseline-mutual.md</file>
+      <file role="new">src/accelerators/core/schemas/agent-positions.schema.json (location to agree with acclerator-r1)</file>
+      <file role="new">scripts/legal-agents/positions_seed_lint.py</file>
+      <file role="new">scripts/legal-agents/tests/test_positions_seed_lint.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="n/a">No task prerequisite</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="project">Accelerator folder (scope: src/accelerators/**): this project only reads and copies; adding the schema file there needs acclerator-r1&apos;s agreement by session message first; if declined, place it at scripts/legal-agents/schemas/agent-positions.schema.json.</constraint>
+    <constraint source="project">Tooling (scope: this task): run Python as python from PowerShell, never python3 in Bash and never a python - heredoc.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="House positions parser" location="src/accelerators/core/engines/playbook_parse.py">Reuse SIDES, allowed_sides() and the topic-id pattern; do not fork</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read playbook_parse.py and the five practice positions files; list the fields they carry</step>
+    <step order="2">Draft agent-positions.schema.json with the AgentPosition fields stated in the prompt plus layer metadata (layer, profileVersion)</step>
+    <step order="3">Message acclerator-r1 (local_64a7776f-8f89-4df6-81b8-9bd990288b0d) and record the agreed location; place the file</step>
+    <step order="4">Write positions_seed_lint.py: parse via playbook_parse, validate against the schema, report joined positions (two obligations in one text), unknown topic ids, missing onBehalfOf</step>
+    <step order="5">Write tests: all five practices validate; a joined position is flagged; an unknown topic id is reported; a missing side is invalid</step>
+    <step order="6">Run the tests with python -m pytest scripts/legal-agents/tests</step>
+    <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the house positions files cannot express onBehalfOf or one-thing-per-position without content changes, STOP and ask acclerator-r1 for content changes; do not edit their files.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>legal-playbook.schema.json (four-column renderer input), key-term-columns.schema.json, playbook_parse.py SIDES (reuse-scan §7)</existing>
+    <extension>legal-playbook.schema.json describes rendered playbook rows, not per-topic overrides with a side and lock; the schema reuses its topic ids and playbook_parse&apos;s SIDES</extension>
+    <cost-of-doing-nothing>Without one schema, intake, Copilot runs and the accelerator store positions three ways and the D7-3 consolidation check fails (FR-08)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="python">pytest for the lint tests</tool>
+    <tool name="terminal">git and session messages</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/accelerators/core/schemas/agent-positions.schema.json (or the agreed fallback)</output>
+    <output type="code">scripts/legal-agents/positions_seed_lint.py</output>
+    <output type="test">scripts/legal-agents/tests/test_positions_seed_lint.py</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The schema validates the house positions of nda, msa, services, licence and dpa.</criterion>
+    <criterion testable="true">Negative: a position joining two obligations is flagged by the seed lint.</criterion>
+    <criterion testable="true">Negative: an unknown topic id is reported; a position without onBehalfOf is invalid.</criterion>
+    <criterion testable="true">The agreed location and the agreement of acclerator-r1 and the notice to intake-r1 are recorded in notes/decisions.md.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>This schema is the first wave-2 prerequisite. Field names must match task 003 exactly.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

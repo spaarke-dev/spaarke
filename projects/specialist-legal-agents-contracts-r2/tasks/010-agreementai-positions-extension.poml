@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>IAgreementAi additive extension: type, side, positions, outcomes, tier</title>
+    <phase>2 Server core</phase>
+    <gate>after 001 and 003; intake-r1 sees the shape first</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code in a shared PublicContracts facade</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Shared contract owned by intake-r1; NDA behaviour must stay byte-identical</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W2a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Touches PublicContracts agreement files only</parallel-reason>
+    <deps>001,003</deps>
+    <tags>bff-api, ai, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend IAgreementAi additively: AgreementEditPlanRequest gains optional ContractType, PartySide, Positions (resolved AgentPosition list), ProfileVersion and ModelTier; AgreementEditPlan gains optional ReviewId and PositionOutcomes (one per position in force, including &quot;meets: clause absent&quot;). Generalise the agreement-edit-plan Action prompt by input. When the new inputs are absent the NDA path is unchanged.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>The facade carries the new members; requests with positions use them instead of PinnedNdaStandard; requests without them reproduce today&apos;s NDA plan; a request with positions and no tier refuses; existing intake NDA tests pass unchanged; intake-r1 has approved the diff.</goal>
+
+  <context>
+    <background>Spec FR-01, FR-02, FR-03, FR-07; reuse-scan §1. AgreementAi.cs builds the operand from PinnedNdaStandard at :165 and the replan at :234. The Action JSON change is a file change here; the DEV row update is task 040.</background>
+    <relevant-files>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/AgreementAiContracts.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/AgreementAi.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/PinnedNdaStandard.cs</file>
+      <file role="modified">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullAgreementAi.cs</file>
+      <file role="modified">infra/dataverse/actions/agreement-edit-plan.action.json</file>
+      <file role="modified">infra/dataverse/inputschemas/agreement-edit-plan.input.schema.json</file>
+      <file role="modified">infra/dataverse/outputschemas/agreement-edit-plan.schema.json</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/LinearConsumers/IActionRunner.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Prerequisite task output</dependency>
+      <dependency task="003" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="project">NDA safety (scope: AgreementAi): with no new inputs, the operand, prompt inputs and plan are identical to master; prove it with a snapshot test.</constraint>
+    <constraint source="ADR-043">Actions (scope: agreement-edit-plan): positions pass only as inputs declared in the Action input schema; the model tier is passed explicitly, never defaulted (FR-03).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Facade" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/AgreementAi.cs">Operand building and replan</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check; read IAgreementAi, AgreementAiContracts and AgreementAi end to end</step>
+    <step order="2">Send intake-r1 the proposed member list before coding; record its answer</step>
+    <step order="3">Add the request and result members with XML docs; keep existing members and order</step>
+    <step order="4">Branch the operand: positions present means build the operand from them (side and type included); absent means PinnedNdaStandard as today</step>
+    <step order="5">Refuse with a typed error when positions are present and ModelTier is missing</step>
+    <step order="6">Generalise the agreement-edit-plan prompt and schemas by input (type, side, positions); keep the NDA wording when no positions are passed</step>
+    <step order="7">Tests: NDA snapshot unchanged; positions path; per-position outcomes count equals positions in force; missing tier refuses</step>
+    <step order="8">dotnet build and dotnet test (unit and the existing intake NDA tests)</step>
+    <step order="9">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="10">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If intake-r1 does not approve the member list, STOP and escalate with both shapes.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>IAgreementAi / AgreementAi (reuse-scan §1, FR-01 says no second facade)</existing>
+    <extension>Yes: additive optional members on the existing facade</extension>
+    <cost-of-doing-nothing>Without them the review is pinned to the NDA standard and cannot take a type, side or attorney positions (FR-02, FR-17)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs, AgreementAiContracts.cs, AgreementAi.cs, NullAgreementAi.cs</output>
+    <output type="data">infra/dataverse/actions/agreement-edit-plan.action.json and its input/output schemas</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/PublicContracts/AgreementAiPositionsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A request without the new inputs produces the same plan as master (snapshot test).</criterion>
+    <criterion testable="true">A request with positions uses them, and PositionOutcomes has one entry per position in force, including &quot;meets: clause absent&quot;.</criterion>
+    <criterion testable="true">Negative: positions without ModelTier refuses with a typed error and makes no Action call.</criterion>
+    <criterion testable="true">Existing intake NDA tests pass unchanged; intake-r1 approval is recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>ReviewId is populated by task 012.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

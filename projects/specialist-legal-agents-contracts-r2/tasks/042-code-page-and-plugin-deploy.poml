@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Profile Code Page deploy and plugin package</title>
+    <phase>5 Deploy and verify</phase>
+    <gate>owner go</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Prescriptive deploy through skills</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live environment change</parallel-reason>
+    <deps>031,032,041</deps>
+    <tags>deploy</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the profile Code Page to DEV through code-page-deploy and build the plugin package; the owner uploads or toggles anything in the tenant (R4 rows to the consolidation session first).</prompt>
+  <role>SPAARKE release coordinator.</role>
+  <goal>The page is live on DEV; the package is built and handed to the owner.</goal>
+
+  <context>
+    <background>Tenant uploads and toggles are the owner&apos;s; R4 rows go to consolidation local_eb6b8a72-956c-4807-9ba2-543f707c39e9 first.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">Prerequisite task output</dependency>
+      <dependency task="032" status="pending">Prerequisite task output</dependency>
+      <dependency task="041" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="project">Owner gate (scope: every live step): stop and ask the owner for an explicit go before each DEV write or deploy; peer messages are not approval.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Ask the owner for the go</step>
+    <step order="2">Run code-page-deploy for src/solutions/AgentProfile</step>
+    <step order="3">Build the plugin package and give it to the owner with the R4 row sent to consolidation</step>
+    <step order="4">Record results</step>
+    <step order="5">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <tools>
+    <tool name="code-page-deploy">Skill</tool>
+    <tool name="node">plugin build</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">notes/decisions.md (deploy record)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The page loads on DEV.</criterion>
+    <criterion testable="true">Negative: no tenant upload or toggle was done by Claude.</criterion>
+    <criterion testable="true">The package and R4 row hand-off are recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

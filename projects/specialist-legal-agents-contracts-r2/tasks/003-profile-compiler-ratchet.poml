@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Profile layer compiler with the escalate-only ratchet</title>
+    <phase>1 Foundations</phase>
+    <gate>wave 1</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: the ratchet decides whether a lower layer can loosen firm authority</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W1</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>New files under Services/Ai/AgentProfiles only</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, ai, auth, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement a pure, deterministic compiler that merges profile layers (firm, role, person, matter) into a compiled profile under an escalate-only ratchet: gate tier floors only rise, the tool set only narrows, the allowed model tiers only narrow, locked firm positions cannot be overridden, and editable positions may be overridden by a lower layer. Return ratchet violations instead of applying them. AgentPosition fields (identical in tasks 001 and 003): topicId (catalogue id matching ^[a-z]+\.[a-z0-9-]+$), onBehalfOf (one of the playbook_parse SIDES values), text (plain text, one thing), locked (bool, firm layer only), source (layer name).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke BFF (.NET 10 Minimal API), the PublicContracts facades and the JPS Action spine.</role>
+  <goal>AgentProfileCompiler compiles four layers into CompiledAgentProfile with a version stamp and a violation list; unit tests prove every ratchet rule including the negative cases; dotnet build and dotnet test pass.</goal>
+
+  <context>
+    <background>Spec FR-15, FR-04 (the ratchet is a data input to RiskTierResolver, wired in task 013), FR-16 (narrowing feeds task 011). The compiler has no I/O: storage is task 011/030. Register as a concrete singleton (ADR-010); no interface unless a test seam needs one.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Chat/Gate/RiskTierResolver.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Chat/Gate/RiskTierResolverTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/PinnedNdaStandard.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileCompiler.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileModels.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AgentProfiles/AgentProfileCompilerTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="n/a">No task prerequisite</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="CLAUDE.md §10">BFF hygiene (scope: every change under src/server/api/Sprk.Bff.Api/): state the Placement Justification in the PR citing .claude/constraints/bff-extensions.md; measure publish size against a fresh master build (+5 MB or more needs justification; total must stay at or below 60 MB); add no package with a HIGH CVE.</constraint>
+    <constraint source="project">Shared files (scope: files owned by intake-r1 or mcp-r2 per project CLAUDE.md §4): changes are additive only and are reviewed by the owning project before merge; run /conflict-check before opening the PR.</constraint>
+    <constraint source="project">Merge gate (scope: this task&apos;s BFF code): do not merge to master before umbrella task 031 (projects/specialist-legal-agents-r1) is done; work stays on work/specialist-legal-agents-contracts-r2.</constraint>
+    <constraint source="ADR-010">DI (scope: the compiler): register one concrete singleton in the AI module; no new interface without a test-seam reason.</constraint>
+    <constraint source="project">Determinism (scope: the compiler): same layers in, same compiled profile and version hash out; no clock, network or Dataverse access.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>docs/guides/ai-guide-consumer-wiring.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Gate tiers" location="src/server/api/Sprk.Bff.Api/Services/Ai/Chat/Gate/RiskTierResolver.cs">Tier ordering the floors must respect</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read RiskTierResolver and its tests to learn the tier ordering</step>
+    <step order="2">Define AgentProfileModels: ProfileLayer, AgentPosition (fields as in the prompt), CompiledAgentProfile (positions in force, gate floor, allowed tools, allowed model tiers, default model tier, version hash), RatchetViolation</step>
+    <step order="3">Implement AgentProfileCompiler.Compile(layers) applying the ratchet rules in layer order firm, role, person, matter</step>
+    <step order="4">Compute a stable version hash over the canonical JSON of the inputs</step>
+    <step order="5">Write unit tests: raise allowed, lower refused for gate floor; narrow allowed, widen refused for tools and model tiers; locked position override refused; editable override applied; missing firm layer refuses; determinism</step>
+    <step order="6">dotnet build src/server/api/Sprk.Bff.Api/ and dotnet test for the new tests</step>
+    <step order="7">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If RiskTierResolver has no ordered tier type the floor can use, STOP and escalate rather than inventing a parallel tier scale.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>RiskTierResolver (the one gate), PinnedNdaStandard (embedded NDA standard), Phase 0 static test profiles (scope draft §6)</existing>
+    <extension>None of these compiles layers; the compiler feeds RiskTierResolver as data instead of adding a second gate</extension>
+    <cost-of-doing-nothing>Without it no lower layer can be checked against the firm, so FR-15&apos;s &quot;a lower layer cannot loosen a firm position&quot; and FR-04&apos;s ratchet cannot hold</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="dotnet">Build and unit tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileCompiler.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AgentProfiles/AgentProfileModels.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AgentProfiles/AgentProfileCompilerTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given four valid layers, Compile returns the positions in force, the gate floor, the narrowed tools and tiers, and a stable version hash.</criterion>
+    <criterion testable="true">Negative: a person or matter layer that lowers the gate floor, widens tools or model tiers, or overrides a locked firm position yields a RatchetViolation and the firm value stays.</criterion>
+    <criterion testable="true">Negative: no firm layer gives a refusal, never a default profile.</criterion>
+    <criterion testable="true">Identical inputs give identical version hashes across runs.</criterion>
+    <criterion testable="true">dotnet build and dotnet test pass; publish-size delta recorded.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes>Pure code; storage and endpoints come later (011, 030).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

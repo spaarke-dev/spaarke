@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="specialist-legal-agents-contracts-r2">
+  <metadata>
+    <title>Contracts area agent in the plugin, plus package gates</title>
+    <phase>4 Page and agent</phase>
+    <gate>after the wave 3 tools exist</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies plugin code and build gates</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Declarative agent within an existing plugin</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W4</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Plugin folder only</parallel-reason>
+    <deps>020,021,022,023,024,025</deps>
+    <tags>copilot, mcp, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the contracts area agent to the one Spaarke plugin with its own MCP action, one starter per function, and instructions carrying the route-code rule and recommend-never-compose. Add package gates: the G6 shared-set collision gate and the Microsoft name and trigger gate (reusing the accelerator description-handoff lint); adapted Microsoft (MIT) and Anthropic (Apache 2.0) texts keep their notices.</prompt>
+  <role>SPAARKE Copilot developer. Expert in M365 declarative agents and the Spaarke plugin build.</role>
+  <goal>The plugin validates with the new agent; the gates run in the package build and fail on a reused Microsoft skill name or a missing notice; mcp-r2&apos;s successor approves.</goal>
+
+  <context>
+    <background>Spec FR-24, FR-25, D-A12, D-A13. Find the description-handoff lint in src/accelerators/build (gates.py) and reuse it read-only.</background>
+    <relevant-files>
+      <file role="modified">src/solutions/CopilotPlugins/spaarke/appPackage/manifest.json</file>
+      <file role="canonical-reference">src/solutions/CopilotPlugins/spaarke/scripts/build-plugin.mjs</file>
+      <file role="modified">src/solutions/CopilotPlugins/spaarke/scripts/validate-plugin.mjs</file>
+      <file role="canonical-reference">scripts/quality/check-copilot-packages.py</file>
+      <file role="canonical-reference">src/accelerators/build/gates.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Prerequisite task output</dependency>
+      <dependency task="021" status="pending">Prerequisite task output</dependency>
+      <dependency task="022" status="pending">Prerequisite task output</dependency>
+      <dependency task="023" status="pending">Prerequisite task output</dependency>
+      <dependency task="024" status="pending">Prerequisite task output</dependency>
+      <dependency task="025" status="pending">Prerequisite task output</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
+    <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
+    <constraint source="project">Legal for Cowork (scope: instructions): no Spaarke text names or depends on a Legal for Cowork skill.</constraint>
+    <constraint source="project">Tenant (scope: this task): no upload, toggle or admin action; packaging only (042 deploys with the owner).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/specialist-legal-agents-contracts-r2/CLAUDE.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/spec.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/design.md</file>
+      <file>projects/specialist-legal-agents-contracts-r2/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/skills/declarative-agent/SKILL.md</file>
+      <file>.claude/constraints/copilot-tenant.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Plugin build" location="src/solutions/CopilotPlugins/spaarke/scripts/build-plugin.mjs">Package assembly</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the plugin layout and the declarative-agent skill</step>
+    <step order="2">Add the agent, its MCP action and starters</step>
+    <step order="3">Add the gates to the package build</step>
+    <step order="4">Tests: validate-plugin passes; a reused Microsoft name fails; a missing notice fails</step>
+    <step order="5">Request mcp-r2 successor review</step>
+    <step order="6">Update tasks/TASK-INDEX.md: set this task&apos;s status cell to ✅ [done] (the bracketed token is mandatory) and the POML status to completed; run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">Record any deviation from these steps in projects/specialist-legal-agents-contracts-r2/notes/decisions.md (one dated line)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no mcp-r2 successor is named, STOP the merge and ask the owner via the umbrella session.</trigger>
+    <trigger>If any input, sample or source this task would use contains or references the Phase 0 scoring key or a real third-party NDA, STOP: do not copy it, and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the change needed in a file owned by another project (project CLAUDE.md §4) is not additive, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>The one Spaarke plugin, validate-plugin.mjs, check-copilot-packages.py, accelerator gates.py</existing>
+    <extension>Agent added inside the existing plugin; gates reuse the existing lint</extension>
+    <cost-of-doing-nothing>Without it attorneys have no front door to the functions (FR-24) and collisions ship unchecked (FR-25)</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="node">validate-plugin and build</tool>
+    <tool name="python">check-copilot-packages</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/CopilotPlugins/spaarke/ (agent, instructions, starters, gates)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">validate-plugin.mjs and check-copilot-packages.py pass.</criterion>
+    <criterion testable="true">Negative: a reused Microsoft skill name fails the gate.</criterion>
+    <criterion testable="true">Negative: a missing MIT or Apache notice fails the gate.</criterion>
+    <criterion testable="true">Instructions carry the route-code rule and do not name a Legal for Cowork skill.</criterion>
+    <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
+  </acceptance-criteria>
+
+  <notes></notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
