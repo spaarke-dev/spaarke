@@ -79,18 +79,6 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorNeutralForeground1,
   },
-  // P0.5 (FR-06): a slim, right-aligned strip above the three-pane shell. It first
-  // held the "Display size" affordance (removed 2026-08-03); spaarke-mda-darkmode-theme-r3
-  // task 042 (FR-19) restores the strip for the Light/Dark ThemeToggle only, at full page.
-  // Does not touch ThreePaneShell/pane headers.
-  scaleBar: {
-    display: "flex",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    flexShrink: 0,
-    paddingInline: tokens.spacingHorizontalS,
-    paddingBlock: tokens.spacingVerticalXXS,
-  },
   layoutShell: {
     flex: 1,
     minHeight: 0,
@@ -250,16 +238,12 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           when SpaarkeAi runs inside the MDA. DisplaySizeMenu stays removed. The auto
           ≥2560px breakpoint in useUiScale() still applies (silent, load-bearing for
           4K modal sizing).
-          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle sits
-          in the same strip slot, ONLY when the Console runs full page. A sitemap launch
-          or the Workspace ribbon (target 1) carries no launch context; every embedded
-          launch (the compose modal, a record or analysis launch, a session restore)
-          carries at least one of these props, so the toggle is hidden there. */}
-      {isFullPage && (
-        <div className={styles.scaleBar}>
-          <ThemeToggle />
-        </div>
-      )}
+          Theme switch (spaarke-mda-darkmode-theme-r3 FR-19): the Light/Dark toggle shows
+          ONLY when the Console runs full page. A sitemap launch or the Workspace ribbon
+          (target 1) carries no launch context; every embedded launch (the compose modal,
+          a record or analysis launch, a session restore) carries at least one of these
+          props, so the toggle is hidden there. Owner 2026-12-06: no separate strip above
+          the panes; the toggle sits in the Workspace pane header, left of its ⋮ menu. */}
       <div className={styles.layoutShell}>
         <ThreePaneShell
           bffBaseUrl={bffBaseUrl}
@@ -276,6 +260,7 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           analysisId={props.analysisId}
           worktype={props.worktype}
           subDomain={props.subDomain}
+          workspaceHeaderAccessory={isFullPage ? <ThemeToggle /> : undefined}
         />
       </div>
     </div>

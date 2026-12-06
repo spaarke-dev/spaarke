@@ -286,6 +286,11 @@ export interface ThreePaneShellProps {
    * derivation (task 022) — same envelope contract as the wizard-finish door (`bd64a69d4`).
    */
   subDomain?: string;
+  /**
+   * spaarke-mda-darkmode-theme-r3 (owner, 2026-12-06): content placed in the Workspace pane
+   * header, left of its ⋮ menu. App passes the Light/Dark ThemeToggle at full page only.
+   */
+  workspaceHeaderAccessory?: React.ReactNode;
 }
 
 // ---------------------------------------------------------------------------
@@ -891,7 +896,7 @@ export function ThreePaneShell(props: ThreePaneShellProps): React.JSX.Element {
                  */}
                 <ThreePaneLayout
                   leftPane={<ConversationPane />}
-                  centerPane={<WorkspacePane />}
+                  centerPane={<WorkspacePane headerAccessory={props.workspaceHeaderAccessory} />}
                   rightPane={<ContextPaneController />}
                   storageKey="spaarke-ai-r2-shell"
                   /*
