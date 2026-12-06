@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="189" project="spaarke-ontology-platform-r1">
+  <metadata>
+    <title>Office add-in email: templates and AI draft (caller-scoped template-list route + EmailView wiring)</title>
+    <phase>Post-close follow-up (owner 2026-12-06, issue #3806)</phase>
+    <gate>uac-r2 OK'd the design 2026-12-06 with four changes (below); uac-r2 gates the PR before merge</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds a BFF endpoint that reads Dataverse as the caller (bff-api, auth) and changes shared client code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New impersonated-read route with a route-ledger entry; access mistakes here leak templates across users.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>188</deps>
+    <tags>bff-api, api, auth, frontend, react, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+  <prompt>The Word add-in's Email tab (EmailView → SendEmailPane → shared EmailComposer) shows no template picker or AI sparkle, because it passes none of the three handlers. Render and draft are BFF routes the add-in can call already; template LISTING is only an Xrm.WebApi read (createXrmEmailComposeHandlers.ts ~417), which the add-in lacks. Owner D-220 (2026-11-12): give the add-in templates and AI drafting, coordinated with word-add-in-r1 and uac-r2. Owner 2026-12-06: ontology builds it (#3806), here, including the add-in wiring (word-add-in-r1 stays out of those files).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, Dataverse Web API impersonation, React and the @spaarke/ui-components EmailComposer.</role>
+  <goal>`GET /api/communications/templates` returns `{ templates: [ { id, name } ] }` read AS the caller, declared in the route ledger; a pure shared `createBffEmailComposeHandlers` supplies list, render and draft; the Word add-in's EmailView passes them to SendEmailPane so the template picker and AI sparkle appear.</goal>
+  <context>
+    <background>
+      Route design sent to uac-r2 and word-add-in-r1 on 2026-12-06 (D-220 conditions recorded in notes/decisions.md D-220):
+      - Handler `ListTemplatesAsync` in src/server/api/Sprk.Bff.Api/Api/CommunicationTemplateEndpoints.cs beside the render route (:44-52), `.RequireAuthorization()`, no parameters.
+      - Caller via `ICallerSystemUserResolver` (pattern CommunicationEndpoints.cs:575-590); unresolved → 403 problem code CALLER_NOT_RESOLVED.
+      - Read via `IImpersonatedCommunicationQuery.QueryAsync("templates", "$select=templateid,title&amp;$orderby=title asc&amp;$top=500", callerId, ct)` (entity-set constant `CommunicationRecordAuthorizationFilter.TemplateEntitySet`). The query is the gate: never app-only, never a post-filter.
+      - `DataverseForbiddenException` → 403 problem; a Dataverse transport/availability failure (timeout, connection reset, Dataverse 5xx) → 503 problem with a stable code and no Dataverse text (uac-r2 change 1).
+      - Neutral contract `{ templates: [ { id: string, name: string } ], truncated: boolean }`, blank title → "(untitled)"; must not expose OOB column names (compose-templates-r8 plans sprk_template). `truncated` is true when 500 rows come back, and the composer shows "Only the first 500 templates are listed" (NFR-03, uac-r2 change 2): extend onListEmailTemplates to accept either an array (existing hosts) or `{ templates, truncated }`, and render the notice in EmailComposer under the picker; never cut the list silently.
+      - Wrong-plane callers (uac-r2 change 3, ADR-028 A9): confirm ICallerSystemUserResolver never resolves a workforce home-directory token (customer tid) to a systemuser by oid; only a stored (tid, oid) link may (MembershipEndpoints is guarded the same way). If it could, add the guard in the resolver. Contract test: a home-directory workforce token → 403 CALLER_NOT_RESOLVED and no impersonated call.
+      - Tests also prove the handler never touches the app-only client (strict mock with no setups) (uac-r2 change 4), and one contract test proves POST /api/communications/draft makes zero Dataverse reads (uac-r2: /draft has no grounding; any future grounding goes through the 191h seam with an access review).
+      - Ledger: extend the GovernedFile reason for Api/CommunicationTemplateEndpoints.cs; add a HandlerDecision with seam IImpersonatedCommunicationQuery, "takes no id (CallerScopedOnly)", modelled on the GET /api/communications/threads entry (RouteAuthorizationGuardTests.Ledger.cs ~2285-2313).
+      - Client: new pure createBffEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }) in Spaarke.UI.Components/src/components/EmailComposer/ (no Xrm); createXrmEmailComposeHandlers reuses its render and draft (no duplicate fetch code) and keeps its Xrm listing; re-export the new factory from wrappers/SendEmailPane.tsx (the add-in imports that file by exact alias, never the barrel) and from the EmailComposer index.
+      - Add-in: EmailView.tsx builds the handlers once (useMemo) from its existing authenticatedFetch and bffBaseUrl and passes them to SendEmailPane. App.tsx is NOT changed (shared with word-add-in-r1).
+    </background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/CommunicationTemplateEndpoints.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs</file>
+      <file role="create">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createBffEmailComposeHandlers.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/wrappers/SendEmailPane.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/index.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.tsx (truncation notice) and EmailComposer.types.ts</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/views/EmailView.tsx</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/views/__tests__/EmailView.test.tsx</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationThreadReadService.cs (impersonated list read)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationContractTests.cs</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="D-220">uac-r2 conditions: same routes with the add-in's own OBO token, no client branching; impersonated caller read declared in the route ledger; contract not bound to OOB template columns; route design and add-in wiring reviewed by uac-r2 before merge.</constraint>
+    <constraint source="root CLAUDE.md §10-11">BFF hygiene: placement (existing endpoints file), publish-size delta against a fresh master build, no new HIGH CVE; §11 justification in the PR (existing: Xrm-only listing; extension: render route cannot list; cost of nothing: the add-in cannot show templates).</constraint>
+    <constraint source="ADR-028">The add-in's token never reaches the shared engine; only the injected authenticatedFetch is used.</constraint>
+    <constraint source="ADR-038">Tests cover the contract and the negative cases below; no numeric target.</constraint>
+    <constraint source="project">Never run the unfiltered Sprk.Bff.Api.Tests suite. Keep the ci-gated EmailView.test.tsx and the add-in jest alias (jest.config.js ~69) green. No deploys, no Dataverse writes.</constraint>
+    <constraint source="project">Do not change the existing render or draft routes, the web hosts' Xrm template listing, or src/client/office-addins/shared/taskpane/App.tsx.</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Confirm the cited lines by grep; check ICallerSystemUserResolver for the wrong-plane case first and record the finding.</step>
+    <step order="2">Add ListTemplatesAsync and map the route; add the ledger entries.</step>
+    <step order="3">Contract tests (alongside the render route's tests): query runs with the caller's id; unresolved caller → 403; home-directory workforce token → 403 CALLER_NOT_RESOLVED with no impersonated call; forbidden → 403; transport failure → 503 without Dataverse text; app-only client never touched (strict mock); shape, "(untitled)" and truncated at 500; /draft makes zero Dataverse reads; ledger ArchTests green.</step>
+    <step order="4">Shared factory + tests (list URL and mapping, render and draft unchanged behaviour); refactor createXrmEmailComposeHandlers to reuse it; re-exports.</step>
+    <step order="5">EmailView wiring + EmailView tests (picker and sparkle present; list hits {bffBaseUrl}/api/communications/templates).</step>
+    <step order="6">Build BFF, measure publish-size delta vs fresh master; run filtered tests, ArchTests, jest + tsc + ESLint in the touched client packages.</step>
+    <step order="7">PR to master with "Fixes #3806", the §11 answers, the ledger entry and the publish-size delta. No auto-merge.</step>
+  </steps>
+  <escalation>
+    <trigger>If uac-r2 rejects the impersonated-list design, or the caller-scoped read cannot be asserted in a test, STOP and escalate.</trigger>
+  </escalation>
+  <outputs>
+    <output type="docs">projects/spaarke-ontology-platform-r1/notes/task-189-notes.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">GET /api/communications/templates returns { templates: [ { id, name } ] } from a query run with the caller's systemuserid; no app-only read exists on the path.</criterion>
+    <criterion testable="true">Negative: an unresolved caller and a home-directory workforce token get 403 CALLER_NOT_RESOLVED and no query runs; a Dataverse 403 gives 403; a transport failure gives 503 whose body has no Dataverse error text; the app-only client is never called.</criterion>
+    <criterion testable="true">500 rows → truncated: true and the composer shows "Only the first 500 templates are listed"; fewer → false and no notice. Existing hosts returning a plain array still work.</criterion>
+    <criterion testable="true">POST /api/communications/draft makes zero Dataverse reads (contract test).</criterion>
+    <criterion testable="true">The route ledger declares the route; RouteAuthorizationGuardTests pass.</criterion>
+    <criterion testable="true">createXrmEmailComposeHandlers render and draft behave as before (existing tests pass) and use the shared factory; its Xrm listing is unchanged.</criterion>
+    <criterion testable="true">EmailView passes all three handlers; EmailView.test.tsx proves picker and sparkle render and the list URL; it fails without the wiring.</criterion>
+    <criterion testable="true">Negative: App.tsx, the render route and the draft route are unchanged.</criterion>
+    <criterion testable="true">BFF builds; publish-size delta recorded; filtered tests, ArchTests, jest, tsc and ESLint in touched packages pass.</criterion>
+  </acceptance-criteria>
+  <notes>Issue #3806. D-220. Coordination: word-add-in-r1 (handed over the add-in files 2026-12-06), uac-r2 (design OK with changes 1-4 on 2026-12-06; gates the PR).</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Work in a fresh worktree from origin/master; PR to master.</protocol>
+  </execution>
+</task>
