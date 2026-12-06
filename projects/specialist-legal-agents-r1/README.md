@@ -9,5 +9,5 @@ Attorney-owned specialist legal agents ("attorney persona" agents). One governed
 - **Design:** [design.md](design.md), the program design. It covers owner decisions, the primitives corrected against code, the Copilot evidence mapping, the Phase 0 go/no-go, coordination points and ADR tensions.
 - **Source:** [notes/source/design-synopsis-2026-11-22.md](notes/source/design-synopsis-2026-11-22.md), the owner's synopsis.
 - **Shape:** an umbrella program with phased child projects (design.md §4). The first archetype is the NDA reviewer.
-- **Phase 0 runs in this folder** (OD-3, amended 2026-11-24); Phase 1 is the child project `specialist-legal-agents-patents-r1`.
+- **Phase 0 runs in this folder** (OD-3, amended 2026-11-24); Phase 1 is the child project `specialist-legal-agents-contracts-r2` (owner 2026-12-06); patents follow as `specialist-legal-agents-patents-r3`.
 - **Next:** Wave 1 test kits (tasks 001–006), then 007 and 010. Current state: [current-task.md](current-task.md).

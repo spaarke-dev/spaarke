@@ -22,7 +22,7 @@
 
 ## Next action (exact)
 
-0. **Q1 / OD-2 decided 2026-12-06 (owner): Phase 1 finishes NDA (commercial-contracts area) first, then patents.** Rows 23–24 (general contract review, redline summary) are in Phase 1 (owner 2026-12-06). Next: `/design-to-spec` for Phase 1, which settles Q2–Q4 (`notes/phase1-scope-draft.md` §9). Markup reader PR #3781 merged (f8b8764cc7); accelerator-r1 is fixing #3783 and sends the PR number.
+0. **Q1 / OD-2 decided 2026-12-06 (owner): Phase 1 finishes NDA (commercial-contracts area) first, then patents.** Phase 1 = child `specialist-legal-agents-contracts-r2` (owner 2026-12-06: all profile pieces, rows 23–28, we own agent and facade extension; redline via the markup reader). Its spec is being written in its own worktree. Phase 0 closes now: task 030 without 025 (025 carries to `-patents-r3`), then 031 and 090 (`notes/phase1-scope-draft.md` §9). Markup reader PR #3781 merged (f8b8764cc7); accelerator-r1 is fixing #3783 and sends the PR number.
 
 1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
 2. **Task 024 ✅ closed 2026-12-05.** G6 fails both directions, which led to D-A13 (Legal for Cowork off). P2 is settled by accelerator W-1 for Word, and the Cowork half is moot. X6 left a draft in demo@'s Outlook Drafts; deleting it needs the owner's go.

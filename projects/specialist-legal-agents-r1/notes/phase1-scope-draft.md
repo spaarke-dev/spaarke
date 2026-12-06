@@ -1,5 +1,7 @@
 # Phase 1 scope draft (input to `/design-to-spec`)
 
+> **Superseded as the working document, 2026-12-06:** Phase 1 is the child project `specialist-legal-agents-contracts-r2` (worktree `C:\code_files\spaarke-wt-specialist-legal-agents-contracts-r2`). Its `design.md` and `spec.md` carry this draft forward with the owner's 2026-12-06 answers. This file stays as the record.
+
 > **Status:** draft, 2026-12-05 (Q5 resolved by D-A13 the same day; Q1 decided 2026-12-06: NDA first, then patents). Not a spec and not a task list. Nothing here is decided unless a source says so.
 > **Sources:** `phase0/G1-decision.md` v2; `design.md` §0–§4, §11, §12; `notes/decisions.md` (2026-12-04/05); `notes/ai-platform-plan-2026-12-04.md`; `notes/phase0-desk-items.md`; project `CLAUDE.md`, `spec.md`, `current-task.md`; root `CLAUDE.md` §10–§11; `CAPABILITY-INDEX.md`.
 > **Code citations** are against `origin/master` at `846f383f63` (read with `git show` / `git grep`), because this worktree's branch is behind master. Paths are repo-relative.

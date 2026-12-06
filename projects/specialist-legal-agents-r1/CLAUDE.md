@@ -18,7 +18,7 @@ This folder is the umbrella program for attorney-owned specialist legal agents (
 - the Phase 1 tables, compiler and Code Page;
 - G4 Outlook, G10 (Copilot Studio) and G11 (SPFx). Owner: "do not invest in Copilot Studio or SPFx".
 
-Phases 1–4 are child projects. Phase 1 is `specialist-legal-agents-patents-r1`.
+Phases 1–5 are child projects, named `specialist-legal-agents-<specialty>-rN` on one program-wide sequence (owner 2026-12-06). Phase 1 is `specialist-legal-agents-contracts-r2`; patents follow as `-patents-r3` (design.md §4).
 
 Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design: `design.md`. Plan: `plan.md`.
 
