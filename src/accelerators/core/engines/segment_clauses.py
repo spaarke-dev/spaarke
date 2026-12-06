@@ -117,6 +117,33 @@ def anchor_text(p):
     return {"visible": Redliner.visible_text(p), "editable": Redliner.editable_text(p)}
 
 
+def clause_number(vis, numpr, counters):
+    """(number, auto_numbered, text after a typed number) for one paragraph, in document order.
+
+    `vis` is the paragraph's stripped text, `numpr` its w:pPr/w:numPr (or None), `counters` the {numId: levels}
+    state shared by the paragraphs before it. Word auto-numbering wins over a typed number. Also used by
+    markup_reader.py to number the original and accepted views of a redline the same way."""
+    num, auto = None, False
+    if numpr is not None:
+        nid = numpr.find(q("numId"))
+        lvl = numpr.find(q("ilvl"))
+        nid = nid.get(q("val")) if nid is not None else "0"
+        lvl = int(lvl.get(q("val"))) if lvl is not None else 0
+        if nid != "0":
+            levels = counters.setdefault(nid, [0] * 9)
+            levels[lvl] += 1
+            for k in range(lvl + 1, 9):
+                levels[k] = 0
+            num = ".".join(str(levels[k]) for k in range(lvl + 1) if levels[k]) or None
+            auto = True
+    m = NUM_RE.match(vis)
+    rest = vis
+    if m and not auto:
+        num = m.group("num").rstrip(".")
+        rest = vis[m.end():]
+    return num, auto, rest
+
+
 def segment(path, min_key=12, with_anchor_text=False):
     doc, has_comments, revised_parts = load(path)
     body = doc.find(q("body"))
@@ -130,25 +157,7 @@ def segment(path, min_key=12, with_anchor_text=False):
         vis = visible_text(p).strip()
         if not vis:
             continue
-        num, auto = None, False
-        numpr = p.find("%s/%s" % (q("pPr"), q("numPr")))
-        if numpr is not None:
-            nid = numpr.find(q("numId"))
-            lvl = numpr.find(q("ilvl"))
-            nid = nid.get(q("val")) if nid is not None else "0"
-            lvl = int(lvl.get(q("val"))) if lvl is not None else 0
-            if nid != "0":
-                levels = counters.setdefault(nid, [0] * 9)
-                levels[lvl] += 1
-                for k in range(lvl + 1, 9):
-                    levels[k] = 0
-                num = ".".join(str(levels[k]) for k in range(lvl + 1) if levels[k]) or None
-                auto = True
-        m = NUM_RE.match(vis)
-        rest = vis
-        if m and not auto:
-            num = m.group("num").rstrip(".")
-            rest = vis[m.end():]
+        num, auto, rest = clause_number(vis, p.find("%s/%s" % (q("pPr"), q("numPr"))), counters)
         h = HEADING_RE.match(rest)
         heading = h.group("h").strip() if h else None
         key = unique_key(i, fulls, min_key)
