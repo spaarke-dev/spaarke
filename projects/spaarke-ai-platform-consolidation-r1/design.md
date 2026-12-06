@@ -201,7 +201,9 @@ Each move: an inventory of the playbooks that caller runs (#3661 seed and dev ro
 - **Step results on the row.** Results are references, not content (ADR-015); large or many steps need staging, as the NDA harness already does.
 - **Effort.** The kernel extraction plus arguments, cancel and the run record is likely the largest piece of r1. If time runs short, r1 delivers the kernel and the first two caller moves, and r2 finishes the retirement.
 
-### 5.6 Where the durable runs execute: BFF runner or Durable Task (open, 2026-12-04)
+### 5.6 Where the durable runs execute: BFF runner or Durable Task (decided 2026-12-06)
+
+> **Owner, 2026-12-06:** "Azure Durable Tasks will be in the rules engine project but it has not been spec'ed yet." So the durable host is **Azure Durable Task, owned by the rules engine project**, not a hand-rolled runner in the BFF. This project does not build a generalised BFF kernel (Phase 6 extraction is dropped). It writes the host-neutral durable-workflow contract (steps, inputs, waits, cancel, run record) from `IIntakeHarness`, keeps intake's runner as it is, and moves the node-engine callers that need durability only once the rules engine's Durable Task host exists. Callers that need no durability move in Phase 6 as planned. The spike in item 4 below becomes a joint task with the rules engine project once it is spec'd. The text below is the reasoning as written on 2026-12-04.
 
 Found while preparing the spec. ADR-052 signal F5 ("multi-step durable orchestration: waits, human gates, fan-out/fan-in") points to **Durable Task** in its own host (§7). A hand-rolled Service Bus state machine in the BFF is allowed only with a written reason. §5 did not weigh Durable Task. The owner then raised three facts:
 - a planned **task rules engine** project will likely use the Azure Durable Task Scheduler;
@@ -388,6 +390,7 @@ The register wins where this summary differs.
 | 1 | **The engine** (§5) | **Approved: (b), intake's stage runner, generalised**, as the durable run mode for coded workflows, with the §5.2 refinement (owner: "yes approve option (b) for the engine; proceed as per recommendations"). Carried out per §5.3–§5.5: the extraction is done together with intake-pipeline-r1 after its Phase 1 closes; callers move in the §5.4 order, each behind a parity test; the ADR-039 Path-B amendment (§9) goes in with the first kernel PR |
 | 2 | **Coordination** (§10) | Fold-in confirmed; go for the move PR (#3670); the register-only standing OK carries over |
 | 3 | **#3654** | Per the recommendation ("proceed as per recommendations"): delete `AutoEnqueueAi` and `AutoIndexToRag` and their deployment settings, **unless** a customer stamp sets either to false today. Checked in Phase 3, before the PR |
+| 5 | **Durable host** (§5.6) | **Decided 2026-12-06: Azure Durable Task, in the rules engine project** (not spec'd yet). No BFF kernel; host-neutral contract here; durable caller moves wait for that host |
 | 4 | **PR #3665** | **Still open**: approve it so PR #3213 can be rebased and merged with it |
 
 ## Sources
