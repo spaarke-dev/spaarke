@@ -377,13 +377,13 @@ public class CommunicationBffOwnedColumnRefusalTests
 
     /// <summary>
     /// Exist only live, not in the solution source: <c>sprk_directrecipient</c> (added by <c>scripts/Set-DirectRecipientSchema.ps1</c>)
-    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b), and the
-    /// email-document filing retry marker (created live after its schema review, word-add-in-r1 task 154).
+    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b). The
+    /// email-document filing retry marker (word-add-in-r1 task 154) is NOT live-only: the solution source carries it
+    /// (SpaarkeMaster 1.3.7.0), so this test requires it IsSecured with both profile rows.
     /// </summary>
     private static readonly IReadOnlySet<string> LiveOnlyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_directrecipient", PrivateContextColumns.Matter, PrivateContextColumns.Project, PrivateContextColumns.WorkAssignment,
-        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMarkerColumn,
     };
 
     [Fact]
