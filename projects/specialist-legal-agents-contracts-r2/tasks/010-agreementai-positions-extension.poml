@@ -124,7 +124,8 @@
     <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
   </acceptance-criteria>
 
-  <notes>ReviewId is populated by task 012.</notes>
+  <notes>ReviewId is populated by task 012.  D7-1 (2026-12-06, notes/decisions.md): the NDA standard moves to Mutual v1.3, with new Receiving v1.0 and Disclosing v1.0 baselines. The side input selects the pinned standard (mutual, receiving, disclosing). Before starting, confirm which version master pins; the NDA byte-identity baseline is whatever master pins at that time.
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
