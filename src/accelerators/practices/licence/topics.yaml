@@ -4,8 +4,7 @@
 # Status: TEST catalogue, not attorney-approved (design §8.4). Written for Phase 1 row 23 (D-A13, 2026-12-05).
 #
 # Fields: as in practices/msa/topics.yaml (id lic.<kebab>; cuad optional).
-# party_sides: the review sides for this practice. playbook_parse.py accepts only the NDA sides today; playbooks
-# for this practice need the per-practice sides change (task 2) before they parse.
+# party_sides: the review sides for this practice; playbook_parse.py accepts a playbook whose Side is one of them.
 practice: licence
 version: '0.1.0'
 status: mvp-test

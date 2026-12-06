@@ -13,8 +13,7 @@
 #   cuad              CUAD clause categories used to seed eval cases (check names against the dataset release
 #                     before scoring; empty when none applies)
 #
-# party_sides: the review sides for this practice. playbook_parse.py accepts only the NDA sides today; playbooks
-# for this practice need the per-practice sides change (task 2) before they parse.
+# party_sides: the review sides for this practice; playbook_parse.py accepts a playbook whose Side is one of them.
 practice: msa
 version: '0.1.0'
 status: mvp-test

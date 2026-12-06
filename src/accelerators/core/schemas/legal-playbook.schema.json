@@ -17,7 +17,11 @@
         "owner": { "type": "string" },
         "effective": { "type": "string" },
         "jurisdiction_default": { "type": "string" },
-        "side": { "enum": ["mutual", "disclosing", "receiving"] },
+        "side": {
+          "description": "One of the topic catalogue's sides (playbook_parse checks the playbook against its catalogue)",
+          "enum": ["mutual", "disclosing", "receiving", "customer", "supplier", "provider", "licensor", "licensee",
+                   "controller", "processor"]
+        },
         "status": { "type": "string" }
       }
     },
