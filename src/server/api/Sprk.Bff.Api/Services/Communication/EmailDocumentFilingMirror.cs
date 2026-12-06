@@ -19,8 +19,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// 158's pass.
 /// </summary>
 /// <remarks>
-/// <para><b>Follows C</b> (uac-r2 gate F1, agreed design): a document follows C when every record it is filed to (every owned
-/// column, a direct and a related column alike, compared by table and id) is one C was filed to BEFORE the move — C's regarding
+/// <para><b>Follows C</b> (uac-r2 gate F1, agreed design): a document follows C when every record it is filed to (every filing
+/// link — an owned column, direct or related alike, an agreement, a to-do, a vendor or a canonical document; compared by table
+/// and id) is one C was filed to BEFORE the move — C's regarding
 /// lookups as read before the write (<see cref="Session.RefuseBeforeWriteAsync"/>, whatever C's status), unioned with a valid
 /// marker's <c>prior</c>; never C's filing after the write (<see cref="PriorFiling"/>). A document filed to nothing follows only
 /// when C was filed to nothing, or was Suggested, before the write. A document that does not follow was filed on its own (to a
@@ -127,16 +128,33 @@ public sealed class EmailDocumentFilingMirror
     private const string FileNameColumn = "sprk_filename";
     private const string VersionNumberColumn = "versionnumber";
     private const string RegardingRecordIdColumn = "sprk_regardingrecordid";
+    private const string EmailActivityColumn = "sprk_email";
+    private const string CanonicalDocumentColumn = "sprk_canonicaldocument";
 
     private static readonly string[] CommunicationColumns = RegardingFieldMap.AllRegardingFields
         .Append(RegardingRecordIdColumn).Append(CommunicationTypeColumn).Append(AssociationStatusColumn).ToArray();
 
+    /// <summary>
+    /// Uac-r2 gate F-1: every link that files a document to a record, as (column, table) — every
+    /// <see cref="DocumentLinkFields.All"/> column (the owned ones and <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c>,
+    /// <c>sprk_relatedvendororg</c>), plus <c>sprk_canonicaldocument</c> (a copy is filed to its canonical). Not the links that
+    /// name the email itself (task 143's identity links): <c>sprk_relatedcommunication</c> (C) and <c>sprk_email</c> (its email
+    /// activity); nor <c>sprk_parentdocument</c> (the .eml an attachment was saved under; not in that list).
+    /// </summary>
+    private static readonly IReadOnlyList<(string Column, string Table)> FilingLinks = DocumentLinkFields.All
+        .Where(f => f.LogicalName is not (RelatedCommunicationColumn or EmailActivityColumn))
+        .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
+        .Append((CanonicalDocumentColumn, DocumentTable))
+        .ToArray();
+
     private static readonly string[] DocumentColumns = EmailDocumentFilingMap.OwnedColumns
+        .Concat(FilingLinks.Select(l => l.Column))
         .Concat(new[]
         {
             RelatedCommunicationColumn, ParentDocumentColumn, EmailArchiveColumn, InheritedAccessPermission.SubmissionMarkerColumn,
             DriveIdColumn, ItemIdColumn, FileNameColumn, VersionNumberColumn,
         })
+        .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
     private readonly IRecordOwnershipResolver _ownership;
@@ -241,25 +259,26 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// Every record <paramref name="document"/> is filed to in a column the mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>),
-    /// as (table, id) with the table in lower case: a direct column and its related twin naming the same record are one record.
+    /// Every record <paramref name="document"/> is filed to, through any of its filing links (<see cref="FilingLinks"/>, uac-r2
+    /// gate F-1: not only the columns the mapping owns), as (table, id) with the table in lower case: a direct column and its
+    /// related twin naming the same record are one record.
     /// </summary>
     internal static IReadOnlySet<(string Table, Guid Id)> FiledRecordsOf(Entity document)
     {
         ArgumentNullException.ThrowIfNull(document);
         var records = new HashSet<(string Table, Guid Id)>();
-        foreach (var field in EmailDocumentFilingMap.RelatedFields.Concat(EmailDocumentFilingMap.DirectFields))
+        foreach (var (column, table) in FilingLinks)
         {
-            if (document.GetAttributeValue<EntityReference>(field.LogicalName) is { } held && held.Id != Guid.Empty)
-                records.Add(PriorFiling.KeyOf(field.TargetEntityLogicalName, held.Id));
+            if (document.GetAttributeValue<EntityReference>(column) is { } held && held.Id != Guid.Empty)
+                records.Add(PriorFiling.KeyOf(table, held.Id));
         }
 
         return records;
     }
 
     /// <summary>
-    /// Uac-r2 gate F1 rule B: whether <paramref name="document"/> follows C — every record it is filed to (every owned column,
-    /// direct or related alike) is one C was filed to before the move (<paramref name="prior"/>). A document filed to nothing
+    /// Uac-r2 gate F1 rule B: whether <paramref name="document"/> follows C — every record it is filed to (every filing link,
+    /// <see cref="FiledRecordsOf"/>: an owned column, direct or related alike, or any other) is one C was filed to before the move (<paramref name="prior"/>). A document filed to nothing
     /// follows only when C was filed to nothing before (<see cref="PriorFiling.Records"/> empty) or was Suggested
     /// (<see cref="PriorFiling.SuggestedBefore"/>). A document that does not follow was filed on its own: the mirror never writes it.
     /// </summary>
