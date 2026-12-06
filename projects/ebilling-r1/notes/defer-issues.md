@@ -3177,7 +3177,7 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 
 **Description**: task 197 retired the `SpendSnapshotGeneration` job, `SpendSnapshotService` and `SignalEvaluationService`, and fixed `finance-intelligence-architecture.md` and `jobs-architecture.md`. Older docs and two role-config reason strings still describe them as live. Failure mode: a developer enqueues the job type (it dead-letters as NoHandler) or expects snapshots and spend signals to stay current.
 
-**Entry-points**: `docs/architecture/sdap-overview.md:280`; `docs/architecture/sdap-workspace-integration-patterns.md:139`; `schema-additions-alternate-keys.md:64-65,134`; `schema-corrections.md:241`; finance guides (grep `SpendSnapshot` in `docs/guides`); `infrastructure/dataverse/charts/README.md`; `config/secure-record-owner-role.json:140,148` (reason text; change it in a uac-r2-reviewed role-config change).
+**Entry-points**: `docs/architecture/sdap-overview.md:280`; `docs/architecture/sdap-workspace-integration-patterns.md:139`; `schema-additions-alternate-keys.md:64-65,134`; `schema-corrections.md:241`; finance guides (grep `SpendSnapshot` in `docs/guides`); `infrastructure/dataverse/charts/README.md` (:95, :211, :221, :270, :323); `docs/architecture/multi-environment-portability-strategy.md:145` (`sprk_BudgetWarningPercentage`, no reader since task 197); `config/secure-record-owner-role.json:140,148` (reason text; change it in a uac-r2-reviewed role-config change).
 
 **Suggested fix**: one docs pass marking each mention retired, with a pointer to ISS-063 (#3832).
 
