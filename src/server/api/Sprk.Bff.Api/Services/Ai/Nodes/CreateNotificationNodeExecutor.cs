@@ -54,21 +54,15 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
 
     private readonly ITemplateEngine _templateEngine;
     private readonly IGenericEntityService _entityService;
-    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CreateNotificationNodeExecutor> _logger;
 
-    /// <param name="scopeFactory">#1548: this executor is a Singleton (NodeExecutorRegistry) and the recipient access check
-    /// (<see cref="NotificationRecipientAccess"/>) is Scoped, so each execution resolves its own check from a scope of its own
-    /// (<see cref="NotificationRecipientAccessLease"/>), as <c>AiAnalysisNodeExecutor</c> resolves its scoped registry.</param>
     public CreateNotificationNodeExecutor(
         ITemplateEngine templateEngine,
         IGenericEntityService entityService,
-        IServiceScopeFactory scopeFactory,
         ILogger<CreateNotificationNodeExecutor> logger)
     {
         _templateEngine = templateEngine;
         _entityService = entityService;
-        _scopeFactory = scopeFactory;
         _logger = logger;
     }
 
@@ -264,9 +258,6 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             context.Node.Id,
             context.Node.Name);
 
-        // #1548: one recipient access check per execution, so its per-run memo covers every item of an iterate run.
-        using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
-
         try
         {
             // Validate first
@@ -287,7 +278,7 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             // Handle iterate items mode: create one notification per item from upstream query
             if (config.IterateItems && config.ItemNotification is not null)
             {
-                return await ExecuteIterateItemsAsync(context, config, startedAt, recipientAccess, cancellationToken);
+                return await ExecuteIterateItemsAsync(context, config, startedAt, cancellationToken);
             }
 
             // Build template context from previous outputs
@@ -374,7 +365,9 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             // NotificationActionCore (task 031). Template rendering + recipient/regarding/membership
             // resolution stay here; source:"playbook" + correlationId:RunId preserve today's exact
             // appnotification field values (sprk_source / sprk_playbookrunid).
-            var actionResult = await new NotificationActionCore(_entityService, recipientAccess.Get, _logger).CreateAsync(
+            // #1548: no recipient access check here. The notification playbooks this executor serves are retired (D-100) and
+            // its code is deleted by #1507; the live writes go through ActionSeam, which checks.
+            var actionResult = await new NotificationActionCore(_entityService, recipientAccess: null, _logger).CreateAsync(
                 new NotificationActionInput(
                     Title: title,
                     Body: body,
@@ -400,13 +393,9 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
 
             if (actionResult.Skipped)
             {
-                // #1548: a notification withheld because the recipient cannot read its record is not a duplicate, and its
-                // output carries no rendered text (the title names the record).
-                var withheld = actionResult.SkipReason == NotificationRecipientAccess.SkipReason;
                 _logger.LogInformation(
-                    "CreateNotification node {NodeId} skipped — {SkipReason} for user {UserId}, regarding {RegardingId}, category {Category}",
+                    "CreateNotification node {NodeId} skipped — duplicate unread notification exists for user {UserId}, regarding {RegardingId}, category {Category}",
                     context.Node.Id,
-                    actionResult.SkipReason,
                     recipientId,
                     regardingId,
                     category);
@@ -422,9 +411,7 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
                         regardingId = regardingId,
                         category = category
                     },
-                    textContent: withheld
-                        ? "Notification skipped (recipient cannot read the regarding record)"
-                        : $"Notification skipped (duplicate): {title}",
+                    textContent: $"Notification skipped (duplicate): {title}",
                     metrics: NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
             }
 
@@ -475,7 +462,6 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
         NodeExecutionContext context,
         NotificationNodeConfig config,
         DateTimeOffset startedAt,
-        NotificationRecipientAccessLease recipientAccess,
         CancellationToken cancellationToken)
     {
         var templateContext = BuildTemplateContext(context);
@@ -561,8 +547,8 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             }
 
             // Idempotency check + entity build + create — delegated to the shared core (task 031).
-            // #1548: each item is checked against its OWN regarding record (memoized per record and recipient for this run).
-            var itemResult = await new NotificationActionCore(_entityService, recipientAccess.Get, _logger).CreateAsync(
+            // #1548: unchecked, as above (dead under D-100, deleted by #1507).
+            var itemResult = await new NotificationActionCore(_entityService, recipientAccess: null, _logger).CreateAsync(
                 new NotificationActionInput(
                     Title: title,
                     Body: body,

@@ -67,8 +67,8 @@ public sealed class ActionSeam : IActionSeam
         if (invalid is not null)
             return new CreateNotificationResult(false, null, false, invalid);
 
-        // #1548: the same recipient access check the executor runs, from a scope of this call's own (opened only when the
-        // notification names a regarding record).
+        // #1548: the recipient access check, from a scope of this call's own (opened only when the notification names a
+        // regarding record).
         using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
         var core = new NotificationActionCore(_entityService, recipientAccess.Get, _logger);
         var result = await core.CreateAsync(
@@ -95,7 +95,18 @@ public sealed class ActionSeam : IActionSeam
                 CorrelationId: request.CorrelationId ?? string.Empty),
             cancellationToken);
 
-        return new CreateNotificationResult(true, result.NotificationId, result.Skipped, null);
+        // #1548: a fault in the recipient check is a failure (the caller's failure path), never a skip that reads as a duplicate.
+        if (result.RecipientAccessUnverified)
+        {
+            // Every caller's log carries the code at Warning (the eBilling job only counts the failure). Ids only.
+            _logger.LogWarning(
+                "CreateNotification failed: {Error} for recipient {RecipientId}, regarding {RegardingType} {RegardingId}, source {Source}",
+                CreateNotificationResult.RecipientAccessUnverified, request.RecipientId, request.RegardingType, request.RegardingId,
+                request.Source);
+            return new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified);
+        }
+
+        return new CreateNotificationResult(true, result.NotificationId, result.Skipped, null, result.SkipReason);
     }
 
     /// <inheritdoc />

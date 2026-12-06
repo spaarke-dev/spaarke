@@ -514,7 +514,6 @@ public class CustomDataSchemaConformanceTests
         var executor = new CreateNotificationNodeExecutor(
             templateEngineMock.Object,
             entityServiceMock.Object,
-            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Allowing().Object),
             loggerMock.Object);
 
         return (executor, entityServiceMock, loggerMock);

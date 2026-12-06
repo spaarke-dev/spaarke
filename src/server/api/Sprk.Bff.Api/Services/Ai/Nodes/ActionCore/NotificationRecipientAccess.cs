@@ -1,52 +1,75 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.Nodes;
 
+/// <summary>#1548: what <see cref="NotificationRecipientAccess"/> decided for one (record, recipient).</summary>
+public enum NotificationRecipientDecision
+{
+    /// <summary>The recipient could read the record: the notification may name it.</summary>
+    Allowed,
+
+    /// <summary>A rule says the recipient cannot read it: no notification (a settled answer, like a duplicate).</summary>
+    Refused,
+
+    /// <summary>Whether the recipient can read it could not be told (a fault): no notification, reported as a failure.</summary>
+    Unverified,
+}
+
 /// <summary>
 /// GitHub #1548 (owner direction D-98): may an appnotification about a record be written to this recipient? The ONE check every
-/// appnotification write through <see cref="NotificationActionCore"/> passes (the playbook executor's single and per-item paths,
-/// and <c>ActionSeam</c>). The notification playbooks run app-only, so without it a matter member who cannot read a record still
-/// gets a notification naming it.
+/// live appnotification write through <see cref="NotificationActionCore"/> passes (<c>ActionSeam</c>, for
+/// <c>EbillingNotificationJobHandler</c>, <c>CommunicationArrivedProducer</c> and <c>OutputRouter</c>). The notification
+/// playbook executor is dead under D-100 and is deleted by #1507; it does not ask.
 /// </summary>
 /// <remarks>
 /// <para><b>The rule.</b> A record is named to a recipient (a systemuser) only when ALL of these hold:</para>
 /// <list type="number">
 /// <item><b>Dataverse says Read.</b> <c>RetrievePrincipalAccess</c> asked app-only with Principal = the recipient
 /// (<see cref="CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync"/>): ownership, Secure team ownership, business-unit
-/// depth and shares are all Dataverse's. A Direct or private message thread is secured the same way (owned by the Direct message
-/// owner team and shared to its participants), so this step decides it too; <c>sprk_isprivate</c> is display metadata that never
-/// gates a read. A refusal on an organization-owned table (0x80040800) is not an answer, so it fails closed here.</item>
-/// <item><b>No No Access entry.</b> None names the recipient (itself, a contact that represents it, or those contacts'
-/// organizations: <see cref="SecureShareNoAccessGuard.ResolveSubjectsAsync(Guid, CancellationToken)"/>, the one answer) on the
-/// record or on its governing core record(s) (<see cref="CoreAncestorResolver.ResolveStampsAsync"/>), read through the one
-/// <see cref="INoAccessListReader"/>. Any entry counts, Secure or not: a notification only narrows.</item>
+/// depth and shares are all Dataverse's. A Direct or private message thread is secured the same way (its owner and the POA shares
+/// to its participants), so this step decides it too; <c>sprk_isprivate</c> is display metadata that never gates a read. A refusal
+/// on an organization-owned table (0x80040800) is not an answer, so it fails closed here.</item>
+/// <item><b>Not walled.</b> Each governing root of the record (the record itself when it is a matter, project or work
+/// assignment; its core-ancestor stamps when it is a child, <see cref="CoreAncestorResolver.ResolveStampsAsync"/>; the record
+/// a RECORD thread is filed under, <see cref="RecordThreadFiling.ParentsOf"/>) is asked through THE write-time No Access decision,
+/// <see cref="SecureShareNoAccessGuard.CheckRecordAndSecureParentsAsync(string, Guid, Guid, SecureWallRecordScope, CancellationToken)"/>
+/// (<see cref="SecureWallRecordScope.AsFlagged"/>), which also walks every secure matter or project the root is filed under
+/// (<c>SecureRootInheritance.ReadSecureParentsAsync</c>). It is secure-only, as access enforcement is (owner Q4 / N3): an entry
+/// vetoes on a secure record or one filed below a secure record, and removes nothing on a non-secure one.</item>
 /// <item><b>Externally visible, for a flagged-external recipient.</b> When the recipient's stored <c>sprk_isexternal</c> is true
 /// (<see cref="ISystemUserIdentityResolver.IsExternalAsync"/>; a blank flag is internal), THE external visibility predicate
-/// (<see cref="AppOnlyExternalVisibility"/>) must answer Visible: a Restricted, internal-only or otherwise hidden record is never
-/// named to them. Only Visible passes; Hidden, Undecided and a faulted decision do not.</item>
+/// (<see cref="AppOnlyExternalVisibility"/>) must answer Visible. The one exception is task 197b's: a Direct thread filed under
+/// nothing, which the predicate leaves Undecided only for having no root
+/// (<see cref="ExternalRowVisibility.UndecidedOnlyForNoRoot"/>), is named to its own participants
+/// (<see cref="IDirectThreadAccessService.GetParticipantSystemUserIdsAsync"/>).</item>
 /// </list>
-/// <para><b>Fail closed.</b> A missing type or id, a read that throws or answers nothing, a record that is not found, a governing
-/// record that cannot be derived: no notification. Logged at Warning with ids and a reason code only, never a name, subject,
-/// email or UPN. A clean refusal is logged at Information. Only the caller's own cancellation propagates.</para>
-/// <para><b>Memo.</b> One instance lives for one run (one node execution, or one seam call): a definitive answer per (record,
-/// recipient), and the recipient's externality and No Access subjects, are kept for that run only. A fault is never kept, so a
-/// later item asks again (and fails closed again if the fault holds). Nothing is cached across runs.</para>
-/// <para><b>Seams.</b> <see cref="SubjectsAsync"/> and <see cref="GoverningRecordsAsync"/> are virtual: the test seams over the
-/// sealed guard and resolver, whose own logic is tested where they live.</para>
+/// <para><b>Three answers.</b> <see cref="NotificationRecipientDecision.Refused"/> is a settled rule answer, logged at
+/// Information. <see cref="NotificationRecipientDecision.Unverified"/> is a fault (a read that throws or answers nothing, a record
+/// not found, a governing record that cannot be derived, an unverifiable wall), logged at Warning with ids and a reason code only,
+/// never a name, subject, email or UPN. Both withhold the notification. Only the caller's own cancellation propagates.</para>
+/// <para><b>Memo.</b> One instance lives for one run (one seam call). Kept for the run: a settled answer per (record,
+/// recipient); per RECORD (recipient-independent), its governing roots, its thread row and its external visibility; per
+/// recipient, its externality. A fault is never kept, so a later ask re-reads. Nothing is cached across runs.</para>
+/// <para><b>Seams.</b> <see cref="WallAsync"/> and <see cref="DirectThreadParticipantAsync"/> are virtual for tests of the
+/// composition; the tests also run the real guard, resolver and thread filing over a Dataverse-level fake.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>AssignTaskRecipientGate</c> asks a similar question
 /// for one Assign Task email assignee; <see cref="CallerRecordAccessProbe"/>, <see cref="SecureShareNoAccessGuard"/>,
-/// <see cref="INoAccessListReader"/>, <see cref="CoreAncestorResolver"/>, <see cref="ISystemUserIdentityResolver"/> and
-/// <see cref="AppOnlyExternalVisibility"/> each answer one part, and all are called unchanged. (2) Extension: the gate decides for
-/// a contact (who it represents, its external grants) and refuses on Secure-only walls, so it cannot be widened to a systemuser
-/// recipient on any record without changing its owner-approved rules; <see cref="NotificationActionCore"/> is constructed inline
-/// and cannot take scoped dependencies, so the composition sits beside it as one scoped class. (3) Cost of doing nothing: an
-/// overdue task, a due-soon task, matter activity, a work assignment, a new email, document or event names a record (its title,
-/// subject or sender) to a recipient who cannot read it (#1548).</para>
+/// <see cref="CoreAncestorResolver"/>, <see cref="RecordThreadFiling"/>, <see cref="ISystemUserIdentityResolver"/>,
+/// <see cref="AppOnlyExternalVisibility"/> and <see cref="IDirectThreadAccessService"/> each answer one part, and all are called
+/// unchanged. (2) Extension: the gate decides for a contact (who it represents, its external grants), so it cannot be widened to a
+/// systemuser recipient on any record without changing its owner-approved rules; <see cref="NotificationActionCore"/> is
+/// constructed inline and cannot take scoped dependencies, so the composition sits beside it as one scoped class. (3) Cost of
+/// doing nothing: an invoice approval, a new message or a playbook notification output names a record (its title, subject or
+/// sender) to a recipient who cannot read it (#1548).</para>
 /// </remarks>
 public class NotificationRecipientAccess
 {
@@ -55,45 +78,51 @@ public class NotificationRecipientAccess
 
     private readonly CallerRecordAccessProbe _probe;
     private readonly SecureShareNoAccessGuard _noAccessGuard;
-    private readonly INoAccessListReader _noAccessList;
-    private readonly ExternalParticipationService _participations;
     private readonly CoreAncestorResolver _coreAncestors;
     private readonly ISystemUserIdentityResolver _identities;
     private readonly AppOnlyExternalVisibility _visibility;
+    private readonly IDirectThreadAccessService _directThreads;
     private readonly IGenericEntityService _entities;
     private readonly ILogger<NotificationRecipientAccess> _logger;
 
-    private readonly ConcurrentDictionary<(string Table, Guid RecordId, Guid RecipientId), bool> _answers = new();
+    // Per (record, recipient): settled answers only.
+    private readonly ConcurrentDictionary<(string Table, Guid RecordId, Guid RecipientId), NotificationRecipientDecision> _answers = new();
+
+    // Per recipient.
     private readonly ConcurrentDictionary<Guid, bool> _externality = new();
-    private readonly ConcurrentDictionary<Guid, NoAccessSubjects> _subjects = new();
+
+    // Per record (recipient-independent, K8): what governs it, its thread row, its external visibility, a thread's participants.
+    private readonly ConcurrentDictionary<(string Table, Guid Id), IReadOnlyList<(string Table, Guid Id)>> _governing = new();
+    private readonly ConcurrentDictionary<Guid, Entity> _threads = new();
+    private readonly ConcurrentDictionary<(string Table, Guid Id), ExternalRowVisibility> _visibilities = new();
+    private readonly ConcurrentDictionary<Guid, IReadOnlyList<Guid>> _directParticipants = new();
 
     public NotificationRecipientAccess(
         CallerRecordAccessProbe probe,
         SecureShareNoAccessGuard noAccessGuard,
-        INoAccessListReader noAccessList,
-        ExternalParticipationService participations,
         CoreAncestorResolver coreAncestors,
         ISystemUserIdentityResolver identities,
         AppOnlyExternalVisibility visibility,
+        IDirectThreadAccessService directThreads,
         IGenericEntityService entities,
         ILogger<NotificationRecipientAccess> logger)
     {
         _probe = probe;
         _noAccessGuard = noAccessGuard;
-        _noAccessList = noAccessList;
-        _participations = participations;
         _coreAncestors = coreAncestors;
         _identities = identities;
         _visibility = visibility;
+        _directThreads = directThreads;
         _entities = entities;
         _logger = logger;
     }
 
     /// <summary>
     /// Whether <paramref name="recipientId"/> may be sent a notification naming <paramref name="recordTable"/>
-    /// <paramref name="recordId"/>. Never throws, except the caller's own cancellation: every fault is <c>false</c>.
+    /// <paramref name="recordId"/>. Never throws, except the caller's own cancellation: every fault is
+    /// <see cref="NotificationRecipientDecision.Unverified"/>.
     /// </summary>
-    public virtual async Task<bool> MayNameRecordAsync(
+    public virtual async Task<NotificationRecipientDecision> CheckAsync(
         Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
     {
         var table = recordTable?.Trim().ToLowerInvariant();
@@ -103,7 +132,7 @@ public class NotificationRecipientAccess
                 "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: the record or recipient " +
                 "is not fully named (missing_record_or_recipient), so whether the recipient can read it cannot be checked (fail closed).",
                 recipientId, table, recordId);
-            return false;
+            return NotificationRecipientDecision.Unverified;
         }
 
         if (_answers.TryGetValue((table, recordId, recipientId), out var known))
@@ -119,39 +148,30 @@ public class NotificationRecipientAccess
             verdict = Verdict.Unknown("exception:" + ex.GetType().Name);
         }
 
-        if (verdict.Answer is { } answer)
+        if (verdict.Decision == NotificationRecipientDecision.Unverified)
         {
-            _answers[(table, recordId, recipientId)] = answer;
-            if (!answer)
-            {
-                _logger.LogInformation(
-                    "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId} ({Reason}).",
-                    recipientId, table, recordId, verdict.Reason);
-            }
-
-            return answer;
+            _logger.LogWarning(
+                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: whether the recipient " +
+                "can read it could not be checked ({Reason}); fail closed.",
+                recipientId, table, recordId, verdict.Reason);
+            return verdict.Decision;
         }
 
-        _logger.LogWarning(
-            "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: whether the recipient can " +
-            "read it could not be checked ({Reason}); fail closed.",
-            recipientId, table, recordId, verdict.Reason);
-        return false;
+        _answers[(table, recordId, recipientId)] = verdict.Decision;
+        if (verdict.Decision == NotificationRecipientDecision.Refused)
+        {
+            _logger.LogInformation(
+                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId} ({Reason}).",
+                recipientId, table, recordId, verdict.Reason);
+        }
+
+        return verdict.Decision;
     }
 
     private async Task<Verdict> DecideAsync(Guid recipientId, string table, Guid recordId, CancellationToken ct)
     {
         // 1. Dataverse's own answer for the recipient (ownership, Secure team ownership, BU depth, shares; a 404 is None).
-        string entitySet;
-        try
-        {
-            entitySet = await _entities.GetEntitySetNameAsync(table, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return Verdict.Unknown("entity_set_unreadable:" + ex.GetType().Name);
-        }
-
+        var entitySet = await _entities.GetEntitySetNameAsync(table, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(entitySet))
             return Verdict.Unknown("entity_set_unreadable");
 
@@ -161,57 +181,114 @@ public class NotificationRecipientAccess
         if (!answered.HasFlag(AccessRights.Read))
             return Verdict.Refused("recipient_cannot_read");
 
-        // 2. No Access on the record or on any record that governs it.
+        // 2. THE No Access decision on every governing root (secure-only; it walks each root's secure parents itself).
         var governing = await GoverningRecordsAsync(table, recordId, ct).ConfigureAwait(false);
         if (governing is null)
             return Verdict.Unknown("governing_record_unresolved");
 
-        var subjects = await RecipientSubjectsAsync(recipientId, ct).ConfigureAwait(false);
-        if (subjects is null)
-            return Verdict.Unknown("no_access_subjects_unreadable");
-
-        var records = new List<(string Table, Guid Id)> { (table, recordId) };
-        records.AddRange(governing.Where(g => g.Id != Guid.Empty && !(g.Table == table && g.Id == recordId)).Distinct());
-
-        var candidates = new List<NoAccessCandidateRecord>(records.Count);
-        foreach (var (candidateTable, candidateId) in records)
+        string? unverifiable = null;
+        foreach (var (rootTable, rootId) in governing)
         {
-            var organizations = await ReferencedOrganizationsAsync(candidateTable, candidateId, ct).ConfigureAwait(false);
-            if (organizations is null)
-                return Verdict.Unknown("referenced_organizations_unreadable");
-            candidates.Add(new NoAccessCandidateRecord(candidateTable, candidateId, organizations));
+            var wall = await WallAsync(rootTable, rootId, recipientId, ct).ConfigureAwait(false);
+            if (wall.Outcome == SecureShareWallOutcome.Walled)
+                return Verdict.Refused("no_access_entry"); // final: a wall on any root wins over a fault on another
+            if (wall.Outcome == SecureShareWallOutcome.Unverifiable)
+                unverifiable ??= "no_access_unverifiable:" + (wall.Fault ?? "unknown");
         }
 
-        var denied = await _noAccessList.GetDeniedRecordsAsync(subjects, candidates, ct).ConfigureAwait(false);
-        if (denied is null || denied.FailedClosed)
-            return Verdict.Unknown("no_access_list_unreadable");
-        if (candidates.Any(c => denied.DeniedRecordIds.Contains(c.RecordId)))
-            return Verdict.Refused("no_access_entry");
+        if (unverifiable is not null)
+            return Verdict.Unknown(unverifiable);
 
         // 3. A recipient flagged external sees only what THE external visibility predicate shows.
-        if (await IsFlaggedExternalAsync(recipientId, ct).ConfigureAwait(false))
+        if (!await IsFlaggedExternalAsync(recipientId, ct).ConfigureAwait(false))
+            return Verdict.Allowed;
+
+        var visibility = await VisibilityAsync(table, recordId, ct).ConfigureAwait(false);
+        if (visibility.IsVisible(table, recordId) && !visibility.Faulted)
+            return Verdict.Allowed;
+        if (!visibility.IsVisible(table, recordId) && !visibility.IsUndecided(table, recordId))
+            return Verdict.Refused("hidden_from_external_recipient"); // a sound rule hid it, faulted decision or not
+        if (visibility.Faulted)
+            return Verdict.Unknown("external_visibility_faulted");
+
+        // Task 197b's exception, bounded as DirectMessageParticipantShares.DecideForDirectParticipantsAsync bounds it: undecided
+        // ONLY for having no root, on a Direct thread filed under nothing, for one of its own participants.
+        if (visibility.UndecidedOnlyForNoRoot(table, recordId)
+            && string.Equals(table, RecordThreadFiling.ThreadTable, StringComparison.Ordinal))
         {
-            var visibility = await _visibility(new[] { (table, recordId) }, ct).ConfigureAwait(false);
-            if (visibility.Faulted)
-                return Verdict.Unknown("external_visibility_faulted");
-            if (!visibility.IsVisible(table, recordId))
-            {
-                return visibility.IsUndecided(table, recordId)
-                    ? Verdict.Unknown("external_visibility_undecided")
-                    : Verdict.Refused("hidden_from_external_recipient");
-            }
+            var participant = await DirectThreadParticipantAsync(recordId, recipientId, ct).ConfigureAwait(false);
+            if (participant is null)
+                return Verdict.Unknown("direct_thread_unreadable");
+            if (participant.Value)
+                return Verdict.Allowed;
         }
 
-        return Verdict.Allowed;
+        return visibility.MayAnswerLater(table, recordId)
+            ? Verdict.Unknown("external_visibility_undecided")
+            : Verdict.Refused("external_visibility_undecided");
     }
 
     /// <summary>
-    /// The core record(s) that govern <paramref name="table"/> <paramref name="recordId"/>: the record itself when it is a core
-    /// record, its core-ancestor stamps when it is a child, none when it is filed under nothing or its table has no root in the
-    /// taxonomy (a Direct message thread). <c>null</c> when the derivation failed or the record was not found (fail closed).
+    /// THE write-time No Access decision for <paramref name="recipientId"/> on one governing root and every secure record it is
+    /// filed under (<see cref="SecureShareNoAccessGuard.CheckRecordAndSecureParentsAsync(string, Guid, Guid, SecureWallRecordScope, CancellationToken)"/>,
+    /// asked <see cref="SecureWallRecordScope.AsFlagged"/>: secure-only). Never throws a read fault (the guard answers
+    /// Unverifiable).
     /// </summary>
-    internal virtual async Task<IReadOnlyList<(string Table, Guid Id)>?> GoverningRecordsAsync(
-        string table, Guid recordId, CancellationToken ct)
+    internal virtual Task<SecureShareWallDecision> WallAsync(string table, Guid id, Guid recipientId, CancellationToken ct) =>
+        _noAccessGuard.CheckRecordAndSecureParentsAsync(table, id, recipientId, SecureWallRecordScope.AsFlagged, ct);
+
+    /// <summary>
+    /// The roots that govern <paramref name="table"/> <paramref name="recordId"/>: the record itself when it is a matter, project
+    /// or work assignment (CoreTarget); its core-ancestor stamps when it is a child; for a message thread
+    /// (<see cref="RecordThreadFiling.ThreadTable"/>, which the resolver does not classify) the records a RECORD thread files its
+    /// messages under (<see cref="RecordThreadFiling.ParentsOf"/>; a Direct thread files under none), each child among them
+    /// resolved to its own core ancestors. Empty when the record is filed under nothing. <c>null</c> when the derivation failed or
+    /// the record was not found (fail closed). Memoized per record for the run.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Table, Guid Id)>?> GoverningRecordsAsync(string table, Guid recordId, CancellationToken ct)
+    {
+        if (_governing.TryGetValue((table, recordId), out var known))
+            return known;
+
+        IReadOnlyList<(string Table, Guid Id)>? roots;
+        if (string.Equals(table, RecordThreadFiling.ThreadTable, StringComparison.Ordinal))
+        {
+            var thread = await ThreadAsync(recordId, ct).ConfigureAwait(false);
+            if (thread is null)
+                return null;
+
+            var collected = new List<(string Table, Guid Id)>();
+            foreach (var parent in RecordThreadFiling.ParentsOf(thread))
+            {
+                var parentTable = parent.EntityLogicalName.Trim().ToLowerInvariant();
+                if (CoreAncestorResolver.IsCoreRecordEntity(parentTable))
+                {
+                    collected.Add((parentTable, parent.RecordId));
+                    continue;
+                }
+
+                var above = await ResolvedRootsAsync(parentTable, parent.RecordId, ct).ConfigureAwait(false);
+                if (above is null)
+                    return null;
+                collected.AddRange(above);
+            }
+
+            roots = collected;
+        }
+        else
+        {
+            roots = await ResolvedRootsAsync(table, recordId, ct).ConfigureAwait(false);
+            if (roots is null)
+                return null;
+        }
+
+        roots = roots.Where(r => r.Id != Guid.Empty).Distinct().ToList();
+        _governing[(table, recordId)] = roots;
+        return roots;
+    }
+
+    /// <summary>The core-ancestor answer for one record: its stamps, none, or <c>null</c> on a failed derivation.</summary>
+    private async Task<IReadOnlyList<(string Table, Guid Id)>?> ResolvedRootsAsync(string table, Guid recordId, CancellationToken ct)
     {
         var result = await _coreAncestors.ResolveStampsAsync(table, recordId, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
         return result.Status switch
@@ -223,35 +300,58 @@ public class NotificationRecipientAccess
         };
     }
 
-    /// <summary>The recipient's No Access subjects (the guard's one answer); <c>null</c> when any part of them could not be read.</summary>
-    internal virtual async Task<NoAccessSubjects?> SubjectsAsync(Guid recipientId, CancellationToken ct)
+    /// <summary>
+    /// Task 197b for a THREAD: <c>true</c> when <paramref name="threadId"/> is a Direct thread that is not the per-user master
+    /// thread, names no regarding record, and lists <paramref name="recipientId"/> among its participants (its owner and POA
+    /// sharees, <see cref="IDirectThreadAccessService.GetParticipantSystemUserIdsAsync"/>, which also gates on Direct topology).
+    /// <c>false</c>: not such a thread, or not a participant. <c>null</c>: a read faulted (fail closed).
+    /// </summary>
+    internal virtual async Task<bool?> DirectThreadParticipantAsync(Guid threadId, Guid recipientId, CancellationToken ct)
     {
-        var subjects = await _noAccessGuard.ResolveSubjectsAsync(recipientId, ct).ConfigureAwait(false);
-        return subjects.Readable ? subjects.Subjects : null;
+        var thread = await ThreadAsync(threadId, ct).ConfigureAwait(false);
+        if (thread is null)
+            return null;
+
+        if (thread.GetAttributeValue<OptionSetValue>(DirectMessageParticipantShares.ThreadTypeColumn)?.Value
+                != DirectMessageParticipantShares.ThreadTypeDirect
+            || thread.GetAttributeValue<bool?>(DirectMessageParticipantShares.DefaultThreadColumn) == true
+            || ThreadResolver.ThreadRegardingColumns.Any(c => DirectMessageParticipantShares.Names(thread, c)))
+        {
+            return false;
+        }
+
+        if (!_directParticipants.TryGetValue(threadId, out var participants))
+        {
+            // A share-read fault throws here; CheckAsync turns it into Unverified.
+            participants = await _directThreads.GetParticipantSystemUserIdsAsync(threadId, ct).ConfigureAwait(false);
+            _directParticipants[threadId] = participants;
+        }
+
+        return participants.Contains(recipientId);
     }
 
-    private async Task<NoAccessSubjects?> RecipientSubjectsAsync(Guid recipientId, CancellationToken ct)
+    /// <summary>The thread row (every column), read once per run; <c>null</c> when it does not come back.</summary>
+    private async Task<Entity?> ThreadAsync(Guid threadId, CancellationToken ct)
     {
-        if (_subjects.TryGetValue(recipientId, out var known))
+        if (_threads.TryGetValue(threadId, out var known))
             return known;
 
-        var subjects = await SubjectsAsync(recipientId, ct).ConfigureAwait(false);
-        if (subjects is not null)
-            _subjects[recipientId] = subjects;
-        return subjects;
+        var thread = await RecordThreadFiling.TryReadThreadAsync(_entities, threadId, ct).ConfigureAwait(false);
+        if (thread is not null)
+            _threads[threadId] = thread;
+        return thread;
     }
 
-    /// <summary>Every organization the record references (the No Access object match by organization); <c>null</c> when unreadable.</summary>
-    private async Task<IReadOnlyCollection<Guid>?> ReferencedOrganizationsAsync(string table, Guid recordId, CancellationToken ct)
+    /// <summary>THE predicate's answer for one record, kept for the run unless it may answer differently later.</summary>
+    private async Task<ExternalRowVisibility> VisibilityAsync(string table, Guid recordId, CancellationToken ct)
     {
-        // A table with no org-typed lookups references no organization: a schema fact, not a failed read.
-        if (ExternalParticipationService.OrganizationLookupAttributesOf(table).Count == 0)
-            return Array.Empty<Guid>();
+        if (_visibilities.TryGetValue((table, recordId), out var known))
+            return known;
 
-        var referenced = await _participations.GetReferencedOrganizationIdsAsync(table, new[] { recordId }, ct).ConfigureAwait(false);
-        return referenced.TryGetValue(recordId, out var organizations) && !organizations.Unreadable
-            ? organizations.OrganizationIds
-            : null;
+        var visibility = await _visibility(new[] { (table, recordId) }, ct).ConfigureAwait(false);
+        if (!visibility.MayAnswerLater(table, recordId))
+            _visibilities[(table, recordId)] = visibility;
+        return visibility;
     }
 
     private async Task<bool> IsFlaggedExternalAsync(Guid recipientId, CancellationToken ct)
@@ -260,27 +360,26 @@ public class NotificationRecipientAccess
             return known;
 
         // Only a stored true is external; a missing systemuser reads as external (the resolver's fail-closed answer). A read
-        // fault throws, and the whole decision fails closed.
+        // fault throws, and the whole decision is Unverified.
         var external = await _identities.IsExternalAsync(recipientId, ct).ConfigureAwait(false);
         _externality[recipientId] = external;
         return external;
     }
 
-    /// <summary>An answer (<see cref="Answer"/> set) or a fault (<see cref="Answer"/> null), with a reason code for the log.</summary>
-    private readonly record struct Verdict(bool? Answer, string Reason)
+    /// <summary>A decision with a reason code for the log.</summary>
+    private readonly record struct Verdict(NotificationRecipientDecision Decision, string Reason)
     {
-        public static Verdict Allowed => new(true, "readable");
+        public static Verdict Allowed => new(NotificationRecipientDecision.Allowed, "readable");
 
-        public static Verdict Refused(string reason) => new(false, reason);
+        public static Verdict Refused(string reason) => new(NotificationRecipientDecision.Refused, reason);
 
-        public static Verdict Unknown(string reason) => new(null, reason);
+        public static Verdict Unknown(string reason) => new(NotificationRecipientDecision.Unverified, reason);
     }
 }
 
 /// <summary>
 /// #1548: one run's <see cref="NotificationRecipientAccess"/>, resolved from a scope of its own on first use, so a notification that
-/// names no record opens no scope. Its singleton owners (the node executor, <c>ActionSeam</c>) hold one per run; disposing it
-/// disposes the scope.
+/// names no record opens no scope. Its singleton owner (<c>ActionSeam</c>) holds one per call; disposing it disposes the scope.
 /// </summary>
 internal sealed class NotificationRecipientAccessLease : IDisposable
 {
@@ -290,7 +389,7 @@ internal sealed class NotificationRecipientAccessLease : IDisposable
 
     public NotificationRecipientAccessLease(IServiceScopeFactory scopes) => _scopes = scopes;
 
-    /// <summary>The run's check. Throws when it cannot be resolved; <see cref="NotificationActionCore"/> fails closed on that.</summary>
+    /// <summary>The run's check. Throws when it cannot be resolved; <see cref="NotificationActionCore"/> reports that as Unverified.</summary>
     public NotificationRecipientAccess Get() =>
         _access ??= (_scope ??= _scopes.CreateScope()).ServiceProvider.GetRequiredService<NotificationRecipientAccess>();
 

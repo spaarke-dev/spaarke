@@ -228,8 +228,7 @@ public class Issue1452_NotificationPlaybookFetchXmlShapeTests
         var created = new List<Entity>();
         entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Callback<Entity, CancellationToken>((e, _) => created.Add(e)).ReturnsAsync(Guid.NewGuid());
-        var executor = new CreateNotificationNodeExecutor(Engine, entities.Object,
-            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Allowing().Object), NullLogger<CreateNotificationNodeExecutor>.Instance);
+        var executor = new CreateNotificationNodeExecutor(Engine, entities.Object, NullLogger<CreateNotificationNodeExecutor>.Instance);
 
         var result = await executor.ExecuteAsync(
             NodeContext("Create Notification", layer1, ExecutorType.CreateNotification, outputs), CancellationToken.None);

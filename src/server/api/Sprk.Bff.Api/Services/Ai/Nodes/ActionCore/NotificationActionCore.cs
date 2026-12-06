@@ -52,7 +52,8 @@ internal sealed record NotificationActionInput(
 internal sealed record NotificationActionResult(
     Guid? NotificationId,
     bool Skipped,
-    string? SkipReason);
+    string? SkipReason,
+    bool RecipientAccessUnverified = false);
 
 /// <summary>
 /// Session-agnostic core that performs the appnotification idempotency check and create.
@@ -68,14 +69,16 @@ internal sealed class NotificationActionCore
     private const int ToastTypeHidden = Sprk.Bff.Api.Services.AppNotificationOptions.ToastType.Hidden;
 
     private readonly IGenericEntityService _entityService;
-    private readonly Func<NotificationRecipientAccess> _recipientAccess;
+    private readonly Func<NotificationRecipientAccess>? _recipientAccess;
     private readonly ILogger _logger;
 
     /// <param name="recipientAccess">#1548: the run's recipient check (<see cref="NotificationRecipientAccessLease.Get"/>), asked
-    /// only for a notification that names a regarding record. Required, so no write path can skip it.</param>
+    /// only for a notification that names a regarding record. Every live write path (<c>ActionSeam</c>) passes it. <c>null</c>
+    /// only for <c>CreateNotificationNodeExecutor</c>: the notification playbooks it serves are retired (D-100) and its code is
+    /// deleted by #1507, so it is left unchecked rather than wired. No parameter default, so a caller must say which it is.</param>
     public NotificationActionCore(
         IGenericEntityService entityService,
-        Func<NotificationRecipientAccess> recipientAccess,
+        Func<NotificationRecipientAccess>? recipientAccess,
         ILogger logger)
     {
         _entityService = entityService;
@@ -94,38 +97,48 @@ internal sealed class NotificationActionCore
     {
         // #1548 (D-98): the regarding record is named to the recipient only when the recipient could read it (Dataverse Read
         // for the recipient, no No Access entry on it or its governing record, and THE external visibility predicate for a
-        // recipient flagged external). Every write through this core passes here, item by item. Fail closed: a check that
-        // cannot be made skips the notification.
+        // recipient flagged external). Every live write through this core passes here. Fail closed: a refusal skips the
+        // notification (a settled answer, like a duplicate); a check that cannot be made writes nothing and is reported as
+        // unverified (RecipientAccessUnverified), so a caller can tell a fault from a refusal.
         // A notification with NO regarding record is unchanged: it carries no record id or type to check, so nothing here
         // names a record (a caller that puts a record's text in the title or body without a regarding record is outside this
-        // check, and every shipped notification playbook sets one).
-        if (input.RegardingId is { } regardingId)
+        // check).
+        if (input.RegardingId is { } regardingId && _recipientAccess is not null)
         {
-            bool mayName;
+            NotificationRecipientDecision decision;
             try
             {
-                mayName = await _recipientAccess()
-                    .MayNameRecordAsync(input.RecipientId, input.RegardingType, regardingId, cancellationToken)
+                decision = await _recipientAccess()
+                    .CheckAsync(input.RecipientId, input.RegardingType, regardingId, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // The check itself never throws; this is the check not being resolvable at all.
                 _logger.LogWarning(
-                    "CreateNotification skipped — the recipient access check for user {UserId}, regarding {RegardingId} could not " +
-                    "run ({ExceptionType}); fail closed",
+                    "CreateNotification not written — the recipient access check for user {UserId}, regarding {RegardingId} could " +
+                    "not run ({ExceptionType}); fail closed",
                     input.RecipientId,
                     regardingId,
                     ex.GetType().Name);
-                mayName = false;
+                decision = NotificationRecipientDecision.Unverified;
             }
 
-            if (!mayName)
+            if (decision == NotificationRecipientDecision.Refused)
             {
                 return new NotificationActionResult(
                     NotificationId: null,
                     Skipped: true,
                     SkipReason: NotificationRecipientAccess.SkipReason);
+            }
+
+            if (decision != NotificationRecipientDecision.Allowed)
+            {
+                return new NotificationActionResult(
+                    NotificationId: null,
+                    Skipped: false,
+                    SkipReason: null,
+                    RecipientAccessUnverified: true);
             }
         }
 
