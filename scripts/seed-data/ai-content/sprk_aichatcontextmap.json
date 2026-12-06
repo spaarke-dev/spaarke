@@ -1,0 +1,55 @@
+{
+  "table": "sprk_aichatcontextmap",
+  "entitySet": "sprk_aichatcontextmaps",
+  "primaryKey": "sprk_aichatcontextmapid",
+  "nameColumn": "sprk_name",
+  "match": "fixedId",
+  "matchKeys": [["sprk_name"]],
+  "columns": [
+    "sprk_description",
+    "sprk_entitytype",
+    "sprk_isactive",
+    "sprk_isdefault",
+    "sprk_name",
+    "sprk_pagetype",
+    "sprk_sortorder"
+  ],
+  "lookups": [
+    { "column": "sprk_playbookid", "navigationProperty": "sprk_PlaybookId", "target": "sprk_analysisplaybook" }
+  ],
+  "rows": [
+    {
+      "sprk_aichatcontextmapid": "051b1cf5-c920-f111-88b5-7ced8d1dc988",
+      "sprk_description": "Auto-select Document Profile playbook when SprkChat opens on a matter form",
+      "sprk_entitytype": "sprk_matter",
+      "sprk_isactive": true,
+      "sprk_isdefault": true,
+      "sprk_name": "Matter Form → Document Profile",
+      "sprk_pagetype": 100000000,
+      "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
+      "sprk_sortorder": 1
+    },
+    {
+      "sprk_aichatcontextmapid": "44ef05fb-c920-f111-88b5-7c1e520aa4df",
+      "sprk_description": "Auto-select Document Profile playbook when SprkChat opens on matter list view",
+      "sprk_entitytype": "sprk_matter",
+      "sprk_isactive": true,
+      "sprk_isdefault": true,
+      "sprk_name": "Matter List → Document Profile",
+      "sprk_pagetype": 100000001,
+      "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
+      "sprk_sortorder": 1
+    },
+    {
+      "sprk_aichatcontextmapid": "d08a26fb-c920-f111-88b4-7c1e525abd8b",
+      "sprk_description": "Fallback: use Document Profile when no specific mapping exists",
+      "sprk_entitytype": "*",
+      "sprk_isactive": true,
+      "sprk_isdefault": true,
+      "sprk_name": "Global Fallback → Document Profile",
+      "sprk_pagetype": 100000004,
+      "sprk_playbookid": "18cf3cc8-02ec-f011-8406-7c1e520aa4df",
+      "sprk_sortorder": 100
+    }
+  ]
+}
