@@ -487,3 +487,8 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Failure:** `TelemetryModule` registers only Ai, Rag, Finance and Insight Widgets. Communication, Document, `Services.Ai.Chat` (chat-tool spans) and JobStatus produce no spans.
 - **Fix:** register the four by their name constants; add a guard test that every declared `ActivitySource` is registered. Check background-root volume (JobStatus) before enabling.
 - **Status:** filed as #3824 (https://github.com/spaarke-dev/spaarke/issues/3824). Not in the sampler PR (different change).
+
+## D-2158-2 — No daily ingestion cap in the monitoring Bicep module → #3833
+- **Found:** 2026-12-06, sizing the owner-requested daily cap. The dev workspace was capped by hand (4 GB/day); `infrastructure/bicep/modules/monitoring.bicep` sets retention but no `dailyQuotaGb`, so every other environment is uncapped.
+- **Owner:** customer-provisioning-orchestration-r1 (its stacks). Not edited here.
+- **Status:** filed as #3833 (https://github.com/spaarke-dev/spaarke/issues/3833).
