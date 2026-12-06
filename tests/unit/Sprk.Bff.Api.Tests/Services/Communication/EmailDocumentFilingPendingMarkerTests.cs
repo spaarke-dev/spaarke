@@ -4,8 +4,9 @@
 //     would send task 158's pass (or the external gate) the wrong way. These pin the shape, the never-truncate rule and the
 //     overflow ruling (uac-r2: an overflow fails closed).
 //   - Lifecycle: maintain (a contract of the BFF-written column).
-//   - Must fire: bad JSON, a missing field, an unknown table, a bad GUID, an over-long value are Invalid; an over-long set over
-//     an existing marker is Refused; a drift between the C# bound, Entity.xml and the dev script fails.
+//   - Must fire: bad JSON, a missing field, an unknown table, a bad GUID, an over-long value are Invalid; an over-long set is the
+//     capped overflow marker, never refused in favour of an old, shorter list (uac-r2 gate K-b); a drift between the C# bound,
+//     Entity.xml and the dev script fails.
 //   - Must not fire: a round trip, the overflow marker, an absent value, and the 500-document worst case, which fit with room.
 
 using System.Text.Json;
@@ -59,7 +60,7 @@ public sealed class EmailDocumentFilingPendingMarkerTests
     [Fact]
     public void RoundTrip_SerializeThenParse_GivesTheSameMarker()
     {
-        var result = Serialize(Since, Prior(), [DocA, DocB], currentMarker: null);
+        var result = Serialize(Since, Prior(), [DocA, DocB]);
 
         result.Outcome.Should().Be(SerializeOutcome.Written);
         var parsed = Parse(result.Value);
@@ -76,7 +77,7 @@ public sealed class EmailDocumentFilingPendingMarkerTests
     [Fact]
     public void RoundTrip_AnOverflowMarker_IsValidAndSaysOverflow()
     {
-        var result = Serialize(Since, Prior(), pending: null, currentMarker: null);
+        var result = Serialize(Since, Prior(), pending: null);
 
         result.Outcome.Should().Be(SerializeOutcome.CappedOverflow);
         result.Value.Should().Contain("\"pending\":\"overflow\"");
@@ -123,20 +124,11 @@ public sealed class EmailDocumentFilingPendingMarkerTests
     // ── Serialize ───────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public void Serialize_ASetThatFitsOverAnExistingMarker_IsWritten()
-    {
-        var result = Serialize(Since, Prior(), [DocA], currentMarker: Listed);
-
-        result.Outcome.Should().Be(SerializeOutcome.Written);
-        result.Value.Should().NotBeNull();
-    }
-
-    [Fact]
     public void Serialize_MoreIdsThanTheListingBound_OnAFirstSet_IsTheCappedOverflowMarker_NotNull_NotTruncated()
     {
         var ids = Enumerable.Range(0, EmailDocumentFilingMirror.MaxEmailDocuments + 1).Select(_ => Guid.NewGuid()).ToArray();
 
-        var result = Serialize(Since, Prior(), ids, currentMarker: null);
+        var result = Serialize(Since, Prior(), ids);
 
         result.Outcome.Should().Be(SerializeOutcome.CappedOverflow);
         result.Value.Should().NotBeNull();
@@ -146,51 +138,32 @@ public sealed class EmailDocumentFilingPendingMarkerTests
         parsed.Overflow.Should().BeTrue();
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void Serialize_ABlankCurrentMarker_IsAFirstSet(string? current) =>
-        Serialize(Since, Prior(), pending: null, currentMarker: current).Outcome.Should().Be(SerializeOutcome.CappedOverflow);
+    [Fact]
+    public void Serialize_AnUnknownPendingSet_IsTheCappedOverflowMarker() =>
+        Serialize(Since, Prior(), pending: null).Outcome.Should().Be(SerializeOutcome.CappedOverflow);
 
     [Fact]
-    public void Serialize_MoreIdsThanTheListingBound_OverAnExistingMarker_IsRefused_AndWritesNothing()
+    public void Serialize_ASetOverTheLengthBound_IsNeverTruncated_ItIsTheCappedOverflowMarker()
     {
-        var ids = Enumerable.Range(0, EmailDocumentFilingMirror.MaxEmailDocuments + 1).Select(_ => Guid.NewGuid()).ToArray();
-
-        var result = Serialize(Since, Prior(), ids, currentMarker: Listed);
-
-        result.Outcome.Should().Be(SerializeOutcome.Refused);
-        result.Value.Should().BeNull();
-    }
-
-    [Fact]
-    public void Serialize_AnUnknownPendingSet_OverAnExistingMarker_IsRefused() =>
-        Serialize(Since, Prior(), pending: null, currentMarker: Listed).Outcome.Should().Be(SerializeOutcome.Refused);
-
-    [Fact]
-    public void Serialize_ASetOverTheLengthBound_IsNeverTruncated_OverflowOnAFirstSet_RefusedOverAMarker()
-    {
+        // Uac-r2 gate K-b: over an existing marker too (the mirror writes it conditionally, merging with that marker): a longer
+        // pending set is never dropped in favour of the old, shorter list.
         var ids = Enumerable.Range(0, 20).Select(_ => Guid.NewGuid()).ToArray();
         const int small = 400; // 20 ids need about 800 characters; the overflow marker (two pairs) fits in 400
 
-        var first = Serialize(Since, Prior(), ids, currentMarker: null, maxLength: small);
-        var over = Serialize(Since, Prior(), ids, currentMarker: Listed, maxLength: small);
+        var result = Serialize(Since, Prior(), ids, maxLength: small);
 
-        first.Outcome.Should().Be(SerializeOutcome.CappedOverflow);
-        first.Value!.Length.Should().BeLessThanOrEqualTo(small);
-        Parse(first.Value).Overflow.Should().BeTrue();
-        over.Outcome.Should().Be(SerializeOutcome.Refused);
-        over.Value.Should().BeNull();
+        result.Outcome.Should().Be(SerializeOutcome.CappedOverflow);
+        result.Value!.Length.Should().BeLessThanOrEqualTo(small);
+        Parse(result.Value).Overflow.Should().BeTrue();
     }
 
     [Fact]
     public void Serialize_WhenEvenTheOverflowMarkerDoesNotFit_IsRefused() =>
-        Serialize(Since, Prior(), [DocA], currentMarker: null, maxLength: 50).Should().Be(new SerializeResult(SerializeOutcome.Refused, null));
+        Serialize(Since, Prior(), [DocA], maxLength: 50).Should().Be(new SerializeResult(SerializeOutcome.Refused, null));
 
     [Fact]
     public void Serialize_ATableThatIsNotAFilingTable_IsRefused() =>
-        Serialize(Since, [new EntityReference("systemuser", Matter)], [DocA], currentMarker: null).Outcome
+        Serialize(Since, [new EntityReference("systemuser", Matter)], [DocA]).Outcome
             .Should().Be(SerializeOutcome.Refused);
 
     [Fact]
@@ -201,7 +174,7 @@ public sealed class EmailDocumentFilingPendingMarkerTests
             .Select(_ => new EntityReference(longest, Guid.NewGuid())).ToArray();
         var ids = Enumerable.Range(0, EmailDocumentFilingMirror.MaxEmailDocuments).Select(_ => Guid.NewGuid()).ToArray();
 
-        var result = Serialize(Since, prior, ids, currentMarker: Listed);
+        var result = Serialize(Since, prior, ids);
 
         result.Outcome.Should().Be(SerializeOutcome.Written);
         (result.Value!.Length * 2).Should().BeLessThanOrEqualTo(MaxLength, "MaxLength is twice the worst case");

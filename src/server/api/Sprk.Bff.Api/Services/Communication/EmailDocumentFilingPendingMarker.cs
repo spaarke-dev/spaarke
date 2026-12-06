@@ -19,8 +19,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </summary>
 /// <remarks>
 /// <para><b>Never truncated.</b> <see cref="Serialize"/> returns a value that fits <see cref="MaxLength"/> or no value: a value
-/// that would not fit becomes the capped overflow marker on a first set (no marker held), and is refused over an existing marker
-/// (the caller keeps the old value; uac-r2 ruling).</para>
+/// that would not fit becomes the capped overflow marker, on a first set and over an existing marker alike (uac-r2 gate K-b: a
+/// longer pending set is never dropped in favour of the old, shorter list). The mirror writes it conditionally on C's row
+/// version, merging with a marker written meanwhile (gate F-4).</para>
 /// <para>The gate (<see cref="CommunicationOpenThreadGate"/>) reads only "null or not": any value, valid or not, hides the
 /// communication's documents from an external caller.</para>
 /// <para>Component Justification (CLAUDE.md §11): (1) Existing — nothing serializes this value; the marker was a DateTime.
@@ -77,13 +78,13 @@ internal static class EmailDocumentFilingPendingMarker
         /// <summary>The marker as asked for; <see cref="SerializeResult.Value"/> is set.</summary>
         Written,
 
-        /// <summary>No marker was held and the pending set did not fit (or exceeded
-        /// <see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>): <see cref="SerializeResult.Value"/> is the capped overflow
-        /// marker, <c>pending:"overflow"</c>.</summary>
+        /// <summary>The pending set was not known, did not fit, or exceeded
+        /// <see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>: <see cref="SerializeResult.Value"/> is the capped overflow
+        /// marker, <c>pending:"overflow"</c> (whether or not a marker is already held).</summary>
         CappedOverflow,
 
-        /// <summary>Nothing may be written: the pending set did not fit and a marker is already held (the old value stays), or
-        /// the input is not a marker this type can write (an unknown table, an empty id).</summary>
+        /// <summary>Nothing may be written: the input is not a marker this type can write (an unknown table, an empty id), or even
+        /// the capped overflow marker does not fit.</summary>
         Refused,
     }
 
@@ -162,22 +163,19 @@ internal static class EmailDocumentFilingPendingMarker
     }
 
     /// <summary>
-    /// Writes a marker, never truncating. <paramref name="currentMarker"/> is the value C holds now (<see langword="null"/> or white
-    /// space: none). When <paramref name="pending"/> holds more than <see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>
-    /// distinct ids, or the value would pass <see cref="MaxLength"/>: with no marker held the answer is the capped overflow marker
-    /// (<see cref="SerializeOutcome.CappedOverflow"/>); with one held it is <see cref="SerializeOutcome.Refused"/> and the caller
-    /// keeps the old value. <paramref name="pending"/> <see langword="null"/> says the set could not be read (the same as one that
+    /// Writes a marker, never truncating. When <paramref name="pending"/> holds more than
+    /// <see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/> distinct ids, or the value would pass <see cref="MaxLength"/>, the
+    /// answer is the capped overflow marker (<see cref="SerializeOutcome.CappedOverflow"/>), whether or not C holds a marker now
+    /// (uac-r2 gate K-b). <paramref name="pending"/> <see langword="null"/> says the set could not be read (the same as one that
     /// does not fit).
     /// </summary>
-    internal static SerializeResult Serialize(
-        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending, string? currentMarker) =>
-        Serialize(since, prior, pending, currentMarker, MaxLength);
+    internal static SerializeResult Serialize(DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending) =>
+        Serialize(since, prior, pending, MaxLength);
 
-    /// <summary><see cref="Serialize(DateTime, IEnumerable{EntityReference}, IEnumerable{Guid}?, string?)"/> with the length bound
-    /// given (a test drives the over-length path with a small one; the 500-document bound is always met by
-    /// <see cref="MaxLength"/>).</summary>
+    /// <summary><see cref="Serialize(DateTime, IEnumerable{EntityReference}, IEnumerable{Guid}?)"/> with the length bound given (a
+    /// test drives the over-length path with a small one; the 500-document bound is always met by <see cref="MaxLength"/>).</summary>
     internal static SerializeResult Serialize(
-        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending, string? currentMarker, int maxLength)
+        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending, int maxLength)
     {
         ArgumentNullException.ThrowIfNull(prior);
 
@@ -201,9 +199,6 @@ internal static class EmailDocumentFilingPendingMarker
         {
             return new SerializeResult(SerializeOutcome.Written, listed);
         }
-
-        if (!string.IsNullOrWhiteSpace(currentMarker))
-            return new SerializeResult(SerializeOutcome.Refused, null);
 
         return Render(utc, pairs, [], overflow: true) is { } capped && capped.Length <= maxLength
             ? new SerializeResult(SerializeOutcome.CappedOverflow, capped)

@@ -87,7 +87,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
 
     /// <summary>A marker C holds, as the mirror writes it.</summary>
     private static string MarkerOf(Guid[] prior, Guid[] pending) => EmailDocumentFilingPendingMarker.Serialize(
-        new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), prior.Select(MatterRef), pending, null).Value!;
+        new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), prior.Select(MatterRef), pending).Value!;
 
     private static EmailDocumentFilingPendingMarker.ParsedMarker StoredMarker(EmailFilingMirrorWorld world) =>
         EmailDocumentFilingPendingMarker.Parse(world.CommunicationRow.GetAttributeValue<string>(Marker));
@@ -324,7 +324,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
     public async Task AnOverflowMarker_APassWithNoPerson_MovesNothing_AndLeavesTheMarker()
     {
         var overflow = EmailDocumentFilingPendingMarker.Serialize(
-            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], null, null).Value!;
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], null).Value!;
         var world = new EmailFilingMirrorWorld();
         world.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), (Marker, (object)overflow));
         world.StandardDocuments();
@@ -343,7 +343,7 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
     {
         // C already on the new matter; the .eml is still on the old one (the overflow marker's prior), the attachments on the new.
         var overflow = EmailDocumentFilingPendingMarker.Serialize(
-            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], null, null).Value!;
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], null).Value!;
         var world = new EmailFilingMirrorWorld();
         world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)overflow));
         world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));

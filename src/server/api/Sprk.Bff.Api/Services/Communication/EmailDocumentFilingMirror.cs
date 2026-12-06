@@ -34,8 +34,10 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// (<see cref="NoPersonScope"/>; when C was Suggested then, those filed to nothing), and those a valid marker lists — each
 /// re-checked to follow. Any other document that follows is left where it is, never pending, and reported
 /// (<see cref="RecordOwnerResolution.EmailDocumentsNotMovedWithoutPerson"/>). Over an overflow, invalid or unreadable marker a
-/// pass with no person moves nothing and leaves the marker as it is. The marker is set and cleared conditionally on C's row version.
-/// C's filing is re-read after the write and the documents aligned only when it changed (its lookups, or a Suggested filing
+/// pass with no person moves nothing and leaves the marker as it is. A person's pass over a malformed marker leaves the marker
+/// in place too, so every later re-file of C answers 409 (<c>refile_unfinished</c>) until it is repaired by hand (a known
+/// limit). The marker is set and cleared conditionally on C's row version; a set that meets a newer version merges with the
+/// marker C holds then (uac-r2 gate F-4, <see cref="SetMarkerAsync"/>). C's filing is re-read after the write and the documents aligned only when it changed (its lookups, or a Suggested filing
 /// confirmed) or a marker is set; a caller's change that was refused, or a write that threw and moved nothing, aligns
 /// nothing.</para>
 /// <para><b>Email documents</b> (uac-r2 review R2-S4: <c>sprk_isemailarchive</c>, <c>sprk_relatedcommunication</c> and
@@ -103,6 +105,9 @@ public sealed class EmailDocumentFilingMirror
 
     /// <summary>How many passes re-file the documents before the result is unfinished (uac-r2 review R2-S6).</summary>
     internal const int MaxAlignAttempts = 3;
+
+    /// <summary>How many times a SET of the marker is tried when C changed after its version was read (uac-r2 gate F-4).</summary>
+    internal const int MaxMarkerSetAttempts = 3;
 
     /// <summary>The most email documents one communication's listing reads; past it the result is unfinished, never a prefix.</summary>
     internal const int MaxEmailDocuments = 500;
@@ -635,8 +640,7 @@ public sealed class EmailDocumentFilingMirror
             var row = await _appOnly
                 .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
                 .ConfigureAwait(false);
-            pass.MarkerRaw = row.GetAttributeValue<string>(PendingMarkerColumn);
-            pass.Marker = EmailDocumentFilingPendingMarker.Parse(pass.MarkerRaw);
+            pass.Marker = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
             pass.Version = VersionOf(row);
             pass.MarkerRead = true;
         }
@@ -651,11 +655,11 @@ public sealed class EmailDocumentFilingMirror
 
     /// <summary>
     /// Uac-r2 gate F1 rule F (and marker condition 4): after the passes, C's marker is cleared when nothing is pending, or set to
-    /// the documents still pending (<see cref="EmailDocumentFilingPendingMarker"/>: now, the prior filing the pass used, the
-    /// pending ids), each write conditional on the row version the pass read with the marker. A conflict writes nothing (a
-    /// Warning; the re-file is unfinished); a marker that cannot be written is logged CRITICAL — nothing else would bring task
-    /// 158's pass back to C. A marker that could not be read, or that the pass must leave as it is, is never written. Answers
-    /// whether the re-file is finished: nothing pending and no marker left on C.
+    /// the documents still pending (<see cref="SetMarkerAsync"/>), each write conditional on the row version the pass read with
+    /// the marker. A CLEAR that meets a newer version writes nothing (a Warning; the marker stays and the re-file is unfinished);
+    /// a marker that cannot be written is logged CRITICAL — nothing else would bring task 158's pass back to C. A marker that
+    /// could not be read, or that the pass must leave as it is, is never written. Answers whether the re-file is finished:
+    /// nothing pending and no marker left on C.
     /// </summary>
     private async Task<bool> SettleMarkerAsync(Guid communicationId, PassState pass, bool aligned)
     {
@@ -674,19 +678,60 @@ public sealed class EmailDocumentFilingMirror
         if (pass.LeaveMarker)
             return aligned && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
 
-        string? value;
-        var overflow = false;
-        if (aligned)
-        {
-            if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)
-                return true;
+        if (!aligned)
+            return await SetMarkerAsync(communicationId, pass).ConfigureAwait(false);
 
-            value = null; // clear
-        }
-        else
+        if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)
+            return true;
+
+        if (pass.Version is not { } version)
         {
-            var result = EmailDocumentFilingPendingMarker.Serialize(
-                DateTime.UtcNow, pass.Prior?.References ?? [], pass.Pending, pass.MarkerRaw);
+            _logger.LogCritical(
+                "Email-document mirror: communication {CommunicationId} carries no row version, so its retry marker was not cleared "
+                + "(a conditional write needs one).", communicationId);
+            return false;
+        }
+
+        try
+        {
+            await WriteMarkerAsync(communicationId, version, null).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: communication {CommunicationId} changed after this pass read its retry marker; the marker "
+                + "was not cleared, and the re-file is answered unfinished.", communicationId);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "Email-document mirror: the retry marker of communication {CommunicationId} could not be cleared.",
+                communicationId);
+            return false;
+        }
+
+        _logger.LogInformation(
+            "Email-document mirror: the email documents of communication {CommunicationId} that follow it are all filed with it; "
+            + "its retry marker was cleared.", communicationId);
+        return true;
+    }
+
+    /// <summary>
+    /// Sets C's marker to the documents still pending (<see cref="EmailDocumentFilingPendingMarker"/>: now; the prior filing the
+    /// pass used; the pending ids), conditional on C's row version.
+    /// Uac-r2 gate F-4: a SET that meets a newer version re-reads C's marker and version and MERGES — prior unioned, pending
+    /// unioned, an overflow on either side stays overflow — and tries again, at most <see cref="MaxMarkerSetAttempts"/> times
+    /// (the last failure is CRITICAL). A marker written meanwhile that this mirror cannot read is never overwritten (an Error).
+    /// Always <see langword="false"/>: something is pending.
+    /// </summary>
+    private async Task<bool> SetMarkerAsync(Guid communicationId, PassState pass)
+    {
+        IEnumerable<EntityReference> prior = (pass.Prior?.References ?? []).ToArray();
+        var pending = pass.Pending;
+        var version = pass.Version;
+        for (var attempt = 1; ; attempt++)
+        {
+            var result = EmailDocumentFilingPendingMarker.Serialize(DateTime.UtcNow, prior, pending);
             if (result.Value is null)
             {
                 _logger.LogCritical(
@@ -696,60 +741,90 @@ public sealed class EmailDocumentFilingMirror
                 return false;
             }
 
-            value = result.Value;
-            overflow = result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow;
-        }
+            if (version is null)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: communication {CommunicationId} carries no row version, so its retry marker was not "
+                    + "written (a conditional write needs one).", communicationId);
+                return false;
+            }
 
-        if (pass.Version is not { } version)
-        {
-            _logger.LogCritical(
-                "Email-document mirror: communication {CommunicationId} carries no row version, so its retry marker was not "
-                + "{Action} (a conditional write needs one).", communicationId, value is null ? "cleared" : "written");
+            try
+            {
+                await WriteMarkerAsync(communicationId, version, result.Value).ConfigureAwait(false);
+            }
+            catch (System.Data.DBConcurrencyException ex)
+            {
+                if (attempt >= MaxMarkerSetAttempts)
+                {
+                    _logger.LogCritical(ex,
+                        "Email-document mirror: communication {CommunicationId} changed each time its retry marker was written "
+                        + "({Attempts} attempts); the email documents still pending are not marked, and the re-file is answered "
+                        + "unfinished.", communicationId, attempt);
+                    return false;
+                }
+
+                // F-4: another writer changed C (it may have written a marker of its own): merge with what C holds now.
+                EmailDocumentFilingPendingMarker.ParsedMarker current;
+                try
+                {
+                    var row = await _appOnly
+                        .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
+                        .ConfigureAwait(false);
+                    current = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
+                    version = VersionOf(row);
+                }
+                catch (Exception readFault)
+                {
+                    _logger.LogCritical(readFault,
+                        "Email-document mirror: communication {CommunicationId} changed after this pass read its retry marker, and "
+                        + "the marker could not be read again, so it was not written.", communicationId);
+                    return false;
+                }
+
+                if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+                {
+                    _logger.LogError(
+                        "Email-document mirror: communication {CommunicationId} now carries a retry marker this mirror cannot read; it is "
+                        + "not overwritten, and the re-file is answered unfinished.", communicationId);
+                    return false;
+                }
+
+                if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
+                {
+                    prior = prior.Concat(current.Prior).ToArray();
+                    pending = current.Overflow || pending is null ? null : pending.Union(current.Pending).ToArray();
+                }
+
+                continue;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "Email-document mirror: the retry marker of communication {CommunicationId} could not be written.",
+                    communicationId);
+                return false;
+            }
+
+            if (result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow)
+            {
+                _logger.LogError(
+                    "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
+                    + "marker; it was written as overflow.", communicationId);
+            }
+
+            _logger.LogWarning(
+                "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
+                + "for the alignment pass.", communicationId);
             return false;
         }
-
-        try
-        {
-            await _appOnly.UpdateIfRowVersionMatchesAsync(
-                CommunicationTable, communicationId, version,
-                new Dictionary<string, object> { [PendingMarkerColumn] = value is null ? DBNull.Value : value },
-                CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (System.Data.DBConcurrencyException ex)
-        {
-            _logger.LogWarning(ex,
-                "Email-document mirror: communication {CommunicationId} changed after this pass read its retry marker; the marker "
-                + "was not {Action}, and the re-file is answered unfinished.", communicationId, value is null ? "cleared" : "written");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogCritical(ex,
-                "Email-document mirror: the retry marker of communication {CommunicationId} could not be {Action}.",
-                communicationId, value is null ? "cleared" : "written");
-            return false;
-        }
-
-        if (value is null)
-        {
-            _logger.LogInformation(
-                "Email-document mirror: the email documents of communication {CommunicationId} that follow it are all filed with it; "
-                + "its retry marker was cleared.", communicationId);
-            return true;
-        }
-
-        if (overflow)
-        {
-            _logger.LogError(
-                "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
-                + "marker; it was written as overflow.", communicationId);
-        }
-
-        _logger.LogWarning(
-            "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
-            + "for the alignment pass.", communicationId);
-        return false;
     }
+
+    /// <summary>One conditional write of C's marker (<see langword="null"/>: clear) at <paramref name="version"/>.</summary>
+    private Task WriteMarkerAsync(Guid communicationId, string version, string? value) =>
+        _appOnly.UpdateIfRowVersionMatchesAsync(
+            CommunicationTable, communicationId, version,
+            new Dictionary<string, object> { [PendingMarkerColumn] = value is null ? DBNull.Value : value },
+            CancellationToken.None);
 
     /// <summary>
     /// One alignment's state: the marker and row version read at its start, the prior filing it used, the documents still
@@ -759,8 +834,6 @@ public sealed class EmailDocumentFilingMirror
     private sealed class PassState
     {
         internal bool MarkerRead { get; set; }
-
-        internal string? MarkerRaw { get; set; }
 
         internal EmailDocumentFilingPendingMarker.ParsedMarker Marker { get; set; } = EmailDocumentFilingPendingMarker.ParsedMarker.Absent;
 

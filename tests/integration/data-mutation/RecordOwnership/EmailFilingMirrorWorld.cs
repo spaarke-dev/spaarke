@@ -75,6 +75,9 @@ internal sealed class EmailFilingMirrorWorld
     /// <summary>Runs before a document filing write reaches the row (so a test lands another writer's change first).</summary>
     public Action<Guid>? BeforeDocumentWrite { get; set; }
 
+    /// <summary>Run before each conditional write of the communication's retry marker (another writer changing it first).</summary>
+    public Action? BeforeMarkerWrite { get; set; }
+
     private readonly List<Guid> _documents = new();
 
     public EmailFilingMirrorWorld(SecureShareNoAccessGuard? noAccessGuard = null)
@@ -344,6 +347,8 @@ internal sealed class EmailFilingMirrorWorld
             return;
         }
 
+        if (table == "sprk_communication" && fields.ContainsKey(Marker))
+            BeforeMarkerWrite?.Invoke();
         Directory.UpdateIfVersion(table, id, version, fields);
         if (table == "sprk_communication" && fields.TryGetValue(Marker, out var marker))
             MarkerWrites.Add((id, marker));

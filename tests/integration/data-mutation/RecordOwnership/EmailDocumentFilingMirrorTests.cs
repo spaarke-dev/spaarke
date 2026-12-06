@@ -1148,8 +1148,9 @@ public sealed class EmailDocumentFilingMirrorTests
     }
 
     [Fact]
-    public async Task WhenThePendingDocumentsCannotBeListed_OverAnExistingMarker_TheOldValueStays()
+    public async Task WhenThePendingDocumentsCannotBeListed_OverAnExistingMarker_TheOverflowMarkerIsWritten()
     {
+        // Uac-r2 gate K-b: the old, shorter list is never kept in place of a set that cannot be listed.
         const string existing = "{\"since\":\"2026-12-05T10:00:00.0000000Z\",\"prior\":[],\"pending\":[\"15415415-0000-4000-8000-000000000011\"]}";
         var rig = new Rig().StandardDocuments();
         rig.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), (Marker, existing));
@@ -1158,9 +1159,13 @@ public sealed class EmailDocumentFilingMirrorTests
         var answer = await rig.RefileAsync(MoveTo(NewMatter));
 
         answer.DocumentFilingUnfinished.Should().BeTrue();
-        rig.MarkerWrites.Should().BeEmpty("an overflow over an existing marker is refused");
-        rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(existing);
-        rig.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Critical && e.Message.Contains(Communication.ToString()));
+        var marker = rig.MarkerWrites.Should().ContainSingle().Subject;
+        var written = EmailDocumentFilingPendingMarker.Parse(marker.Value.Should().BeOfType<string>().Subject);
+        written.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        written.Overflow.Should().BeTrue();
+        written.Prior.Select(r => r.Id).Should().Contain(OldMatter);
+        rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be((string)marker.Value);
+        rig.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("written as overflow"));
     }
     [Fact]
     public async Task WhenTheMarkerCannotBeWritten_ItIsLoggedCritical_AndTheReFileIsStillUnfinished()

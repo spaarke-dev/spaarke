@@ -377,7 +377,7 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
     {
         var world = new EmailFilingMirrorWorld();
         var marker = EmailDocumentFilingPendingMarker.Serialize(
-            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [Eml, Attachment], null).Value!;
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [Eml, Attachment]).Value!;
         world.EmailCommunication(
             ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)), (Marker, (object)marker));
         world.EmlArchive(("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));

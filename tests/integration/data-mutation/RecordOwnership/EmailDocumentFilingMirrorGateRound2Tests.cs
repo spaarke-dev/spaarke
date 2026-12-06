@@ -3,7 +3,8 @@
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 154, uac-r2 gate round 2 on 9499d6d1ae — "follows C" reads every filing link
 //     of a document, not only the columns the mapping owns (F-1); a re-file with no person moves only the documents that held
-//     C's filing before the write and those its marker lists (F-2, F-3).
+//     C's filing before the write and those its marker lists (F-2, F-3); a marker SET that meets a newer version of C merges
+//     with the marker C holds then, at most three times (F-4).
 //
 // The REAL resolver, mirror, restamper and reconciler over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's
 // rights are the only doubles, ADR-038 §4).
@@ -31,9 +32,29 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
 
     private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
 
+    private static EmailDocumentFilingPendingMarker.ParsedMarker StoredMarker(EmailFilingMirrorWorld world) =>
+        EmailDocumentFilingPendingMarker.Parse(world.CommunicationRow.GetAttributeValue<string>(Marker));
+
+    /// <summary>Every attempt to write <paramref name="documents"/> meets another writer's change first: they are never filed.</summary>
+    private static void CannotBeFiled(EmailFilingMirrorWorld world, params Guid[] documents) =>
+        world.BeforeDocumentWrite = id =>
+        {
+            if (documents.Contains(id))
+                ChangeDocument(world, id);
+        };
+
+    private static void ChangeDocument(EmailFilingMirrorWorld world, Guid id) =>
+        world.Directory.Write(
+            "sprk_document", id, new Dictionary<string, object?> { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+
+    private static IEnumerable<(string Entity, Guid Id, string Version, Dictionary<string, object> Fields, bool Applied)> MarkerSets(
+        EmailFilingMirrorWorld world) =>
+        world.Directory.ConditionalWrites.Where(w =>
+            w.Entity == "sprk_communication" && w.Fields.TryGetValue(Marker, out var value) && value is string);
+
     /// <summary>A marker C holds, as the mirror writes it.</summary>
     private static string MarkerOf(Guid[] prior, Guid[] pending) => EmailDocumentFilingPendingMarker.Serialize(
-        new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), prior.Select(MatterRef), pending, null).Value!;
+        new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), prior.Select(MatterRef), pending).Value!;
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // F-1: every filing link counts
@@ -150,5 +171,75 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         }
 
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // F-4: a marker SET that meets a newer version of C merges, and tries again (bounded)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task AMarkerSetThatMeetsANewerVersion_ReReadsTheMarker_AndWritesTheMerge()
+    {
+        // The attachment cannot be moved, so C is marked with it. Just before that write, another writer marks C itself (another
+        // prior record, another pending document): the set conflicts once, then writes the union of both.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        CannotBeFiled(world, Attachment);
+        var theirs = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 9, 0, 0, DateTimeKind.Utc), [ProjectRef(OtherProject)], [HandLinked]).Value!;
+        var conflicts = 0;
+        world.BeforeMarkerWrite = () =>
+        {
+            if (conflicts++ == 0)
+                world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { [Marker] = theirs });
+        };
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        MarkerSets(world).Select(w => w.Applied).Should().Equal(false, true);
+        var stored = StoredMarker(world);
+        stored.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        stored.Overflow.Should().BeFalse();
+        stored.Pending.Should().BeEquivalentTo(new[] { Attachment, HandLinked }, "the pending lists are unioned");
+        stored.Prior.Select(r => r.Id).Should().Contain(new[] { OldMatter, OtherProject }, "the priors are unioned");
+    }
+
+    [Fact]
+    public async Task AMarkerSetThatAlwaysMeetsANewerVersion_StopsAfterThreeAttempts_LogsCritical_AndIsUnfinished()
+    {
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        CannotBeFiled(world, Attachment);
+        world.BeforeMarkerWrite = () => world.Directory.Write(
+            "sprk_communication", CommunicationId, new Dictionary<string, object?> { ["sprk_subject"] = Guid.NewGuid().ToString() });
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue("the attachment is still pending");
+        MarkerSets(world).Select(w => w.Applied).Should().Equal(false, false, false);
+        world.MarkerWrites.Should().BeEmpty();
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        world.MirrorLog.Entries.Should().Contain(e =>
+            e.Level == LogLevel.Critical && e.Message.Contains("changed each time") && e.Message.Contains(CommunicationId.ToString()));
+    }
+
+    [Fact]
+    public async Task AMarkerSetThatMeetsAMalformedMarkerWrittenMeanwhile_NeverOverwritesIt_AndLogsAnError()
+    {
+        const string malformed = "{\"since\":\"not a time\"";
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        CannotBeFiled(world, Attachment);
+        var conflicts = 0;
+        world.BeforeMarkerWrite = () =>
+        {
+            if (conflicts++ == 0)
+                world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { [Marker] = malformed });
+        };
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        MarkerSets(world).Should().ContainSingle().Which.Applied.Should().BeFalse();
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(malformed);
+        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("not overwritten"));
     }
 }
