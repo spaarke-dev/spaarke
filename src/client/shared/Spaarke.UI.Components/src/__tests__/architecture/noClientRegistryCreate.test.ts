@@ -4,15 +4,22 @@
  *
  * Why. A table in the server's record-table registry (`RecordTableRules.cs`) is created by the BFF's record-creation
  * service, which decides the owner, applies field mapping (fill-only), stamps the filing and checks the caller's rights.
- * A client that creates such a row through `Xrm.WebApi` / `webApi` / `dataService` skips all of it: the row is owned by
- * the user, unmapped and unstamped. Tasks 021-029 moved every wizard onto the BFF route; this scan fails the build when a
- * new wizard or a copied old snippet brings a direct create back.
+ * A client that creates such a row through `Xrm.WebApi` / `webApi` / `dataService` (or any client over them) skips all of
+ * it: the row is owned by the user, unmapped and unstamped. Tasks 021-029 moved every wizard onto the BFF route; this scan
+ * fails the build when a new wizard or a copied old snippet brings a direct create back.
  *
  * What it checks. Every `.ts` / `.tsx` file under `<repo>/src` (node_modules, dist, out, bin, obj, dot-directories, tests,
- * mocks and declaration files are skipped) must not contain a `createRecord(` call, on a Dataverse Web API receiver
- * (`Xrm.WebApi`, `webApi`, `webAPI`, `context.webAPI`, `dataService`, ...), whose first argument is a registry table: a
- * string literal, or an identifier the same file binds to one with a `const`. The one file that may name such a call is
- * `utils/adapters/bffChildWriteAdapter.ts`, the BFF adapter. Comments are not read, so prose that names the call is not a hit.
+ * mocks and declaration files are skipped) must not contain a `<receiver>.createRecord(` call, on ANY receiver
+ * (`Xrm.WebApi`, `webApi`, `context.webAPI`, `dataService`, an injected client, ...), whose first argument is a registry
+ * table: a string literal, or an identifier the same file binds to one with a `const`. The BFF adapter,
+ * `utils/adapters/bffChildWriteAdapter.ts`, is the one file that may name such a call. Comments are not read, so prose that
+ * names the call is not a hit.
+ *
+ * Named exceptions (NAMED_EXCEPTIONS below: a path, its table and the reason): a client the BFF wraps at run time. Today
+ * one, the upload pipeline's `DocumentRecordService`, which creates its `sprk_document` through an injected client whose
+ * only host (`uploadOrchestrator.ts`) wraps it in `withBffChildCreates`. The real-tree tests prove the scan DOES see that
+ * call, so the exception is a real must-fire-then-excused site, and that every exception still matches a call (none goes
+ * stale).
  *
  * Where the table list comes from. Not from a second list kept here: the registry's own source, `RecordTableRules.cs`,
  * is read and every `Table = "..."` entry of it is a registry table. A server ArchTest
@@ -22,12 +29,13 @@
  *
  * Known limits (shapes this scan cannot see): a table name that reaches `createRecord` through a variable, a parameter or
  * a computed value (the generic pass-through wrappers `xrmDataServiceAdapter`, `dataServiceWebApiAdapter`,
- * `EntityCreationService` and the wizard hosts' `withBffChildCreates` decorator route the registry tables to the BFF at run
- * time, and their own tests pin it); a create through an injected client of another shape (the upload pipeline's
- * `IDataverseClient`, which `withBffChildCreates` wraps in its one host); a raw `fetch` POST to a Dataverse entity set.
+ * `EntityCreationService` and the `withBffChildCreates` decorator route the registry tables to the BFF at run time, and
+ * their own tests pin it); a call whose receiver is itself a call or an index expression; a raw `fetch` POST to a Dataverse
+ * entity set.
  *
  * Fix a failure by creating through the BFF (`createRecordViaBffWithWarnings` in `bffChildWriteAdapter.ts`, naming the host
- * record as the mapping source). Do not add an allow-list entry: the one allowed file is a path, not a list.
+ * record as the mapping source). Do not add an exception to make a build green: an exception is a client the BFF already
+ * wraps, with the proof of it in its reason.
  *
  * Enforced by: this test, run by the package's jest suite (`npm test` in `src/client/shared/Spaarke.UI.Components`).
  */
@@ -42,6 +50,26 @@ export const REGISTRY_SOURCE = 'server/api/Sprk.Bff.Api/Services/RecordCreation/
 
 /** A scan that reads fewer files than this walked the wrong place. The repository's `src/` holds several thousand. */
 const MIN_FILES = 500;
+
+/** A named exception: a file whose create of `tables` goes through a client the BFF wraps at run time. */
+export interface INamedException {
+  /** Repository `src/`-relative path, forward slashes. */
+  path: string;
+  /** The registry tables the exception covers in that file; a create of another registry table there is still a hit. */
+  tables: readonly string[];
+  reason: string;
+}
+
+export const NAMED_EXCEPTIONS: readonly INamedException[] = [
+  {
+    path: 'client/shared/Spaarke.UI.Components/src/services/document-upload/DocumentRecordService.ts',
+    tables: ['sprk_document'],
+    reason:
+      'The upload pipeline creates its sprk_document through the injected IDataverseClient. Its only host, ' +
+      'solutions/DocumentUploadWizard uploadOrchestrator.ts, passes the client through withBffChildCreates, which sends the ' +
+      'create to POST /api/v1/child-records/sprk_document (BffChildRecordDataverseClient.test.ts pins it).',
+  },
+];
 
 /** A registry parse that finds fewer tables than this read the wrong text (the registry holds 26 today). */
 const MIN_REGISTRY_TABLES = 20;
@@ -148,14 +176,6 @@ export function parseRegistryTables(registrySource: string): string[] {
 const CREATE_CALL =
   /(?<receiver>[A-Za-z_$][\w$]*(?:\s*(?:\?\.|\.|!\.)\s*[A-Za-z_$][\w$]*)*)\s*(?:\?\.|\.)\s*createRecord\s*\(\s*(?<arg>[^,)]*)/g;
 
-/** The Dataverse Web API receivers: the last segment of the receiver names the Xrm Web API or a data service over it. */
-const WEB_API_RECEIVER = /(?:^|\.)(?:_?[A-Za-z]*webapi|online|_?dataservice)$/i;
-
-function receiverIsWebApi(receiver: string): boolean {
-  const compact = receiver.replace(/\s+/g, '').replace(/\?\./g, '.').replace(/!\./g, '.');
-  return WEB_API_RECEIVER.test(compact);
-}
-
 /** The string a `createRecord` first argument names: a literal, or a same-file `const` bound to one; otherwise `undefined`. */
 function tableOfArgument(arg: string, constants: ReadonlyMap<string, string>): string | undefined {
   const trimmed = arg.trim();
@@ -188,12 +208,14 @@ export function isScannedPath(relativePath: string): boolean {
 }
 
 /**
- * Pure: the calls that create a registry table straight through a Web API receiver, outside the BFF adapter. A file that
- * is not production code, and the adapter itself, are never reported.
+ * Pure: the calls that create a registry table straight through Dataverse, on any receiver, outside the BFF adapter and
+ * outside `exceptions` (pass `[]` to see every call). A file that is not production code, and the adapter itself, are never
+ * reported.
  */
 export function findRegistryCreates(
   files: readonly IScannedFile[],
-  registryTables: readonly string[]
+  registryTables: readonly string[],
+  exceptions: readonly INamedException[] = NAMED_EXCEPTIONS
 ): IRegistryCreateHit[] {
   const registry = new Set(registryTables.map(t => t.toLowerCase()));
   const hits: IRegistryCreateHit[] = [];
@@ -202,11 +224,10 @@ export function findRegistryCreates(
     const code = stripComments(file.text);
     const constants = stringConstants(code);
     for (const m of code.matchAll(CREATE_CALL)) {
-      if (!receiverIsWebApi(m.groups!.receiver)) continue;
       const table = tableOfArgument(m.groups!.arg, constants);
-      if (table !== undefined && registry.has(table)) {
-        hits.push({ path: file.path, line: code.slice(0, m.index).split('\n').length, table });
-      }
+      if (table === undefined || !registry.has(table)) continue;
+      if (exceptions.some(e => e.path === file.path && e.tables.includes(table))) continue;
+      hits.push({ path: file.path, line: code.slice(0, m.index).split('\n').length, table });
     }
   }
   return hits;
@@ -339,11 +360,47 @@ describe('noClientRegistryCreate (FR-27): no client creates a registry table out
       expect(findRegistryCreates(fixture, FIXTURE_REGISTRY)).toEqual([]);
     });
 
-    it('must not fire: a table outside the registry, a variable table, another receiver and a comment are not reported', () => {
+    it('must fire: any receiver is a hit, an injected client included', () => {
+      const fixture: IScannedFile[] = [
+        { path: 'a.ts', text: "await inner.createRecord('sprk_matter', body);" },
+        { path: 'b.ts', text: "await this.dataverseClient.createRecord('sprk_document', payload);" },
+        { path: 'c.ts', text: "await repo.client.createRecord('contact', {});" },
+      ];
+
+      expect(findRegistryCreates(fixture, FIXTURE_REGISTRY).map(h => `${h.path}:${h.table}`)).toEqual([
+        'a.ts:sprk_matter',
+        'b.ts:sprk_document',
+        'c.ts:contact',
+      ]);
+    });
+
+    it('must not fire: a named exception excuses its own table in its own file only', () => {
+      const exception: INamedException = {
+        path: 'client/x/src/Uploader.ts',
+        tables: ['sprk_document'],
+        reason: 'the client is wrapped',
+      };
+      const call = (table: string) => `await this.dataverseClient.createRecord('${table}', payload);`;
+      const fixture: IScannedFile[] = [
+        { path: 'client/x/src/Uploader.ts', text: call('sprk_document') },
+        // The same file creating another registry table is still a hit, and so is the same call in another file.
+        { path: 'client/x/src/Uploader.ts', text: call('sprk_matter') },
+        { path: 'client/x/src/Other.ts', text: call('sprk_document') },
+      ];
+
+      expect(findRegistryCreates(fixture, FIXTURE_REGISTRY, [exception])).toEqual([
+        { path: 'client/x/src/Uploader.ts', line: 1, table: 'sprk_matter' },
+        { path: 'client/x/src/Other.ts', line: 1, table: 'sprk_document' },
+      ]);
+      // Without exceptions all three are seen: the exception hides a real hit, it does not make the scan blind to it.
+      expect(findRegistryCreates(fixture, FIXTURE_REGISTRY, [])).toHaveLength(3);
+    });
+
+    it('must not fire: a table outside the registry, a variable table, a bare function and a comment are not reported', () => {
       const fixture: IScannedFile[] = [
         { path: 'a.ts', text: "await webApi.createRecord('sprk_userpreferences', body);" },
         { path: 'b.ts', text: 'await webApi.createRecord(entityName, body);' },
-        { path: 'c.ts', text: "await inner.createRecord('sprk_matter', body);" },
+        { path: 'c.ts', text: "await createRecord('sprk_matter', body);" },
         {
           path: 'd.ts',
           text: "// await webApi.createRecord('sprk_matter', body);\n/* dataService.createRecord('sprk_event', {}) */",
@@ -412,7 +469,23 @@ describe('noClientRegistryCreate (FR-27): no client creates a registry table out
       expect(files.some(f => f.path === ALLOWED_ADAPTER)).toBe(true);
     });
 
-    it('finds no direct create of a registry table anywhere under src/ outside the BFF adapter', () => {
+    it('sees the one real call a named exception excuses, so the scan is proven on real code and no exception is stale', () => {
+      const everyCall = findRegistryCreates(files, registryTables, []);
+
+      for (const exception of NAMED_EXCEPTIONS) {
+        expect(exception.reason.length).toBeGreaterThan(40);
+        for (const table of exception.tables) {
+          expect(everyCall).toContainEqual(expect.objectContaining({ path: exception.path, table }));
+        }
+      }
+      // Every unexcused call is covered by an exception: nothing else is hiding behind the empty list.
+      const uncovered = everyCall.filter(
+        h => !NAMED_EXCEPTIONS.some(e => e.path === h.path && e.tables.includes(h.table))
+      );
+      expect(uncovered).toEqual([]);
+    });
+
+    it('finds no direct create of a registry table anywhere under src/ outside the BFF adapter and the named exceptions', () => {
       const hits = findRegistryCreates(files, registryTables);
 
       const message =
@@ -420,7 +493,7 @@ describe('noClientRegistryCreate (FR-27): no client creates a registry table out
         'FR-27). The BFF record-creation service decides the owner, applies field mapping and stamps the filing; a direct create ' +
         `skips all of it. Direct creates found in:\n${hits.map(h => `  src/${h.path}:${h.line} (${h.table})`).join('\n')}\n` +
         'Create through the BFF instead (createRecordViaBffWithWarnings in bffChildWriteAdapter.ts, with the host record as the ' +
-        'mapping source). Do not add an allow-list entry.';
+        'mapping source). Do not add an exception to make a build green.';
       if (hits.length > 0) throw new Error(message);
       expect(hits).toEqual([]);
     });
