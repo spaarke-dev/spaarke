@@ -271,7 +271,7 @@ The unrelated visible matter kept its share throughout. Heartbeats: 21:54Z `team
 ### Revoke of per-user shares to the flagged user
 
 - The shares seeded on rows that changed afterwards were revoked by the recent-changes pass. The Private-thread communication and thread: `flaggedUserRevokes=2` at 21:48Z. The test document: `flaggedUserRevokes=1` at 21:54Z.
-- **Finding:** a per-user share on a hidden row that does not itself change is not seen by the 2-minute pass. Sharing a row (for example the form's Share) does not change the row. Such a share stays until the hourly sweep: the 1-hop and 2-hop documents were still readable at 22:02Z. The design's windows (§3.7) do not list this case. Result of the 22:0xZ sweep: see below.
+- **Finding:** a per-user share on a hidden row that does not itself change is not seen by the 2-minute pass. Sharing a row (for example the form's Share) does not change the row. Such a share stays until the hourly sweep: the 1-hop and 2-hop documents were still readable at 22:02Z. The design's windows (§3.7) do not list this case. The hourly sweep at 22:11:10Z (`sweepPassComplete=True`) revoked both (`flaggedUserRevokes=2`), 24 minutes after they were seeded; the worst case is about 60 minutes. Filed as #3836 (suggested fix: the 2-minute pass also reads share rows changed since its watermark whose principal is a flagged user).
 
 ### AC-10, Dataverse search part (PASS)
 
@@ -285,6 +285,12 @@ The unrelated visible matter kept its share throughout. Heartbeats: 21:54Z `team
 
 The 24-hour search re-check (F3) is due on 2026-12-07 after ~22:00Z.
 
-### Test rows to remove after the gate
+### Undo (done ~22:13Z, read back)
 
-Documents `259bb184…`, `07017688…`, `ede8fc6d…` and to-do `7f821985…`, all created for the gate. Remove the flagged user's remaining seeded shares on the visible matter and on any document the sweep leaves.
+- Deleted the 4 rows created for the gate: documents `259bb184…`, `07017688…`, `ede8fc6d…` and to-do `7f821985…`. Each read back 404.
+- Revoked the flagged user's seeded share on the visible matter; the sweep had removed the rest. The flagged user holds 0 lineage shares, as before the gate.
+- Read back the restored values: communication `5e87ab6a…` internal-only false; communication `1e6db095…` internal-only true; thread `246db095…` Private. The control holds no share on the thread.
+
+### Part B: waiting for an owner decision
+
+AC-7, AC-8, the BFF routes and OBO write tool of AC-3, and the chat tools of AC-10 need a flagged user whose own token is available. The only such test identity on dev is the internal control. Flagging it would re-own the 2 rows it owns (1 matter, 1 memo), revoke those of its 95 per-user lineage shares that fall on rows the predicate hides, move it to the External Collaborators unit and replace its 3 roles. Its full before-state is saved privately for the undo.
