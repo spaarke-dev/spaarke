@@ -40,17 +40,23 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData("legacy_requires_http_context", PlaybookFailureCategories.Configuration)]
     [InlineData(PlaybookRunReasonCodes.Unavailable, PlaybookFailureCategories.Configuration)]
     [InlineData(NodeErrorCodes.Timeout, PlaybookFailureCategories.Transient)]
-    [InlineData(NodeErrorCodes.ModelError, PlaybookFailureCategories.Transient)]
     [InlineData(NodeErrorCodes.Cancelled, PlaybookFailureCategories.Transient)]
     [InlineData(NodeErrorCodes.AgentConcurrencyExceeded, PlaybookFailureCategories.Transient)]
-    [InlineData(PlaybookRunReasonCodes.TimeLimit, PlaybookFailureCategories.Transient)]
     [InlineData(PlaybookRunReasonCodes.HostStopping, PlaybookFailureCategories.Transient)]
     [InlineData(PlaybookRunReasonCodes.NotAccepted, PlaybookFailureCategories.Transient)]
     [InlineData(PlaybookRunReasonCodes.RunLimit, PlaybookFailureCategories.Transient)]
     [InlineData(PlaybookRunReasonCodes.AuthUnavailable, PlaybookFailureCategories.Access)]
     [InlineData(PlaybookRunReasonCodes.AuthExpired, PlaybookFailureCategories.Access)]
     [InlineData("EVIDENCE_REQUIRED", PlaybookFailureCategories.Input)]
-    [InlineData(NodeErrorCodes.InternalError, PlaybookFailureCategories.Unknown)]
+    [InlineData(ToolErrorCodes.RateLimitExceeded, PlaybookFailureCategories.Transient)]
+    [InlineData(ToolErrorCodes.DependencyUnavailable, PlaybookFailureCategories.Transient)]
+    [InlineData(ToolErrorCodes.InvalidContent, PlaybookFailureCategories.Input)]
+    [InlineData(ToolErrorCodes.InvalidConfiguration, PlaybookFailureCategories.Configuration)]
+    [InlineData(ToolErrorCodes.ValidationFailed, PlaybookFailureCategories.Configuration)]
+    [InlineData(NodeErrorCodes.ModelError, PlaybookFailureCategories.Unknown)]
+    [InlineData(ToolErrorCodes.InternalError, PlaybookFailureCategories.Unknown)]
+    [InlineData(PlaybookRunReasonCodes.TimeLimit, PlaybookFailureCategories.Unknown)]
+    [InlineData("playbook_node_failed:MODEL_ERROR", PlaybookFailureCategories.Unknown)]
     [InlineData(NodeErrorCodes.DependencyFailed, PlaybookFailureCategories.Unknown)]
     [InlineData("playbook_node_failed", PlaybookFailureCategories.Unknown)]
     [InlineData("playbook_run_exception", PlaybookFailureCategories.Unknown)]
@@ -219,7 +225,7 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     {
         var harness = new PlaybookRunReadHarness();
         var service = harness.NewService();
-        var failedId = await harness.RunOneNodeAsync((id, variable) => NodeOutput.Error(id, variable, "x", NodeErrorCodes.ModelError), service);
+        var failedId = await harness.RunOneNodeAsync((id, variable) => NodeOutput.Error(id, variable, "x", NodeErrorCodes.Timeout), service);
         var completedId = await harness.RunOneNodeAsync(
             (id, variable) => NodeOutput.Ok(id, variable, data: null, confidence: 0.5, metrics: NodeExecutionMetrics.Timed(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)), service);
 

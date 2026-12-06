@@ -877,11 +877,18 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             : await PlaybookRunResultsReader.ReadAsync(http, run, link, this, _logger, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Task 032c: the caller's own coded Binding run from its durable record (owner-checked by the store), or <c>null</c>.</summary>
-    private static async Task<StoredCodedRun?> ReadStoredCodedRunAsync(HttpContext http, Guid runId, string callerOid, CancellationToken cancellationToken) =>
-        http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
+    /// <summary>
+    /// Task 032c: the caller's own coded Binding run from its durable record (owner-checked by the store), or <c>null</c>. #3178: a run still
+    /// Running past <see cref="PlaybookRunLimits.StaleRunningAfter"/> with no update (a restart interrupted it) reads timed out, by the same rule
+    /// as the playbook runs' shared read (<see cref="StoredRunStaleness"/>).
+    /// </summary>
+    private async Task<StoredCodedRun?> ReadStoredCodedRunAsync(HttpContext http, Guid runId, string callerOid, CancellationToken cancellationToken)
+    {
+        var coded = http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
             ? await store.GetOwnedCodedRunAsync(runId, callerOid, cancellationToken).ConfigureAwait(false)
             : null;
+        return coded?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRunLimits.StaleRunningAfter) ?? coded;
+    }
 
     /// <summary>Task 032c: a stored coded Binding run as a view: one step (its coded Action), no playbook.</summary>
     private static PlaybookRunView ViewOf(StoredCodedRun coded) =>

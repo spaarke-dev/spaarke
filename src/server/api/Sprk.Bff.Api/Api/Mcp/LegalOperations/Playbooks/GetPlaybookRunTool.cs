@@ -219,7 +219,7 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         PlaybookFailureCategories.Configuration => "The run failed because the playbook is not set up correctly (category: configuration). Do not retry: an administrator must fix the playbook.",
         PlaybookFailureCategories.Access => "The run failed because Spaarke was refused access (category: access). Do not retry until access is fixed.",
         PlaybookFailureCategories.Input => "The run failed because a document or input could not be used (category: input). Do not retry until that is fixed.",
-        PlaybookFailureCategories.Unknown => "The run failed and its cause is not recorded (category: unknown). Do not assume a retry will help.",
+        PlaybookFailureCategories.Unknown => "The run failed and its cause is not one Spaarke can classify (category: unknown). Do not assume a retry will help.",
         _ => "The run failed.",
     };
 

@@ -704,7 +704,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRunLimits.StaleRunningAfter);
             if (timedOut is not null)
             {
-                _logger.LogInformation(
+                _logger.LogDebug(
                     "Stored playbook run read as timed out - Outcome: {Outcome}, RunId: {RunId}", StaleRunOutcome, runId);
                 return timedOut;
             }

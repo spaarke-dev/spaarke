@@ -31,7 +31,7 @@ public static class PlaybookFailureCategories
     /// <summary>A document or other input could not be read or used.</summary>
     public const string Input = "input";
 
-    /// <summary>The cause is not recorded, or is not one the map knows.</summary>
+    /// <summary>The cause is not one Spaarke can classify (no code, an unlisted code, or one a retry does not reliably fix).</summary>
     public const string Unknown = "unknown";
 
     /// <summary>The prefix of the run record's code for a run that stopped because a node failed.</summary>
@@ -88,16 +88,19 @@ public static class PlaybookFailureCategories
                 or NodeErrorCodes.ConditionError
                 or NodeErrorCodes.TemplateError
                 or NodeErrorCodes.AgentFeatureDisabled
+                or ToolErrorCodes.InvalidConfiguration
+                or ToolErrorCodes.ValidationFailed
                 or "playbook_has_no_nodes"
                 or "legacy_requires_http_context"
                 or PlaybookRunReasonCodes.Unavailable => Configuration,
 
-            // Temporary: a timeout, a model or dependency fault, back-pressure, or the run was stopped (a cap, a shutdown).
+            // Temporary: a timeout, throttling, a dependency fault, back-pressure, or the run was stopped (a shutdown). The shared values of
+            // NodeErrorCodes and ToolErrorCodes (TIMEOUT, CANCELLED) are listed once, through NodeErrorCodes.
             NodeErrorCodes.Timeout
-                or NodeErrorCodes.ModelError
                 or NodeErrorCodes.Cancelled
                 or NodeErrorCodes.AgentConcurrencyExceeded
-                or PlaybookRunReasonCodes.TimeLimit
+                or ToolErrorCodes.RateLimitExceeded
+                or ToolErrorCodes.DependencyUnavailable
                 or PlaybookRunReasonCodes.HostStopping
                 or PlaybookRunReasonCodes.NotAccepted
                 or PlaybookRunReasonCodes.RunLimit
@@ -108,8 +111,12 @@ public static class PlaybookFailureCategories
                 or PlaybookRunReasonCodes.AuthExpired => Access,
 
             // The input the node needs is missing or unusable.
-            "EVIDENCE_REQUIRED" => Input,
+            ToolErrorCodes.InvalidContent
+                or "EVIDENCE_REQUIRED" => Input,
 
+            // Deliberately unknown (a retry mostly fails the same way, or the meaning is unclear): MODEL_ERROR (malformed model JSON or any
+            // model exception, content-filter rejections included), playbook.run-time-limit (a run that hit the 50-minute cap hits it again),
+            // INTERNAL_ERROR and DEPENDENCY_FAILED (a dependency node's own failure carries the cause, not this code).
             _ => Unknown,
         };
     }

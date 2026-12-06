@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -549,7 +550,18 @@ public sealed class PlaybookRunToolsContractTests
     {
         var running = new PlaybookRunView(FrozenRun, FrozenPlaybook, PlaybookRunPhase.Running, 40, 2, 0, 1, null, FrozenStart, null, FromDurableRecord: false);
         var completed = running with { Phase = PlaybookRunPhase.Completed, Progress = 100, CompletedAt = FrozenStart.AddMinutes(3) };
-        var stale = running with { Phase = PlaybookRunPhase.Failed, ReasonCode = PlaybookRunReasonCodes.TimedOut, FailureCategory = "transient", FromDurableRecord = true, Progress = null };
+        // #3178: the stale view is what the REAL read rule makes of a raw stored Running row two hours on, not a view built already Failed.
+        var rawStored = new StoredPlaybookRun(FrozenRun, FrozenPlaybook, PlaybookRunState.Running, FrozenStart, null, null, [], null, []);
+        var timedOut = rawStored.AsTimedOutIfStale(FrozenStart.AddHours(2), PlaybookRunLimits.StaleRunningAfter)!;
+        timedOut.State.Should().Be(PlaybookRunState.Failed);
+        var stale = running with
+        {
+            Phase = PlaybookRunPhase.Failed,
+            ReasonCode = timedOut.ErrorCode,
+            FailureCategory = PlaybookFailureCategories.FromCode(timedOut.ErrorCode),
+            FromDurableRecord = true,
+            Progress = null,
+        };
 
         Frozen(GetPlaybookRunTool.StatusResult(running, FrozenStart.AddMinutes(1))).Should().Be(
             "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run is running (40% done). Nodes: 2 completed, 0 failed, 1 skipped. Call spaarke_get_playbook_run again shortly.\","

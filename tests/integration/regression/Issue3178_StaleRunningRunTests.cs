@@ -176,4 +176,70 @@ public sealed class Issue3178_StaleRunningRunTests
         }
     }
 
+    // ---- MCP: a Binding (coded) run has no playbook id and never passes the engine's read; the same rule applies to its row -----------
+
+    [Theory(DisplayName = "3178 MCP Binding: a stored Binding run (no playbook id) left Running past the limit reads failed/timed_out through the tool and the run view; a fresh one, one with a recent modifiedon, and a completed one are unaffected")]
+    [InlineData(PlaybookRunState.Running, 120, null, "failed", "timed_out")]
+    [InlineData(PlaybookRunState.Pending, 120, null, "failed", "timed_out")]
+    [InlineData(PlaybookRunState.Running, 59, null, "running", "running")]
+    [InlineData(PlaybookRunState.Running, 61, null, "failed", "timed_out")]
+    [InlineData(PlaybookRunState.Running, 180, 10, "running", "running")]
+    [InlineData(PlaybookRunState.Completed, 600, null, "completed", "completed")]
+    [InlineData(PlaybookRunState.Failed, 600, null, "failed", "failed")]
+    public async Task McpStatus_BindingRun_ReadsTheSameRule(
+        PlaybookRunState storedState, int minutesSinceStart, int? minutesSinceModified, string expectedStatus, string expectedOutcome)
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var now = world.Time.GetUtcNow().UtcDateTime;
+        var runId = world.SeedStoredCodedRun(
+            storedState,
+            PlaybookRunWorld.CallerOid,
+            startedOn: now - TimeSpan.FromMinutes(minutesSinceStart),
+            modifiedOn: minutesSinceModified is { } m ? now - TimeSpan.FromMinutes(m) : null);
+
+        var result = await world.GetToolAsync(world.CallerContext(), runId);
+        var view = (await world.Runs.ReadAsCallerAsync(world.CallerContext(), runId, CancellationToken.None))!;
+
+        result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
+        var body = result.StructuredContent!.Value;
+        body.GetProperty("status").GetString().Should().Be(expectedStatus);
+        body.GetProperty("result").GetProperty("outcome").GetString().Should().Be(expectedOutcome);
+        if (expectedOutcome == "timed_out")
+        {
+            body.GetProperty("result").GetProperty("reasonCode").GetString().Should().Be(PlaybookRunReasonCodes.TimedOut);
+            body.GetProperty("result").GetProperty("failureCategory").GetString().Should().Be("transient");
+            view.Phase.Should().Be(PlaybookRunPhase.Failed);
+            view.ReasonCode.Should().Be(PlaybookRunReasonCodes.TimedOut);
+        }
+        else if (expectedOutcome == "running")
+        {
+            view.Phase.Should().Be(PlaybookRunPhase.Running);
+        }
+    }
+
+    [Theory(DisplayName = "3178 shared rule: a playbook run row and a Binding run row with the same times agree on stale, at the limit and past it")]
+    [InlineData(60, false)]
+    [InlineData(61, true)]
+    public void SharedRule_PlaybookAndBindingRows_Agree(int minutes, bool stale)
+    {
+        var started = Now - TimeSpan.FromMinutes(minutes);
+        var playbookRow = new Sprk.Bff.Api.Services.Ai.PlaybookRuns.StoredPlaybookRun(
+            Guid.NewGuid(), Guid.NewGuid(), PlaybookRunState.Running, started, null, null, [], null, []);
+        var bindingRow = new Sprk.Bff.Api.Services.Ai.PlaybookRuns.StoredCodedRun(
+            Guid.NewGuid(), Guid.NewGuid(), PlaybookRunState.Running, started, null, null, null);
+
+        (playbookRow.AsTimedOutIfStale(Now, PlaybookRunLimits.StaleRunningAfter) is not null).Should().Be(stale);
+        (bindingRow.AsTimedOutIfStale(Now, PlaybookRunLimits.StaleRunningAfter) is not null).Should().Be(stale);
+    }
+
+    [Fact(DisplayName = "3178 MCP Binding: another caller's stale Binding run is still not found")]
+    public async Task McpStatus_AnotherCallersStaleBindingRun_IsNotFound()
+    {
+        await using var world = await PlaybookRunWorld.StartAsync();
+        var runId = world.SeedStoredCodedRun(
+            PlaybookRunState.Running, "6f0c1a52-0000-4000-8000-0000000000ff", startedOn: world.Time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(5));
+
+        (await world.Runs.ReadAsCallerAsync(world.CallerContext(), runId, CancellationToken.None)).Should().BeNull();
+    }
+
 }

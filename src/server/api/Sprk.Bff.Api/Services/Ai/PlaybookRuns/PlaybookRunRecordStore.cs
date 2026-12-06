@@ -394,7 +394,7 @@ public sealed class PlaybookRunRecordStore
         var query = new QueryExpression(RunEntity)
         {
             ColumnSet = new ColumnSet(
-                RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn,
+                RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn, ModifiedOnColumn,
                 RegardingEntityTypeColumn, RegardingRecordIdColumn),
             TopCount = 1,
         };
@@ -434,7 +434,8 @@ public sealed class PlaybookRunRecordStore
             ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)) ?? DateTimeOffset.MinValue,
             ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
             row.GetAttributeValue<string>(ErrorCodeColumn),
-            regarding);
+            regarding,
+            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
     }
 
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
@@ -689,7 +690,50 @@ public sealed record StoredCodedRun(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     string? ErrorCode,
-    PlaybookRunRegarding? Regarding);
+    PlaybookRunRegarding? Regarding,
+    DateTimeOffset? ModifiedAt = null)
+{
+    /// <summary>The latest sign of life of the run (#3178): the newest of the row's <c>modifiedon</c>, its start and its completion.</summary>
+    public DateTimeOffset? LastActivityAt => StoredRunStaleness.Latest(ModifiedAt, CompletedAt, StartedAt);
+
+    /// <summary>
+    /// #3178: this Binding run as a read reports it, by the same rule as <see cref="StoredPlaybookRun.AsTimedOutIfStale"/>
+    /// (<see cref="StoredRunStaleness"/>): a run still Pending or Running with no update past <paramref name="limit"/> was lost (a restart
+    /// mid-run, or a final write that failed) and reads Failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>. <c>null</c> when not
+    /// stale. Pure: the stored row is not changed.
+    /// </summary>
+    public StoredCodedRun? AsTimedOutIfStale(DateTimeOffset now, TimeSpan limit) =>
+        StoredRunStaleness.IsStale(State, LastActivityAt, now, limit)
+            ? this with { State = PlaybookRunState.Failed, ErrorCode = PlaybookRunReasonCodes.TimedOut, CompletedAt = null }
+            : null;
+}
+
+/// <summary>
+/// #3178: the one read-time staleness rule for a stored run, shared by <see cref="StoredPlaybookRun"/> (playbook runs, REST and MCP status)
+/// and <see cref="StoredCodedRun"/> (Binding runs, MCP) so the two cannot drift: a run still Pending or Running whose latest activity is more
+/// than the limit (<see cref="PlaybookRunLimits.StaleRunningAfter"/>) before now was lost. A run with no recorded time is never stale.
+/// </summary>
+internal static class StoredRunStaleness
+{
+    /// <summary>The newest of the given times, ignoring null and <see cref="DateTimeOffset.MinValue"/> (an unknown start); <c>null</c> if none.</summary>
+    public static DateTimeOffset? Latest(params DateTimeOffset?[] times)
+    {
+        DateTimeOffset? latest = null;
+        foreach (var time in times)
+        {
+            if (time is { } value && value != DateTimeOffset.MinValue && (latest is null || value > latest))
+            {
+                latest = value;
+            }
+        }
+
+        return latest;
+    }
+
+    /// <summary>True when the run is Pending or Running and its <paramref name="lastActivity"/> is more than <paramref name="limit"/> before <paramref name="now"/>.</summary>
+    public static bool IsStale(PlaybookRunState state, DateTimeOffset? lastActivity, DateTimeOffset now, TimeSpan limit) =>
+        state is PlaybookRunState.Running or PlaybookRunState.Pending && lastActivity is { } last && now - last > limit;
+}
 
 /// <summary>A node row read back from <c>sprk_playbooknoderun</c>.</summary>
 public sealed record StoredPlaybookNodeRun(
@@ -731,27 +775,8 @@ public sealed record StoredPlaybookRun(
     /// The latest sign of life of the run: the newest of the run row's <c>modifiedon</c>, its start and completion, and each node row's
     /// start and completion. <c>null</c> when the record holds no time at all (a record with none is never judged stale).
     /// </summary>
-    public DateTimeOffset? LastActivityAt
-    {
-        get
-        {
-            DateTimeOffset? latest = null;
-            var candidates = Nodes
-                .SelectMany(n => new[] { n.StartedAt, n.CompletedAt })
-                .Append(ModifiedAt)
-                .Append(CompletedAt)
-                .Append(StartedAt == DateTimeOffset.MinValue ? null : StartedAt);
-            foreach (var candidate in candidates)
-            {
-                if (candidate is { } value && (latest is null || value > latest))
-                {
-                    latest = value;
-                }
-            }
-
-            return latest;
-        }
-    }
+    public DateTimeOffset? LastActivityAt =>
+        StoredRunStaleness.Latest([.. Nodes.SelectMany(n => new[] { n.StartedAt, n.CompletedAt }), ModifiedAt, CompletedAt, StartedAt]);
 
     /// <summary>
     /// #3178: this run as a read reports it. A run still Pending or Running whose <see cref="LastActivityAt"/> is more than
@@ -760,7 +785,7 @@ public sealed record StoredPlaybookRun(
     /// not changed.
     /// </summary>
     public StoredPlaybookRun? AsTimedOutIfStale(DateTimeOffset now, TimeSpan limit) =>
-        State is PlaybookRunState.Running or PlaybookRunState.Pending && LastActivityAt is { } last && now - last > limit
+        StoredRunStaleness.IsStale(State, LastActivityAt, now, limit)
             ? this with
             {
                 State = PlaybookRunState.Failed,
