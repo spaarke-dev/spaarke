@@ -16,7 +16,7 @@
 | #1968 | DEF-014 eBilling containers refused for internal reads | **CLOSE-RESOLVED** | Task 124 retired the containers; files are Stored Files. | — |
 | #1975 | DEF-015 external document lists show Procedure Library rows | **CLOSE-RESOLVED** | Procedure files are no longer `sprk_document` rows (116 census: 0); the general limit stays in the deny tests. | — |
 | #1829 | External users create invoices with +New | **CLOSE-RESOLVED** | `/invoices/submit` (`InvoiceSubmitPage.tsx`) replaced it (task 051, on master). | — |
-| #1973 | Invoice-family guard review | **HAND-OFF → unified-access-control-r2** | A review request on uac-r2's open questions, not an R1 defect. | — |
+| #1973 | Invoice-family guard review | **HAND-OFF → unified-access-control-r2 (pending)** | A review request on uac-r2's open questions, not an R1 defect. uac-r2 is in wrap-up: it puts taking this on to the owner in its own session. Relabel only after the owner says yes there AND uac-r2 confirms. | — |
 | #2901 | ISS-040 field-secure `sprk_visibletofirms` | **HAND-OFF → release** | Fixed on master (#2904) and applied on dev 2026-11-17; waits on the SpaarkeMaster release import. | — |
 | ISS-009 | `CONTENT_UNDERSTANDING_ENDPOINT` merge gate | **Owner / Azure check** | The repo cannot close it: stamp provisioning covers it, but no repo file supplies the token for non-stamp environments. Someone must confirm in Azure that each token set defines it (empty is valid). | — |
 
