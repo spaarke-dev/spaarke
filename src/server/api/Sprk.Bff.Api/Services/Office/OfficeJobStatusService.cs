@@ -303,7 +303,8 @@ public class OfficeJobStatusService
     /// <item><b>The creator</b> is the OID the save authenticated (in the view). A row without one falls back to task
     /// 067's <c>sprk_initiatedby</c> join. A row with neither has no creator, and ownership checks refuse it.</item>
     /// <item><b>Abandoned</b>: a non-terminal job older than <see cref="MaxSaveDuration"/> belongs to a request that no
-    /// longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs.</item>
+    /// longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs. Its message
+    /// names the job's own kind (<see cref="AbandonedMessage"/>): a save, or a Generate Profile request.</item>
     /// </list>
     /// </remarks>
     internal static JobStatusResponse ToEffectiveView(ProcessingJobRecord row, DateTimeOffset now)
@@ -336,7 +337,7 @@ public class OfficeJobStatusService
                 Error = new JobError
                 {
                     Code = "OFFICE_INTERNAL",
-                    Message = "This save did not finish. Check whether the document was saved, then try again.",
+                    Message = AbandonedMessage(view.JobType),
                     Retryable = true,
                 },
             };
@@ -344,6 +345,14 @@ public class OfficeJobStatusService
 
         return view;
     }
+
+    /// <summary>
+    /// What an abandoned job's row says (issue #3136). A save's text is unchanged; a Generate Profile request (<see cref="JobType.AiProcessing"/>)
+    /// has no document to check, so it must not claim a save.
+    /// </summary>
+    internal static string AbandonedMessage(JobType jobType) => jobType == JobType.AiProcessing
+        ? "This profile request did not finish. Try again."
+        : "This save did not finish. Check whether the document was saved, then try again.";
 
     /// <summary>
     /// Task 141 review (F2): an attachments add's job (task 138 and 141) is recorded Completed by the SAVE when it queues the

@@ -116,6 +116,41 @@ public class OfficeJobEffectiveStateTests
         view.Error!.Retryable.Should().BeTrue();
     }
 
+    // Issue #3136: a Generate Profile request has a job row too, and an abandoned one must not claim a save.
+    [Theory]
+    [InlineData(JobStatus.Queued)]
+    [InlineData(JobStatus.Running)]
+    public void ToEffectiveView_ForAnAbandonedProfileJob_SaysItIsAProfileRequest_NotASave(JobStatus status)
+    {
+        var createdAt = Now - OfficeJobStatusService.MaxSaveDuration - TimeSpan.FromSeconds(1);
+        var row = Row(status: status == JobStatus.Queued ? 0 : 1,
+            View(status, "Profiling", createdAt) with { JobType = JobType.AiProcessing },
+            createdOn: createdAt.UtcDateTime);
+
+        var view = OfficeJobStatusService.ToEffectiveView(row, Now);
+
+        view.Status.Should().Be(JobStatus.Failed);
+        view.CurrentPhase.Should().Be(OfficeJobStatusService.AbandonedPhase);
+        view.Error!.Message.Should().Be("This profile request did not finish. Try again.");
+        view.Error.Message.Should().NotContainEquivalentOf("save");
+        view.Error.Retryable.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ToEffectiveView_ForAnAbandonedSave_KeepsItsExactText(bool withView)
+    {
+        var createdAt = Now - OfficeJobStatusService.MaxSaveDuration - TimeSpan.FromSeconds(1);
+        var row = Row(status: 1, withView ? View(JobStatus.Running, "FileUploaded", createdAt) : null,
+            createdOn: createdAt.UtcDateTime);
+
+        var view = OfficeJobStatusService.ToEffectiveView(row, Now);
+
+        view.Error!.Message.Should().Be("This save did not finish. Check whether the document was saved, then try again.");
+        view.Error.Code.Should().Be("OFFICE_INTERNAL");
+    }
+
     [Fact]
     public void ToEffectiveView_ForANonTerminalJobWithinASavesLifetime_StaysRunning()
     {

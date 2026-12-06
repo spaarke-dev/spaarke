@@ -202,16 +202,31 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<GenerateProfileResult> GenerateProfileAsync(
+    public async Task<GenerateProfileResult> GenerateProfileAsync(
         Guid documentId,
         HttpContext httpContext,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
-        return _profileQueue.QueueAsync(
+
+        // Issue #3136: the request now has a job row the pane reads, so it records who asked, exactly as the save does
+        // (task 067): the creator OID ownership reads, and the caller's systemuser for sprk_initiatedby when it resolves.
+        // Resolved before anything is queued; an unresolved caller leaves sprk_initiatedby unset and ownership still reads
+        // the OID in the row's view.
+        Guid? initiatedBy = null;
+        var callerResolution = await _callerSystemUserResolver.ResolveAsync(httpContext.User, cancellationToken);
+        if (callerResolution.IsResolved
+            && Guid.TryParse(callerResolution.SystemUserId, out var systemUserId)
+            && systemUserId != Guid.Empty)
+        {
+            initiatedBy = systemUserId;
+        }
+
+        return await _profileQueue.QueueAsync(
             documentId,
             httpContext.TraceIdentifier,
-            CallerResolution.ResolveObjectId(httpContext.User));
+            CallerResolution.ResolveObjectId(httpContext.User),
+            initiatedBy);
     }
 
     /// <summary>

@@ -1,8 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Telemetry;
+using OfficeJobStatus = Sprk.Bff.Api.Models.Office.JobStatus;
 
 namespace Sprk.Bff.Api.Services.Ai.Jobs;
 
@@ -27,6 +30,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     private readonly IIdempotencyService _idempotencyService;
     private readonly DocumentTelemetry _telemetry;
     private readonly ILogger<AppOnlyDocumentAnalysisJobHandler> _logger;
+    private readonly OfficeJobStatusService? _officeJobs;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing analysis jobs.
@@ -48,12 +52,14 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
         IAppOnlyAnalysisService analysisService,
         IIdempotencyService idempotencyService,
         DocumentTelemetry telemetry,
-        ILogger<AppOnlyDocumentAnalysisJobHandler> logger)
+        ILogger<AppOnlyDocumentAnalysisJobHandler> logger,
+        OfficeJobStatusService? officeJobs = null)
     {
         _analysisService = analysisService ?? throw new ArgumentNullException(nameof(analysisService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _officeJobs = officeJobs;
     }
 
     public string JobType => JobTypeName;
@@ -100,6 +106,9 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
                 _telemetry.RecordAnalysisJobSkippedDuplicate();
                 stopwatch.Stop();
+
+                // A redelivery of a request this handler already finished: its row says so.
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Completed, null, ct);
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
@@ -121,6 +130,8 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             try
             {
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Running, null, ct);
+
                 // Call AppOnlyAnalysisService to perform analysis
                 var result = await _analysisService.AnalyzeDocumentAsync(documentId, playbookName, ct);
 
@@ -133,6 +144,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     // Check if this is a permanent or transient failure
                     if (IsPermanentFailure(result.ErrorMessage))
                     {
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, result.ErrorMessage, ct);
                         _telemetry.RecordAnalysisJobFailure("permanent_failure", result.AnalysisId);
                         return JobOutcome.Poisoned(
                             job.JobId, JobType,
@@ -140,7 +152,13 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                             job.Attempt, stopwatch.Elapsed);
                     }
 
-                    // Transient failure - allow retry
+                    // Transient failure - allow retry. The request's row stays Running while a retry is coming; only the
+                    // last delivery's failure is the request's outcome.
+                    if (job.IsFinalDelivery)
+                    {
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, result.ErrorMessage, ct);
+                    }
+
                     _telemetry.RecordAnalysisJobFailure("transient_failure", result.AnalysisId);
                     return JobOutcome.Failure(
                         job.JobId, JobType,
@@ -155,6 +173,10 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     ct);
 
                 _telemetry.RecordAnalysisJobSuccess(stopwatch.Elapsed, result.AnalysisId);
+
+                // After the profile fields and the document's status are written: a pane that reads the row Completed
+                // and then the document finds the finished profile.
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Completed, null, ct);
 
                 _logger.LogInformation(
                     "App-only document analysis job {JobId} completed in {Duration}ms for document {DocumentId}, AnalysisId {AnalysisId}",
@@ -177,6 +199,11 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             var isRetryable = IsRetryableException(ex);
             _telemetry.RecordAnalysisJobFailure(isRetryable ? "transient_error" : "permanent_error");
 
+            if (!isRetryable || job.IsFinalDelivery)
+            {
+                await RecordRequestRowAsync(job, ParsePayload(job.Payload), OfficeJobStatus.Failed, ex.Message, CancellationToken.None);
+            }
+
             if (isRetryable)
             {
                 return JobOutcome.Failure(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
@@ -184,6 +211,71 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             // Permanent failure
             return JobOutcome.Poisoned(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
+        }
+    }
+
+    /// <summary>
+    /// Moves a Generate Profile request's job row (issue #3136) to <paramref name="status"/>, so the pane that polls
+    /// <c>GET /api/office/jobs/{jobId}</c> sees THIS job's own progress and result, not the document's status, which any
+    /// earlier job also writes. Only for a job whose payload names <see cref="OfficeProfileQueue.JobSource"/>: the other
+    /// producers of this job type (a save's profile, email intake) have no row. Best effort, like every status write on the
+    /// save's path: a failed write is logged, and the profile itself is never failed or retried because of it.
+    /// </summary>
+    private async Task RecordRequestRowAsync(
+        JobContract job,
+        AppOnlyDocumentAnalysisPayload? payload,
+        OfficeJobStatus status,
+        string? errorMessage,
+        CancellationToken ct)
+    {
+        if (_officeJobs is null
+            || !string.Equals(payload?.Source, OfficeProfileQueue.JobSource, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            var current = await _officeJobs.GetAsync(job.JobId, userId: null, ct);
+            if (current is null)
+            {
+                _logger.LogWarning(
+                    "Generate Profile job {JobId} has no job row to record {Status} on; the pane's wait will end on its own cap.",
+                    job.JobId, status);
+                return;
+            }
+
+            var terminal = status is OfficeJobStatus.Completed or OfficeJobStatus.Failed;
+            await _officeJobs.RecordAsync(
+                current with
+                {
+                    Status = status,
+                    Progress = terminal ? 100 : 50,
+                    CurrentPhase = status switch
+                    {
+                        OfficeJobStatus.Completed => "Complete",
+                        OfficeJobStatus.Failed => "Failed",
+                        _ => "Profiling",
+                    },
+                    StartedAt = current.StartedAt ?? DateTimeOffset.UtcNow,
+                    CompletedAt = terminal ? DateTimeOffset.UtcNow : null,
+                    Error = status == OfficeJobStatus.Failed
+                        ? new JobError
+                        {
+                            Code = "OFFICE_PROFILE_FAILED",
+                            Message = "The profile could not be generated.",
+                            Retryable = true,
+                        }
+                        : null,
+                },
+                errorMessage,
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Could not record {Status} on Generate Profile job {JobId}'s row; the pane's wait will end on its own cap.",
+                status, job.JobId);
         }
     }
 
