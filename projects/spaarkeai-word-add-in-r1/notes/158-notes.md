@@ -57,3 +57,36 @@ The owner chose all three recommendations:
 3. **AC1 is dropped.** A document whose filing was edited directly is left and counted.
 
 Recorded in the project `CLAUDE.md` decision log. Next: uac-r2 reviews the design (F1 is their gate), then implementation.
+
+## 3. uac-r2 design check (2026-12-06): no objection to the rulings; binding conditions a–n
+
+**Ruling 1: plain writers run the mirror session.**
+- **a.** Every plain writer takes C's `current` from the same read its write is based on, and calls `RefuseBeforeWriteAsync` before the write. G-1 and K-1 apply unchanged.
+  - No writer calls `AlignAsync` without `Begin` and `RefuseBeforeWriteAsync`.
+  - This is enforced by an ArchTest or source-scan guard that lists the allowed call sites, with must-fire and must-not-fire cases.
+- **b.** The inbound writer (`ApplyDecisionAsync` plain branch) and the no-person service writers (`InquiryDispositionService`, `MarkFiledBySender`) treat `refile_unfinished` as non-fatal.
+  - The email's own write still lands, or is retried as before. Nothing is dropped or held, and the mirror leaves its marker.
+  - Each caller is tested with a 409 from the mirror.
+- **c.** Person writers (review-panel Confirm and Office save through `ReconciledEmailFiling`, and the child-records PATCH) return the same 403/409 shape as the filing PATCH, with ids only.
+- **d.** A person's status-only confirm of a Suggested C: documents filed to nothing follow, because the empty set is within any prior.
+  - Each still needs the person's Write on the document and Read/AppendTo on C's targets (M5), as the filing PATCH does.
+- **e.** A status-only confirm with no person: an empty set is never vouched, so unfiled documents are left and counted. Only the backfill moves them.
+
+**Ruling 2: backfill, fill empty only.**
+- **f.** Candidates are only C's own email documents, the set the mirror reads. C must be confirmed, an email, not an invoice submission, and not hand-linked.
+- **g.** A document filed to any record is left and counted, unless its record set equals C's.
+- **h.** Writes use the same create-path columns and the same stamp and ownership path as the mirror. No raw PATCH.
+- **i.** Each write is conditional on the document's row version. A conflict skips the document and counts it.
+- **m.** The dry-run report gives counts per target table and per outcome (filled, left-filed, left-equal, hand-linked, conflict), ids only. It goes to uac-r2 before any `-Apply`.
+- **n.** `-Apply` on dev runs only with the owner's go given in uac-r2's session for that exact script SHA, after the S18 OK and in a window uac-r2 confirms. Every later environment needs its own go.
+
+**The pass.**
+- **j.** The marked-C retry is a no-person pass under G-1/K-1: `NoPersonScope` with the marker's pending ids. The marker's prior alone vouches for nothing.
+- **k.** The `sprk_relatedcommunication` = C stamp is an identity link, not a filing. It is written only when the column is empty.
+- **l.** The Warning for markers older than the retry window is fine.
+
+**Tests.** Must-fire and must-not-fire tests for b, d, e, f and j.
+
+**Consequence for the POML criteria.**
+- Under ruling 1, non-parent-only changes and status-only confirms are aligned at write time, not by the recent-changes pass. That is stronger than "by the next pass".
+- The pass's own triggers are the marker (regardless of recency), the parent-only child stamp, and the backfill.
