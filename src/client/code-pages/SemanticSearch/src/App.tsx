@@ -1088,7 +1088,7 @@ export const App: React.FC<AppProps> = ({
       <StatusBar
         totalCount={activeTotalCount > 0 ? activeTotalCount : null}
         searchTime={activeSearchTime}
-        version="1.0.0"
+        version="1.0.1"
       />
 
       {/* Document preview dialog — opened when clicking a document data point */}
