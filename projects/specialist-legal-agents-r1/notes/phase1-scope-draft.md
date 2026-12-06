@@ -86,6 +86,8 @@ Phase 1 gives an attorney a Spaarke specialist in Copilot that reviews (and, for
 
 > **Golden sets on master (accelerator task 3, PR #3759, 2026-12-05):** `src/accelerators/practices/{msa,services,licence,dpa}/evals/golden-01.yaml`. Each holds one synthetic contract with expected rows for every topic, judged on the **clean** text, plus a `markup` list (c1–c5, k1) that is the expected reader output. The corpus is in `evals/corpus/` (clean .docx, redline .docx with real revisions, and text markup). One set per type is a starting point; the Phase 1 acceptance bar will need more cases per type.
 
+> **Key-term columns on master (accelerator task 4, PR #3770):** format `src/accelerators/core/shared-references/key-term-columns.md`, schema `core/schemas/key-term-columns.schema.json`, lists `practices/{msa,services,licence,dpa}/key-terms.yaml`. Cross-type alignment is by shared column id (no `aligns_with`). A cell holds a state (found / not-stated / unclear / needs-review), a value, an exact quote, a clause, and a rating for topic columns. not-stated is a finding, never a blank. Personal-data columns are refused. These are the row-25 Action's input contract. The accelerator suites run in no CI workflow: #3772.
+
 ## 4. Delivery shape (D-A12 as it applies to Phase 1)
 
 **Functions run in the BFF.** Copilot routes and renders; it does not apply positions. The same function serves the automated door (intake, events, schedules) with no Copilot model in the path.
