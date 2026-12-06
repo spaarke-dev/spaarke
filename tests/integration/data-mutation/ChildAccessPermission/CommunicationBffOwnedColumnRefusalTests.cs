@@ -374,15 +374,8 @@ public class CommunicationBffOwnedColumnRefusalTests
         ["sprk_communicationthread"] = "sprk_CommunicationThread",
     };
 
-    /// <summary>
-    /// Exist only live, not in the solution source: <c>sprk_directrecipient</c> (added by <c>scripts/Set-DirectRecipientSchema.ps1</c>)
-    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b).
-    /// </summary>
-    private static readonly IReadOnlySet<string> LiveOnlyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "sprk_directrecipient", PrivateContextColumns.Matter, PrivateContextColumns.Project, PrivateContextColumns.WorkAssignment,
-    };
-
+    // Every owned column, sprk_directrecipient and the three private-context references included, ships in the
+    // solution source (SpaarkeMaster 1.3.6.0), so none is exempt: a column dropped from the package fails here.
     [Fact]
     public void TheSolutionSource_SecuresEveryOwnedColumnItDefines()
     {
@@ -391,18 +384,6 @@ public class CommunicationBffOwnedColumnRefusalTests
         foreach (var (table, column) in Owned)
         {
             var secured = SolutionSecured(File.ReadAllText(SolutionEntityPath(table)));
-            if (LiveOnlyColumns.Contains(column))
-            {
-                // Known limit: a live-only column; Set-ThreadFlagFieldSecurity.ps1 -Verify after each SpaarkeMaster import.
-                if (secured.TryGetValue(column, out var exported))
-                {
-                    exported.Should().BeTrue($"{table}.{column} once exported must be IsSecured=1");
-                    ProfileRowGaps(profiles, table, column).Should().BeEmpty($"{table}.{column} once exported is read by every user");
-                }
-
-                continue;
-            }
-
             secured.Should().ContainKey(column, $"{table}.{column} is defined in the solution source");
             secured[column].Should().BeTrue($"{table}.{column} is a BFF-owned column, so the solution source secures it");
 
