@@ -70,4 +70,32 @@ Per full pass: about **5,950 lineage rows examined, about 2,040 External-team sh
 
 Gap: the job logs only these totals, not a per-table split or the undecided reasons. The reasons are the structural ones (no root, chain too long, unreadable link) or transient ones (`ExternalTeamShareSynchronizer.IsTransient`). An unfiled document or communication is undecided by design. A per-table breakdown would need a read-only Dataverse count per lineage table. Recommended before step 5, so the owner sees what the ~2,040 shares cover.
 
-**Next:** step 5 (owner go): team-share writes on (`ExternalAccess:ExternalTeamShare:WritesEnabled`, an app-setting change that restarts the BFF), then count the POA rows with mask > 0.
+## Step 5: External-team share writes on (dev, 2026-12-06)
+
+Owner go in uac-r2 on 2026-12-06 ("Run 191i steps 5–7"). The setting `ExternalAccess__ExternalTeamShare__WritesEnabled` was set to true on `spaarke-bff-dev` at 17:25:33Z. Live build unchanged (candidate 64, `4ade5f9186`); the BFF restarted and `/healthz` answered 200. Re-own writes (`ReownWritesEnabled`) stay off (step 8). BEFORE notices went to the deploy list.
+
+Baseline before the change: 0 share rows with a mask above 0 for the External Collaborators default team `ce8d322f-0bf1-f111-a5ed-002248359bb2`.
+
+First write sweep (App Insights `[EXTERNAL-TEAM-SHARE] heartbeat`, `writes=True`):
+
+| Run (UTC) | swept | teamGrants written | undecided | teamRevokes | flaggedUserRevokes | pass complete |
+|---|---|---|---|---|---|---|
+| 17:29 | 500 | 283 | 178 | 0 | 0 | no |
+| 17:31 | 1,500 | 382 | 743 | 0 | 0 | no |
+| 17:33 | 1,000 | 477 | 418 | 0 | 0 | no |
+| 17:35 | 500 | 282 | 172 | 0 | 0 | no |
+| 17:37 | 1,000 | 225 | 375 | 0 | 0 | no |
+| 17:39 | 1,000 | 242 | 193 | 0 | 0 | no |
+| 17:40 | 448 | 157 | 402 | 0 | 0 | **yes** |
+| 17:42 (recent changes) | 0 | 3 | 322 | 0 | 0 | — |
+
+Total written: 2,051, in line with the ~2,040 planned in step 4. No `failure`, no re-owns, no changes or revokes. The only warnings are the expected `status=incomplete` while the sweep pages, and rows carried past five runs that are left to the hourly sweep.
+
+Dataverse read-back at ~17:45Z (`principalobjectaccess`, principal = the team, mask > 0): **2,051 rows**, equal to the grants written.
+- Masks: 1,376 at Read (1) and 675 at Read + AppendTo (17). None carries Write, Delete, Assign or Share.
+- Tables: analysis, analysis output, budget (and bucket, revision), communication (and attachment, participant, thread), decision record, document, event, event log, file version, KPI assessment, matter, memo, project, report card, signal.
+- **None on the never tables:** `sprk_procedure` (11026), `sprk_procedureversion` (11027), `sprk_procedureassignment` (11028), `sprk_storedfile` (11029) have 0 rows.
+
+Step 5: PASS.
+
+**Next:** step 6 (owner go given in the same message): `Set-AccessMarkerFieldSecurity.ps1` from origin/master `f17c580edf`. The dry run at ~17:40Z had no FAIL (p1–p10 OK, WOULD or INFO; (p4) 1 flagged user outside the unit until step 7). The R1 prerequisite (`309659fde5`, #2719) is an ancestor of the live build, so `-BffOmitsMarkersFromCallerCreates` is true.
