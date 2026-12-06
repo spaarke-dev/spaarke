@@ -232,3 +232,9 @@ uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which ca
   - #3714 search: 4.3 / 3.4 / 1.2 / 3.2 / 2.1 / 2.3 s for the same 6 queries. All 12 samples were under 5 s, so #3714 is **closed**.
   - #3716 start: **6.6 s**, then 2.9 and 3.1 s. The first start after an idle period is reproducibly ~6.6 s; warm starts meet the bound. #3716 stays **open**, retitled to the first-start cost. App Insights holds only 9 of about 30 requests from this window (#3752), so the first call can't be broken down until #3752 is understood.
   - All three runs completed and their results read back as `available` (#3757 holds).
+
+### Telemetry sampling A on dev (2026-12-06 19:14:55Z, owner "Yes, A now + B")
+- `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` set on spaarke-bff-dev (code unchanged, candidate 64). healthz 200 from 19:16:00Z. BEFORE/AFTER sent to uac-r2 and specialist-legal-agents-r1.
+- **Check: PASS.** One MCP session, 1 initialize plus 15 tool calls (19:17:04–19:18:26Z): 16 of 16 request rows and 15 of 15 "MCP tool … completed" log lines recorded; no `microsoft.sample_rate` on rows since the restart.
+- Same run: starts 7.1 / 3.0 / 2.9 s (client), searches 1.4–4.5 s; all runs completed with results `available`. #3716 first-start breakdown posted on the issue.
+- Remove both settings once the request-first sampler (#2158 PR) is live.

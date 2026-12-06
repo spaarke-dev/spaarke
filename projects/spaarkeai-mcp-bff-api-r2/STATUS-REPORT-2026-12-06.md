@@ -55,7 +55,7 @@ Out of scope by design:
 
 | Issue | Item | Disposition |
 |---|---|---|
-| #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Warm 2.9 s (met). First-start breakdown needs unsampled telemetry (A16) |
+| #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Broken down 2026-12-06 (full telemetry): ~45 sequential Dataverse calls per start; cold connections +2.5 s, tokens +0.85 s; ~12 repeated metadata/config/caller reads to cache. Owner: the analysis-create path (as #3731) |
 | #3714 | search vs the 5 s bound | Closed 2026-12-06 (1.2–4.9 s, two samples) |
 | #3752 | some MCP tool calls leave no App Insights telemetry | Closed 2026-12-06 as a duplicate of #2158: the default sampler (5 traces/s); not r2 code. Background load filed as #3801 |
 | #3615 | a failed run gives no failure category | Fix now (r2 code) |
@@ -90,7 +90,7 @@ Out of scope by design:
 | A7 | Close resolved issues #3303, #3218, #3226 with evidence | mcp-r2 | Done 2026-12-06 (all three closed) |
 | A8 | #3615 failure category + #3178 stale-run status: one PR | mcp-r2 | In progress |
 | A9 | #3752 telemetry gap: root cause, then fix or file | mcp-r2 | Done 2026-12-06: root cause posted on #2158 (the shared telemetry sampler); #3801 filed |
-| A16 | Telemetry sampling (#2158/#3801). Source found: uac-r2 safety-net jobs issue ~19 parentless root traces/s vs the 5/s sampler cap, so user requests are kept 1 in 7–10. Choose: B (recommended) a request-favouring sampler in the shared telemetry setup, no ingestion increase; or A, app settings for 100% sampling (~8× dependency rows). Unblocks the #3716 first-start breakdown | Owner | Open |
+| A16 | Telemetry sampling (#2158/#3801). Owner chose "A now + B" (2026-12-06). **A done:** dev app settings `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` set 19:14:55Z; 16/16 MCP requests recorded. **B in progress:** request-first sampler PR (branch `work/bff-request-first-sampler`); remove A once B is live | mcp-r2 + uac-r2 deploy | In progress |
 | A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | In progress |
 | A11 | #3179: decide the retention period for run records (proposal: 90 days), then the owner's go for the dev bulk-delete job | Owner | Open |
 | A12 | The stray-process prevention proposal (watchdog + Bash pre-check) | Owner | Open |
