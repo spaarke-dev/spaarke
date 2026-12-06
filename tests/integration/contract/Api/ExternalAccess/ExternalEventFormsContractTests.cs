@@ -103,7 +103,15 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         EventTypeName = typeId == Reminder ? "Reminder" : "Task",
         Parents = matters.Select(m => new ExternalEventParent(ExternalDataService.TodoRootKind.Matter, m, "Matter name")).ToList(),
         InvoiceLinks = Array.Empty<Guid>(), // links to no invoice (the list hides a row whose links were not read)
+        DeleteTarget = TargetOf(null, null, false, matters), // unstamped: nobody's to delete
     };
+
+    /// <summary>D-58 (#3744): a list row's delete-own facts, as the real list read parses them from its own columns.</summary>
+    private static ExternalDataService.DeleteTarget TargetOf(
+        Guid? createdByPerson, Guid? createdByContact, bool unreadableLink, IEnumerable<Guid> matters) =>
+        new(createdByPerson, createdByContact,
+            matters.Select(m => new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Matter, m)).ToList(),
+            unreadableLink, Array.Empty<Guid>());
 
     /// <summary>The event under <see cref="Matter"/>, linked to <paramref name="invoice"/> (review pass 2, F1).</summary>
     private static ExternalEventDto DtoLinkedTo(Guid invoice) => new()
@@ -117,19 +125,26 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         InvoiceLinks = new[] { invoice },
     };
 
-    /// <summary>Another event under <see cref="Matter"/>, numbered <paramref name="n"/> (review pass 2, F3).</summary>
-    private static ExternalEventDto Row(int n, Guid? createdByPerson = null, Guid? createdByContact = null) => new()
+    /// <summary>Another event under <see cref="Matter"/> (and <paramref name="alsoUnder"/>), numbered <paramref name="n"/> (review
+    /// pass 2, F3). <paramref name="unreadableLink"/>: one of its root lookups could not be read (D-58).</summary>
+    private static ExternalEventDto Row(
+        int n, Guid? createdByPerson = null, Guid? createdByContact = null, Guid? alsoUnder = null, bool unreadableLink = false)
     {
-        SprkEventid = RowId(n).ToString(),
-        SprkCreatedbypersonValue = createdByPerson?.ToString(),
-        SprkCreatedbycontactValue = createdByContact?.ToString(),
-        SprkName = $"Row {n}",
-        SprkStatus = EventStatusCode.Open,
-        EventTypeId = EventTypeRef.Task.ToString(),
-        EventTypeName = "Task",
-        Parents = new[] { new ExternalEventParent(ExternalDataService.TodoRootKind.Matter, Matter, "Matter name") },
-        InvoiceLinks = Array.Empty<Guid>(),
-    };
+        var matters = alsoUnder is { } other ? new[] { Matter, other } : new[] { Matter };
+        return new()
+        {
+            SprkEventid = RowId(n).ToString(),
+            SprkCreatedbypersonValue = createdByPerson?.ToString(),
+            SprkCreatedbycontactValue = createdByContact?.ToString(),
+            SprkName = $"Row {n}",
+            SprkStatus = EventStatusCode.Open,
+            EventTypeId = EventTypeRef.Task.ToString(),
+            EventTypeName = "Task",
+            Parents = matters.Select(m => new ExternalEventParent(ExternalDataService.TodoRootKind.Matter, m, "Matter name")).ToList(),
+            InvoiceLinks = Array.Empty<Guid>(),
+            DeleteTarget = TargetOf(createdByPerson, createdByContact, unreadableLink, matters),
+        };
+    }
 
     private static Guid RowId(int n) => Guid.Parse($"a0140000-0000-4000-8000-0000{n:D8}");
 
@@ -1546,9 +1561,10 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     }
 
     [Fact]
-    public async Task CanDelete_IsAbsentFromEveryOtherList_AndFromAnEventRowOfAList()
+    public async Task CanDelete_IsAbsentFromEveryOtherList_AndEveryEventRowCarriesItsOwn()
     {
-        // Must not fire: the field belongs to the event lists' envelope and GET /events/{id}'s row, nowhere else.
+        // Must not fire: the field belongs to the event lists' envelope and rows and GET /events/{id}'s row, nowhere else.
+        // D-58 (#3744): every event row carries the route's own row answer; this unstamped event is nobody's to delete.
         _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
         _fixture.Data.Events.Add(Dto(EventTypeRef.Task, EventStatusCode.Open, Matter));
 
@@ -1559,7 +1575,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         (await Json(todos)).TryGetProperty("canDelete", out _).Should().BeFalse();
         var envelope = await Json(events);
         envelope.GetProperty("canDelete").GetBoolean().Should().BeTrue();
-        envelope.GetProperty("value")[0].TryGetProperty("canDelete", out _).Should().BeFalse("the creator stamp is per row on the client");
+        envelope.GetProperty("value")[0].GetProperty("canDelete").GetBoolean().Should().BeFalse("an unstamped event matches nobody");
     }
 
     // =====================================================================
@@ -1624,25 +1640,82 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     }
 
     [Fact]
-    public async Task RowCanDelete_ForAContact_IsAbsent_EvenOnAnEventItCreated()
+    public async Task RowCanDelete_ForAContact_ItsOwnEventFiledOnlyOnARootItReads_IsTrue_SomeoneElsesIsFalse_AndDataverseIsAskedNothing()
     {
-        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; Dataverse is asked nothing.
+        // Must not fire (D-58, #3744): a contact's own event under only the matter it reads offers Delete; a row it did not create
+        // does not. Its rows' parents are roots, decided from its rights: Dataverse is asked nothing.
         _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
         _fixture.Data.Events.Add(Row(1, createdByContact: ContactId));
+        _fixture.Data.Events.Add(Row(2, createdByContact: Stranger));
 
         using var client = _fixture.CreateAuthenticatedClient();
         var (envelope, rows) = await EventListCanDeleteAsync(client);
 
         envelope.Should().BeTrue();
-        rows[RowId(1)].Should().BeNull("a contact's row carries no canDelete");
+        rows[RowId(1)].Should().BeTrue("the caller created it and reads every root it is filed under");
+        rows[RowId(2)].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task RowCanDelete_AboveTheRowLimit_IsAbsentOnTheCallersRows_WithoutAskingAnyRow()
+    public async Task RowCanDelete_ForAContact_ItsOwnEventAlsoFiledUnderARecordItCannotRead_IsFalse()
     {
-        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
-        // the route decides), so a caller with many events of their own keeps Delete. A row they did not create stays false.
+        // Must fire (D-58, #3744): the delete route needs Read on EVERY root the event is filed under; the creator stamp alone
+        // never offers Delete. The list still shows the event (the second matter is not secure) and stays 200.
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        _fixture.Data.Events.Add(Row(1, createdByContact: ContactId, alsoUnder: OtherMatter));
+        _fixture.Data.Events.Add(Row(2, createdByContact: ContactId));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue();
+        rows[RowId(1)].Should().BeFalse("the caller cannot read the other matter the event is filed under");
+        rows[RowId(2)].Should().BeTrue("control: the same caller's event under only the matter it reads");
+    }
+
+    [Fact]
+    public async Task RowCanDelete_AnEventWhoseRootLinkCouldNotBeRead_IsFalse_AndOnlyThatRow_AndTheListIs200()
+    {
+        // Must fire (D-58, #3744): an event's parents are roots, decided from the principal's rights, so there is no parent read
+        // to fault; the parent fact that can fail is the row's own lookup (a column not returned, or not a GUID). That row is
+        // false (the route refuses it), the others keep their answer, and the list is still 200.
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        _fixture.Data.Events.Add(Row(1, createdByContact: ContactId, unreadableLink: true));
+        _fixture.Data.Events.Add(Row(2, createdByContact: ContactId));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue();
+        rows[RowId(1)].Should().BeFalse("a root link that could not be read is never \"not filed there\"");
+        rows[RowId(2)].Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RowCanDelete_ForADataverseDecidedCaller_ItsOwnEventAlsoFiledUnderARecordItCannotRead_IsFalse_WithoutAskingTheRow()
+    {
+        // Must fire (D-58, #3744): the parents are decided before the row's own Delete, so Dataverse is not asked about this row.
+        _fixture.Principal = SystemUser(AccessRights.Read);
+        _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read)
+            .HoldsAppOnly(SystemUserId, EventDeletePrivilege);
+        _fixture.Data.Events.Add(Row(1, SystemUserId, alsoUnder: OtherMatter));
+        _fixture.Probe.AnswerAppOnly(SystemUserId, EventSet, RowId(1), AccessRights.Read | AccessRights.Write | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue();
+        rows[RowId(1)].Should().BeFalse("the caller holds nothing on the other matter the event is filed under");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet && c.RecordId == RowId(1),
+            "a row whose parents already refuse is not asked about (the matter grants Read only, so the edit decision does not ask either)");
+    }
+
+    [Fact]
+    public async Task RowCanDelete_AboveTheRowLimit_IsFalseOnTheCallersRows_WithoutAskingAnyRow()
+    {
+        // D-58 (#3744): above the limit the caller's own rows cannot be answered, so they are false (fail closed, accepted by the
+        // owner for documents and events alike); the route still decides a delete. A row they did not create stays false.
         var count = Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1;
         _fixture.Principal = SystemUser(AccessRights.Read);
         _fixture.Probe.AnswerAppOnly(SystemUserId, "sprk_matters", Matter, AccessRights.Read | AccessRights.Write)
@@ -1660,8 +1733,8 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         envelope.Should().BeTrue();
         rows.Should().HaveCount(count + 1);
-        rows.Where(r => r.Key != RowId(notMine)).Select(r => r.Value).Should().OnlyContain(v => v == null,
-            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        rows.Where(r => r.Key != RowId(notMine)).Select(r => r.Value).Should().OnlyContain(v => v == false,
+            "above the limit the caller's own rows cannot be answered, so they offer no Delete; the route decides");
         rows[RowId(notMine)].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet, "no row is asked above the limit");
     }

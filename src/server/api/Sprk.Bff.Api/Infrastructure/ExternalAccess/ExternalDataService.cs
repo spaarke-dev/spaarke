@@ -304,6 +304,16 @@ public class ExternalDataService
             ExternalMultiRootRule.StampOf(_regardingProjectRead, _regardingProject),
             ExternalMultiRootRule.StampOf(_regardingMatterRead, _regardingMatter),
             ExternalMultiRootRule.StampOf(_regardingWorkAssignmentRead, _regardingWorkAssignment));
+
+        /// <summary>D-58 (#3744): the three root lookups as delete-target columns. A column the row did not carry is left out, which
+        /// <see cref="ParseDeleteTarget"/> reads as an unreadable parent link (fail closed), never as "not filed".</summary>
+        internal IEnumerable<(string Column, string? Value)> ReadRootLookups()
+        {
+            if (_regardingProjectRead) yield return ("_sprk_regardingproject_value", _regardingProject);
+            if (_regardingMatterRead) yield return ("_sprk_regardingmatter_value", _regardingMatter);
+            if (_regardingWorkAssignmentRead) yield return ("_sprk_regardingworkassignment_value", _regardingWorkAssignment);
+        }
+
         [JsonPropertyName(CreatedByPersonValueAttribute)] public string? CreatedByPersonValue { get; set; }
         [JsonPropertyName(CreatedByContactValueAttribute)] public string? CreatedByContactValue { get; set; }
 
@@ -5272,7 +5282,31 @@ public class ExternalDataService
         Parents = ParentsOf(r),
         // task 130-0 fix round 1; never serialized. F3b fix round 1: plus the invoices of the rows it is filed under.
         InvoiceLinks = InvoiceLinksOf(EventTable, r.Extra).Concat(ancestorLinks ?? Array.Empty<Guid>()).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of an event row a read returned, parsed by the delete route's
+    /// own <see cref="ParseDeleteTarget"/> so the events list's per-row <c>canDelete</c> and <c>DELETE /events/{id}</c> decide on the
+    /// same parents (its three root lookups). A lookup column the read did not return is left out, which the parse reports as an
+    /// unreadable parent link (fail closed). Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(EventRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        foreach (var (column, value) in r.ReadRootLookups())
+            row[column] = JsonSerializer.SerializeToElement(value);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Event, row);
+    }
 
     /// <summary>R4 task 014b: the roots an event row is filed under, with their names (server-side only).</summary>
     private static IReadOnlyList<ExternalEventParent> ParentsOf(EventRow r)

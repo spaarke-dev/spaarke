@@ -710,8 +710,10 @@ public static class ExternalProjectDataEndpoints
         var deletePrincipal = canDelete
             ? await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
             : callerContext;
-        var rowCanDelete = await DocumentRowDeleteAffordancesAsync(
-            documents.Value, canDelete, deletePrincipal,
+        var rowCanDelete = await RowDeleteAffordancesAsync(
+            ExternalDataService.DeletableKind.Document,
+            documents.Value.Select(d => ((string?)d.SprkDocumentid, d.DeleteTarget)).ToList(),
+            canDelete, deletePrincipal,
             // The list's own parent: its Read was just decided above (unless the route binds another principal, then it is read).
             ReferenceEquals(deletePrincipal, callerContext)
                 ? (new ExternalDataService.DeleteTargetParent(parentKind, parentId), rights & Spaarke.Dataverse.AccessRights.Read)
@@ -2507,28 +2509,31 @@ public static class ExternalProjectDataEndpoints
 
         // R4 review F1 (FR-06/07): the event delete route's list-level answer (the documents list's D-27 rule): Read on the
         // root was confirmed above; the route's own ceiling (DeleteEvent) and, for a Dataverse-decided caller, the sprk_event
-        // Delete privilege. The creator stamp stays per row on the client; the route decides every delete.
+        // Delete privilege.
+        // #3154 review round 2 (#3619): that Read again on the principal the delete route would hand its handler.
+        var deletePrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct);
         var canDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
-                        // #3154 review round 2 (#3619): that Read again on the principal the delete route would hand its handler.
-                        && RightsForRoot(
-                                await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
-                                    callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct),
-                                rootKind, rootId)
-                            .HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && RightsForRoot(deletePrincipal, rootKind, rootId).HasFlag(Spaarke.Dataverse.AccessRights.Read)
                         && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct);
 
-        // #3433: for a Dataverse-decided caller, each row the caller created also says whether the route's own row check
-        // (RowDeleteDecisionAsync) admits it — through the edit decision's remembered row question (EventRowRightsReader), so a
-        // row is asked once for both. Every other caller is asked nothing and its rows carry no canDelete.
+        // #3433, D-58 (#3744): every row says whether the delete route would admit it — the list-level answer AND the route's own
+        // row decision (DeleteOwnRowDecisionAsync: the creator stamp, Read on EVERY root the event is filed under, and for a
+        // Dataverse-decided caller Dataverse's Delete on the row, through the edit decision's remembered row question,
+        // EventRowRightsReader, so a row is asked once for both), for the principal the route would hand its handler. Never the
+        // creator stamp alone: an event also filed under a record the caller cannot read is false. An event's parents are roots,
+        // decided from the principal's rights, so no parent is read. The route still decides every delete.
         var rowCanDelete = await RowDeleteAffordancesAsync(
             ExternalDataService.DeletableKind.Event,
-            rows.Select(e => ((string?)e.SprkEventid, e.SprkCreatedbypersonValue, e.SprkCreatedbycontactValue)).ToList(),
-            canDelete, callerContext, EventRowRightsReader(callerContext, probe, httpContext, logger), logger, ct);
-        if (rowCanDelete is not null)
-        {
-            for (var i = 0; i < rows.Count; i++)
-                rows[i].CanDelete = rowCanDelete[i];
-        }
+            rows.Select(e => ((string?)e.SprkEventid, e.DeleteTarget)).ToList(),
+            canDelete, deletePrincipal, routeParentRead: null,
+            // The route's parent read (RightsForDocumentParentAsync) for a root parent is RightsForRoot on the principal: no read.
+            // A parent that is not a root (never an event's) is None, so its row is false.
+            (parent, _) => Task.FromResult<(Spaarke.Dataverse.AccessRights, IResult?)>(
+                (RightsForRoot(deletePrincipal, RootKindOf(parent.Kind), parent.Id), null)),
+            EventRowRightsReader(deletePrincipal, probe, httpContext, logger), logger, ct);
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].CanDelete = rowCanDelete[i];
 
         return Results.Ok(new ExternalCollectionResponse<ExternalEventDto>
         {
@@ -3467,18 +3472,25 @@ public static class ExternalProjectDataEndpoints
         var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
         // R4 review F1: the delete route's answer (the lists' canDelete; Read on every parent was just proved above — and, #3154
         // review round 2, is proved again on the principal the delete route would hand its handler).
-        // #3433: and, for a Dataverse-decided caller, the route's own row check (RowDeleteDecisionAsync) on this event, through the
-        // edit decision's remembered row question; unanswered is false. Every other caller is asked nothing more. An event the
-        // caller did not create (the route's step 1, the stamps this GET already read) is false without asking, as on the lists.
+        // #3433, D-58 (#3744): and the route's own row decision (DeleteOwnRowDecisionAsync — the creator stamp, Read on every parent
+        // through the route's parent read, and for a Dataverse-decided caller Dataverse's Delete on this event, through the edit
+        // decision's remembered row question), for the principal the delete route would hand its handler; unanswered is false. An
+        // event the caller did not create (the stamps this GET already read) is false without asking anything, as on the lists.
         var deletePrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
             callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct);
-        affordances.CanDelete = ExternalDataService.IsCreatedByCaller(target!, callerContext)
+        affordances.CanDelete = ExternalDataService.IsCreatedByCaller(target!, deletePrincipal)
                                 && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
-                                && roots.All(root => RightsForRoot(deletePrincipal, root.Kind, root.Id)
-                                    .HasFlag(Spaarke.Dataverse.AccessRights.Read))
                                 && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct)
-                                && await RowDeleteDecisionAsync(callerContext, ExternalDataService.DeletableKind.Event, id,
-                                    EventRowRightsReader(callerContext, probe, httpContext, logger), logger, ct) == RowDeleteDecision.Allowed;
+                                && (await DeleteOwnRowDecisionAsync(
+                                    deletePrincipal, ExternalDataService.DeletableKind.Event, id, target!,
+                                    async (parent, token) =>
+                                    {
+                                        var (parentRights, fault, _) = await RightsForDocumentParentAsync(
+                                            deletePrincipal, parent.Kind, parent.Id, dataService, modules, token, hideInvoices: hideInvoices);
+                                        return (parentRights, fault);
+                                    },
+                                    EventRowRightsReader(deletePrincipal, probe, httpContext, logger), logger, ct)).Outcome
+                                    == DeleteOwnRowOutcome.Allowed;
         return Results.Ok(affordances);
     }
 
@@ -4187,7 +4199,8 @@ public static class ExternalProjectDataEndpoints
 
     /// <summary>
     /// THE row decision of delete-own (D-58, #3744): <see cref="AuthorizeDeleteOwnAsync"/> steps 1, 2 and 2b, extracted so the
-    /// delete route and the document lists' per-row <c>canDelete</c> (<see cref="DocumentRowDeleteAffordancesAsync"/>) ask the SAME
+    /// delete route, the document and event lists' per-row <c>canDelete</c> (<see cref="RowDeleteAffordancesAsync"/>) and
+    /// <c>GET /events/{id}</c>'s ask the SAME
     /// question and cannot drift: (1) the creator stamp (<see cref="ExternalDataService.IsCreatedByCaller"/>); (2) the row is filed
     /// to at least one parent this plane authorizes and carries no unreadable parent link, and the caller holds Read on EVERY such
     /// parent (in the row's order; the first fault or missing Read decides); (2b) the row's own Dataverse Delete
@@ -4238,17 +4251,19 @@ public static class ExternalProjectDataEndpoints
     }
 
     /// <summary>
-    /// D-58 (#3744): the per-row <c>canDelete</c> of a document list, for EVERY caller: the list-level
+    /// D-58 (#3744): the per-row <c>canDelete</c> of a document or event list, for EVERY caller: the list-level
     /// <paramref name="listCanDelete"/> AND the delete route's own row decision (<see cref="DeleteOwnRowDecisionAsync"/>) for
     /// <paramref name="deletePrincipal"/>, the principal the delete route's ceiling filter would hand its handler. Only
     /// <see cref="DeleteOwnRowOutcome.Allowed"/> is <c>true</c>. A row the caller did not create is <c>false</c> without any read; so
-    /// is a row whose facts were not read (<see cref="ExternalDocumentDto.DeleteTarget"/> null), and every row when the list-level
+    /// is a row whose facts were not read (<see cref="ExternalDocumentDto.DeleteTarget"/> or <see cref="ExternalEventDto.DeleteTarget"/>
+    /// null), and every row when the list-level
     /// answer is false. A parent read that faulted or threw, a parent or row past the bounds below, and a row question Dataverse
     /// did not answer make THAT row <c>false</c>; the list itself is never failed (a UI hint only: the route decides every delete).
     /// </summary>
     /// <remarks>
     /// <para><b>Cost per list request.</b> No row is read again: each row's parents and stamps come from the columns the list read
-    /// already selected (<see cref="ExternalDocumentDto.DeleteTarget"/>). Each DISTINCT parent (kind + id) of the rows the caller
+    /// already selected (the DTO's <c>DeleteTarget</c>). An event's parents are its roots only, so an event list reads no parent.
+    /// Each DISTINCT parent (kind + id) of the rows the caller
     /// created is decided once, before any row (<see cref="RightsForDocumentParentAsync"/>, the route's own call): a project, matter
     /// or work assignment from the principal's rights (no read); a service request or an invoice with its own read, at most
     /// <see cref="EventRowProbeConcurrency"/> at a time and at most <see cref="RowDeleteAffordanceRowLimit"/> of them (past that bound
@@ -4258,8 +4273,9 @@ public static class ExternalProjectDataEndpoints
     /// <see cref="EventRowProbeConcurrency"/> at a time; above <see cref="RowDeleteAffordanceRowLimit"/> rows to decide no row is asked
     /// and those rows are <c>false</c> (the client hides Delete; the route would still decide a delete).</para>
     /// </remarks>
-    private static async Task<bool[]> DocumentRowDeleteAffordancesAsync(
-        IReadOnlyList<ExternalDocumentDto> rows,
+    private static async Task<bool[]> RowDeleteAffordancesAsync(
+        ExternalDataService.DeletableKind kind,
+        IReadOnlyList<(string? Id, ExternalDataService.DeleteTarget? Target)> rows,
         bool listCanDelete,
         CallerPrincipal deletePrincipal,
         (ExternalDataService.DeleteTargetParent Parent, Spaarke.Dataverse.AccessRights Rights)? routeParentRead,
@@ -4268,7 +4284,6 @@ public static class ExternalProjectDataEndpoints
         ILogger logger,
         CancellationToken ct)
     {
-        const ExternalDataService.DeletableKind kind = ExternalDataService.DeletableKind.Document;
         var answers = new bool[rows.Count];
         if (!listCanDelete)
             return answers;
@@ -4277,8 +4292,8 @@ public static class ExternalProjectDataEndpoints
         var decided = new List<(int Index, Guid Id, ExternalDataService.DeleteTarget Target)>();
         for (var i = 0; i < rows.Count; i++)
         {
-            if (rows[i].DeleteTarget is { } target
-                && Guid.TryParse(rows[i].SprkDocumentid, out var rowId)
+            if (rows[i].Target is { } target
+                && Guid.TryParse(rows[i].Id, out var rowId)
                 && ExternalDataService.IsCreatedByCaller(target, deletePrincipal))
             {
                 decided.Add((i, rowId, target));
@@ -4331,9 +4346,9 @@ public static class ExternalProjectDataEndpoints
         if (pastBound > 0)
         {
             logger.LogInformation(
-                "[EXT-DELETE] {Count} document parent(s) past the {Limit}-parent delete-affordance bound were not read: the rows filed " +
+                "[EXT-DELETE] {Count} {Kind} parent(s) past the {Limit}-parent delete-affordance bound were not read: the rows filed " +
                 "under them carry canDelete false (the delete route decides).",
-                pastBound, RowDeleteAffordanceRowLimit);
+                pastBound, kind, RowDeleteAffordanceRowLimit);
         }
 
         var read = new (Spaarke.Dataverse.AccessRights Rights, IResult? Fault)[toRead.Count];
@@ -4348,9 +4363,9 @@ public static class ExternalProjectDataEndpoints
                 catch (Exception ex) when (ex is not OperationCanceledException || !inner.IsCancellationRequested)
                 {
                     logger.LogWarning(ex,
-                        "[EXT-DELETE] The caller's Read on document parent {ParentKind} {ParentId} could not be decided: the rows " +
+                        "[EXT-DELETE] The caller's Read on {Kind} parent {ParentKind} {ParentId} could not be decided: the rows " +
                         "filed under it carry canDelete false.",
-                        toRead[i].Kind, toRead[i].Id);
+                        kind, toRead[i].Kind, toRead[i].Id);
                     read[i] = unanswered;
                 }
             }).ConfigureAwait(false);
@@ -4371,82 +4386,10 @@ public static class ExternalProjectDataEndpoints
     }
 
     /// <summary>
-    /// #3433: the per-row <c>canDelete</c> of an event list (the document lists use <see cref="DocumentRowDeleteAffordancesAsync"/>
-    /// since D-58, #3744), for a caller whose access Dataverse decides. <see langword="null"/>
-    /// for every other caller, who is asked nothing (the rows' field stays omitted; the client reads the creator stamp). For that
-    /// caller: all <c>false</c> when the list-level <paramref name="listCanDelete"/> is false; otherwise only the rows the caller
-    /// created (<see cref="ExternalDataService.IsCreatedByCaller"/>, over the stamps the list already carries) are asked, each through
-    /// the route's own <see cref="RowDeleteDecisionAsync"/>, and only Allowed is <c>true</c> (unanswered is <c>false</c>: a UI
-    /// affordance only — the route still decides every delete).
-    /// </summary>
-    /// <remarks>
-    /// Cost (as <see cref="WithEventEditAffordancesAsync"/>): the row questions fan out at most <see cref="EventRowProbeConcurrency"/> at a
-    /// time, through a reader that remembers each answer for the request (<paramref name="readRowRights"/>). Above
-    /// <see cref="RowDeleteAffordanceRowLimit"/> rows to ask, no row is asked and the rows the caller created are left
-    /// <see langword="null"/> (the field is omitted, as before #3433): the client falls back to the list-level answer and the creator
-    /// stamp, and the delete route decides. Hiding them instead would take Delete away from a caller with many rows of their own.
-    /// Rows the caller did not create stay <c>false</c>.
-    /// </remarks>
-    private static async Task<bool?[]?> RowDeleteAffordancesAsync(
-        ExternalDataService.DeletableKind kind,
-        IReadOnlyList<(string? Id, string? CreatedByPerson, string? CreatedByContact)> rows,
-        bool listCanDelete,
-        CallerPrincipal caller,
-        Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readRowRights,
-        ILogger logger,
-        CancellationToken ct)
-    {
-        if (!caller.DataverseConfirmsWrites)
-            return null;
-
-        var answers = new bool?[rows.Count];
-        if (!listCanDelete)
-        {
-            Array.Fill(answers, false);
-            return answers;
-        }
-
-        var asked = new List<(int Index, Guid Id)>();
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (Guid.TryParse(rows[i].Id, out var rowId)
-                && ExternalDataService.IsCreatedByCaller(
-                    new ExternalDataService.DeleteTarget(
-                        StampOf(rows[i].CreatedByPerson), StampOf(rows[i].CreatedByContact),
-                        Array.Empty<ExternalDataService.DeleteTargetParent>()),
-                    caller))
-            {
-                asked.Add((i, rowId));
-            }
-            else
-            {
-                answers[i] = false;
-            }
-        }
-
-        if (asked.Count > RowDeleteAffordanceRowLimit)
-        {
-            logger.LogInformation(
-                "[EXT-DELETE] {Rows} {Kind} rows the caller created exceed the {Limit}-row delete-affordance limit: their canDelete " +
-                "is omitted without asking Dataverse (the delete route decides).",
-                asked.Count, kind, RowDeleteAffordanceRowLimit);
-            return answers;
-        }
-
-        await Parallel.ForEachAsync(asked,
-            new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
-            async (row, inner) =>
-                answers[row.Index] = await RowDeleteDecisionAsync(caller, kind, row.Id, readRowRights, logger, inner)
-                    .ConfigureAwait(false) == RowDeleteDecision.Allowed).ConfigureAwait(false);
-        return answers;
-
-        static Guid? StampOf(string? value) => Guid.TryParse(value, out var stamp) ? stamp : null;
-    }
-
-    /// <summary>
-    /// Above this many rows the caller created, a Dataverse-decided caller's list rows carry no <c>canDelete</c> of their own
-    /// (omitted, not asked of Dataverse; rows the caller did not create stay <c>false</c>) (#3433): the same bound as
-    /// <see cref="EventEditAffordanceRowLimit"/>, below the lists' own row cap. The delete route decides.
+    /// Above this many rows the caller created, a Dataverse-decided caller's list rows say <c>canDelete</c> false without asking
+    /// Dataverse (#3433; D-58, #3744: false, no longer omitted); it also bounds the parent reads of one list
+    /// (<see cref="RowDeleteAffordancesAsync"/>). The same bound as <see cref="EventEditAffordanceRowLimit"/>, below the lists' own
+    /// row cap. The delete route decides.
     /// </summary>
     internal const int RowDeleteAffordanceRowLimit = EventEditAffordanceRowLimit;
 
