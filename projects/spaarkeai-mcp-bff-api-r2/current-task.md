@@ -9,7 +9,7 @@
 |---|---|---|---|
 | PR #3825 `work/spaarkeai-mcp-bff-api-r2-runstatus` (`C:/wt3615`) | #3615 failure category, #3178 stale Running → timed_out (playbook and Binding runs), widget `timed_out` | 4 commits through 3eb729da68 (review F1/F2/K4 fixed). +4.1 KB vs f17c580edf. CI running. | Merge when green (owner); then A13 deploy |
 | PR #3817 `work/spaarkeai-mcp-bff-api-r2-briefing-prefs` (`C:/wt3232`) | #3232 saved Daily Digest preferences | 3 commits through aa1486eb5d. +4.6 KB. CI mostly green, advisory still running at last look. | Merge when green (owner); then A13 deploy |
-| `work/bff-request-first-sampler` (`C:/wt2158`), not pushed | #2158/#3801 sampler B | f9037e523c + b36a30e172 (Server/Consumer and `Sprk.*`/`Spaarke.*` roots at RequestRatio via `RequestFirstOwnSourceProcessor`; others at BackgroundRatio). 25/25 Issue2158 tests; ArchTests 3031. +2.8 KB vs master 6fe1bc196d. One adversarial review (opus) running. | Fix any fix-now findings, push, PR. After it is live on dev, remove the dev `OTEL_TRACES_SAMPLER*` settings (BEFORE/AFTER notices) |
+| PR #3830 `work/bff-request-first-sampler` (`C:/wt2158`) | #2158/#3801 sampler B | 3 commits through 157fd888b8 (review: safe to ship; startup log, own-source rate, log test fixed). 28 Issue2158 tests; ArchTests 3031. +2.8 KB vs 6fe1bc196d. CI running. | Merge when green (owner); deploy via uac-r2; then remove the dev `OTEL_TRACES_SAMPLER*` settings (BEFORE/AFTER notices) |
 
 Publish-size baselines (same widget dists): f17c580edf zip 45,743,114; 6fe1bc196d zip 45,751,338 (`C:/wtr2base`, now detached at 6fe1bc196d). Script: scratchpad `measure-publish.ps1`.
 Filed today, not in any PR: #3824 (4 ActivitySources never registered: Communication, Document, chat tools, JobStatus).
