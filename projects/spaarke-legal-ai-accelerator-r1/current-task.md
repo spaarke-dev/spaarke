@@ -24,7 +24,7 @@
 5. AcmeCompany `Legal Knowledge` library: left alone (may serve ACME demo) unless owner says.
 
 ## D7 — standalone edition single-sourcing (owner 2026-12-04)
-- D7-1: the BFF embeds a byte-identical COPY of `Spaarke NDA – Mutual v1.2.md` (KEEP-path contract test). Copy + test accepted for R1. Replacing the standard with v1.3 needs the specialist's coordinated change.
+- D7-1: the BFF embeds a byte-identical COPY of `Spaarke NDA – Mutual v1.2.md` (KEEP-path contract test). **v1.3 move agreed with intake (2026-12-06):** 1 cleanup PR → 2 content PR keeping v1.2 → 3 intake's BFF PR (owner go on intake's Q6 pin needed; intake asked the owner) → 4 we delete v1.2. When the content PR opens, send intake the topic-id diff (Mutual v1.3: same 24 ids; Receiving omits 4). **Known difference:** server mutual-only for R1 (no "our side" input), the accelerator is side-aware. Details: `notes/shared-change-notice-rc1-2026-12-06.md`.
 - D7-2 engines: `src/accelerators` is the source; intake builds from it. Message intake-pipeline-r1 before changing the engine CLI contract (RC1 cleanup changed none; `playbook_parse.py --check-plan` is additive).
 - D7-3/D7-4 (positions schema, review rules vs server `agreement-edit-plan`): consolidation BUILDS the drift checks, not us.
 - Disclaimers REJECTED by owner (2026-12-04): "we do not need/want to constantly provide disclaimers. the user knows they are using an AI tool".

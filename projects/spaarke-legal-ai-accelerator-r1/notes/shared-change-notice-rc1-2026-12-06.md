@@ -18,7 +18,21 @@ None of these changes lands on master until the affected owners have replied.
 |---|---|---|
 | **Mutual v1.3** replaces Mutual v1.2. It has 24 topics; 20 carry model language and 4 are `Model language: n/a`. It was written from Fable-level research using CC BY sources (Common Paper, Bonterms). | Draft at `notes/nda-playbooks-rc1/`; `CHANGES.md` lists the changes by topic | BFF (`PinnedNdaStandard.cs`, embedded resource, parity test, "Mutual v1.2" stamps, seam/live tests). claude-r2's v1 kit, whose positions seed comes from this standard |
 | New one-sided baselines: **Receiving v1.0** (20 topics) and **Disclosing v1.0** (24 topics) | Draft, same folder | The server reviews mutual only today. It must either add side selection or record this as a known difference between the editions |
-| Proposed order: (1) accelerator cleanup PR; (2) content PR adds v1.3 and the side baselines and keeps the v1.2 file; (3) BFF PR moves to v1.3; (4) the accelerator deletes v1.2 | Proposed 2026-12-06; waiting on intake and the specialist | — |
+| Order: (1) accelerator cleanup PR; (2) content PR adds v1.3 and the side baselines and keeps the v1.2 file; (3) BFF PR moves to v1.3; (4) the accelerator deletes v1.2 | **Agreed by intake, 2026-12-06.** Step 3 belongs to intake; the specialist reviews only where it touches `IAgreementAi`. Gate: intake's standing decision Q6 pins the server to v1.2, so moving the pin is the owner's decision (intake asked the owner). Intake starts step 3 once the content PR is merged and the owner has said go | — |
+
+**Topic ids, Mutual v1.2 → v1.3:** the same 24 ids. None renamed, added or removed (checked 2026-12-06 against the `## topic:` headings). Disclosing v1.0 uses the same 24 ids. Receiving v1.0 omits four by design: `nda.one-sided-carveouts`, `nda.reverse-engineering`, `nda.data-use-licence-back`, `nda.trade-secret-preservation`.
+
+**Known difference between the editions (agreed with intake, 2026-12-06):** the server stays mutual-only for R1. Picking a Receiving or Disclosing standard needs a request-level "our side" input, and the server's entry points don't collect one yet. The accelerator picks the side baseline in its standards protocol. Applies unless the owner decides otherwise.
+
+**Intake's step-3 scope:**
+- `Sprk.Bff.Api.csproj:280–281` (file name and LogicalName)
+- `PinnedNdaStandard` (it parses `## topic:` headings, so topic ids must stay stable)
+- the `agreement-edit-plan` prompt: n/a means no clause to insert, comment only
+- NDA-harness fixtures and seam tests
+- doc examples in `IntakeHarnessContracts`/`NdaIntakeHarness`
+- the live dev Action and Binding, if their prompt names the version
+
+Nothing on the server depends on a fixed count of 24 topics.
 
 ## D7-2: deterministic engines (`src/accelerators` is the source)
 
