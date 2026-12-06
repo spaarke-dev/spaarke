@@ -55,4 +55,19 @@ So step 3 writes nothing. Evidence: `Set-ExternalCollaboratorRole.ps1 -Verify` a
 
 Code follow-up, needed before step 6: the every-default-team scripts must skip this unit (shared helper `scripts/common/OntologyWriterUnit.ps1`), and the access-marker target's (p2) check must expect the team OFF the reader profile. Branch `fix/uac-191-external-team-no-reader-profile`. Until it merges, no every-default-team `-Apply` runs on dev.
 
-**Next:** step 4, a report-only run of the team-share job: review its planned grants and refusals per table. No write, so no owner go is needed.
+## Step 4: External-team share, report-only (dev, 2026-12-06, App Insights, read-only)
+
+The job runs every 2 minutes with `writes=False reownWrites=False`. Its full catch-up sweep runs at instance start and then hourly, in two runs of about 3,500 rows plus the rest. Results of the `[EXTERNAL-TEAM-SHARE] heartbeat` sweep runs since the unit was created (00:22Z):
+
+| Sweep (UTC) | swept | examined | teamGrants (planned) | undecided | flaggedUserRevokes | pass complete |
+|---|---|---|---|---|---|---|
+| 01:05 + 01:06 | 3,500 + 2,435 | 3,500 + 2,453 | 1,421 + 615 | 1,492 + 791 | 0 | yes |
+| 02:07 + 02:08 | 3,500 + 2,436 | 3,500 + 2,454 | 1,421 + 615 | 1,492 + 792 | 0 | yes |
+| 03:07 + 03:09 | 3,000 + 2,938 | 3,000 + 2,947 | 1,138 + 900 | 1,329 + 946 | 0 | yes |
+| 04:07 + 04:09 | 3,500 + 2,438 | 3,500 + 2,456 | 1,421 + 617 | 1,492 + 792 | 0 | yes |
+
+Per full pass: about **5,950 lineage rows examined, about 2,040 External-team shares planned, about 2,280 rows undecided** (no share; fail closed), and 0 flagged-user per-user shares to revoke. The passes are stable (±2). Between sweeps the recent-changes pass planned 1–2 grants. No `[EXTERNAL-TEAM-SHARE]` warnings.
+
+Gap: the job logs only these totals, not a per-table split or the undecided reasons. The reasons are the structural ones (no root, chain too long, unreadable link) or transient ones (`ExternalTeamShareSynchronizer.IsTransient`). An unfiled document or communication is undecided by design. A per-table breakdown would need a read-only Dataverse count per lineage table. Recommended before step 5, so the owner sees what the ~2,040 shares cover.
+
+**Next:** step 5 (owner go): team-share writes on (`ExternalAccess:ExternalTeamShare:WritesEnabled`, an app-setting change that restarts the BFF), then count the POA rows with mask > 0.
