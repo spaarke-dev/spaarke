@@ -47,6 +47,8 @@
 
 ## My next fix round (wrap-up rule)
 - #3789 (re-file write conditional on its read version; ours). #3792 (Dataverse transport failure → 503). #3747 document primary rank (count dev rows first; the re-own needs an owner go). #3444 part 1; #3264 D-43; #3265 D-44 + #3315 D-47; #3391/#3390 repair jobs fail each dev run.
+- Promised 2026-12-06: #3789 this week, after #1548 (told word-add-in: no wait for 158; new "changed since plan" outcome = skip-and-report). #1044: run 152 live gate (team-owned to-do in its creator's briefing) then close. #2800: delete external to-do routes once spa-r4 confirms no caller in the LIVE SPA (route list). #3153 D-39: send spa-r4 the server shape (per-tab entitlements in /me) next week. D-58 #3744: spa-r4 implements, I gate.
+- D-57 open question: the only documents-module fetches today (16:21-16:22Z) logged "0 of 0 own service request(s)"; spa-r4 is getting the owner to reload as Tony Howe with the UTC minute; check for N >= 1.
 
 ## Scratch
 - Keep: `C:/wtdep64` (live), `C:/wtdep63` (rollback), `C:/wtdep62`, `C:/wtdep61`, `C:/wtdep53`, `C:/wt191e` (merged; removable), `C:/wtoq1` (merged; removable), `C:/wt3721`, `C:/wtrib`, `C:/wtsz` (master checkout, detached), reviewer throwaway `C:/wtr3777` (at 038df139a2), `C:/wtadv1`. Remove worktrees only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
