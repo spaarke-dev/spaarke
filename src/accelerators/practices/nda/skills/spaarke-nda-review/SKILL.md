@@ -90,8 +90,12 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
 - one `comment` per change, written as a review note (`references/comment-library.md`), and a
   `topic` id on every edit;
 - **approved wording:** when the playbook gives model language for a topic and you insert or replace a
-  whole clause for it, use that wording word for word (never a paraphrase). When a topic has no model
-  language, the comment says the wording was drafted;
+  whole clause or sentence for it, insert the model language word for word (never a paraphrase), except
+  that you adapt party role names to the agreement's own defined terms (the playbook's "Receiving Party"
+  becomes "the Recipient" when the agreement says so). Do not re-insert wording that is already in the
+  clause: add only what is missing. A short phrase that completes the agreement's own sentence matches
+  its voice and defined terms. When a topic has no model language, the comment says the wording was
+  drafted;
 - comment-only entries (omit `replace`) for business confirmations: dates, names, venue choice;
 - a bookmark per touched section (`NDA_Sec<N>`, `NDA_Preamble`, `NDA_Signature`);
 - one `summary` row per commented change, numbered 1..n in plan order;
@@ -100,9 +104,12 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
 
 Check first: `python scripts/ooxml_redline.py edit-plan.json <original.docx> out.docx --dry-run`.
 Exit 3 names the edit that does not fit; fix the plan and repeat. Then check the wording:
-`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --check-plan edit-plan.json`
-(the playbook or baseline of step 2; skip it for a `.docx` playbook, which is not parsed; exit 4 lists
-each edit whose clause leaves out the model language: put it in word for word and repeat). Then check the review and the
+`python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile> --check-plan edit-plan.json`
+(the playbook or baseline of step 2; leave out `--profile` when there is no attorney profile; skip it for a
+`.docx` playbook, which is not parsed; exit 4 lists each edit whose clause leaves out the model language:
+put it in word for word and repeat). `warnings` (other party role names) and `unchecked` (a whole clause
+with no topic or an unknown one: add the right topic) do not stop the build but must be looked at;
+`skipped` lists clauses on a topic with a house position. Then check the review and the
 plan agree: `python scripts/review_visuals.py review.json edit-plan.json --topics references/topics.json`
 (no outputs). Exit 3 lists each disagreement (step 7a); fix and repeat.
 

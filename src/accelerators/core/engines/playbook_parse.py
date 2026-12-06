@@ -3,7 +3,8 @@
 Python 3 standard library only.
 
 Usage:
-  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side <side> | --no-side] [--profile legal-profile.md] > playbook.json
+  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side <side> | --no-side] [--profile legal-profile.md]
+         [--baseline] [--check-plan EDIT_PLAN.json] > playbook.json
 
 House positions (--profile): the attorney's own positions, recorded by spaarke-accelerator-setup in the profile's
 "## House positions" section, one per line as "<topic id>: <position>". They override the playbook's position on
@@ -35,14 +36,26 @@ Catalogue topics the playbook does not cover are reported as "silent" (the skill
 A field that holds only "n/a", "none" or "-" (any case) is empty. For Model language the topic then also carries
 "model_language_na": true (set on purpose: the release gate treats it as complete, not missing).
 
-Verbatim model language (--check-plan EDIT_PLAN.json): prints {"checked": n, "violations": [...]} instead of the
-playbook. For every edit whose topic has model language and whose new text is a whole clause (an insertion with
-"after", or find "*" with a replacement other than "Intentionally Omitted."), the model language must appear in that
-text word for word (whitespace and curly/straight quotes ignored). Surgical find/replace edits are not checked.
+Verbatim model language (--check-plan EDIT_PLAN.json): prints {"checked", "violations", "warnings", "unchecked",
+"skipped"} instead of the playbook. A whole clause is find "*" with a replacement other than a deletion idiom
+("Intentionally Omitted.", "[Intentionally Omitted]", "Reserved."), or an insertion ("after" + "insert") that adds
+at least one full sentence (a capitalised run of 8 or more words ending in . ! or ?); an inserted phrase is not a
+whole clause. A whole clause written for a topic with model language must contain it word for word: case,
+whitespace, quote and dash styles, zero-width characters and the model language's leading and trailing punctuation
+are ignored. Party role names (Receiving Party / Recipient / Receiver, Disclosing Party / Discloser, with or without
+"the") may follow the agreement's own defined terms: such a difference is listed in "warnings", not a violation.
+A whole clause with no topic, or a topic the playbook does not have, is listed in "unchecked". With --profile, a
+topic that has a house position is not held to the playbook's model language: its edits are listed in "skipped".
+Surgical find/replace edits are not checked.
+
+Baseline (--baseline, or automatically for a shipped references/baseline-*.md): the standards_line is the Spaarke
+baseline line, "Spaarke baseline positions (not tailored) v<version>" (+ ", applied to a <side> review" when --side
+differs from the baseline's side), and the output carries "baseline": true.
 Exit codes: 0 ok, 2 bad input, 3 playbook violates the format, 4 --check-plan found violations.
 """
 import argparse
 import json
+import os
 import re
 import sys
 
@@ -92,6 +105,24 @@ def standards_line(title, version):
     if v and not re.search(r"(?i)(?:^|[\s(])(?:v|version\s*)?" + re.escape(v) + r"\)?$", t):
         t = f"{t} v{v}"
     return f"{t} (customer playbook)"
+
+
+BASELINE_FILE_RE = re.compile(r"^baseline-[a-z0-9-]+\.md$", re.IGNORECASE)
+
+
+def is_shipped_baseline(path):
+    """True for the Spaarke baseline a skill ships: references/baseline-<side>.md."""
+    full = os.path.abspath(path)
+    return bool(BASELINE_FILE_RE.match(os.path.basename(full))) and \
+        os.path.basename(os.path.dirname(full)).lower() == "references"
+
+
+def baseline_standards_line(version, baseline_side=None, review_side=None):
+    """The provenance 'Standards:' text for the Spaarke baseline (standards-protocol.md), never 'customer playbook'."""
+    line = f"Spaarke baseline positions (not tailored) v{(version or '').strip()}"
+    if review_side and baseline_side and review_side.lower() != baseline_side.lower():
+        line += f", applied to a {review_side.lower()} review"
+    return line
 
 
 def collapse_repeated_version(text):
@@ -283,46 +314,116 @@ def load_catalogue(path):
     return {t["id"]: set(t.get("sides", [])) for t in cat["topics"] if t.get("status", "active") != "retired"}
 
 
-_QUOTES = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'",
-                         "“": '"', "”": '"', "„": '"', "‟": '"'})
-OMITTED_RE = re.compile(r"^intentionally omitted\.?$", re.IGNORECASE)
+_NORMALISE = str.maketrans({
+    "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'", "‹": "'", "›": "'",  # quotes, prime, single guillemets
+    "“": '"', "”": '"', "„": '"', "‟": '"', "″": '"', "«": '"', "»": '"',  # double quotes, double prime, guillemets
+    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", "−": "-",  # hyphens, en/em dashes, minus
+    "​": None, "‌": None, "‍": None, "⁠": None, "﻿": None, "­": None,  # invisible
+})
+DASH_SPACE_RE = re.compile(r"\s*-\s*")  # 'a — b', 'a—b' and 'a - b' read the same
+# Deletion idioms: 'Intentionally Omitted.', '[Intentionally Omitted]', 'Reserved.', '[Reserved]' (any case)
+OMITTED_RE = re.compile(r"^\[?\s*(?:intentionally\s+omitted|reserved)\s*\.?\s*\]?\s*\.?$", re.IGNORECASE)
+SENTENCE_END_RE = re.compile(r"[.!?][\"')\]]*(?=\s|$)")
+SENTENCE_START_RE = re.compile(r"^(?:\([A-Za-z0-9]{1,4}\)\s*)?[\"'(\[]*[A-Z]")  # '(a) The ...' starts a sentence
+WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*")
+MIN_SENTENCE_WORDS = 8
+# Party role names an agreement may define in its own words; normalised to one token per role for the comparison
+ROLE_RE = re.compile(r"\b(?:the\s+)?(receiving party|recipient|receiver|disclosing party|discloser)\b")
+ROLE_TOKEN = {"receiving party": "<receiving-party>", "recipient": "<receiving-party>",
+              "receiver": "<receiving-party>", "disclosing party": "<disclosing-party>",
+              "discloser": "<disclosing-party>"}
 
 
 def normalise_wording(text):
-    """Whitespace collapsed and curly quotes made straight, so wording compares the way a reader reads it."""
-    return " ".join((text or "").translate(_QUOTES).split())
+    """Whitespace collapsed; quote, prime, guillemet and dash styles unified; zero-width characters removed: wording
+    compares the way a reader reads it."""
+    return DASH_SPACE_RE.sub("-", " ".join((text or "").translate(_NORMALISE).split()))
+
+
+def adds_full_sentence(text):
+    """True when the text holds at least one full sentence: a capitalised run of MIN_SENTENCE_WORDS or more words
+    ending in . ! or ?. A phrase completing the agreement's own sentence is not one."""
+    t, start = normalise_wording(text), 0
+    for m in SENTENCE_END_RE.finditer(t):
+        segment, start = t[start:m.end()].strip(), m.end()
+        if SENTENCE_START_RE.match(segment) and len(WORD_RE.findall(segment)) >= MIN_SENTENCE_WORDS:
+            return True
+    return False
 
 
 def whole_clause_text(edit):
     """The new text of an edit that writes a whole clause, else None.
 
-    A whole clause is an insertion ('after' + 'insert') or a whole-paragraph replacement ('find' '*' with a non-empty
-    'replace'). A surgical find/replace inside a paragraph, a deletion, a comment-only entry and the deletion idiom
-    'Intentionally Omitted.' are not whole-clause wording."""
-    if edit.get("after") and edit.get("insert"):
+    A whole clause is a whole-paragraph replacement ('find' '*' with a non-empty 'replace') or an insertion ('after' +
+    'insert') that adds at least one full sentence. An inserted phrase, a surgical find/replace inside a paragraph, a
+    deletion, a comment-only entry and the deletion idioms (OMITTED_RE) are not whole-clause wording."""
+    if edit.get("after") and isinstance(edit.get("insert"), str) and adds_full_sentence(edit["insert"]):
         return edit["insert"]
-    if edit.get("find") == "*" and edit.get("replace") and not OMITTED_RE.match(edit["replace"].strip()):
+    if edit.get("find") == "*" and isinstance(edit.get("replace"), str) and edit["replace"].strip() \
+            and not OMITTED_RE.match(edit["replace"].strip()):
         return edit["replace"]
     return None
 
 
-def check_plan(plan, topics):
+def _comparable(text):
+    return normalise_wording(text).lower()
+
+
+def _model_key(model_language):
+    """The model language as compared: lower case, without its leading and trailing punctuation and whitespace."""
+    return re.sub(r"^[\W_]+|[\W_]+$", "", _comparable(model_language))
+
+
+def _roles(text):
+    return ROLE_RE.sub(lambda m: ROLE_TOKEN[m.group(1)], text)
+
+
+def check_plan_report(plan, topics, house_topics=()):
     """Design rule 5.7-14: a whole clause written for a topic that has model language uses it word for word.
 
-    topics = the parsed playbook's topics. Returns (checked, violations): checked = whole-clause edits whose topic
-    has model language; violations = [{edit, topic, reason}] (edit = index in plan['edits'], from 0)."""
-    model = {t["id"]: normalise_wording(t["model_language"]) for t in topics if t.get("model_language")}
-    checked, violations = 0, []
+    topics = the parsed playbook's topics; house_topics = topic ids with a house position (the attorney's position
+    replaces the playbook's there, so its model language is not enforced). Returns {checked, violations, warnings,
+    unchecked, skipped}; each list entry is {edit, topic, reason} (edit = index in plan['edits'], from 0)."""
+    known = {t["id"] for t in topics}
+    model = {t["id"]: _model_key(t["model_language"]) for t in topics if t.get("model_language")}
+    house = set(house_topics)
+    rep = {"checked": 0, "violations": [], "warnings": [], "unchecked": [], "skipped": []}
     for i, edit in enumerate(plan.get("edits", [])):
-        topic = edit.get("topic")
-        text = whole_clause_text(edit) if topic in model else None
+        text = whole_clause_text(edit)
         if text is None:
             continue
-        checked += 1
-        if model[topic] not in normalise_wording(text):
-            violations.append({"edit": i, "topic": topic,
-                               "reason": "the clause does not contain the playbook's model language word for word"})
-    return checked, violations
+        topic = edit.get("topic")
+        if not topic:
+            rep["unchecked"].append({"edit": i, "topic": None, "reason": "the whole clause has no topic, so its "
+                                     "wording cannot be checked against the playbook's model language"})
+            continue
+        if topic not in known:
+            rep["unchecked"].append({"edit": i, "topic": topic, "reason": f"topic {topic} is not in the playbook, so "
+                                     "the clause's wording cannot be checked against model language"})
+            continue
+        if topic not in model or not model[topic]:
+            continue  # no model language for the topic: drafted wording is allowed (the comment says so)
+        if topic in house:
+            rep["skipped"].append({"edit": i, "topic": topic, "reason": "the topic has a house position, which "
+                                   "replaces the playbook's position and its model language"})
+            continue
+        rep["checked"] += 1
+        clause, key = _comparable(text), model[topic]
+        if key in clause:
+            continue
+        if _roles(key) in _roles(clause):
+            rep["warnings"].append({"edit": i, "topic": topic, "reason": "the clause uses the model language with "
+                                    "other party role names; confirm they are the agreement's own defined terms"})
+            continue
+        rep["violations"].append({"edit": i, "topic": topic,
+                                  "reason": "the clause does not contain the playbook's model language word for word"})
+    return rep
+
+
+def check_plan(plan, topics, house_topics=()):
+    """(checked, violations) of check_plan_report."""
+    rep = check_plan_report(plan, topics, house_topics)
+    return rep["checked"], rep["violations"]
 
 
 def main(argv=None):
@@ -336,6 +437,9 @@ def main(argv=None):
     ap.add_argument("--check-plan", metavar="EDIT_PLAN.json",
                     help="instead of printing the playbook, check the edit plan: every whole clause written for a topic "
                          "with model language must contain it verbatim (exit 4 lists the violations)")
+    ap.add_argument("--baseline", action="store_true",
+                    help="the playbook is the Spaarke baseline: standards_line is the baseline line (automatic for a "
+                         "shipped references/baseline-*.md)")
     a = ap.parse_args(argv)
     try:
         with open(a.playbook, encoding="utf-8-sig") as f:
@@ -355,21 +459,23 @@ def main(argv=None):
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
+    if a.baseline or is_shipped_baseline(a.playbook):
+        result["baseline"] = True
+        result["standards_line"] = baseline_standards_line(result["meta"].get("version"), result["meta"].get("side"),
+                                                           a.side)
+    plan = None
     if a.check_plan:
         try:
             with open(a.check_plan, encoding="utf-8-sig") as f:
                 plan = json.load(f)
             if not isinstance(plan, dict) or not isinstance(plan.get("edits", []), list):
                 raise ValueError("the edit plan must be an object with an 'edits' list")
+            bad = [i for i, e in enumerate(plan.get("edits", [])) if not isinstance(e, dict)]
+            if bad:
+                raise ValueError(f"edits {bad} are not objects")
         except (OSError, ValueError) as ex:
             print(json.dumps({"error": f"edit plan {a.check_plan}: {ex}"}), file=sys.stderr)
             return 2
-        checked, violations = check_plan(plan, result["topics"])
-        sys.stdout.reconfigure(encoding="utf-8")
-        print(json.dumps({"checked": checked, "violations": violations}, ensure_ascii=False, indent=1))
-        for v in violations:
-            print(f"edits[{v['edit']}] topic {v['topic']}: {v['reason']}", file=sys.stderr)
-        return 4 if violations else 0
     if a.profile:
         # Problems in the profile never fail the parse: the playbook is valid, so the review goes on without them.
         try:
@@ -379,6 +485,15 @@ def main(argv=None):
             found = ([], [], [f"profile {a.profile} could not be read ({type(ex).__name__}: {ex}); "
                               f"no house positions applied"])
         apply_house_positions(result, *found)
+    if plan is not None:
+        rep = check_plan_report(plan, result["topics"], [h["topic"] for h in result.get("house_positions", [])])
+        if a.profile:
+            rep["house_position_warnings"] = result["house_position_warnings"]
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+        for v in rep["violations"]:
+            print(f"edits[{v['edit']}] topic {v['topic']}: {v['reason']}", file=sys.stderr)
+        return 4 if rep["violations"] else 0
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
