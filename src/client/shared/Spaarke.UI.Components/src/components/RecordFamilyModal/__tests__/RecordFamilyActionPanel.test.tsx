@@ -47,6 +47,8 @@ const oneTimeText = (columns: string) =>
 const MATTER = 'aaaaaaaa-0000-0000-0000-000000000001';
 const EVENT_A = 'eeeeeeee-0000-0000-0000-00000000000a';
 const EVENT_B = 'eeeeeeee-0000-0000-0000-00000000000b';
+const DOC_A = 'dddddddd-0000-0000-0000-00000000000a';
+const DOC_B = 'dddddddd-0000-0000-0000-00000000000b';
 const INVOICE_A = 'ffffffff-0000-0000-0000-00000000000c';
 
 const SOURCE = { table: 'sprk_matter', id: MATTER };
@@ -103,7 +105,7 @@ const emailLinkSkip = (recordId: string, column: string) => ({
   recordId,
 });
 const emailLinkText = (who: string, columns: string) =>
-  `${who} a link field that this update does not change, because an email document's links follow its email: ${columns}.`;
+  `${who} ${columns.includes(', ') ? 'link fields that this update does not' : 'a link field that this update does not'} change, because an email document's links follow its email: ${columns}.`;
 
 const CHANGE_A = {
   recordId: EVENT_A,
@@ -322,9 +324,9 @@ describe('RecordFamilyActionPanel', () => {
       preview: () =>
         previewBody([CHANGE_A], {
           fieldResults: [
-            emailLinkSkip(EVENT_A, 'sprk_relatedmatter'),
-            emailLinkSkip(EVENT_A, 'sprk_relatedproject'),
-            emailLinkSkip(EVENT_B, 'sprk_relatedmatter'),
+            emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+            emailLinkSkip(DOC_A, 'sprk_relatedproject'),
+            emailLinkSkip(DOC_B, 'sprk_relatedmatter'),
           ],
           warnings: [emailLinkWarning('sprk_relatedmatter'), emailLinkWarning('sprk_relatedproject')],
         }),
@@ -344,8 +346,8 @@ describe('RecordFamilyActionPanel', () => {
       preview: () =>
         previewBody([CHANGE_A], {
           fieldResults: [
-            emailLinkSkip(EVENT_A, 'sprk_relatedmatter'),
-            emailLinkSkip(EVENT_A.toUpperCase(), 'SPRK_RELATEDMATTER'),
+            emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+            emailLinkSkip(DOC_A.toUpperCase(), 'SPRK_RELATEDMATTER'),
           ],
         }),
     });
@@ -360,7 +362,7 @@ describe('RecordFamilyActionPanel', () => {
         previewBody([CHANGE_A], {
           skippedRuleCount: 1,
           oneTimeRuleColumns: ['sprk_a'],
-          fieldResults: [emailLinkSkip(EVENT_B, 'sprk_relatedmatter')],
+          fieldResults: [emailLinkSkip(DOC_B, 'sprk_relatedmatter')],
         }),
     });
     renderPanel({ authenticatedFetch: fetchFn });
@@ -384,11 +386,18 @@ describe('RecordFamilyActionPanel', () => {
       previewBody([CHANGE_A], { fieldResults: [] }),
       previewBody([CHANGE_A], {
         fieldResults: [
-          other(EVENT_A, 'The search index is set by the server and cannot be copied.'),
+          other(DOC_A, 'The search index is set by the server and cannot be copied.'),
           other(undefined, 'An access column is never mapped (field_mapping.push.access_column_not_mapped).'),
-          other(EVENT_B, 'Skipped (field_mapping.push.something_else).'),
+          other(DOC_B, 'Skipped (field_mapping.push.something_else).'),
         ],
         skippedRuleCount: 1,
+      }),
+      // The message mentions the code, but the entry was not skipped (or says it only in prose): not an email-document skip.
+      previewBody([CHANGE_A], {
+        fieldResults: [
+          { ...emailLinkSkip(DOC_A, 'sprk_relatedmatter'), status: 'Mapped' },
+          { ...emailLinkSkip(DOC_B, 'sprk_relatedmatter'), status: 'Error' },
+        ],
       }),
     ];
     for (const body of bodies) {
@@ -984,19 +993,25 @@ describe('recordFamilyPushService', () => {
         success: true,
         warnings: [emailLinkWarning('sprk_warned_only')],
         fieldResults: [
-          emailLinkSkip(EVENT_A, 'sprk_relatedmatter'),
-          { ...emailLinkSkip(EVENT_B, 'sprk_relatedproject') },
-          { ...emailLinkSkip(EVENT_B, 'sprk_nochild'), recordId: undefined },
-          { ...emailLinkSkip(EVENT_B, ''), targetField: '  ' },
-          { ...emailLinkSkip(EVENT_B, 'sprk_other'), errorMessage: 'No code here.' },
-          { ...emailLinkSkip(EVENT_B, 'sprk_nomsg'), errorMessage: null },
+          emailLinkSkip(DOC_A, 'sprk_relatedmatter'),
+          { ...emailLinkSkip(DOC_B, 'sprk_relatedproject') },
+          { ...emailLinkSkip(DOC_B, 'sprk_nochild'), recordId: undefined },
+          { ...emailLinkSkip(DOC_B, ''), targetField: '  ' },
+          { ...emailLinkSkip(DOC_B, 'sprk_other'), errorMessage: 'No code here.' },
+          { ...emailLinkSkip(DOC_B, 'sprk_nomsg'), errorMessage: null },
+          { ...emailLinkSkip(DOC_B, 'sprk_notskipped'), status: 'Mapped' },
+          { ...emailLinkSkip(DOC_B, 'sprk_nostatus'), status: undefined },
+          {
+            ...emailLinkSkip(DOC_B, 'sprk_prose'),
+            errorMessage: 'Mentions field_mapping.email_document_link_not_mapped in prose only.',
+          },
           null,
           'x',
         ],
       }).emailDocumentLinkSkips
     ).toEqual([
-      { recordId: EVENT_A, column: 'sprk_relatedmatter' },
-      { recordId: EVENT_B, column: 'sprk_relatedproject' },
+      { recordId: DOC_A, column: 'sprk_relatedmatter' },
+      { recordId: DOC_B, column: 'sprk_relatedproject' },
     ]);
     expect(parsePushResponse({ success: true }).emailDocumentLinkSkips).toEqual([]);
     expect(parsePushResponse({ success: true, fieldResults: 'x' }).emailDocumentLinkSkips).toEqual([]);
@@ -1007,9 +1022,9 @@ describe('recordFamilyPushService', () => {
     expect(emailDocumentLinkSkipText([])).toEqual([]);
     expect(
       emailDocumentLinkSkipText([
-        { recordId: EVENT_A, column: 'sprk_relatedproject' },
-        { recordId: EVENT_B, column: 'sprk_relatedmatter' },
-        { recordId: EVENT_B, column: 'SPRK_RELATEDPROJECT' },
+        { recordId: DOC_A, column: 'sprk_relatedproject' },
+        { recordId: DOC_B, column: 'sprk_relatedmatter' },
+        { recordId: DOC_B, column: 'SPRK_RELATEDPROJECT' },
       ])
     ).toEqual([emailLinkText('2 email documents have', 'sprk_relatedmatter, sprk_relatedproject')]);
   });

@@ -168,9 +168,9 @@ export function emailDocumentLinkSkipText(skips: readonly IEmailDocumentLinkSkip
   }
   columns.sort((a, b) => a.localeCompare(b));
   const who = children === 1 ? '1 email document has' : `${children} email documents have`;
-  return [
-    `${who} a link field that this update does not change, because an email document's links follow its email: ${columns.join(', ')}.`,
-  ];
+  const fields =
+    columns.length === 1 ? 'a link field that this update does not' : 'link fields that this update does not';
+  return [`${who} ${fields} change, because an email document's links follow its email: ${columns.join(', ')}.`];
 }
 
 /** The response, reduced to what the panel uses. Absent counts read as zero. */
@@ -309,7 +309,13 @@ function asError(raw: unknown): IPushError {
   return reasonCode ? { recordId, error: text(r.error) ?? '', reasonCode } : { recordId, error: text(r.error) ?? '' };
 }
 
-/** The email-document link skips among `fieldResults`: an entry with a child, a column and the code. Other entries are ignored. */
+/** `FieldMappingStatus.Skipped`: the `status` the server sets on a skipped `fieldResults[]` entry. */
+const FIELD_RESULT_SKIPPED = 'Skipped';
+
+/**
+ * The email-document link skips among `fieldResults`: a Skipped entry with a child, a column and the code in its parenthesised form
+ * (as the server writes it). Other entries, and prose that merely mentions the code, are ignored.
+ */
 function asEmailDocumentLinkSkips(raw: unknown): IEmailDocumentLinkSkip[] {
   if (!Array.isArray(raw)) return [];
   const skips: IEmailDocumentLinkSkip[] = [];
@@ -319,7 +325,8 @@ function asEmailDocumentLinkSkips(raw: unknown): IEmailDocumentLinkSkip[] {
     const recordId = text(r.recordId);
     const column = text(r.targetField)?.trim();
     const message = text(r.errorMessage);
-    if (!recordId || !column || !message?.includes(EMAIL_DOCUMENT_LINK_NOT_MAPPED_REASON_CODE)) continue;
+    if (r.status !== FIELD_RESULT_SKIPPED || !recordId || !column) continue;
+    if (!message?.includes(`(${EMAIL_DOCUMENT_LINK_NOT_MAPPED_REASON_CODE})`)) continue;
     skips.push({ recordId, column });
   }
   return skips;
