@@ -1918,7 +1918,7 @@ A code constant (minimum SpaarkeMaster release per procedure version) read by De
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress |
+| **Status** | Done (2026-12-06: PR #3785 merged as 9e99de6868, H7b procedure 16; #3780 closed. Reaches stamps with the next L2 Worker deploy, held until SpaarkeMaster 1.3.7.0 is published) |
 | **Urgency** | now |
 | **Filed** | 2026-12-06 (filed by unified-access-control-r2 as #3780; taken by this project, which owns H7b) |
 | **Source** | uac-r2 task 191d, owner decision OQ-1 (a): the External Collaborators unit's default team holds no field-security profile |
