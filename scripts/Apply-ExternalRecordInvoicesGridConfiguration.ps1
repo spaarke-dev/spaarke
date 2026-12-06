@@ -28,7 +28,7 @@
     truncateWithTooltip on.
 
     PROVISIONING AND RELEASE: the L2 control plane seeds this same row on a new stamp (H12b, scope
-    `external-record-invoices`) and H13 step 7g verifies it is present, active and in sync; Deploy-Release.ps1 Phase 2b
+    `external-record-invoices`) and H13 step 7h verifies it is present, active and in sync; Deploy-Release.ps1 Phase 2b
     applies and verifies it after the Documents row. The C# port of Test-Definition is
     src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/ExternalRecordInvoicesGridConfiguration.cs:
     change the lint rules in both places together.

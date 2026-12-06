@@ -35,6 +35,7 @@ import { isDevMockEnabled } from '../dev-mock';
 import { getMockDataverseGridResponse } from '../mocks/mock-service';
 import { BffDataverseClient, type AuthenticatedFetchFn } from '@spaarke/ui-components/services/BffDataverseClient';
 import type { IDataverseClient } from '@spaarke/ui-components/services/IDataverseClient';
+import { hostGridMetadataFor } from '../api/hostGridMetadata';
 
 /*
  * RUN-TIME BACKEND (task 041 — FR-17, NFR-02). The grid's base URL is the ACTIVE backend's
@@ -127,6 +128,10 @@ class ActiveBackendDataverseClient implements IDataverseClient {
   }
 
   async retrieveEntityMetadata(entityName: string) {
+    // A list whose rows are route DTOs (a record's Events, an invoice's Files) has no external module to describe it: the host
+    // answers from its own typed definition (api/hostGridMetadata.ts), and no BFF metadata call is made for it.
+    const hosted = hostGridMetadataFor(entityName);
+    if (hosted) return hosted;
     return clientForActiveBackend().retrieveEntityMetadata(entityName);
   }
 
