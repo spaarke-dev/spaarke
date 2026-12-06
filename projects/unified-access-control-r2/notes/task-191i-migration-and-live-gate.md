@@ -98,4 +98,37 @@ Dataverse read-back at ~17:45Z (`principalobjectaccess`, principal = the team, m
 
 Step 5: PASS.
 
-**Next:** step 6 (owner go given in the same message): `Set-AccessMarkerFieldSecurity.ps1` from origin/master `f17c580edf`. The dry run at ~17:40Z had no FAIL (p1–p10 OK, WOULD or INFO; (p4) 1 flagged user outside the unit until step 7). The R1 prerequisite (`309659fde5`, #2719) is an ancestor of the live build, so `-BffOmitsMarkersFromCallerCreates` is true.
+**Next (done below):** step 6.
+
+## Step 6: access-marker field security (dev, 2026-12-06)
+
+Owner go in uac-r2 on 2026-12-06 ("Run 191i steps 5–7"). Script `scripts/Set-AccessMarkerFieldSecurity.ps1` from origin/master `f17c580edf`, run from the master checkout `C:/wtsz`, with `-BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c`.
+
+- Dry run (~17:40Z): no FAIL. (p2) the External Collaborators default team is not on the reader profile; (p3) it does not hold the writer profile; (p4) INFO: 1 flagged user outside the unit (placed in step 7); (p5) no field-mapping rule, AI topic-registry row or email update field targets the columns; (p9) all 8 tables that carry `sprk_accesspermission` are in the target; (p10) both BFF app users read unmasked.
+- R1 prerequisite: `309659fde5` (#2719, email draft omits the marker on caller-written creates) is an ancestor of the live build `4ade5f9186`, so `-BffOmitsMarkersFromCallerCreates` was passed.
+- `-Apply` 17:45:25Z–17:49:11Z, exit 0. It created the profile "Spaarke Access Marker Writers" in SpaarkeMaster, added the 7 internal default teams and the 2 BFF app users, secured 10 columns (Access Permission on matter, project, work assignment, document, communication, event, to-do, agreement; `sprk_communication.sprk_isinternalonly`; `sprk_communicationthread.sprk_privacystate`) and granted both profiles on each. The masked windows were 11.3–18.5 s per column. It published the 9 tables.
+- `-Verify`: exit 0, PASS. `/healthz` 200.
+
+Step 6: PASS.
+
+## Step 7: flagged-user placement writes on (dev, 2026-12-06)
+
+Owner go in uac-r2 on 2026-12-06 ("Run 191i steps 5–7").
+
+Readiness, before the change:
+- The placement job's report-only heartbeat at 17:48Z and 17:50Z: `unit=found role=found flagged=1 wouldMove=1 unplaceable=0 otherRoles=0`.
+- The 191e guard (task 191e, merged as #3786, not yet in the live build) checks four conditions. Dev met all four, so turning placement on with the live build was safe: one business unit named "External Collaborators"; it is not `ExternalAccess:CustomerBusinessUnitId` (compared without printing the value); it has exactly one default owner team; that team holds 0 roles.
+- The user's before-state was recorded in the session's private notes, for rollback.
+
+The setting `ExternalAccess__FlaggedUserPlacement__WritesEnabled` was set to true at 17:54:05Z. The BFF restarted; `/healthz` answered 200. BEFORE notices went to the deploy list.
+
+Result:
+- The flagged user's systemuser row was modified at 17:56:03Z by the BFF's managed identity. The 17:58Z and 18:00Z heartbeats read `mode=writes flagged=1 placed=1 moved=0 otherRoles=0 failed=0 unverified=0`. The 17:56Z run's own heartbeat is not in App Insights (information-level traces are likely sampled); the Dataverse read-back below is the evidence.
+- Dataverse read-back: the user is in business unit `cc8d322f-0bf1-f111-a5ed-002248359bb2` (External Collaborators). Its only direct role is "Spaarke External Collaborator" (`c40baa44-0bf1-f111-a5ed-3833c5eb8024`), assigned from that unit. Its only team is the unit's default team `ce8d322f-0bf1-f111-a5ed-002248359bb2`.
+- Secure census: the 17:15, 17:30 and 17:45Z runs each reported 9 Placement findings for this user (outside the unit, 3 roles from another unit, lineage depth above Basic ×4, another owner team). The 18:00:08Z run reports **0 Placement findings**. Its other 24 findings are the known pre-existing `HumanPrincipalReachesSecureBusinessUnit` lines for the same two internal users since candidate 58.
+- Field-lock check (read-only, impersonated GET of a Standard matter the External team share reaches): admin reads `sprk_accesspermission` = 100000000; the internal non-admin test user reads 100000000; the placed flagged user reads `null` (masked) while it can read the row.
+- Exceptions since the restart: one burst of 9 `RedisTimeoutException` (scheduler lease) at 17:55:05Z, during the restart; none after.
+
+Step 7: PASS.
+
+**Next:** ebilling-r1 task 121's written agreement (sent to ebilling-r1 2026-12-06 with conditions; quoted in `notes/decisions.md`). Steps 8–11 (re-own writes and the rest) and 191j each need an owner go.
