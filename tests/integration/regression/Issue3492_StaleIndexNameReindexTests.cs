@@ -47,6 +47,7 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     private readonly FakeDataverse _dataverse = new();
     private readonly Mock<IRagService> _rag = new(MockBehavior.Strict);
     private readonly List<(string Tenant, string Item, string? Document, string? Index)> _chunkRemovals = [];
+    private readonly List<object?> _stampAtRemoval = [];
     private readonly Mock<JobSubmissionService> _queue;
     private readonly List<JobContract> _queued = [];
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 6, 2, 50, 0, TimeSpan.Zero));
@@ -71,15 +72,19 @@ public sealed class Issue3492_StaleIndexNameReindexTests
     {
         var setup = _rag.Setup(r => r.DeleteSupersededFileChunksAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()));
+        void Record(string t, string i, string? d, string? x)
+        {
+            _chunkRemovals.Add((t, i, d, x));
+            _stampAtRemoval.Add(d is null ? null : _dataverse.Row(Guid.Parse(d))["sprk_searchindexname"]);
+        }
+
         if (throws is not null)
         {
-            setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => _chunkRemovals.Add((t, i, d, x)))
-                .ThrowsAsync(throws);
+            setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => Record(t, i, d, x)).ThrowsAsync(throws);
             return;
         }
 
-        setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => _chunkRemovals.Add((t, i, d, x)))
-            .ReturnsAsync(returns);
+        setup.Callback<string, string, string?, string?, CancellationToken>((t, i, d, x, _) => Record(t, i, d, x)).ReturnsAsync(returns);
     }
 
     private static Guid Doc(int n) => Guid.Parse($"{n:x8}-3492-4000-8000-000000000001");
@@ -157,6 +162,7 @@ public sealed class Issue3492_StaleIndexNameReindexTests
 
         _chunkRemovals.Should().Equal([(Tenant, "item-1", Doc(1).ToString("D"), Retired)],
             "the stamp is the only pointer to the old chunks, so they are removed before it is cleared");
+        _stampAtRemoval.Should().Equal([Retired], "the removal runs while the row still names the retired index");
         Value<int>(result, "oldChunksRemoved").Should().Be(3);
     }
 
@@ -167,15 +173,17 @@ public sealed class Issue3492_StaleIndexNameReindexTests
         _dataverse.Add(Doc(2), indexed: true, indexName: "spaarke-file-index");
         _dataverse.Add(Doc(3), indexed: true, indexName: Current);
         _dataverse.Add(Doc(4), indexed: true, indexName: "Spaarke-Files-Index");      // Dataverse compares text without letter case
+        _dataverse.Add(Doc(8), indexed: true, indexName: " " + Current);            // listed as stale, and handled, not skipped
         _dataverse.Add(Doc(5), indexed: false, indexName: null);
         _dataverse.Add(Doc(6), indexed: null, indexName: null);
         _dataverse.Add(Doc(7), indexed: true, indexName: Retired, state: 1);        // inactive
 
         var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 
-        Value<int>(result, "staleFound").Should().Be(2);
-        _queued.Select(j => Payload(j).DocumentId).Should().BeEquivalentTo([Doc(1).ToString(), Doc(2).ToString()]);
-        _dataverse.Updated.Should().BeEquivalentTo([Doc(1), Doc(2)]);
+        Value<int>(result, "staleFound").Should().Be(3);
+        Value<int>(result, "alreadyCurrent").Should().Be(0);
+        _queued.Select(j => Payload(j).DocumentId).Should().BeEquivalentTo([Doc(1).ToString(), Doc(2).ToString(), Doc(8).ToString()]);
+        _dataverse.Updated.Should().BeEquivalentTo([Doc(1), Doc(2), Doc(8)]);
         _dataverse.Row(Doc(3))["sprk_searchindexed"].Should().Be(true);
         _dataverse.Row(Doc(7))["sprk_searchindexed"].Should().Be(true);
     }
@@ -209,11 +217,18 @@ public sealed class Issue3492_StaleIndexNameReindexTests
 
     // ── the old chunks ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact]
-    public async Task ExecuteAsync_TheRetiredIndexIsNotAllowListed_SkipsTheRemovalAndStillReindexes()
+    public static TheoryData<Exception> UnreachableIndexes => new()
+    {
+        new SdapProblemException("INDEX_NOT_ALLOWED", "Index not allowed"),
+        new Azure.RequestFailedException(404, "The index was not found."),
+    };
+
+    [Theory]
+    [MemberData(nameof(UnreachableIndexes))]
+    public async Task ExecuteAsync_TheRetiredIndexIsNotAllowListedOrGone_SkipsTheRemovalAndStillReindexes(Exception unreachable)
     {
         _dataverse.Add(Doc(1), indexed: true, indexName: Retired);
-        RemovingOldChunks(throws: new SdapProblemException("INDEX_NOT_ALLOWED", "Index not allowed"));
+        RemovingOldChunks(throws: unreachable);
 
         var result = await CreateJob().ExecuteAsync(Run(), CancellationToken.None);
 

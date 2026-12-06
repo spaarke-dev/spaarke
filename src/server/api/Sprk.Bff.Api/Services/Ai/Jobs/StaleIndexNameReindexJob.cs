@@ -253,9 +253,11 @@ public sealed class StaleIndexNameReindexJob : IScheduledJob
             return;
         }
 
+        // The same comparison as the listing (whole value, letter case ignored), so a row the listing keeps returning is never
+        // skipped here run after run.
         var staleName = stamp.GetAttributeValue<string>(IndexNameColumn);
         if (stamp.GetAttributeValue<bool?>(IndexedColumn) != true
-            || (!string.IsNullOrWhiteSpace(staleName) && string.Equals(staleName.Trim(), work.CurrentIndex, StringComparison.OrdinalIgnoreCase)))
+            || string.Equals(staleName, work.CurrentIndex, StringComparison.OrdinalIgnoreCase))
         {
             counts.AlreadyCurrent++;
             return;
