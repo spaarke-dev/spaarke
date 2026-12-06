@@ -34,4 +34,17 @@ Script and raw output are outside the repo (session scratchpad `inv191i.ps1`, `i
 
 **Escalation triggers checked.** Hierarchy security is off, and no Deep role is assigned from another unit that a move would leave in place. Neither stop condition fired.
 
-**Next:** step 2 (owner go): `Set-ExternalCollaboratorRole.ps1` dry run, then `-Apply` and `-Verify`.
+## Step 2: External Collaborators unit and role (dev, 2026-12-06)
+
+Owner go in uac-r2 on 2026-12-06 ("yes proceed", in answer to "the go for 191i step 2"). Script `scripts/Set-ExternalCollaboratorRole.ps1` and `config/external-collaborator-role.json` from master 389364da16 (unchanged at origin/master f816144132), run from the master checkout `C:/wtrib`.
+
+| Run (UTC) | Mode | Result |
+|---|---|---|
+| ~00:20 | dry run | Plan: create the unit as a direct child of the root; create the role in it (isinherited 1); 105 declared privileges (51 lineage at Basic, 10 catalog at Global, 44 platform); 17 never tables. Gaps now: BU MISSING, ROLE MISSING. No user, team, share or profile in the plan. |
+| 00:22:03 | `-Apply` | CREATED the unit `External Collaborators` (`cc8d322f-0bf1-f111-a5ed-002248359bb2`) under the root. CREATED the role `Spaarke External Collaborator` (`c40baa44-0bf1-f111-a5ed-3833c5eb8024`) in it. REMOVED 2 platform-injected privileges outside the file (`prvCreateSharePointData`, `prvWriteSharePointData`). GAP AFTER: none. Exit 0. |
+| 00:26:48 | `-Verify` | PASS. Unit parent = root, no container. Role isinherited 1, 0 copies, 0 user holders, 0 team holders, 105 privileges. Exit 0. |
+| 00:28:23 | `-Verify` | PASS, same read-back (re-run for the privilege cache lag). Exit 0. |
+
+Nothing else changed: no user moved, no role assigned, no share or field-security profile touched (that is steps 3 onward).
+
+**Next:** step 3 (its own owner go): reader column profiles for the new unit's default team (existing `-Apply` re-runs; never the Stored File profile), then `-Verify`.
