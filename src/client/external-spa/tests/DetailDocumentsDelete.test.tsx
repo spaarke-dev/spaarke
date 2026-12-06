@@ -165,8 +165,27 @@ interface DocRow {
   createdon: string;
   _sprk_createdbycontact_value?: string;
   _sprk_createdbyperson_value?: string;
-  /** #3433: the row's own delete answer (a Dataverse-decided caller's rows); `unknown` so a malformed value can be sent. */
+  /** #3433, D-58 (#3744): the row's own delete answer; `unknown` so a malformed value can be sent. A row that does not name it
+   *  gets the server's answer (`withServerRowAnswers`); name it `undefined` to send a row without one. */
   canDelete?: unknown;
+}
+
+/**
+ * The BFF's per-row `canDelete` (D-58, #3744: written on every document row for every caller), as these fixtures' server answers
+ * it: the list-level answer AND the row being the signed-in caller's own (`ME`'s contact stamp or `SYSTEM_USER`'s person stamp),
+ * filed nowhere else. A row that names its own `canDelete` (even `undefined`) is sent as it is.
+ */
+function withServerRowAnswers(rows: DocRow[], listCanDelete: boolean | null | undefined): DocRow[] {
+  return rows.map(row =>
+    'canDelete' in row
+      ? row
+      : {
+          ...row,
+          canDelete:
+            listCanDelete === true &&
+            (row._sprk_createdbycontact_value === ME || row._sprk_createdbyperson_value === SYSTEM_USER),
+        }
+  );
 }
 
 const doc = (n: number, name: string, stamps: Partial<DocRow> = {}): DocRow => ({
@@ -567,7 +586,10 @@ describe('delete own document', () => {
         if (at >= 0) live.splice(at, 1);
         return answer;
       }
-      if (/\/documents$/.test(path)) return canDelete === null ? { value: [...live] } : { value: [...live], canDelete };
+      if (/\/documents$/.test(path)) {
+        const value = withServerRowAnswers(live, canDelete);
+        return canDelete === null ? { value } : { value, canDelete };
+      }
       throw new Error(`unexpected BFF call ${path}`);
     });
   }
@@ -649,17 +671,18 @@ describe('delete own document', () => {
     SLOW
   );
 
-  // #3433: for a Dataverse-decided caller the BFF answers the per-row half too (the delete route's check of Dataverse's Delete on
-  // THAT row). With the list's canDelete true and the creator stamp the caller's, only a row whose own canDelete is absent or
-  // true offers Delete; a row the BFF says false (the privilege's depth does not reach it) is hidden, never offered to fail.
+  // #3433, D-58 (#3744): the BFF answers every row's own canDelete (the delete route's own row decision: the stamp, Read on EVERY
+  // record the document is filed under, and for a Dataverse-decided caller Dataverse's Delete on the row). With the list's
+  // canDelete true and the creator stamp the caller's, only a row whose own canDelete is an explicit true offers Delete; false,
+  // absent, null or anything else hides it, so the creator stamp alone never offers a Delete the route would refuse.
   it(
-    "a row's own canDelete narrows the list's: false hides Delete, true or absent keeps it",
+    "a row's own canDelete decides: only an explicit true offers Delete; false, absent, null or malformed hide it",
     async () => {
       installList(
         [
           doc(1, 'Granted.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: true }),
           doc(2, 'Denied.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: false }),
-          doc(3, 'NotSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER }),
+          doc(3, 'NotSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: undefined }),
           doc(4, 'NullSaid.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: null }),
           doc(5, 'Odd.pdf', { _sprk_createdbyperson_value: SYSTEM_USER, canDelete: 'true' }),
           doc(6, 'TheirsButTrue.pdf', { _sprk_createdbyperson_value: STAFF, canDelete: true }),
@@ -671,13 +694,38 @@ describe('delete own document', () => {
       await documentRow('Granted.pdf');
 
       expect(await findDeleteDoc('Granted.pdf', screen)).toBeTruthy();
-      expect(deleteDoc('NotSaid.pdf')).not.toBeNull();
-      expect(deleteDoc('NullSaid.pdf')).not.toBeNull();
       expect(deleteDoc('Denied.pdf')).toBeNull();
-      expect(deleteDoc('Odd.pdf')).toBeNull(); // only an explicit true (or nothing said) allows
+      expect(deleteDoc('NotSaid.pdf')).toBeNull(); // D-58: a row without its own answer offers no Delete
+      expect(deleteDoc('NullSaid.pdf')).toBeNull();
+      expect(deleteDoc('Odd.pdf')).toBeNull(); // only an explicit true allows
       expect(deleteDoc('TheirsButTrue.pdf')).toBeNull(); // the row answer never stands in for the creator stamp
       // Row actions are named for their row since #3612 (#2961): "Delete <document name>".
-      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(3);
+      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(1);
+    },
+    SLOW
+  );
+
+  // D-58 (#3744): a contact's own upload that staff also filed under a record the contact cannot read. The BFF says false for
+  // that row (DELETE /documents/{id} would answer 403); the contact's other upload, filed only here, says true.
+  it(
+    "the caller's own row the BFF says false (also filed under a record they cannot read) offers no Delete; true does",
+    async () => {
+      installList(
+        [
+          doc(1, 'AlsoUnderAMatter.pdf', { _sprk_createdbycontact_value: ME, canDelete: false }),
+          doc(2, 'OnlyHere.pdf', { _sprk_createdbycontact_value: ME, canDelete: true }),
+          doc(3, 'NoAnswer.pdf', { _sprk_createdbycontact_value: ME, canDelete: undefined }),
+        ],
+        undefined,
+        true
+      );
+      renderLibrary(asContact);
+      await documentRow('OnlyHere.pdf');
+
+      expect(await findDeleteDoc('OnlyHere.pdf', screen)).toBeTruthy();
+      expect(deleteDoc('AlsoUnderAMatter.pdf')).toBeNull();
+      expect(deleteDoc('NoAnswer.pdf')).toBeNull(); // the creator stamp alone never offers Delete
+      expect(screen.getAllByRole('button', { name: /^Delete .+\.pdf$/ })).toHaveLength(1);
     },
     SLOW
   );
@@ -1145,7 +1193,7 @@ function installDetailNet(key: GridKey, net: DetailNet): void {
     }
     if (/\/documents$/.test(path)) {
       return {
-        value: [...liveDocuments],
+        value: withServerRowAnswers(liveDocuments, net.documentsCanDelete),
         ...(net.documentsCanCreate === undefined ? {} : { canCreate: net.documentsCanCreate }),
         ...(net.documentsCanDelete === undefined ? {} : { canDelete: net.documentsCanDelete }),
       };

@@ -11,7 +11,9 @@
  *       - a systemuser principal matches `createdbyperson` = its systemuser id, OR `createdbycontact` = its linked contact;
  *       - a row with neither stamp (older than task 030, or filed by staff) is nobody's, and an empty id never matches.
  *     Names are never compared. A caller whose identity is not known shows no Delete at all. For a caller whose access
- *     Dataverse decides, a row also carries its own `canDelete` (#3433, `rowDeleteAllowed`), which can only hide Delete.
+ *     Dataverse decides, an event row also carries its own `canDelete` (#3433, `rowDeleteAllowed`), which can only hide
+ *     Delete. Every document row carries its own `canDelete` for every caller (D-58, #3744, `documentRowDeleteOffered`), and
+ *     only an explicit `true` offers Delete.
  *
  *  2. WHAT TO SAY WHEN THE SERVER REFUSES. `deleteFailureOf` maps the delete routes' answers to a user message:
  *       204 success; 403 uniform refusal (not yours / no Read on the parent / absent - one answer, no oracle);
@@ -88,6 +90,19 @@ export function isCreatedByCaller(row: CreatorStamps, caller: CallerIdentity | n
  */
 export function rowDeleteAllowed(row: { canDelete?: unknown }): boolean {
   return row.canDelete === undefined || row.canDelete === null || row.canDelete === true;
+}
+
+/**
+ * D-58 (#3744): whether a DOCUMENT list row offers Delete on its own answer. The BFF writes every document row's `canDelete` for
+ * every caller: the delete route's own row decision (the creator stamp, Read on EVERY record the document is filed under —
+ * staff may also have filed it under a record the caller cannot read — and, for a Dataverse-decided caller, Dataverse's Delete
+ * on the row). Only an explicit `true` offers Delete; `false`, absent (an older BFF, or a row the server did not answer) or any
+ * other value hides it, so the creator stamp alone never offers a Delete the route would refuse with 403. Callers still AND it
+ * with the list-level answer and `isCreatedByCaller`, and the server re-checks every delete. (Event rows keep
+ * `rowDeleteAllowed`: their per-row answer is written for a Dataverse-decided caller only.)
+ */
+export function documentRowDeleteOffered(row: { canDelete?: unknown }): boolean {
+  return row.canDelete === true;
 }
 
 /**

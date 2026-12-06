@@ -105,10 +105,10 @@ export interface ODataDocument extends CreatorStamps {
    */
   hasFile?: boolean;
   /**
-   * #3433: the BFF's per-row answer for the delete route, written for a caller whose access Dataverse decides only (the list-level
-   * `canDelete`, the creator stamp, and Dataverse's Delete on THIS row). Absent for every other caller (their per-row rule is
-   * the creator stamp), and on the caller's own rows of a list above the BFF's row limit (the route decides). It only narrows: Delete needs the list's `canDelete === true` AND the stamp AND this not being
-   * anything but absent / null / `true` (`rowDeleteAllowed`).
+   * #3433, D-58 (#3744): the BFF's per-row answer for the delete route, written on every row for every caller: the list-level
+   * `canDelete` AND the route's own row decision (the creator stamp, Read on EVERY record the document is filed under, and for a
+   * Dataverse-decided caller Dataverse's Delete on THIS row). Delete needs the list's `canDelete === true` AND the stamp AND this
+   * being an explicit `true` (`documentRowDeleteOffered`): absent (an older BFF) or null hides Delete.
    */
   canDelete?: boolean | null;
 }
@@ -279,8 +279,9 @@ interface ODataCollectionResponse<T> {
   /**
    * Document lists (R4 D-27, #2962) and event lists (R4 review F1): whether the delete route would admit the caller at the
    * list level (Read on the record, the workforce role's Delete on the row kind, and for a Dataverse-decided caller its
-   * Delete privilege). Per-row ownership is still the client's check; for a Dataverse-decided caller each row also carries its
-   * own `canDelete` (#3433, `rowDeleteAllowed`). A BFF that predates it omits it: absent is "not said", never "can".
+   * Delete privilege). Per-row ownership is still the client's check; each document row also carries its own `canDelete` (D-58,
+   * #3744, `documentRowDeleteOffered`), and for a Dataverse-decided caller each event row (#3433, `rowDeleteAllowed`). A BFF
+   * that predates it omits it: absent is "not said", never "can".
    */
   canDelete?: boolean;
   /**
