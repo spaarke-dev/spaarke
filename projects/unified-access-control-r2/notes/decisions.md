@@ -502,3 +502,12 @@ The owner chose **(a)**. The External Collaborators unit's default team is on no
 - 191i step 3 is a no-op on dev: the team holds no profile today (`Set-ExternalCollaboratorRole.ps1 -Verify` PASS, 2026-12-06 00:26Z and 00:28Z).
 - Code: every script that puts "every default team" on a reader profile must skip this unit, as it skips the ontology writer unit (one shared helper, `scripts/common/OntologyWriterUnit.ps1`, extended to a reserved set). The access-marker target's (p2) must expect this team OFF the reader profile. Until that change merges, nobody runs `Set-RecordCreatorPersonSchema.ps1 -Apply` (or another every-default-team `-Apply`) on dev without first checking it skips this unit.
 - OQ-2 (the role's model-driven-app metadata privileges) is still open; the owner's SPA-only fact bears on it.
+
+## 191e: the External-team share synchronizer on an ambiguous External Collaborators unit (main session, 2026-12-06)
+
+Fix of the placement unit lookup (branch fix/uac-191e-placement-unit-guard). The lookup reports one of four reasons when the unit is not usable: name collision, the configured customer unit, not exactly one default owner team, or a role on the default team. Decided by the main session under the round-75 rule, because it is consistent with fail closed:
+
+- **Name collision, or the configured customer unit:** the whole pass is refused, with no grant, revoke or re-own. With the customer unit, the "External team" would be the customer's own team, so a revoke would strip internal access.
+- **Team count, or a role on the team:** REVOKES ONLY. External-team share revokes run when exactly one default team is identified, and flagged users' own share revokes always run. No grant and no re-own; the status is Incomplete, with an Error each pass. Revoking is the safe direction; stopping revokes too would leave stale external access in place until an administrator fixed the unit.
+- **Record ownership:** a flagged creator is refused (ActingUserUnresolved) when the configured customer unit is one of the External unit's candidates.
+- **Census:** it keeps grading every other drift against the candidate unit, so one problem never hides the rest.
