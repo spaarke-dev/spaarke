@@ -211,6 +211,23 @@ class GateTests(unittest.TestCase):
         self.assertEqual(fm["metadata"]["version"], "1.0.0-rc.1")
         self.assertEqual(self.stamp_problems(), [])
 
+    def test_version_stamp_must_fire_when_the_skill_names_itself_with_another_version(self):
+        """The defect: legal-hold's SKILL.md hard-coded 'spaarke-legal-hold-review v0.1.0' beside the stamped one."""
+        self.put("SKILL.md", VALID_MD.replace("# Sample", "# Sample\n- Skill: spaarke-sample-skill v0.1.0"))
+        self.put("references/x.md", "Provenance · Skill: spaarke-sample-skill v0.9.\n")
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        problems = self.stamp_problems()
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("SKILL.md" in p and "spaarke-sample-skill v0.1.0" in p for p in problems), problems)
+        self.assertTrue(any("x.md" in p and "spaarke-sample-skill v0.9'" in p for p in problems), problems)
+
+    def test_version_stamp_must_not_fire_on_the_stamped_self_name_or_another_skill(self):
+        self.put("SKILL.md", VALID_MD.replace("# Sample", "# Sample\n- Skill: spaarke-sample-skill v{{version}}.\n"
+                                              "Same as spaarke-other-skill v0.1.0, or <name> v<version>; "
+                                              "not spaarke-sample-skill-two v0.2."))
+        gates.stamp_version(self.skill, "1.0.0-rc.1")
+        self.assertEqual(self.stamp_problems(), [])
+
     def test_lint_without_a_version_does_not_check_the_stamp(self):
         self.assertEqual(gates.lint_skill(self.skill, TOPICS), [])  # callers that pass no version are unchanged
 

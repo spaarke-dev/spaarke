@@ -66,7 +66,7 @@ Start with:
 - Document reviewed: its title
 - Playbook applied: name and version, and where it came from
 - Review protocol: Spaarke Review Method v1.0 · Verification code: SRM-1110-A
-- Skill: spaarke-legal-hold-review v0.1.0
+- Skill: spaarke-legal-hold-review v{{version}}
 - Scope and limitations: what you could see, gaps, and the playbook's status note
 ```
 

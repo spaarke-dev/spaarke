@@ -105,8 +105,8 @@ class CustomInstructionTests(unittest.TestCase):
 class ReadMeTests(unittest.TestCase):
     def test_names_the_package_version_and_carries_no_disclaimer_or_test_wording(self):
         with tempfile.TemporaryDirectory() as tmp:
-            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "1.0-rc1")))
-        self.assertIn("Individual base, version 1.0-rc1.", text)
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "1.0.0-rc.1")))
+        self.assertIn("Individual base, version 1.0.0-rc.1.", text)
         for needle in ("legal advice", "attorney review", "attorney-approved", "test positions", "MVP", "POC"):
             self.assertNotIn(needle, text)
 
@@ -180,7 +180,9 @@ class AgentRecipeTests(unittest.TestCase):
     def test_recipe_holds_the_instructions_verbatim_with_their_character_count(self):
         for key, a in pd.AGENTS.items():
             with self.subTest(agent=key), tempfile.TemporaryDirectory() as tmp:
-                text = read(os.path.join(ROOT, a["instructions"])).rstrip("\n") + "\n"
+                import build_package as bp
+                text = bp.recipe_text(key)  # what the package build renders: the version stamped in
+                self.assertNotIn("{{version}}", text)
                 path = pd.render_recipe(key, text, os.path.join(tmp, "r.docx"))
                 paras = doc_text(path)
                 self.assertIn(f"Copy everything in the box below, exactly as it is ({len(text):,} characters). "

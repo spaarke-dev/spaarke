@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -166,6 +167,23 @@ def make_icons(folder):
 
 
 # ---------- plugin ----------
+FINAL_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+RC_VERSION_RE = re.compile(r"^(\d+)\.0\.0-rc\.(\d+)$")
+
+
+def manifest_version(version):
+    """The Teams manifest version (major.minor.patch, numbers only) for an accelerator version, ordered so that every
+    release candidate sorts above the uploads before it and below its final release: '1.0.0-rc.N' -> '0.99.N',
+    '1.0.0' -> '1.0.0' (uploads before were 0.1.x). Any other pre-release shape fails the build rather than collide."""
+    if FINAL_VERSION_RE.match(version):
+        return ".".join(str(int(n)) for n in version.split("."))
+    m = RC_VERSION_RE.match(version)
+    if m and int(m.group(1)) >= 1:
+        return f"{int(m.group(1)) - 1}.99.{int(m.group(2))}"
+    raise GateFailure(f"accelerator.yaml version {version!r} has no manifest version: use <major>.<minor>.<patch> or "
+                      "<major>.0.0-rc.<n> (major 1 or more)")
+
+
 def build_plugins(acc, skill_dirs, t0, topic_ids):
     # lint again: tests ran in between, and what ships is what must pass
     problems = [f"{os.path.basename(d)}: {r}: {m}" for d in skill_dirs
@@ -174,7 +192,7 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
         raise GateFailure("lint before packaging:\n    " + "\n    ".join(problems))
     p = acc["plugin"]
     pkg = p["package"]
-    version = acc["version"].split("-")[0]
+    version = manifest_version(str(acc["version"]))
     plug = os.path.join(t0, "plugin")
     if os.path.exists(plug):
         shutil.rmtree(plug)
@@ -206,8 +224,8 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
         shutil.rmtree(os.path.dirname(claude))
     os.makedirs(os.path.join(claude, ".claude-plugin"))
     shutil.copytree(os.path.join(plug, "skills"), os.path.join(claude, "skills"))
-    write(os.path.join(claude, ".claude-plugin", "plugin.json"), json.dumps({
-        "name": pkg, "version": version, "description": p["description_short"],
+    write(os.path.join(claude, ".claude-plugin", "plugin.json"), json.dumps({  # semver: the skills' own version
+        "name": pkg, "version": str(acc["version"]), "description": p["description_short"],
         "author": {"name": p["developer"]["name"], "url": p["developer"]["website"]},
         "homepage": p["developer"]["website"], "license": "Proprietary"}, indent=2))
     claude_zip = zip_dir(claude, os.path.join(t0, f"{pkg}-claude-format.zip"))
@@ -263,6 +281,10 @@ def main(argv=None):
         os.makedirs(d, exist_ok=True)
     results = {"practice": a.practice, "version": acc["version"], "gates": {}}
     try:
+        bad_status = gates.status_problem(acc.get("status"), f"practices/{a.practice}/accelerator.yaml")
+        if bad_status:
+            raise GateFailure(bad_status)
+        manifest_version(str(acc["version"]))  # an unmappable version fails before anything is built
         log(f"[1/8] topic catalogue ({a.practice})")
         cat = generate_topic_files(practice_dir, gen)
         topic_sides = {t["id"]: set(t["sides"]) for t in cat["topics"] if t.get("status") != "retired"}

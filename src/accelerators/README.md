@@ -75,8 +75,10 @@ Outputs in `build/out/nda/`:
 ./build/Build-Package.ps1          # nda build, then the package; -SkipNdaBuild when out/nda is current
 ```
 
-Outputs in `build/out/package/`: `Spaarke Legal Accelerator - Individual base v1.0-rc1.zip` (extract into
-OneDrive `Documents/`: `Cowork/Skills/...` and `Cowork/Playbooks/...`) and `Spaarke test documents v1.0-rc1.zip`.
+Outputs in `build/out/package/`: `Spaarke Legal Accelerator - Individual base v<version>.zip` (extract into
+OneDrive `Documents/`: `Cowork/Skills/...` and `Cowork/Playbooks/...`) and `Spaarke test documents v<version>.zip`.
+`<version>` is the `accelerator.yaml` version (for example `1.0.0-rc.1`), the same one every skill shows; the
+NDA and Legal Hold accelerators must have the same version or the package build fails.
 Gates: unique file names under `Cowork/Playbooks/`, paths of at most 200 characters, a custom
 instruction of at most 1,500 characters, no answer-key material. The test documents come from the
 POC kit (`--kit`, default `projects/spaarke-legal-ai-accelerator-r1/notes/poc-e2e`).
@@ -90,9 +92,14 @@ engines it needs and stays within 20 files / 10 MB (gated). Test fixtures never 
 Release gates (build/gates.py, tests in build/tests):
 - **One version.** `practices/<p>/accelerator.yaml` `version` is the only hand-written version. The build writes it into each
   built skill (`metadata.version`, the `{{version}}` token in skill text, the `review_visuals.py` footer constant) and the
-  `version-stamp` rule fails on any other value. The package's own number is `build_package.py` `VERSION`.
+  `version-stamp` rule fails on any other value, including a skill naming itself `<skill> v<other>`. The agent recipe
+  instructions take the token too, and the package's number (`build_package.py` `VERSION`, zip names, Read me) is read
+  from accelerator.yaml. The Teams manifest takes numbers only: `1.0.0-rc.N` becomes `0.99.N`, `1.0.0` stays `1.0.0`.
+- **Status.** `status` is one of `mvp-test`, `release-candidate`, `release`; anything else fails the build.
 - **Model language.** Each shipped playbook (a `playbooks:` entry not marked `sample: true`, and the package's library
   playbooks) must give every non-retired topic model language, or say `Model language: n/a` on purpose. With
-  `status: release` in accelerator.yaml a gap fails the build; with any other status it prints a WARNING with the topic ids.
+  `status: release` in accelerator.yaml a gap fails the build; with the other statuses it prints a WARNING with the topic ids.
 - **Verbatim wording.** `playbook_parse.py <playbook> --topics ... --check-plan edit-plan.json` fails (exit 4) when a whole
-  clause written for a topic with model language leaves that wording out (design rule 5.7-14).
+  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language leaves that
+  wording out (design rule 5.7-14). Party role names adapted to the agreement's defined terms are `warnings`; a whole
+  clause with no or an unknown topic is `unchecked`; with `--profile`, house-position topics are `skipped`.

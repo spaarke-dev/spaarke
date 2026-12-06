@@ -31,7 +31,7 @@ Start with:
 # Legal hold notice review
 - Document reviewed: its title
 - Playbook: name and version (from knowledge, or "attached")
-- Agent: Spaarke Legal Hold Review v0.3 · Verification code: LHR-1112-A
+- Agent: Spaarke Legal Hold Review v{{version}} · Verification code: LHR-1112-A
 - Scope and limitations: what you could see, gaps, and the playbook's status note
 
 Then one table with exactly 13 rows in the order above:

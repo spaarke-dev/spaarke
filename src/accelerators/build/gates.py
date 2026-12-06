@@ -60,12 +60,18 @@ ENGINE_VERSION_RE = re.compile(r'^VERSION = "([^"]*)"', re.M)  # review_visuals.
 STAMPED_EXT = {".md", ".html", ".txt"}
 
 
+SELF_VERSION_RE = r"(?<![\w-]){name} v(\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)"  # '<skill> v<x>'
+
+
 def _version_problems(folder, fm, version):
-    """version-stamp: the built skill shows the accelerator's version and no other (one version stamp per release)."""
+    """version-stamp: the built skill shows the accelerator's version and no other (one version stamp per release):
+    metadata.version, no unreplaced token, the review_visuals footer, and every '<skill name> v<x>' in its text."""
     out = []
     shown = (fm.get("metadata") or {}).get("version") if isinstance(fm.get("metadata"), dict) else None
     if str(shown) != version:
         out.append(("version-stamp", f"SKILL.md metadata.version is {shown!r}, the accelerator version is {version!r}"))
+    name = str(fm.get("name") or os.path.basename(os.path.normpath(folder)))
+    self_version = re.compile(SELF_VERSION_RE.format(name=re.escape(name)))
     for path, is_dir in _files(folder):
         if is_dir:
             continue
@@ -73,6 +79,10 @@ def _version_problems(folder, fm, version):
         ext = os.path.splitext(path)[1].lower()
         if ext in STAMPED_EXT and VERSION_TOKEN in _read(path):
             out.append(("version-stamp", f"{rel} still holds the unreplaced token {VERSION_TOKEN}"))
+        if ext in STAMPED_EXT:
+            for other in sorted({m.group(1) for m in self_version.finditer(_read(path))} - {version}):
+                out.append(("version-stamp", f"{rel} names the skill as '{name} v{other}', the accelerator version "
+                                             f"is {version!r}"))
         if os.path.basename(path) == "review_visuals.py":
             m = ENGINE_VERSION_RE.search(_read(path))
             if m and m.group(1) != version:
@@ -271,6 +281,14 @@ def lint_plugin(manifest_path):
 
 # ---------------------------------------------------------------- model-language completeness (release gate)
 RELEASE_STATUS = "release"  # accelerator.yaml status; every other status (mvp-test, release-candidate) only warns
+STATUSES = ("mvp-test", "release-candidate", RELEASE_STATUS)  # the closed set of accelerator.yaml statuses
+
+
+def status_problem(status, label="accelerator.yaml"):
+    """None when status is one of STATUSES, else why the build must stop (a typo must never pass as a non-release)."""
+    if status in STATUSES:
+        return None
+    return f"{label}: status {status!r} is not one of {', '.join(STATUSES)}"
 
 
 def model_language_gaps(parsed):
@@ -284,7 +302,11 @@ def model_language_gate(parsed, status, label):
     """Design rule 5.7-14 needs wording to quote: every non-retired topic has model language or says n/a.
 
     Returns (level, message): level 'ok' (message None), 'warn' (the build continues) or 'fail'. A playbook of an
-    accelerator whose status is 'release' fails the build; any other status prints the warning and goes on."""
+    accelerator whose status is 'release' fails the build; mvp-test and release-candidate print the warning and go on;
+    a status outside STATUSES fails."""
+    bad = status_problem(status, label)
+    if bad:
+        return "fail", bad
     gaps = model_language_gaps(parsed)
     if not gaps:
         return "ok", None

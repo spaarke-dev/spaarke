@@ -4,10 +4,11 @@ Usage: <real python> build_package.py [--out DIR] [--kit DIR]
 Normally run through Build-Package.ps1, which runs the NDA build first. Build-time dependencies: PyYAML, python-docx, lxml.
 
 Output (under <out>/package/):
-  individual-base/Documents/...                         the tree the user ends up with in OneDrive Documents
-  Spaarke Legal Accelerator - Individual base v0.1.zip  its top level is the CONTENTS of Documents/
+  individual-base/Documents/...                               the tree the user ends up with in OneDrive Documents
+  Spaarke Legal Accelerator - Individual base v<version>.zip  its top level is the CONTENTS of Documents/
   test-documents/Spaarke Test Documents/...
-  Spaarke test documents v0.1.zip                       its top level is Spaarke Test Documents/
+  Spaarke test documents v<version>.zip                       its top level is Spaarke Test Documents/
+<version> is the accelerator.yaml version of the practices in the package (one version: the skills show it too).
   manifest.json                                         sizes and SHA-256 of every file
 
 Documents/Cowork/ holds Skills/ (the nda build's three skills + spaarke-legal-hold-review) and Playbooks/ (per document
@@ -39,8 +40,33 @@ import package_docs as docs  # noqa: E402
 import playbook_parse  # noqa: E402
 import render_word_playbook as rw  # noqa: E402
 
-VERSION = "1.0-rc1"  # the package's own number (zip names, Read me). Skill versions come from each accelerator.yaml
+PACKAGE_PRACTICES = ("nda", "legal-hold")  # the accelerators whose skills the package carries
+
+
+class GateFailure(Exception):
+    pass
+
+
+def accelerator(practice):
+    """practices/<practice>/accelerator.yaml: its version stamps the practice's skills, its status sets the gates.
+    A status outside gates.STATUSES fails the build."""
+    with open(os.path.join(ROOT, "practices", practice, "accelerator.yaml"), encoding="utf-8") as f:
+        acc = yaml.safe_load(f)
+    bad = gates.status_problem(acc.get("status"), f"practices/{practice}/accelerator.yaml")
+    if bad:
+        raise GateFailure(bad)
+    return acc
+
+
+def package_version():
+    """The package's version (zip names, Read me) is its skills' version: one accelerator.yaml version, shared by every
+    practice in the package. Practices with different versions fail the build (the package would show two)."""
+    with open(os.path.join(ROOT, "practices", PACKAGE_PRACTICES[0], "accelerator.yaml"), encoding="utf-8") as f:
+        return str(yaml.safe_load(f)["version"])
+
+
 # history: 0.3 house positions in the profile apply to NDA reviews; 0.2 skills renamed to spaarke-* (Copilot rule R3)
+VERSION = package_version()
 PACKAGE_ZIP = f"Spaarke Legal Accelerator - Individual base v{VERSION}.zip"
 TEST_ZIP = f"Spaarke test documents v{VERSION}.zip"
 DEFAULT_KIT = os.path.join(REPO, "projects", "spaarke-legal-ai-accelerator-r1", "notes", "poc-e2e")
@@ -67,10 +93,6 @@ NDA_INPUT_GLOBS = [("core/engines", ".py"), ("core/shared-references", None), ("
                    ("core/skills", None), ("practices/nda/skills", None)]
 NDA_INPUT_FILES = ["practices/nda/topics.yaml", "practices/nda/accelerator.yaml", "practices/nda/onboarding.md",
                    "practices/nda/positions/Spaarke NDA – Mutual v1.2.md"]  # also the skills' baseline-mutual.md
-
-
-class GateFailure(Exception):
-    pass
 
 
 def log(msg):
@@ -107,10 +129,20 @@ def read(path):
         return f.read()
 
 
-def accelerator(practice):
-    """practices/<practice>/accelerator.yaml: its version stamps the practice's skills, its status sets the gates."""
-    with open(os.path.join(ROOT, "practices", practice, "accelerator.yaml"), encoding="utf-8") as f:
-        return yaml.safe_load(f)
+def check_one_version():
+    """Every practice in the package has the package's version (VERSION), so the Read me, the zip name and every
+    skill show the same number."""
+    versions = {p: str(accelerator(p)["version"]) for p in PACKAGE_PRACTICES}
+    other = {p: v for p, v in versions.items() if v != VERSION}
+    if other:
+        raise GateFailure(f"the package version is {VERSION!r} but " + ", ".join(
+            f"practices/{p}/accelerator.yaml has {v!r}" for p, v in other.items()) + ": give them one version")
+
+
+def recipe_text(key):
+    """An agent recipe's instructions as the user copies them: {{version}} replaced by the practice's version."""
+    text = read(os.path.join(ROOT, docs.AGENTS[key]["instructions"])).rstrip("\n") + "\n"
+    return text.replace(gates.VERSION_TOKEN, str(accelerator(key)["version"]))
 
 
 def render_playbook(spec, work, lk):
@@ -199,7 +231,7 @@ def build_individual_base(out, nda_skills, work):
     with open(ci, "w", encoding="utf-8", newline="\n") as f:
         f.write(docs.CUSTOM_INSTRUCTION)
     for key, a in docs.AGENTS.items():
-        text = read(os.path.join(ROOT, a["instructions"])).rstrip("\n") + "\n"
+        text = recipe_text(key)
         if os.path.basename(a["knowledge"]).replace(" (agent knowledge).docx", "") != stems[key]:
             raise GateFailure(f"recipe {key}: knowledge file {a['knowledge']!r} does not match playbook {stems[key]!r}")
         problems = docs.recipe_problems(key, text)
@@ -331,6 +363,7 @@ def main(argv=None):
         if os.path.exists(work):
             shutil.rmtree(work)
         os.makedirs(work)
+        check_one_version()
         nda_skills = nda_skills_dir(a.out)
         root, stems = build_individual_base(a.out, nda_skills, work)
         pkg = os.path.join(a.out, "package")

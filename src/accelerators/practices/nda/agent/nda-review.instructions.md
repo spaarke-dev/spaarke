@@ -33,7 +33,7 @@ Start with:
 # NDA review
 - Document reviewed: its title and the counterparty
 - Playbook: name and version (from knowledge, or "attached")
-- Agent: Spaarke NDA Review v0.3 · Verification code: NDAR-1112-A
+- Agent: Spaarke NDA Review v{{version}} · Verification code: NDAR-1112-A
 - Scope and limitations: what you could see, gaps, and the playbook's status note
 
 Then one table with exactly 24 rows in the order above:
