@@ -39,6 +39,32 @@ public static class StartupDiagnostics
                 ex.Message);
         }
 
+        // #2158: the effective trace-sampling settings. Logged on ApplicationStarted, not while the TracerProvider is
+        // built, because the Azure Monitor exporter attaches its log exporter at host start; earlier lines stay on the console.
+        try
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    var sampling = app.Services.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
+                    app.Services.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))
+                        .LogInformation(
+                            "Trace sampling: mode={Mode} requestRatio={RequestRatio} backgroundRatio={BackgroundRatio}",
+                            sampling.Mode, sampling.RequestRatio, sampling.BackgroundRatio);
+                }
+                catch (Exception ex)
+                {
+                    startupLogger.LogError(ex, "Failed to log trace sampling settings: {Error}", ex.Message);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            startupLogger.LogError(ex, "Failed to register trace sampling startup log: {Error}", ex.Message);
+        }
+
         // Test IToolHandlerRegistry
         try
         {

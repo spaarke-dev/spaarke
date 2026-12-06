@@ -97,12 +97,6 @@ public static class TelemetryModule
         services.ConfigureOpenTelemetryTracerProvider((sp, tracing) =>
         {
             var sampling = sp.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
-            sp.GetRequiredService<ILoggerFactory>()
-                .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))
-                .LogInformation(
-                    "Trace sampling: mode={Mode} requestRatio={RequestRatio} backgroundRatio={BackgroundRatio}",
-                    sampling.Mode, sampling.RequestRatio, sampling.BackgroundRatio);
-
             if (sampling.Mode == TraceSamplingMode.RequestFirst)
             {
                 tracing.SetSampler(new Sprk.Bff.Api.Telemetry.RequestFirstSampler(

@@ -29,6 +29,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -143,6 +144,76 @@ public sealed class Issue2158_RequestFirstSamplerTests
         child!.Recorded.Should().BeFalse("only roots get the own-source rule; a child follows its parent");
     }
 
+
+    [Fact]
+    public void OwnSourceRoot_UnderAnUnsampledRemoteParent_KeptAtBackgroundRatio_IsStampedAtTheLargerRate()
+    {
+        // The sampler keeps this span at BackgroundRatio (an Internal span is background to it) and tags rate 50;
+        // the own-source rule says it is a unit of work kept at RequestRatio, so its rate must read 100.
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.5, sourcePrefix: "Sprk.Bff.Api.Ai");
+        var traceId = TraceIdKeptAt(0.5);
+        var parent = new ActivityContext(traceId, ActivitySpanId.CreateRandom(), ActivityTraceFlags.None, isRemote: true);
+
+        Activity.Current = null;
+        using var root = otel.Source.StartActivity("node", ActivityKind.Internal, parent);
+
+        root!.Recorded.Should().BeTrue();
+        root.GetTagItem(SampleRate).Should().Be(100.0, "kept at the larger ratio, it stands for 100% of such roots, not 50%");
+    }
+
+    [Fact]
+    public void OwnSourceSpan_UnderASampledRemoteParent_StaysAtRate100()
+    {
+        // Ratios chosen so that a re-stamp would be visible: the trace id is kept at 0.5, which would stamp 50.
+        using var otel = new SamplerHarness(requestRatio: 0.5, backgroundRatio: 0.5, sourcePrefix: "Sprk.Bff.Api.Ai");
+        var parent = new ActivityContext(TraceIdKeptAt(0.5), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
+
+        Activity.Current = null;
+        using var root = otel.Source.StartActivity("node", ActivityKind.Internal, parent);
+
+        root!.Recorded.Should().BeTrue("the caller's traceparent carries the sampled flag");
+        root.GetTagItem(SampleRate).Should().Be(100.0, "the sampler kept it at full rate; the processor leaves it alone");
+    }
+
+    [Fact]
+    public void LogInsideAPromotedOwnSourceRoot_CarriesTheRecordedFlag()
+    {
+        // Trace-based log sampling keeps a log line when its trace context is sampled; the promoted root must
+        // already be Recorded when the log reads Activity.Current.
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: "Sprk.Bff.Api.Ai");
+        var logs = new List<(ActivityTraceId TraceId, ActivityTraceFlags Flags)>();
+        using var loggerFactory = LoggerFactory.Create(b => b.AddOpenTelemetry(o => o.AddProcessor(new CapturingLogProcessor(logs))));
+
+        using (var root = otel.StartRoot(ActivityKind.Internal))
+        {
+            root!.Recorded.Should().BeTrue("the processor promoted the unsampled own-source root");
+            loggerFactory.CreateLogger("Issue2158").LogInformation("inside the promoted root");
+
+            logs.Should().ContainSingle();
+            logs[0].Flags.Should().HaveFlag(ActivityTraceFlags.Recorded);
+            logs[0].TraceId.Should().Be(root.TraceId);
+        }
+    }
+
+    private static ActivityTraceId TraceIdKeptAt(double ratio)
+    {
+        for (var i = 0; i < 1000; i++)
+        {
+            var id = ActivityTraceId.CreateRandom();
+            if (RequestFirstSampler.Keeps(id, ratio))
+            {
+                return id;
+            }
+        }
+
+        throw new InvalidOperationException($"No random trace id was kept at ratio {ratio}.");
+    }
+
+    private sealed class CapturingLogProcessor(List<(ActivityTraceId TraceId, ActivityTraceFlags Flags)> sink) : BaseProcessor<LogRecord>
+    {
+        // LogRecord instances are pooled: copy what the assertions need.
+        public override void OnEnd(LogRecord data) => sink.Add((data.TraceId, data.TraceFlags));
+    }
     [Fact]
     public void ChildOfSampledParent_IsSampledAndCarriesTheParentsRate()
     {

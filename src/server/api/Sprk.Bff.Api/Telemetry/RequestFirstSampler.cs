@@ -52,7 +52,7 @@ public sealed class RequestFirstSampler : Sampler
     /// <summary>Span attribute the Azure Monitor exporter reads the sample rate (percent) from.</summary>
     public const string SampleRateAttribute = "microsoft.sample_rate";
 
-    private const double FullRate = 100.0;
+    internal const double FullRate = 100.0;
 
     private static readonly SamplingResult NotSampled = new(SamplingDecision.RecordOnly);
 

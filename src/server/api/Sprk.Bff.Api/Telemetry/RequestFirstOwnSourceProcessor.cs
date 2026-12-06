@@ -20,8 +20,10 @@ namespace Sprk.Bff.Api.Telemetry;
 /// </para>
 /// <para>
 /// Only roots are changed: a span with a local parent follows that parent, as the sampler decides. A span whose
-/// remote parent lacked the sampled flag counts as a root, as in the sampler; one whose remote parent had it was
-/// already kept at rate 100 and is left alone.
+/// remote parent lacked the sampled flag counts as a root, as in the sampler, and is stamped at the larger ratio
+/// even when the sampler already kept it at <c>BackgroundRatio</c> (its rate tag would otherwise understate the
+/// share kept). A span whose remote parent had the sampled flag was kept at rate 100 by the sampler and is left
+/// alone.
 /// </para>
 /// </remarks>
 public sealed class RequestFirstOwnSourceProcessor : BaseProcessor<Activity>
@@ -43,7 +45,8 @@ public sealed class RequestFirstOwnSourceProcessor : BaseProcessor<Activity>
     public override void OnStart(Activity data)
     {
         if (data.Parent is not null
-            || (data.ParentSpanId != default && (!data.HasRemoteParent || data.Recorded))
+            || (data.ParentSpanId != default && !data.HasRemoteParent)
+            || IsKeptAtFullRate(data)
             || !RequestFirstSampler.IsOwnSource(data.Source.Name)
             || !RequestFirstSampler.Keeps(data.TraceId, _ratio))
         {
@@ -53,4 +56,11 @@ public sealed class RequestFirstOwnSourceProcessor : BaseProcessor<Activity>
         data.ActivityTraceFlags |= ActivityTraceFlags.Recorded;
         data.SetTag(RequestFirstSampler.SampleRateAttribute, _rate);
     }
+
+    /// <summary>A remote parent that carried the sampled flag: the sampler kept the span at rate 100.</summary>
+    private static bool IsKeptAtFullRate(Activity data) =>
+        data.ParentSpanId != default
+        && data.Recorded
+        && data.GetTagItem(RequestFirstSampler.SampleRateAttribute) is double rate
+        && rate == RequestFirstSampler.FullRate;
 }
