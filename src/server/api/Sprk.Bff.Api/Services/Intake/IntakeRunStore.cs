@@ -1454,6 +1454,13 @@ public class IntakeRunStore
     internal static bool IsTerminalStatus(int? status) =>
         status is (int)ProcessingJobStatus.Completed or (int)ProcessingJobStatus.Failed or (int)ProcessingJobStatus.Cancelled;
 
+    /// <summary>
+    /// True when <paramref name="run"/> carries a claim that <paramref name="owner"/> may not take over now: the refusal rule of
+    /// <see cref="TryClaimAsync"/>, so a caller can tell a live claim from a row-version conflict (#3688).
+    /// </summary>
+    internal bool IsClaimedByAnother(IntakeRunSnapshot run, string owner) =>
+        run.State.Claim is { } held && !CanTakeOver(held, owner, _time.GetUtcNow());
+
     private bool CanTakeOver(IntakeRunClaim held, string owner, DateTimeOffset now)
     {
         var age = now - held.At;
