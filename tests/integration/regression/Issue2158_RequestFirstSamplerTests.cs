@@ -5,9 +5,11 @@
 // their DefaultAzureCredential.GetToken spans run with no parent Activity (ScheduledJobHost starts none, #3125),
 // so each was its own root trace — about 19 a second on dev — and spent the budget. User requests (< 0.3/s) were
 // kept about 1 time in 7–10; a dropped request lost its dependency rows and its log lines with it.
-// Fix: RequestFirstSampler, set by TelemetryModule after UseAzureMonitor(): root Server spans at RequestRatio
-// (1.0), every other root span at BackgroundRatio (0.01), children follow their parent, a remote sampled
-// traceparent is kept; Telemetry:Sampling:Mode=Distro restores the distro's sampler.
+// Fix: RequestFirstSampler + RequestFirstOwnSourceProcessor, set by TelemetryModule after UseAzureMonitor(): a
+// root unit of work (Server, Consumer, or a Sprk.* / Spaarke.* source) at RequestRatio (1.0), every other root —
+// a parentless library span of any kind — at BackgroundRatio (0.01); children follow their parent; a remote
+// sampled traceparent is kept; Telemetry:Sampling:Mode=Distro restores the distro's sampler. With trace-based log
+// sampling a root's ratio also decides its log lines, so job handlers and detached runs must not fall to 1%.
 //
 // KEEP-path classification (ADR-038 §2 + tests/CLAUDE.md): regression — "every bug = one regression file".
 // Compiled into Sprk.Bff.Api.Tests via the integration\regression glob. The sampler tests drive the REAL
@@ -44,7 +46,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void RootServerSpan_AtDefaultRequestRatio_IsAlwaysSampledAtRate100()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.0));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0);
 
         for (var i = 0; i < 200; i++)
         {
@@ -57,7 +59,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void ParentlessClientSpan_AtBackgroundRatioZero_IsNotExportedButStillReachesProcessors()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.0));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0);
 
         using (var background = otel.StartRoot(ActivityKind.Client))
         {
@@ -74,7 +76,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void ParentlessClientSpan_AtBackgroundRatioOne_IsSampledAtRate100()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 1.0));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 1.0);
 
         using var background = otel.StartRoot(ActivityKind.Client);
 
@@ -82,23 +84,69 @@ public sealed class Issue2158_RequestFirstSamplerTests
         background.GetTagItem(SampleRate).Should().Be(100.0);
     }
 
-    [Theory]
-    [InlineData(ActivityKind.Internal)]
-    [InlineData(ActivityKind.Producer)]
-    [InlineData(ActivityKind.Consumer)]
-    public void ParentlessNonServerSpan_IsSampledAtBackgroundRatioNotRequestRatio(ActivityKind kind)
+    [Fact]
+    public void ConsumerRoot_FromALibrarySource_IsKeptAtRequestRatio()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.0));
+        // The Service Bus processor's ProcessMessage span: an ADR-004 job handler's logs hang off it.
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: "Azure.Messaging.ServiceBus");
+
+        using var root = otel.StartRoot(ActivityKind.Consumer);
+
+        root!.Recorded.Should().BeTrue("a Consumer root is a unit of work, like a request");
+        root.GetTagItem(SampleRate).Should().Be(100.0);
+    }
+
+    [Theory]
+    [InlineData("Sprk.Bff.Api.Ai")]
+    [InlineData("Spaarke.Scheduling")]
+    public void InternalRoot_FromOurOwnSource_IsKeptAtRequestRatio(string sourcePrefix)
+    {
+        // e.g. a detached playbook run's node span: no request around it, its logs hang off it.
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: sourcePrefix);
+
+        using var root = otel.StartRoot(ActivityKind.Internal);
+
+        root!.Recorded.Should().BeTrue($"a root from our own source ({sourcePrefix}) is a unit of work");
+        root.GetTagItem(SampleRate).Should().Be(100.0);
+    }
+
+    [Theory]
+    [InlineData("Azure.Identity", ActivityKind.Internal)]
+    [InlineData("System.Net.Http", ActivityKind.Client)]
+    [InlineData("OpenTelemetry.Instrumentation.StackExchangeRedis", ActivityKind.Client)]
+    [InlineData("Azure.Messaging.ServiceBus", ActivityKind.Producer)]
+    [InlineData("SprkLookalike", ActivityKind.Internal)]
+    public void ParentlessLibrarySpan_OfAnyKind_IsBackground(string sourcePrefix, ActivityKind kind)
+    {
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: sourcePrefix);
 
         using var root = otel.StartRoot(kind);
 
-        root!.Recorded.Should().BeFalse($"only a Server root is a request; a {kind} root is background work");
+        root!.Recorded.Should().BeFalse($"a parentless {kind} span from {sourcePrefix} is library noise; BackgroundRatio 0 keeps none");
+    }
+
+    [Fact]
+    public void OwnSourceSpan_UnderAnUnsampledLocalParent_FollowsTheParent()
+    {
+        using var library = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: "Azure.Identity");
+        using var own = new ActivitySource($"Sprk.Bff.Api.Ai.Issue2158.{Guid.NewGuid():N}");
+        using var listener = Sdk.CreateTracerProviderBuilder()
+            .AddSource(library.Source.Name, own.Name)
+            .SetSampler(new RequestFirstSampler(1.0, 0.0))
+            .AddProcessor(new RequestFirstOwnSourceProcessor(1.0, 0.0))
+            .Build();
+
+        using var parent = library.StartRoot(ActivityKind.Internal);
+        using var child = own.StartActivity("node", ActivityKind.Internal);
+
+        parent!.Recorded.Should().BeFalse();
+        child!.Recorded.Should().BeFalse("only roots get the own-source rule; a child follows its parent");
     }
 
     [Fact]
     public void ChildOfSampledParent_IsSampledAndCarriesTheParentsRate()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.5));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.5);
 
         // A background root kept at 0.5 carries rate 50; find one (each try keeps with p = 0.5).
         Activity? parent = null;
@@ -129,7 +177,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void ChildOfUnsampledParent_IsNotSampled_EvenAsAServerSpan()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.0));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0);
 
         using var parent = otel.StartRoot(ActivityKind.Internal);
         using var child = otel.Source.StartActivity("child", ActivityKind.Server);
@@ -141,7 +189,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void RemoteSampledParent_IsHonoured_EvenWhenBothRatiosAreZero()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 0.0, backgroundRatio: 0.0));
+        using var otel = new SamplerHarness(requestRatio: 0.0, backgroundRatio: 0.0);
         var traceparent = new ActivityContext(
             ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded, isRemote: true);
 
@@ -155,7 +203,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
     [Fact]
     public void RemoteUnsampledParent_ServerSpan_IsStillDecidedByRequestRatio()
     {
-        using var otel = new SamplerHarness(new RequestFirstSampler(requestRatio: 1.0, backgroundRatio: 0.0));
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0);
         var traceparent = new ActivityContext(
             ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.None, isRemote: true);
 
@@ -212,6 +260,13 @@ public sealed class Issue2158_RequestFirstSamplerTests
             background!.Recorded.Should().BeFalse("BackgroundRatio 0");
         }
 
+        using (var own = host.ResolveOwnSourceTracing())
+        using (var detached = own.StartRoot(ActivityKind.Internal))
+        {
+            detached!.Recorded.Should().BeTrue(
+                "the own-source processor is on the host's provider: a Sprk.* root is a unit of work at RequestRatio");
+        }
+
         host.Logs.Where(l => l.StartsWith("Trace sampling:", StringComparison.Ordinal)).Should().ContainSingle()
             .Which.Should().Be("Trace sampling: mode=RequestFirst requestRatio=1 backgroundRatio=0");
     }
@@ -230,6 +285,12 @@ public sealed class Issue2158_RequestFirstSamplerTests
         request!.Recorded.Should().BeFalse(
             "under Mode=Distro the distro's sampler (here OTEL_TRACES_SAMPLER fixed 0%) decides; OpenTelemetry's own " +
             "default would have recorded it, so this also proves the distro is wired in the host");
+        using (var own = host.ResolveOwnSourceTracing())
+        using (var detached = own.StartRoot(ActivityKind.Internal))
+        {
+            detached!.Recorded.Should().BeFalse("Mode=Distro adds no own-source processor either");
+        }
+
         host.Logs.Should().Contain(l => l.StartsWith("Trace sampling: mode=Distro", StringComparison.Ordinal));
     }
 
@@ -284,12 +345,16 @@ public sealed class Issue2158_RequestFirstSamplerTests
     {
         private readonly TracerProvider? _ownedProvider;
 
-        public SamplerHarness(Sampler sampler)
+        /// <summary>The production pair TelemetryModule installs — RequestFirstSampler plus
+        /// RequestFirstOwnSourceProcessor — over a private source named "{sourcePrefix}.Issue2158.{guid}" (a unique
+        /// suffix, so the app's exact-name AddSource registrations in other test hosts never listen to it).</summary>
+        public SamplerHarness(double requestRatio, double backgroundRatio, string sourcePrefix = "Lib")
         {
-            Source = new ActivitySource($"Issue2158.{Guid.NewGuid():N}");
+            Source = new ActivitySource($"{sourcePrefix}.Issue2158.{Guid.NewGuid():N}");
             _ownedProvider = Sdk.CreateTracerProviderBuilder()
                 .AddSource(Source.Name)
-                .SetSampler(sampler)
+                .SetSampler(new RequestFirstSampler(requestRatio, backgroundRatio))
+                .AddProcessor(new RequestFirstOwnSourceProcessor(requestRatio, backgroundRatio))
                 .AddProcessor(new EndedProcessor(Ended))
                 .Build();
         }
@@ -326,14 +391,21 @@ public sealed class Issue2158_RequestFirstSamplerTests
     private sealed class SamplingHostFactory(Dictionary<string, string?> sampling) : CustomWebAppFactory
     {
         private readonly string _sourceName = $"Issue2158.Host.{Guid.NewGuid():N}";
+        private readonly string _ownSourceName = $"Sprk.Bff.Api.Issue2158.Host.{Guid.NewGuid():N}";
 
         public ConcurrentQueue<string> Logs { get; } = new();
 
-        public SamplerHarness ResolveTracing()
+        /// <summary>A library-like source (not Sprk.*) the host's provider listens to.</summary>
+        public SamplerHarness ResolveTracing() => Resolve(_sourceName);
+
+        /// <summary>One of "our own" Sprk.* sources the host's provider listens to.</summary>
+        public SamplerHarness ResolveOwnSourceTracing() => Resolve(_ownSourceName);
+
+        private SamplerHarness Resolve(string sourceName)
         {
             // Building the provider runs every ConfigureOpenTelemetryTracerProvider callback in registration order.
             _ = Services.GetRequiredService<TracerProvider>();
-            return new SamplerHarness(new ActivitySource(_sourceName));
+            return new SamplerHarness(new ActivitySource(sourceName));
         }
 
         protected override IHost CreateHost(IHostBuilder builder)
@@ -359,7 +431,7 @@ public sealed class Issue2158_RequestFirstSamplerTests
             base.ConfigureWebHost(builder);
             builder.ConfigureLogging(logging => logging.AddProvider(new CapturingLoggerProvider(Logs)));
             builder.ConfigureTestServices(services =>
-                services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddSource(_sourceName)));
+                services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddSource(_sourceName, _ownSourceName)));
         }
     }
 

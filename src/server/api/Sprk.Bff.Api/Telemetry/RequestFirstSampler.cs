@@ -14,11 +14,21 @@ namespace Sprk.Bff.Api.Telemetry;
 ///   parent keeps the child and the child carries the parent's <c>microsoft.sample_rate</c>; an unsampled parent
 ///   leaves the child unsampled.</item>
 ///   <item><b>Remote parent with the sampled flag</b> (<c>traceparent</c> ending <c>-01</c>): keep it, at rate 100.</item>
-///   <item><b>Root</b>, or a remote parent without the sampled flag: a <see cref="ActivityKind.Server"/> span (an
-///   incoming HTTP request) is kept at <c>requestRatio</c>; any other kind (Client, Internal, Producer, Consumer —
-///   the parentless background work of the scheduled jobs) at <c>backgroundRatio</c>. An unsampled upstream caller
-///   therefore cannot make the BFF drop its own request trace.</item>
+///   <item><b>Root</b>, or a remote parent without the sampled flag: a unit of work — a
+///   <see cref="ActivityKind.Server"/> span (an incoming HTTP request), a <see cref="ActivityKind.Consumer"/> span
+///   (a Service Bus message handled by an ADR-004 job handler), or a span from one of our own ActivitySources
+///   (<c>Sprk.*</c> / <c>Spaarke.*</c>, e.g. a detached playbook run's node) — is kept at <c>requestRatio</c>. Any
+///   other root — a parentless library dependency span of any kind: HttpClient / Dataverse SDK (Client), Redis, Azure
+///   SDK spans such as <c>DefaultAzureCredential.GetToken</c> (Internal) — is kept at <c>backgroundRatio</c>. With
+///   trace-based log sampling a root's ratio also decides its log lines, which is why units of work get
+///   <c>requestRatio</c>. An unsampled upstream caller cannot make the BFF drop its own unit of work.</item>
 /// </list>
+/// <para>
+/// <b>The source rule lives in <see cref="RequestFirstOwnSourceProcessor"/>.</b> OpenTelemetry's
+/// <see cref="SamplingParameters"/> carry no ActivitySource name, so this sampler decides by kind (own-source roots
+/// fall to <c>backgroundRatio</c> here) and that processor, added to the same provider, raises an own-source root to
+/// <c>requestRatio</c> in <c>OnStart</c>, before any child or log line can read its sampled flag.
+/// </para>
 /// <para>
 /// <b>Not kept is <see cref="SamplingDecision.RecordOnly"/>, never <see cref="SamplingDecision.Drop"/></b>, exactly as
 /// the distro's own samplers do: the span is not exported, but processors still see it, so Live Metrics and the
@@ -95,25 +105,22 @@ public sealed class RequestFirstSampler : Sampler
             return _fullRateSampled;
         }
 
-        return samplingParameters.Kind == ActivityKind.Server
+        return samplingParameters.Kind is ActivityKind.Server or ActivityKind.Consumer
             ? Decide(samplingParameters.TraceId, _requestRatio, _requestSampled)
             : Decide(samplingParameters.TraceId, _backgroundRatio, _backgroundSampled);
     }
 
-    private static SamplingResult Decide(ActivityTraceId traceId, double ratio, SamplingResult sampled)
-    {
-        if (ratio >= 1.0)
-        {
-            return sampled;
-        }
+    /// <summary>The <c>Sprk.*</c> / <c>Spaarke.*</c> ActivitySources whose roots are units of work (ordinal).</summary>
+    internal static bool IsOwnSource(string sourceName) =>
+        sourceName.StartsWith("Sprk.", StringComparison.Ordinal)
+        || sourceName.StartsWith("Spaarke.", StringComparison.Ordinal);
 
-        if (ratio <= 0.0)
-        {
-            return NotSampled;
-        }
+    /// <summary>Whether a trace with this id is kept at <paramref name="ratio"/> (DJB2 score below the ratio).</summary>
+    internal static bool Keeps(ActivityTraceId traceId, double ratio) =>
+        ratio >= 1.0 || (ratio > 0.0 && Djb2SampleScore(traceId) < ratio);
 
-        return Djb2SampleScore(traceId) < ratio ? sampled : NotSampled;
-    }
+    private static SamplingResult Decide(ActivityTraceId traceId, double ratio, SamplingResult sampled) =>
+        Keeps(traceId, ratio) ? sampled : NotSampled;
 
     /// <summary>
     /// A child of a sampled local span carries its parent's rate. The SDK puts the parent in

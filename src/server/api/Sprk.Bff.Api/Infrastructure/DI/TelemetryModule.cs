@@ -107,6 +107,10 @@ public static class TelemetryModule
             {
                 tracing.SetSampler(new Sprk.Bff.Api.Telemetry.RequestFirstSampler(
                     sampling.RequestRatio, sampling.BackgroundRatio));
+                // Roots from our own Sprk.* / Spaarke.* sources are units of work (detached playbook runs, job
+                // handlers) kept at RequestRatio; the sampler cannot see the source name, this processor can.
+                tracing.AddProcessor(new Sprk.Bff.Api.Telemetry.RequestFirstOwnSourceProcessor(
+                    sampling.RequestRatio, sampling.BackgroundRatio));
             }
         });
 

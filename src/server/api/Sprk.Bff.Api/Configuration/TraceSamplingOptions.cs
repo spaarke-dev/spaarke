@@ -31,11 +31,17 @@ public sealed class TraceSamplingOptions
     [EnumDataType(typeof(TraceSamplingMode))]
     public TraceSamplingMode Mode { get; set; } = TraceSamplingMode.RequestFirst;
 
-    /// <summary>Share (0–1) of root <c>Server</c> spans — incoming HTTP requests — that are kept. Default 1.0.</summary>
+    /// <summary>
+    /// Share (0–1) of root units of work kept: <c>Server</c> spans (incoming HTTP requests), <c>Consumer</c> spans
+    /// (Service Bus job handlers) and spans from our own <c>Sprk.*</c> / <c>Spaarke.*</c> ActivitySources. Default 1.0.
+    /// </summary>
     [Range(0.0, 1.0)]
     public double RequestRatio { get; set; } = 1.0;
 
-    /// <summary>Share (0–1) of every other root span — background work with no parent — that is kept. Default 0.01.</summary>
+    /// <summary>
+    /// Share (0–1) of every other root span kept — parentless library dependency spans of any kind (HttpClient /
+    /// Dataverse SDK, Redis, Azure SDK spans such as <c>DefaultAzureCredential.GetToken</c>). Default 0.01.
+    /// </summary>
     [Range(0.0, 1.0)]
     public double BackgroundRatio { get; set; } = 0.01;
 }
