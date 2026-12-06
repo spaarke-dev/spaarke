@@ -97,8 +97,9 @@ $tables = @(
     },
     # ISS-071: configuration rows product code reads (B-configuration-data.md rows 14-17 of the 2026-12-05 parity audit).
     # sprk_communicationrule: the default email->matter association rule (CommunicationRiActionService). Its sprk_matter lookup
-    # is empty on the default rule and is not exported.
-    @{ LogicalName = 'sprk_communicationrule'; Exclude = @() },
+    # is empty on the default rule and is not exported. SeedOnlyWhenEmpty (ISS-071 review F2): H12b writes it only into a table
+    # with no rule at all; beside a customer's own rules a catch-all would turn task creation on for every other matter.
+    @{ LogicalName = 'sprk_communicationrule'; Exclude = @(); SeedOnlyWhenEmpty = $true },
     # sprk_emailupdatefield: the "propose field updates" allow-list (CommunicationEnrichmentService filters it by the record
     # type id it resolves from the entity logical name).
     @{
@@ -229,6 +230,9 @@ foreach ($table in $tables) {
     [void]$sb.Append("  `"table`": $(ConvertTo-JsonScalar $logicalName),`n")
     [void]$sb.Append("  `"entitySet`": $(ConvertTo-JsonScalar $entitySet),`n")
     [void]$sb.Append("  `"primaryKey`": $(ConvertTo-JsonScalar $primaryKey),`n")
+    if ($table.ContainsKey('SeedOnlyWhenEmpty') -and $table.SeedOnlyWhenEmpty) {
+        [void]$sb.Append("  `"seedOnlyWhenEmpty`": true,`n")
+    }
     [void]$sb.Append("  `"columns`": [`n")
     [void]$sb.Append((($columns | ForEach-Object { "    $(ConvertTo-JsonScalar $_)" }) -join ",`n"))
     [void]$sb.Append("`n  ],`n")

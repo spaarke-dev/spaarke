@@ -63,6 +63,18 @@ internal sealed record ReferenceTable(
     /// environment by that key and binds the lookup when it creates the row. Like <see cref="Lookups"/>, never read back for drift.
     /// </summary>
     public IReadOnlyList<ReferenceKeyLookup> KeyLookups { get; init; } = [];
+
+    /// <summary>
+    /// The table's rows are written only into an EMPTY table (file: <c>"seedOnlyWhenEmpty": true</c>; ISS-071 review F1/F2). Any row
+    /// the environment holds, active or inactive, under any id or name, means the customer already has its own, and nothing is written:
+    /// <list type="bullet">
+    /// <item>Tier 1 (<c>sprk_communicationrule</c>): a source row whose id is not there is SKIPPED and reported. A catch-all rule added
+    /// beside a customer's own rules would turn on task creation for every matter they left out, or lower their threshold.</item>
+    /// <item>Starter pack (<c>sprk_ebillingsetting</c>, a singleton: alternate key <c>sprk_ebillingsetting_singleton</c>): the
+    /// existing row counts as the source row's PRESENT row, whatever its name, so a renamed row never meets a refused POST.</item>
+    /// </list>
+    /// </summary>
+    public bool SeedOnlyWhenEmpty { get; init; }
 }
 
 /// <summary>A lookup column: its logical name, the Web API navigation property that binds it, and the pack table it points into.</summary>
@@ -273,6 +285,10 @@ internal static class ReferenceDataSet
             }
         }
 
+        // "seedOnlyWhenEmpty" (ISS-071 review F1/F2): the table's rows are written only into an EMPTY table (any row, active or not,
+        // means the environment already has its own).
+        var seedOnlyWhenEmpty = root.TryGetProperty("seedOnlyWhenEmpty", out var onlyWhenEmpty) && onlyWhenEmpty.ValueKind == JsonValueKind.True;
+
         var rows = new List<ReferenceRow>();
         foreach (var row in root.GetProperty("rows").EnumerateArray())
         {
@@ -335,6 +351,7 @@ internal static class ReferenceDataSet
             {
                 Lookups = lookups,
                 NaturalKeyScope = scope,
+                SeedOnlyWhenEmpty = seedOnlyWhenEmpty,
             };
         }
 
@@ -348,6 +365,7 @@ internal static class ReferenceDataSet
             columns.Contains(naturalKey, StringComparer.Ordinal) ? naturalKey : null)
         {
             KeyLookups = keyLookups,
+            SeedOnlyWhenEmpty = seedOnlyWhenEmpty,
         };
     }
 

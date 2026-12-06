@@ -4,6 +4,7 @@
   "primaryKey": "sprk_ebillingsettingid",
   "match": "naturalKey",
   "nameColumn": "sprk_name",
+  "seedOnlyWhenEmpty": true,
   "lookups": [
     {
       "column": "sprk_defaultcodeset",

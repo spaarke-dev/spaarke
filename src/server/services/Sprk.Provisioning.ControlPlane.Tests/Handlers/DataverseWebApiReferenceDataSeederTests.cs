@@ -459,6 +459,92 @@ public sealed class DataverseWebApiReferenceDataSeederTests
     }
 
     [Fact]
+    public async Task ISS071_TwoKeyLookupsIntoOneTable_ByDifferentKeyColumns_EachUseTheirOwnKey()
+    {
+        // Review F4: the per-run key index is keyed by table AND key column; keyed by table only, the second lookup searched the first's keys.
+        const string json = """
+            {
+              "table": "sprk_pointer",
+              "entitySet": "sprk_pointers",
+              "primaryKey": "sprk_pointerid",
+              "columns": ["sprk_name"],
+              "keyLookups": [
+                { "column": "sprk_bycode", "navigationProperty": "sprk_ByCode", "targetTable": "sprk_target_ref", "targetEntitySet": "sprk_target_refs", "targetPrimaryKey": "sprk_target_refid", "targetKeyColumn": "sprk_code" },
+                { "column": "sprk_byname", "navigationProperty": "sprk_ByName", "targetTable": "sprk_target_ref", "targetEntitySet": "sprk_target_refs", "targetPrimaryKey": "sprk_target_refid", "targetKeyColumn": "sprk_label" }
+              ],
+              "rows": [
+                { "sprk_pointerid": "aaaaaaaa-0000-f011-8406-000000000001", "sprk_name": "Alpha", "sprk_bycode": "MAT", "sprk_byname": "Project" }
+              ]
+            }
+            """;
+        var fake = new FakeDataverseHandler();
+        fake.Existing["sprk_target_refs"] =
+        [
+            "{\"sprk_target_refid\":\"cccccccc-0000-4000-8000-000000000003\",\"sprk_code\":\"MAT\",\"sprk_label\":\"Matter\"}",
+            "{\"sprk_target_refid\":\"dddddddd-0000-4000-8000-000000000004\",\"sprk_code\":\"PRJ\",\"sprk_label\":\"Project\"}",
+        ];
+
+        var result = await BuildSeeder(fake, [ReferenceDataSet.Parse(json)]).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain("1 created").And.NotContain("lookup target is missing");
+        var alpha = JsonDocument.Parse(fake.Posts.Single().Body).RootElement;
+        alpha.GetProperty("sprk_ByCode@odata.bind").GetString().Should().Be("/sprk_target_refs(cccccccc-0000-4000-8000-000000000003)");
+        alpha.GetProperty("sprk_ByName@odata.bind").GetString().Should().Be("/sprk_target_refs(dddddddd-0000-4000-8000-000000000004)");
+    }
+
+    // ---- ISS-071 review F2: the default communication rule is seeded only into an empty table ----
+
+    private static ReferenceTable CommunicationRules => ReferenceDataSet.Tables.Single(t => t.Table == "sprk_communicationrule");
+
+    [Fact]
+    public void ISS071_TheCommunicationRuleTable_IsSeededOnlyWhenEmpty_AndNoOtherTier1TableIs()
+    {
+        CommunicationRules.SeedOnlyWhenEmpty.Should().BeTrue();
+        ReferenceDataSet.Tables.Where(t => t.SeedOnlyWhenEmpty).Select(t => t.Table).Should().Equal("sprk_communicationrule");
+    }
+
+    [Theory]
+    [InlineData(0)]   // an active rule of the customer's own (e.g. one matter, or a stricter catch-all under another name)
+    [InlineData(1)]   // an inactive one: the customer has still set rules up
+    public async Task ISS071_AStampWithItsOwnCommunicationRule_GetsNoDefaultRule_AndTheSkipIsReported(int state)
+    {
+        var fake = new FakeDataverseHandler();
+        fake.Existing["sprk_communicationrules"] =
+        [
+            $$"""{"sprk_communicationruleid":"99999999-0000-4000-8000-0000000000c1","sprk_name":"Matter 1042 only, 0.8","sprk_confidencethreshold":0.8,"sprk_enabled":true,"statecode":{{state}}}""",
+        ];
+
+        var result = await BuildSeeder(fake, [CommunicationRules]).SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Posts.Should().BeEmpty("a catch-all beside the customer's own rules would turn task creation on for every other matter");
+        fake.Methods.Should().OnlyContain(m => m == HttpMethod.Get);
+        result.Diagnostic.Should().Contain("0 created")
+            .And.Contain("1 row(s) SKIPPED")
+            .And.Contain("skipped: the environment already has 1 sprk_communicationrule row(s) of its own");
+        result.Evidence!.Value.GetProperty("skipped").GetArrayLength().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ISS071_AStampWithNoCommunicationRule_GetsTheDefault_AndASecondRunFindsItByIdWithoutSkipping()
+    {
+        var fake = new FakeDataverseHandler { PersistPosts = true };
+
+        var first = await BuildSeeder(fake, [CommunicationRules]).SeedAsync(Input(), CancellationToken.None);
+
+        first.Status.Should().Be(AppConfigSeederStatus.Ok, first.Diagnostic);
+        fake.Posts.Should().ContainSingle().Which.Body.Should().Contain("dc423a8b-1fbc-f111-aaaf-3833c5e9614d");
+        first.Diagnostic.Should().Contain("1 created").And.NotContain("SKIPPED");
+
+        var second = await BuildSeeder(fake, [CommunicationRules]).SeedAsync(Input(), CancellationToken.None);
+
+        second.Status.Should().Be(AppConfigSeederStatus.Ok, second.Diagnostic);
+        second.Diagnostic.Should().Contain("0 created, 1 unchanged").And.NotContain("SKIPPED");
+        fake.Posts.Should().ContainSingle("the seeded rule is the table's own row: found by its id, not skipped");
+    }
+
+    [Fact]
     public void ISS071_AKeyLookupFile_IsRefused_WhenItIsAStarterPackFile_OrListsTheLookupAsAColumn()
     {
         var inPack = KeyLookupTableJson.Replace("\"columns\": [\"sprk_name\"],", "\"match\": \"naturalKey\", \"nameColumn\": \"sprk_name\", \"columns\": [\"sprk_name\"],", StringComparison.Ordinal);

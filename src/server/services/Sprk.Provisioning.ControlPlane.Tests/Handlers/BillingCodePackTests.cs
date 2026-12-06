@@ -165,6 +165,29 @@ public sealed class BillingCodePackTests
         fake.Methods.Should().NotContain(m => m == HttpMethod.Patch || m == HttpMethod.Put || m == HttpMethod.Delete, "an admin's tuning wins");
     }
 
+    [Fact]
+    public async Task ISS071_ASettingsRowAnAdminRenamed_IsTheSingletonsPresentRow_NothingIsPosted_AndTheLaterTablesAreStillSeeded()
+    {
+        // Review F1: the table allows one row (alternate key sprk_ebillingsetting_singleton). A row under another id AND another name is
+        // still the stamp's settings row: a POST beside it would be refused and fail the step on every re-run.
+        var fake = new DataverseWebApiReferenceDataSeederTests.FakeDataverseHandler { PersistPosts = true };
+        fake.Existing[SettingsEntitySet] =
+        [
+            "{\"sprk_ebillingsettingid\":\"99999999-0000-4000-8000-0000000000ef\",\"sprk_name\":\"Acme billing settings\",\"sprk_singleton\":100000000,\"statecode\":1}",
+        ];
+
+        var result = await RunAsync(fake);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        fake.Posts.Should().NotContain(p => EntitySet(p.Uri) == SettingsEntitySet, "the singleton already has its row");
+        result.Diagnostic.Should().Contain($"{PackRows - 1} created, 1 already present")
+            .And.Contain("sprk_ebillingsetting 'Default' is present as the environment's own row 99999999-0000-4000-8000-0000000000ef")
+            .And.Contain("sprk_name");
+        fake.Posts.Should().Contain(p => EntitySet(p.Uri) == MatterTypesEntitySet, "the tables after it are still seeded");
+        fake.Posts.Select(p => EntitySet(p.Uri)).Should().Contain("sprk_organizationtype_refs", "down to the pack's last table");
+        fake.Methods.Should().NotContain(m => m == HttpMethod.Patch || m == HttpMethod.Put || m == HttpMethod.Delete);
+    }
+
     // ---- idempotence --------------------------------------------------------------------------------------------------
 
     [Fact]

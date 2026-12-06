@@ -173,12 +173,13 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
         var drift = new List<string>();
         var collisions = new List<string>();
         var unresolved = new List<string>();
+        var skipped = new List<string>();
         var unchanged = 0;
         var rowCount = 0;
 
-        // ISS-071 key lookups: target entity set -> (normalised key -> id), read once per run when first needed. A table's entry is
-        // dropped after the table is seeded, so a later table that points at it sees the rows this run created.
-        var keyIndexes = new Dictionary<string, Dictionary<string, Guid>>(StringComparer.Ordinal);
+        // ISS-071 key lookups: (target entity set, key column) -> (normalised key -> id), read once per run when first needed. A
+        // table's entries are dropped after the table is seeded, so a later table that points at it sees the rows this run created.
+        var keyIndexes = new Dictionary<(string EntitySet, string KeyColumn), Dictionary<string, Guid>>();
 
         foreach (var table in tables)
         {
@@ -218,6 +219,19 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
                         continue;
                     }
 
+                    // ISS-071 review F2: a table seeded only when empty (the default communication rule) is left to the customer once
+                    // it holds any row of its own, active or not.
+                    if (table.SeedOnlyWhenEmpty && existing.Count > 0)
+                    {
+                        var entry = $"{table.Table}/{row.Id} '{row.DisplayName}': skipped: the environment already has {existing.Count} " +
+                                    $"{table.Table} row(s) of its own; this table is seeded only when empty";
+                        skipped.Add(entry);
+                        _logger.LogInformation(
+                            "H12b reference-data row skipped (table seeded only when empty, nothing written): customer={CustomerId} {Skipped}",
+                            input.CustomerId, entry);
+                        continue;
+                    }
+
                     var sourceKey = NaturalKeyOf(table, row.Values);
                     if (sourceKey is not null && byNaturalKey.TryGetValue(sourceKey, out var occupiedBy))
                     {
@@ -241,10 +255,10 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
                             continue;
                         }
 
-                        if (!keyIndexes.TryGetValue(lookup.TargetEntitySet, out var index))
+                        if (!keyIndexes.TryGetValue((lookup.TargetEntitySet, lookup.TargetKeyColumn), out var index))
                         {
                             index = await ReadKeyIndexAsync(envUri, token.Token, lookup, cancellationToken).ConfigureAwait(false);
-                            keyIndexes[lookup.TargetEntitySet] = index;
+                            keyIndexes[(lookup.TargetEntitySet, lookup.TargetKeyColumn)] = index;
                         }
 
                         if (index.TryGetValue(key.Trim().ToUpperInvariant(), out var targetId))
@@ -271,7 +285,10 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
                     created.Add($"{table.Table}/{row.Id} '{row.DisplayName}'");
                 }
 
-                keyIndexes.Remove(table.EntitySet);
+                foreach (var stale in keyIndexes.Keys.Where(k => k.EntitySet == table.EntitySet).ToList())
+                {
+                    keyIndexes.Remove(stale);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -329,6 +346,11 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             : $", {collisions.Count} row(s) COLLIDED on a natural key already held by another id and were not created (report only): " +
               string.Join("; ", collisions.Take(MaxDriftListed)) +
               (collisions.Count > MaxDriftListed ? $"; and {collisions.Count - MaxDriftListed} more" : string.Empty);
+        var skippedText = skipped.Count == 0
+            ? string.Empty
+            : $", {skipped.Count} row(s) SKIPPED because their table is seeded only when empty and already has rows (report only): " +
+              string.Join("; ", skipped.Take(MaxDriftListed)) +
+              (skipped.Count > MaxDriftListed ? $"; and {skipped.Count - MaxDriftListed} more" : string.Empty);
         var unresolvedText = unresolved.Count == 0
             ? string.Empty
             : $", {unresolved.Count} row(s) were NOT created because a lookup target is missing (report only): " +
@@ -350,11 +372,12 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             drift,
             collisions,
             unresolved,
+            skipped,
             pack = new { name = pack.Name, tables = pack.Tables, rows = pack.Rows, created = pack.Created, present = pack.Present, differs = pack.Differs },
         })).RootElement.Clone();
         return AppConfigSeederResult.Ok(
             $"reference-data seed OK — {rowCount} source row(s) across {tables.Count} table(s): " +
-            $"{created.Count} created, {unchanged} unchanged, {driftText}{collisionText}{unresolvedText}; {packText}.",
+            $"{created.Count} created, {unchanged} unchanged, {driftText}{collisionText}{unresolvedText}{skippedText}; {packText}.",
             evidence);
     }
 
@@ -399,6 +422,16 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
             var found = existing.TryGetValue(row.Id, out current)
                         || (ValueKey(table.NaturalKey, row.Values, scopeId) is { } code && byCode.TryGetValue(code, out current))
                         || (ValueKey(table.NameColumn, row.Values, scopeId) is { } name && byName.TryGetValue(name, out current));
+
+            // ISS-071 review F1: a table seeded only when empty (the eBilling settings singleton, one row allowed by its alternate key)
+            // takes ANY existing row as the source row's present row, whatever its name: a POST beside it would be refused and fail the step.
+            var asOwnRow = false;
+            if (!found && table.SeedOnlyWhenEmpty && existing.Count > 0)
+            {
+                current = existing.OrderBy(e => e.Key).First().Value;
+                found = asOwnRow = true;
+            }
+
             if (found)
             {
                 pack.Present++;
@@ -406,7 +439,9 @@ public sealed class DataverseWebApiReferenceDataSeeder : IAppConfigSeeder
                 var differing = DifferingColumns(table, row, current);
                 if (differing.Count > 0)
                 {
-                    pack.Differs.Add($"{table.Table} '{PackLabel(table, row)}' differs in {string.Join(", ", differing)}");
+                    pack.Differs.Add($"{table.Table} '{PackLabel(table, row)}' " +
+                                     (asOwnRow ? $"is present as the environment's own row {actualIds[row.Id]:D} (seeded only when empty), which " : string.Empty) +
+                                     $"differs in {string.Join(", ", differing)}");
                 }
 
                 continue;

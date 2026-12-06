@@ -2,6 +2,7 @@
   "table": "sprk_communicationrule",
   "entitySet": "sprk_communicationrules",
   "primaryKey": "sprk_communicationruleid",
+  "seedOnlyWhenEmpty": true,
   "columns": [
     "sprk_confidencethreshold",
     "sprk_enabled",
