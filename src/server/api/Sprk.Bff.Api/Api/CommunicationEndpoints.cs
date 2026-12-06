@@ -92,7 +92,9 @@ public static class CommunicationEndpoints
             // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
             appOnlyEntities: entities).ConfigureAwait(false);
 
-        if (result is Microsoft.AspNetCore.Http.HttpResults.NoContent)
+        // spaarkeai-word-add-in-r1 task 154: a 409 refile_unfinished re-filed the communication too (only its email documents lag
+        // behind, marked for task 158's pass), so the filing changed exactly as on a 204.
+        if (result is Microsoft.AspNetCore.Http.HttpResults.NoContent || IsRefileUnfinished(result))
         {
             await Sprk.Bff.Api.Services.Signals.FiledCommunicationSignalTrigger
                 .EnqueueIfClassifiedOnMatterAsync(entities, signalTrigger, id, logger, before)
@@ -101,6 +103,13 @@ public static class CommunicationEndpoints
 
         return result;
     }
+
+    /// <summary>Task 154: whether <paramref name="result"/> is the re-file's 409 <c>refile_unfinished</c> (the communication's
+    /// change was written; its email documents were not all re-filed with it).</summary>
+    internal static bool IsRefileUnfinished(IResult result) =>
+        result is Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult problem
+        && problem.ProblemDetails.Extensions.TryGetValue("reasonCode", out var code)
+        && string.Equals(code as string, EmailDocumentFilingMirror.UnfinishedReasonCode, StringComparison.Ordinal);
 
     public static IEndpointRouteBuilder MapCommunicationEndpoints(this IEndpointRouteBuilder app)
     {

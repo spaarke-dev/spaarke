@@ -398,6 +398,8 @@ public sealed class RestrictedCommunicationLegTests
                 ["sprk_communicationid"] = JsonSerializer.SerializeToElement(id.ToString()),
                 ["sprk_isinternalonly"] = JsonSerializer.SerializeToElement(internalOnly),
                 ["_sprk_communicationthread_value"] = JsonSerializer.SerializeToElement(thread.ToString()),
+                // Task 154 (R1-2): the retry marker rides in the same read; unset is an explicit null (an ABSENT one hides).
+                ["sprk_documentfilingpending"] = JsonSerializer.SerializeToElement<object?>(null),
             };
             if (access is { } value)
                 row["sprk_accesspermission"] = value;

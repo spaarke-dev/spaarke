@@ -85,7 +85,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
             .Concat(SecureRecordSetupProcedure.BffOnlyColumns)
             .Append(SecureRecordSetupProcedure.AccessRemovedOnColumn)
             .ToArray();
-        // S28 records nothing: from SpaarkeMaster 1.3.6.0 (#3729) all eight message-access columns ship and are required.
+        // S28 records nothing: from SpaarkeMaster 1.3.7.0 all nine message-access columns ship and are required.
         recorded.Should().HaveCount(absentColumns.Length);
         foreach (var column in absentColumns)
         {
@@ -601,7 +601,38 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.Resumable);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete);
         dv.Writes.Should().BeEmpty();
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=14");
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=15");
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion14_DoesNotShortCircuit_AndRequiresTheDocumentFilingMarker()
+    {
+        // word-add-in-r1 task 154: procedure 14 did not know the retry marker. From 15 (SpaarkeMaster 1.3.7.0 creates and locks
+        // it) S28 requires it, so an H7b redelivered within a run that recorded H7b complete under 14 must not short-circuit:
+        // it reaches S28 again and refuses when the marker is absent.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending");
+        dv.Writes.Clear();
+        var v14Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=14\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v14Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete);
+        dv.Writes.Should().BeEmpty();
     }
 
     [Theory]

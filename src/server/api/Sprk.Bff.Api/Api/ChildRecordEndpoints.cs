@@ -939,6 +939,19 @@ public static class ChildRecordEndpoints
                 CancellationToken.None).ConfigureAwait(false);
         }
 
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
+        // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it
+        // carries the retry marker for task 158's pass (EmailDocumentFilingMirror).
+        if (outcome.Resolution?.DocumentFilingUnfinished == true)
+        {
+            logger.LogWarning("[CHILD-RECORD] re-file of {Entity} {Id} written, but its email documents are not all re-filed with it",
+                entity, id);
+            // ADR-019: a title of its own — the communication's change was saved, so never "Record not saved".
+            return Problem(StatusCodes.Status409Conflict, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                title: Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedTitle);
+        }
+
         return Results.NoContent();
     }
 
@@ -997,8 +1010,8 @@ public static class ChildRecordEndpoints
         Problem(StatusCodes.Status404NotFound, NotFoundCode,
             $"A record this {Noun(entity)} is filed under was not found. The {Noun(entity)} was not saved.");
 
-    private static IResult Problem(int status, string code, string detail) =>
-        Results.Problem(statusCode: status, title: status switch
+    private static IResult Problem(int status, string code, string detail, string? title = null) =>
+        Results.Problem(statusCode: status, title: title ?? status switch
         {
             StatusCodes.Status400BadRequest => "Invalid request",
             StatusCodes.Status403Forbidden => "Not permitted",

@@ -1986,7 +1986,11 @@ public static class FieldMappingEndpoints
                                 errors.Add(new PushFieldMappingsError
                                 {
                                     RecordId = childRecordId,
-                                    Error = RefileRefusedMessage(reparent.RefusalCode),
+                                    // Task 154 (review M5): a record the communication's email documents would be filed to that the
+                                    // person may not read or append to is answered as a record this write refers to that is not found.
+                                    Error = reparent.MirrorTargetUnavailable
+                                        ? $"Not written: the {Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(personWording: false, refersToOtherRecord: true)}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                                        : RefileRefusedMessage(reparent.RefusalCode),
                                 });
                                 continue;
                             }
@@ -2067,6 +2071,19 @@ public static class FieldMappingEndpoints
                     // column is a no-op; after the update committed; never throws, never fails this push.
                     await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
                         scopes, targetEntity, childRecordId, updatePayload.Keys, grantorOid: null, logger, ct);
+
+                    // spaarkeai-word-add-in-r1 task 154 (review R2-S8 M3): the child — an email communication — was re-filed, but
+                    // its email documents could not all be re-filed with it. Written (counted updated), and reported with the stable
+                    // code and a fixed sentence that names no record; the communication is marked for task 158's pass.
+                    if (refiledBy?.DocumentFilingUnfinished == true)
+                    {
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                            ReasonCode = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                        });
+                    }
                 }
                 else
                 {

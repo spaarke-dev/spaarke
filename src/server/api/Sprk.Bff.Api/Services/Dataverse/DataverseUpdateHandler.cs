@@ -256,7 +256,12 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 ct);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(entityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the field-mapping push answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(entityLogicalName, reparent);
             }
 
             // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file below.
@@ -286,6 +291,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             await _children.AfterRefileAsync(
                 refiledTable, recordId, wasIsolated, Sprk.Bff.Api.Services.Access.RefileThreadStep.Reconcile,
                 secureExitCaller, refiledBy, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the call AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract the callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                entityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
         }
     }
 

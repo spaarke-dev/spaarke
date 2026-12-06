@@ -2,7 +2,8 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 /// <summary>
 /// Public facade (ADR-013) through which document CRUD code keeps the RAG index true to a document whose file was MOVED
-/// to another SharePoint Embedded item — unified-access-control-r2 task 166 f1-v1, owner round 37 item 1.
+/// to another SharePoint Embedded item — unified-access-control-r2 task 166 f1-v1, owner round 37 item 1 — or whose FILING
+/// changed while its item stayed (spaarkeai-word-add-in-r1 task 154).
 /// </summary>
 /// <remarks>
 /// <para><b>Why it exists.</b> <c>DocumentContainerRelocator</c> (the legacy migration and every Make Secure move) copies a
@@ -12,8 +13,11 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// for an item that is not in that drive, and a plain re-index would only ADD the new item's chunks beside the old ones.</para>
 /// <para><b>ADR-013.</b> The relocator is CRUD code (<c>Services/Documents</c>); it injects only this interface — never
 /// <c>IRagService</c>, <c>IPostUploadIndexingEnqueuer</c> or another AI-internal type. No existing PublicContracts facade
-/// indexes or un-indexes a file (owner round 37: extend one if it fits — none does), so this is one interface with ONE
-/// method.</para>
+/// indexes or un-indexes a file (owner round 37: extend one if it fits — none does), so this one interface serves both
+/// CRUD callers, each with a method of its own: the relocator (<see cref="ReindexRelocatedFileAsync"/>), and the
+/// email-document filing mirror, task 154 (<see cref="RefreshRefiledDocumentIndexAsync"/>), whose documents keep their item
+/// but change filing, so the index job must re-read the document row's parent (ADR-013 path C: the mirror is CRUD code and
+/// takes this facade, not the enqueuer).</para>
 /// </remarks>
 public interface IRelocatedFileIndexing
 {
@@ -27,6 +31,19 @@ public interface IRelocatedFileIndexing
     /// indexing failure.</returns>
     Task<RelocatedFileIndexOutcome> ReindexRelocatedFileAsync(
         RelocatedFileIndexRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Re-indexes a document whose item did NOT move but whose filing (its parent records) changed: one app-only RAG job under
+    /// the caller's version discriminator (so the item's earlier index key does not skip it). The job reads the document row's
+    /// parent and record fields when it RUNS, so the refreshed chunks take the NEW filing. No chunk is deleted: the item is the
+    /// same, and the job replaces the item's chunks.
+    /// </summary>
+    /// <remarks>Every id is server-side: the caller passes the ids of the document row it has just written (never a request
+    /// value) and the tenant is read from configuration here.</remarks>
+    /// <returns><see cref="RelocatedFileIndexOutcome.Settled"/> when the job was enqueued or the file is not indexable;
+    /// otherwise the reason. Never throws for an indexing failure.</returns>
+    Task<RelocatedFileIndexOutcome> RefreshRefiledDocumentIndexAsync(
+        RefiledDocumentIndexRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Input of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/>.</summary>
@@ -49,7 +66,24 @@ public sealed record RelocatedFileIndexRequest(
     bool OldItemRemoved,
     string? PreviousSearchIndexName);
 
-/// <summary>The result of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/>.</summary>
+/// <summary>Input of <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/>.</summary>
+/// <param name="DocumentId">The re-filed <c>sprk_document</c>.</param>
+/// <param name="DriveId">The drive of the document's item (unchanged by the re-file).</param>
+/// <param name="ItemId">The document's item (unchanged by the re-file).</param>
+/// <param name="FileName">The item's name (indexability by extension).</param>
+/// <param name="Source">The <c>Source</c> tag of the index job (telemetry / debugging): the caller's name.</param>
+/// <param name="VersionDiscriminator">The job's idempotency discriminator: one per re-file pass, so a repeat of the same pass
+/// is collapsed and a later pass is not skipped by the item's earlier index.</param>
+public sealed record RefiledDocumentIndexRequest(
+    Guid DocumentId,
+    string DriveId,
+    string ItemId,
+    string? FileName,
+    string Source,
+    string VersionDiscriminator);
+
+/// <summary>The result of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/> and
+/// <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/>.</summary>
 /// <param name="Settled">The index is true to the document's new item.</param>
 /// <param name="Detail">What was done, or why it is still pending.</param>
 public sealed record RelocatedFileIndexOutcome(bool Settled, string Detail)

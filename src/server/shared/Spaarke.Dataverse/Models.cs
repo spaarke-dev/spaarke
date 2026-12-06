@@ -400,13 +400,24 @@ public static class DocumentAssociationMap
         if (!recordId.HasValue || recordId.Value == Guid.Empty)
             return false;
 
-        if (ToLogicalName(entityTypeOrAlias) is not { } logicalName
-            || !AssociationColumnByLogicalName.TryGetValue(logicalName, out var column))
+        if (AssociationFieldFor(entityTypeOrAlias) is not { } resolved)
             return false;
 
-        field = DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal));
+        field = resolved;
         return true;
     }
+
+    /// <summary>
+    /// The association column a create writes for <paramref name="entityTypeOrAlias"/> (its <see cref="DocumentLinkFields.All"/>
+    /// entry), or <see langword="null"/> when the type has none: THE choice <see cref="TryApply(Microsoft.Xrm.Sdk.Entity, string?, Guid?)"/>
+    /// makes, asked without writing. <c>EmailDocumentFilingMap.GoverningOf</c> asks it so the email documents' direct
+    /// slot follows D-218's archive link without a second table list (spaarkeai-word-add-in-r1 task 154).
+    /// </summary>
+    public static DocumentLinkField? AssociationFieldFor(string? entityTypeOrAlias) =>
+        ToLogicalName(entityTypeOrAlias) is { } logicalName
+        && AssociationColumnByLogicalName.TryGetValue(logicalName, out var column)
+            ? DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
 
     /// <summary>
     /// Whether <paramref name="field"/> is one of the association columns a create may write, with its verified target: an
@@ -417,6 +428,214 @@ public static class DocumentAssociationMap
         field is not null
         && AssociationColumnByLogicalName.Values.Contains(field.LogicalName, StringComparer.Ordinal)
         && DocumentLinkFields.All.Contains(field);
+}
+
+/// <summary>
+/// THE mapping from an email communication's filing to its email documents' record lookups (spaarkeai-word-add-in-r1 task 154,
+/// invariant E-1: every email document of a communication that FOLLOWS it carries the communication's filing — uac-r2 gate F1:
+/// a document follows when every record it is filed to, through any of its filing links (not only the <see cref="OwnedColumns"/>),
+/// is one the communication was filed to before the move; one filed on its own elsewhere is never written by the mirror).
+/// Option A (owner 2026-12-05; supersedes the 2026-12-04 related-only rule): the communication's GOVERNING record (<c>GoverningOf</c>: the record
+/// D-218's archive link links — the first of its records, primary first and then in <c>RegardingFieldMap.All</c> order, that
+/// <see cref="DocumentAssociationMap"/> maps) goes to the column that map gives it. That is the DIRECT lookup of its table
+/// (<c>sprk_matter</c>, <c>sprk_project</c>, <c>sprk_invoice</c>, <c>sprk_workassignment</c>) for those four tables; for an
+/// event or a contact it is a related column, and then nothing goes direct. Every other record goes to its table's
+/// <c>sprk_related{type}</c> column. That is the shape every create path already writes, so the readers that follow only the
+/// direct lookup (form subgrids, the external record lists, Matter search, the graph) keep showing the document. One mapping,
+/// read by the archive create's record links (<c>CommunicationService.StageArchiveRecordLink</c>, which keeps D-218's direct
+/// link), the re-file mirror (<c>EmailDocumentFilingMirror</c>), the no-caller re-file's K1 check (<c>DocumentRefileCore</c>) and
+/// task 158's alignment pass; never a copy, so none of them can disagree about which record is direct.
+/// </summary>
+/// <remarks>
+/// <para><b>Owned columns.</b> The four <see cref="DirectFields"/> and the eight <see cref="RelatedFields"/>: each is set to the
+/// record the communication's filing puts there, or cleared when it puts none (a stale direct or related value the mirror owns).
+/// Every other document column is never touched: <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> (what makes the
+/// row an email document), <c>sprk_email</c>, <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c> and
+/// <c>sprk_relatedvendororg</c> (no regarding column of a communication derives them).</para>
+/// <para><b>Not derivable.</b> A communication filed to a budget, report card, analysis or account has no document column for that
+/// record (<c>sprk_document</c> has none), so that record is not mirrored.</para>
+/// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DocumentAssociationMap"/> chooses ONE column per type
+/// for a caller's association, the direct family first; <see cref="DocumentLinkFields"/> lists the columns with no choice.
+/// (2) Extension — this is the communication-side view over the same verified <see cref="DocumentLinkFields.All"/> entries
+/// (no column is named twice): it places a whole filing (a governing record and its other records), which a single association does not
+/// have. (3) Cost of doing nothing — the mirror, the archive create and task 158 would each pick columns of their own, and an
+/// email document could carry a filing that differs between them.</para>
+/// </remarks>
+public static class EmailDocumentFilingMap
+{
+    /// <summary>Target table → the <c>sprk_related{type}</c> column a record of that table is written to when it is not the
+    /// governing record.</summary>
+    private static readonly IReadOnlyDictionary<string, string> RelatedColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_relatedmatter",
+            ["sprk_project"] = "sprk_relatedproject",
+            ["sprk_invoice"] = "sprk_relatedinvoice",
+            ["sprk_servicerequest"] = "sprk_relatedservicerequest",
+            ["sprk_workassignment"] = "sprk_relatedworkassignment",
+            ["sprk_event"] = "sprk_relatedevent",
+            ["sprk_organization"] = "sprk_relatedorganization",
+            ["contact"] = "sprk_relatedcontact",
+        };
+
+    /// <summary>Target table → the direct column the communication's GOVERNING record of that table is written to.</summary>
+    private static readonly IReadOnlyDictionary<string, string> DirectColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_matter",
+            ["sprk_project"] = "sprk_project",
+            ["sprk_invoice"] = "sprk_invoice",
+            ["sprk_workassignment"] = "sprk_workassignment",
+        };
+
+    /// <summary>The eight related columns the mapping sets or clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> RelatedFields = RelatedColumnByTable.Values
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>The four direct columns the mapping sets (the governing record only) or clears, as their
+    /// <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> DirectFields = DirectColumnByTable.Values
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>Every column the mapping writes (<see cref="RelatedFields"/> then <see cref="DirectFields"/>), logical names.</summary>
+    public static readonly IReadOnlyList<string> OwnedColumns =
+        RelatedFields.Concat(DirectFields).Select(f => f.LogicalName).ToArray();
+
+    /// <summary>The related column a record of <paramref name="targetTable"/> is written to; <see langword="null"/> when the
+    /// table has no document column (not derivable).</summary>
+    public static DocumentLinkField? RelatedFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && RelatedColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? RelatedFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>The direct column of <paramref name="targetTable"/>, which only the GOVERNING record takes; <see langword="null"/>
+    /// when the table has none (a record of it never goes direct).</summary>
+    public static DocumentLinkField? DirectFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && DirectColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? DirectFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>Whether <paramref name="column"/> is one of the four direct columns (set only to the governing record).</summary>
+    public static bool IsDirectColumn(string? column) =>
+        column is not null && DirectColumnByTable.Values.Contains(column.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The communication column that names its primary record: the regarding pair's id, stored as text.</summary>
+    public const string RegardingRecordIdColumn = "sprk_regardingrecordid";
+
+    /// <summary>
+    /// THE one reading of a communication's filing, shared by every consumer (the archive create, the re-file mirror and the
+    /// no-caller re-file core's own read): the record each of its OWN typed regarding lookups names, in the order of
+    /// <paramref name="regardingFields"/> (<c>RegardingFieldMap.All</c>), each as a reference to the table that map names. A lookup
+    /// that is empty is left out. Never the thread's filing (R6).
+    /// </summary>
+    /// <param name="communication">The <c>sprk_communication</c> row as read, with its regarding lookups.</param>
+    /// <param name="regardingFields">Table → regarding lookup, in priority order: <c>RegardingFieldMap.All</c>.</param>
+    public static IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> FilingOf(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        ArgumentNullException.ThrowIfNull(regardingFields);
+        return regardingFields
+            .Select(m => (m.EntityLogicalName, Id: communication.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
+            .Where(r => r.Id != Guid.Empty)
+            .Select(r => new Microsoft.Xrm.Sdk.EntityReference(r.EntityLogicalName, r.Id))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// <paramref name="communication"/>'s governing record as its row stores it: <see cref="GoverningOf(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// over <see cref="FilingOf"/> and its <see cref="RegardingRecordIdColumn"/>. Read from the row as the server read it, never
+    /// from a request (uac-r2 condition 1).
+    /// </summary>
+    public static Microsoft.Xrm.Sdk.EntityReference? GoverningOf(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields) =>
+        GoverningOf(FilingOf(communication, regardingFields), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+
+    /// <summary>
+    /// <paramref name="communication"/>'s targets as its row stores them: <see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// over <see cref="FilingOf"/> and its <see cref="RegardingRecordIdColumn"/>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields) =>
+        TargetsFor(FilingOf(communication, regardingFields), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+
+    /// <summary>
+    /// THE choice of the communication's GOVERNING record, made as D-218's archive link (ontology task 177 A3,
+    /// <c>CommunicationService.StageArchiveRecordLink</c> on master) made it: walk the records primary first (the one of
+    /// <paramref name="filing"/> whose id is <paramref name="pairId"/>, its <c>sprk_regardingrecordid</c>), then in
+    /// <c>RegardingFieldMap.All</c> order, and stop at the first one <see cref="DocumentAssociationMap"/> maps
+    /// (<see cref="DocumentAssociationMap.AssociationFieldFor"/>). A primary that map does not cover (a service request, a budget,
+    /// an organization) falls through to the next mapped record. The governing record goes to the column that map gives it
+    /// (<see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>): its table's DIRECT column for a
+    /// matter, project, invoice or work assignment; for an event or a contact a related column, and then NOTHING goes direct.
+    /// <see langword="null"/> when no record is mapped. The archive create, the re-file mirror and the no-caller re-file's K1
+    /// check all ask this one function, so they cannot disagree.
+    /// </summary>
+    /// <param name="filing">The communication's records IN <c>RegardingFieldMap.All</c> ORDER (<see cref="FilingOf"/>), each an
+    /// <see cref="Microsoft.Xrm.Sdk.EntityReference"/> whose <see cref="Microsoft.Xrm.Sdk.EntityReference.LogicalName"/> is the
+    /// record's table.</param>
+    /// <param name="pairId">The communication's <c>sprk_regardingrecordid</c> as stored (text); a value naming no record of the
+    /// filing names no primary.</param>
+    public static Microsoft.Xrm.Sdk.EntityReference? GoverningOf(
+        IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> filing, string? pairId)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var records = filing.Where(r => r is not null && r.Id != Guid.Empty).ToArray();
+        var primaryFirst = Guid.TryParse(pairId?.Trim(), out var pair) && pair != Guid.Empty
+            ? records.Where(r => r.Id == pair).Concat(records)
+            : records;
+
+        return primaryFirst.FirstOrDefault(r => DocumentAssociationMap.AssociationFieldFor(r.LogicalName) is not null);
+    }
+
+    /// <summary>The direct column <paramref name="governing"/> goes to: the column <see cref="DocumentAssociationMap"/> gives its
+    /// table when that column is a direct one (a matter, project, invoice or work assignment); <see langword="null"/> otherwise
+    /// (no governing record, or an event or a contact, whose mapped column is related: nothing goes direct).</summary>
+    public static DocumentLinkField? DirectFieldOfGoverning(Microsoft.Xrm.Sdk.EntityReference? governing) =>
+        governing is not null
+        && DocumentAssociationMap.AssociationFieldFor(governing.LogicalName) is { } mapped
+        && IsDirectColumn(mapped.LogicalName)
+            ? DirectFieldFor(governing.LogicalName)
+            : null;
+
+    /// <summary>
+    /// What every email document of a communication filed to <paramref name="filing"/> holds in each owned column: its governing
+    /// record (<see cref="GoverningOf(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>) in the direct column of its
+    /// table when <see cref="DocumentAssociationMap"/> maps it to one (<see cref="DirectFieldOfGoverning"/>), every other record —
+    /// and a governing event or contact — in its table's related column, and <see langword="null"/> in every owned column the
+    /// filing puts nothing in (cleared). Records of a table with no document column are left out. The filing names at most one
+    /// record per table (one regarding column each); should it name two, the first wins.
+    /// </summary>
+    /// <param name="filing">The communication's records IN <c>RegardingFieldMap.All</c> ORDER (<see cref="FilingOf"/>).</param>
+    /// <param name="pairId">The communication's <c>sprk_regardingrecordid</c> as stored (text).</param>
+    public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
+        IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> filing, string? pairId)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var governing = GoverningOf(filing, pairId);
+        var direct = DirectFieldOfGoverning(governing);
+        var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in OwnedColumns)
+            targets[column] = null;
+
+        foreach (var record in filing)
+        {
+            if (record is null || record.Id == Guid.Empty)
+                continue;
+
+            var isGoverning = governing is not null && governing.Id == record.Id
+                && string.Equals(governing.LogicalName, record.LogicalName, StringComparison.OrdinalIgnoreCase);
+            if (((isGoverning ? direct : null) ?? RelatedFieldFor(record.LogicalName)) is not { } field)
+                continue;
+
+            if (targets[field.LogicalName] is null)
+                targets[field.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(field.TargetEntityLogicalName, record.Id);
+        }
+
+        return targets;
+    }
 }
 
 /// <summary>
