@@ -854,7 +854,7 @@ Access Permission pill) map empty to "not secure". So every user must keep Read:
 
 | Profile (task 133's — reused, never forked) | Field permission on `sprk_issecure` | Members |
 |---|---|---|
-| `Spaarke BFF-Managed Field Readers` | Read | **every business unit's default team** — every current and future user of an existing BU is covered automatically |
+| `Spaarke BFF-Managed Field Readers` | Read | **every business unit's default team** — every current and future user of an existing BU is covered automatically — **except the two reserved units'**: the ontology writer's unit (task 267) and `External Collaborators` (owner decision OQ-1 (a), 2026-12-06: that team holds no field-security profile; flagged users read through the BFF app-only). Either team on the profile is a finding (`scripts/common/OntologyWriterUnit.ps1`, `SecureFlagFieldSecurityAssertion`) |
 | `Spaarke BFF-Managed Field Writers` | Read, Create, Update | **the BFF application user(s) only**, associated explicitly (never relying on System Administrator — a production app user may not hold it) |
 | `System Administrator` (platform) | Read, Create, Update — created by the platform, cannot be narrowed | every holder of the System Administrator role. **Owner decision F4: accepted** as the administrator boundary (an administrator can already reassign, share or delete any secure record); the standing assertion LISTS every holder |
 
