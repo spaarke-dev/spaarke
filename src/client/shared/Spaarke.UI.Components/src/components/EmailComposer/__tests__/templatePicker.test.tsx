@@ -163,3 +163,43 @@ describe('EmailComposer — compose template picker (Wave E)', () => {
     });
   });
 });
+
+// Ontology task 189 (#3806, uac-r2 change 2 / NFR-03): the BFF list stops at 500 templates and says so with
+// `truncated`; the picker must tell the user instead of cutting the list silently. A host's plain array still works.
+describe('EmailComposer — template list truncation notice (task 189)', () => {
+  const NOTICE = 'Only the first 500 templates are listed';
+  const fiveHundred: IEmailTemplateSummary[] = Array.from({ length: 500 }, (_, i) => ({
+    id: `t-${i}`,
+    name: `Template ${String(i).padStart(3, '0')}`,
+  }));
+
+  async function openPicker(list: IEmailComposerProps['onListEmailTemplates']) {
+    renderComposer({ onListEmailTemplates: list, onRenderEmailTemplate: jest.fn().mockResolvedValue(RENDERED) });
+    fireEvent.click(screen.getByRole('button', { name: /apply template/i }));
+  }
+
+  it('truncated: true → every listed template, then the notice under them', async () => {
+    await openPicker(jest.fn().mockResolvedValue({ templates: fiveHundred, truncated: true }));
+
+    const notice = await screen.findByRole('menuitem', { name: NOTICE });
+    expect(screen.getByRole('menuitem', { name: 'Template 000' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Template 499' })).toBeInTheDocument();
+    const items = screen.getAllByRole('menuitem');
+    expect(items).toHaveLength(501);
+    expect(items[items.length - 1]).toBe(notice);
+  });
+
+  it('truncated: false → no notice', async () => {
+    await openPicker(jest.fn().mockResolvedValue({ templates: TEMPLATES, truncated: false }));
+
+    expect(await screen.findByRole('menuitem', { name: 'Welcome Letter' })).toBeInTheDocument();
+    expect(screen.queryByText(/templates are listed/)).not.toBeInTheDocument();
+  });
+
+  it('a host returning a plain array (the Xrm hosts) lists it with no notice', async () => {
+    await openPicker(jest.fn().mockResolvedValue(TEMPLATES));
+
+    expect(await screen.findByRole('menuitem', { name: 'Status Update' })).toBeInTheDocument();
+    expect(screen.queryByText(/templates are listed/)).not.toBeInTheDocument();
+  });
+});

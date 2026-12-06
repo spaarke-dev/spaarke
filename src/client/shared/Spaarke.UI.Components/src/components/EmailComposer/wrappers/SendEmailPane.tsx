@@ -39,3 +39,9 @@ SendEmailPane.displayName = 'SendEmailPane';
 // `@spaarke/ui-components/send-email-pane`), never the barrel — and the function is pure (no host dependency).
 export { describeSendFailure } from '../describeSendFailure';
 export type { ISendFailureDescription } from '../describeSendFailure';
+
+// The template list, template render and AI draft over the BFF (ontology task 189), for a pane host without Xrm.
+// Re-exported HERE for the same reason as above (the pane imports this file, never the barrel); pure — the host
+// injects its own `authenticatedFetch` (ADR-028).
+export { createBffEmailComposeHandlers } from '../createBffEmailComposeHandlers';
+export type { BffEmailComposeHandlers, BffEmailComposeHandlersOptions } from '../createBffEmailComposeHandlers';

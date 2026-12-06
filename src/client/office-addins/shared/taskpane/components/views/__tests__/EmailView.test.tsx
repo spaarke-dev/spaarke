@@ -338,6 +338,140 @@ describe('a document not yet in Spaarke', () => {
   });
 });
 
+// Ontology task 189 (#3806, D-220): the template picker and the AI sparkle, over the SAME BFF routes every host uses,
+// through the pane's own fetch (bearer token) — and a failure in any of them never raises the send banner.
+describe('templates and AI draft', () => {
+  const TEMPLATES_URL = `${BFF}/api/communications/templates`;
+
+  /** Answers by URL; the send route answers a recorded send. */
+  function routeFetch(routes: Record<string, () => Promise<Response>>) {
+    fetchMock.mockImplementation((url: string) => {
+      const route = Object.keys(routes).find(r => url === `${BFF}${r}`);
+      if (route) return routes[route]!();
+      if (url === `${BFF}/api/communications/send`)
+        return Promise.resolve(fakeResponse(200, { communicationId: COMM }));
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+  }
+
+  async function openTemplates() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply template' }));
+    });
+  }
+
+  /** The pane's send-outcome banners ("not sent" / "may not have been sent"): none may appear. */
+  function expectNoSendBanner() {
+    expect(screen.queryByText(/Email not sent/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Email may not have been sent/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Email sent')).not.toBeInTheDocument();
+  }
+
+  it('shows the template picker and the AI sparkle', async () => {
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    expect(screen.getByRole('button', { name: 'Apply template' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Draft with AI' })).toBeInTheDocument();
+  });
+
+  it('lists templates from GET {bffBaseUrl}/api/communications/templates with the pane’s token', async () => {
+    routeFetch({
+      '/api/communications/templates': async () =>
+        fakeResponse(200, { templates: [{ id: 't-1', name: 'Engagement letter' }], truncated: false }),
+    });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    await openTemplates();
+
+    expect(await screen.findByRole('menuitem', { name: 'Engagement letter' })).toBeInTheDocument();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit & { headers: Record<string, string> }];
+    expect(url).toBe(TEMPLATES_URL);
+    expect(init.method).toBe('GET');
+    expect(init.headers.Authorization).toBe('Bearer pane-token');
+  });
+
+  it('a guest without template access (403) sees no templates and no error — and Send still works', async () => {
+    routeFetch({ '/api/communications/templates': async () => fakeResponse(403, { title: 'Forbidden' }) });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    await openTemplates();
+
+    expect(await screen.findByRole('menuitem', { name: 'No templates available' })).toBeInTheDocument();
+    expect(screen.queryByText('Could not load templates.')).not.toBeInTheDocument();
+    expectNoSendBanner();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    addToRecipient('jane@acme.test');
+    await clickSend();
+    expect(await screen.findByText('Email sent')).toBeInTheDocument();
+  });
+
+  it('a template list that gets no response raises no send banner (the picker says it could not load)', async () => {
+    routeFetch({ '/api/communications/templates': () => Promise.reject(new TypeError('Failed to fetch')) });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    await openTemplates();
+
+    expect(await screen.findByRole('menuitem', { name: 'Could not load templates.' })).toBeInTheDocument();
+    expectNoSendBanner();
+  });
+
+  it('a template render that gets no response raises no send banner', async () => {
+    routeFetch({
+      '/api/communications/templates': async () =>
+        fakeResponse(200, { templates: [{ id: 't-1', name: 'Engagement letter' }], truncated: false }),
+      '/api/communications/template/render': () => Promise.reject(new TypeError('Failed to fetch')),
+    });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+    await openTemplates();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Engagement letter' }));
+    });
+    // The body is pre-filled, so applying asks first; confirm it.
+    const confirm = await screen.findByRole('alertdialog', { hidden: true });
+    await act(async () => {
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Apply', hidden: true }));
+    });
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(`${BFF}/api/communications/template/render`, expect.anything())
+    );
+    // Let the rejected render settle before asserting nothing was raised.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expectNoSendBanner();
+    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('Master Agreement');
+  });
+
+  it('an AI draft that gets no response raises no send banner', async () => {
+    routeFetch({ '/api/communications/draft': () => Promise.reject(new TypeError('Failed to fetch')) });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Draft with AI' }));
+    });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'AI prompt' }), {
+      target: { value: 'Make it shorter' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    });
+
+    // The composer reports the failure where it happened; the pane raises nothing.
+    expect(await screen.findByText('AI drafting is unavailable right now.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(`${BFF}/api/communications/draft`, expect.anything());
+    expectNoSendBanner();
+  });
+});
+
 describe('recipient search', () => {
   it('searches the add-in’s contacts and shows each contact’s email', async () => {
     const onSearchContacts = jest.fn(async () => [

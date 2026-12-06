@@ -47,6 +47,7 @@ import {
   MenuList,
   MenuItem,
   MenuItemRadio,
+  MenuDivider,
   Popover,
   PopoverTrigger,
   PopoverSurface,
@@ -102,6 +103,7 @@ import type {
   IRecipientLookupResult,
   IRecipientLookupSkip,
   IEmailTemplateSummary,
+  IEmailTemplateList,
   IEmailAiDraftAction,
   IValidationResult,
 } from './EmailComposer.types';
@@ -130,6 +132,13 @@ const DOCUMENT_LOGICAL_NAME = 'sprk_document';
 const SHARED_MAILBOX_LABEL = 'Spaarke shared mailbox';
 function userMailboxLabel(fromMailbox: string | undefined): string {
   return fromMailbox && fromMailbox.trim() ? fromMailbox : 'My mailbox';
+}
+
+// A host's template list in one shape (ontology task 189, #3806): a plain array is a complete list (the Xrm hosts);
+// `{ templates, truncated }` comes from the BFF list, which stops at 500 templates.
+function toTemplateList(result: IEmailTemplateSummary[] | IEmailTemplateList | null | undefined): IEmailTemplateList {
+  if (Array.isArray(result)) return { templates: result, truncated: false };
+  return { templates: result?.templates ?? [], truncated: result?.truncated === true };
 }
 
 // Whether the compose body has any real content (Wave E template picker) — HTML tags,
@@ -600,6 +609,8 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // Compose template picker (Wave E, owner UAT 2026-07-30). Templates load lazily when the
   // menu opens; picking one whose apply would overwrite existing subject/body prompts a confirm.
   const [templates, setTemplates] = React.useState<IEmailTemplateSummary[] | null>(null);
+  // True when the host's list stopped at its limit (the BFF list caps at 500, task 189): the picker says so.
+  const [templatesTruncated, setTemplatesTruncated] = React.useState(false);
   const [templatesLoading, setTemplatesLoading] = React.useState(false);
   const [templateError, setTemplateError] = React.useState<string | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = React.useState<string | null>(null);
@@ -956,7 +967,11 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
     setTemplatesLoading(true);
     setTemplateError(null);
     void list()
-      .then(items => setTemplates(items ?? []))
+      .then(result => {
+        const { templates: items, truncated } = toTemplateList(result);
+        setTemplates(items);
+        setTemplatesTruncated(truncated);
+      })
       .catch(() => setTemplateError('Could not load templates.'))
       .finally(() => setTemplatesLoading(false));
   }, [props.onListEmailTemplates]);
@@ -1167,6 +1182,13 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
                       {t.name}
                     </MenuItem>
                   ))}
+                {!templatesLoading && !templateError && templatesTruncated && (templates?.length ?? 0) > 0 && (
+                  // Never cut the list silently (task 189, NFR-03): the user learns it is not complete.
+                  <>
+                    <MenuDivider />
+                    <MenuItem disabled>Only the first {templates?.length} templates are listed</MenuItem>
+                  </>
+                )}
               </MenuList>
             </MenuPopover>
           </Menu>
