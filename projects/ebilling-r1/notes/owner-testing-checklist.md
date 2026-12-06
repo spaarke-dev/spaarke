@@ -351,3 +351,9 @@ Nothing to test yet. PR #3818 waits on uac-r2's access review; merging is your c
 - [ ] As a billing administrator, a record's Procedures list (matter, project or work assignment) shows its versions.
 - [ ] As an internal user who is **not** a billing administrator, a record's Procedures list loads (read only); there is no Assign or edit button.
 - [ ] As an external portal user, nothing about Procedures appears anywhere.
+
+## AJ. FIX-R1 batch (task 197, PR #3848): NOTHING TO TEST UNTIL IT IS MERGED AND IN A DEV BFF (uac-r2 candidate, your go there)
+
+- [ ] Optional now (no deploy needed; #1957): open a Paid or Rejected invoice in Matter Management. The command bar shows no Activate / Deactivate (Re-activate) button, and the invoice grid shows none either. If one appears, tell me: the ribbon may need Command Checker > Regenerate ribbon metadata.
+- [ ] After deploy: the BFF starts and /healthz is green. Nothing visible changes: the retired job was never run.
+- Known, not part of this PR: the matter finance summary (summary page, Copilot finance tool, matter summary) shows "no financial data" for most matters. That is ISS-063 #3832, and its R1-or-later decision is yours.

@@ -3160,6 +3160,27 @@ Options (owner's choice): (a) let the user close the wizard once the submission 
 
 **Suggested fix**: read the summary from the shared counted reader or from the matter rollup fields (`FinanceRollupService`), not from snapshots; ontology-r1 reviews the spend semantics (D-103, EB-D-208).
 
+Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired job never did either; corrected 2026-12-06), so a cached summary refreshes only when its TTL ends (default 5 minutes). The fix should decide whether the rollup path invalidates it.
+
 **Estimated effort**: half a day to a day with tests. **Blockers**: none. **Related**: #2641, task 197.
+
+---
+### ISS-064 — Older docs still describe the retired spend snapshot job
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-06 |
+| **Source** | ebilling-r1 task 197 adversarial review, finding 3 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3847 |
+
+**Description**: task 197 retired the `SpendSnapshotGeneration` job, `SpendSnapshotService` and `SignalEvaluationService`, and fixed `finance-intelligence-architecture.md` and `jobs-architecture.md`. Older docs and two role-config reason strings still describe them as live. Failure mode: a developer enqueues the job type (it dead-letters as NoHandler) or expects snapshots and spend signals to stay current.
+
+**Entry-points**: `docs/architecture/sdap-overview.md:280`; `docs/architecture/sdap-workspace-integration-patterns.md:139`; `schema-additions-alternate-keys.md:64-65,134`; `schema-corrections.md:241`; finance guides (grep `SpendSnapshot` in `docs/guides`); `infrastructure/dataverse/charts/README.md`; `config/secure-record-owner-role.json:140,148` (reason text; change it in a uac-r2-reviewed role-config change).
+
+**Suggested fix**: one docs pass marking each mention retired, with a pointer to ISS-063 (#3832).
+
+**Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: #2641, #3832, task 197.
 
 ---
