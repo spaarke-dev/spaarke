@@ -746,8 +746,9 @@ public static class ExternalProjectDataEndpoints
     /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
     /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
     /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
-    /// Issue #3519: the result also says whether the list was cut short at its row cap (<see cref="ExternalCollectionResponse{T}.Truncated"/>),
-    /// so a caller does not read an id past the cap as one the list would not show.
+    /// Issue #3519: the result also says whether the list was cut short (<see cref="ExternalCollectionResponse{T}.Truncated"/>: it hit its row
+    /// cap, or a narrowing, invoice-hiding or ancestor read failed part-way and dropped rows), so a caller does not read an id the list did
+    /// not reach as one the list would not show. A complete list (a ceiling or Read refusal included) says <c>false</c>.
     /// </summary>
     internal static async Task<ListedDocumentIds?> ListedDocumentIdsAsync(
         ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
@@ -776,7 +777,8 @@ public static class ExternalProjectDataEndpoints
 
     /// <summary>The ids <see cref="ListedDocumentIdsAsync"/> found, and whether the list they came from was cut short (issue #3519).</summary>
     /// <param name="Ids">The ids the caller's own document list returned.</param>
-    /// <param name="Truncated">The list stopped at its row cap (or a later page failed), so it may hold more than <paramref name="Ids"/>.</param>
+    /// <param name="Truncated">The list was cut short (it hit its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way),
+    /// so it may hold more than <paramref name="Ids"/>.</param>
     internal sealed record ListedDocumentIds(IReadOnlySet<Guid> Ids, bool Truncated);
 
     /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
@@ -1991,34 +1993,34 @@ public static class ExternalProjectDataEndpoints
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Project, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadMatterDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Matter, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadWorkAssignmentDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.WorkAssignment, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadServiceRequestDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
+        CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.ServiceRequest, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct, hideInvoices);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct, hideInvoices);
 
     private static Task<IResult> GetDocumentVersions(
         Guid id, Guid documentId, HttpContext httpContext, ExternalDataService dataService,
@@ -2152,7 +2154,6 @@ public static class ExternalProjectDataEndpoints
         IRecordOwnershipResolver ownership,
         IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         CallerRecordAccessProbe probe,
         ILogger<Program> logger,
         CancellationToken ct,
@@ -2314,7 +2315,7 @@ public static class ExternalProjectDataEndpoints
             parentKind.ToString(), id, created.SprkDocumentid,
             new PostUploadFilePointers(pointers.DriveId, pointers.ItemId, pointers.FileName, pointers.FileSizeBytes, pointers.WebUrl),
             file.ContentType, ExternalUploadSource, "[EXT-UPLOAD]",
-            indexing, jobs, configuration, httpContext.TraceIdentifier, logger);
+            indexing, jobs, httpContext.TraceIdentifier, logger);
 
         // Response carries the document row only — Graph pointers are never surfaced on this surface.
         // #2687 (R4 D-2): Location names a route that exists — the document's content read under the same parent (no

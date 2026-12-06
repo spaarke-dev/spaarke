@@ -678,7 +678,7 @@ public class IntakeRunStore
         }
         catch (System.Data.DBConcurrencyException)
         {
-            _logger.LogInformation("Intake run {RunId}: changed since it was read; another delivery claimed it", run.RunId);
+            _logger.LogInformation("Intake run {RunId}: changed since it was read; not claimed", run.RunId);
             return null;
         }
     }

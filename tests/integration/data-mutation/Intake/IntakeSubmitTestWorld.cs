@@ -138,7 +138,6 @@ internal sealed class IntakeSubmitTestWorld
         var containers = new RecordContainerResolver(Registry.Object, entities, Bed.Logs.CreateLogger<RecordContainerResolver>());
         return new IntakeRequestSubmitService(
             store, starter, entities, Owners.Object, containers, Spe.Object, Documents.Object, Indexing.Object, Bed.Jobs.Object,
-            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TENANT_ID"] = TenantOid }).Build(),
             Bed.Logs.CreateLogger<IntakeRequestSubmitService>());
     }
 

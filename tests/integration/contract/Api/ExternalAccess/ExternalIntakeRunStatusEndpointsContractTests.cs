@@ -259,19 +259,62 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
         bed.Run.Logs.AllText().Should().NotContain("outputsMayBeIncomplete");
     }
 
-    // Must-not-fire: a truncated list that still shows every released output lost nothing, so the run is not marked.
+    // Issue #3519 review: the flag must not depend on which ids are missing. An output can be absent because the requester may not see it
+    // (internal-only, Restricted, hidden invoice), so a per-run flag would tell them which run holds such an output. Run A has an output the
+    // list does not show; run B has every output visible. On a truncated list both are flagged identically.
+    // Run A holds an output the requester cannot see; run B holds only visible outputs. Both carry the flag, so it says nothing about
+    // the withheld output.
     [Fact]
-    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_ButEveryOutputIsListed_HasNoIncompleteField()
+    public async Task GetRuns_WhenTheDocumentListIsTruncated_ARunWithAWithheldOutputAndARunWithoutOneAreFlaggedIdentically()
     {
         var bed = await ApprovedWithTwoOutputsAsync();
-        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId), Document(PastTheCapDocumentId)];
+        var runB = await bed.Run.CreateApprovedRunWithOutputsOfAsync(bed.RunId, "issue-3519-second-run");
+        bed.Run.RemoveOutputDocument(runB, PastTheCapDocumentId); // run B released only the visible output
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
         _data.Truncated = true;
 
         var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
 
         status.Should().Be(HttpStatusCode.OK);
+        var runs = body!["runs"]!.AsArray().ToDictionary(r => r!["runId"]!.GetValue<Guid>(), r => r!.AsObject());
+        runs[bed.RunId]["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+        runs[runB]["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue("a run that lost nothing is flagged like the one that did");
+        runs[bed.RunId].Select(p => p.Key).Should().BeEquivalentTo(runs[runB].Select(p => p.Key));
+        // The withheld id is still never named.
+        text.Should().NotContain(PastTheCapDocumentId.ToString());
+        runs[bed.RunId]["outputDocumentIds"]!.AsArray().Should().HaveCount(1);
+        runs[runB]["outputDocumentIds"]!.AsArray().Should().HaveCount(1);
+    }
+
+    // A truncated list that still shows every released output flags the runs too: the flag does not depend on which ids are missing.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_ButEveryOutputIsListed_StillFlagsTheRun()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId), Document(PastTheCapDocumentId)];
+        _data.Truncated = true;
+
+        var (status, body, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
         OutputIds(body!).Should().BeEquivalentTo([IntakeRunTestBed.OutputDocumentId, PastTheCapDocumentId]);
+        body!["runs"]!.AsArray().Single()!["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    // Must-not-fire: a complete list flags no run, even when one of two runs holds an output the requester cannot see.
+    [Fact]
+    public async Task GetRuns_WhenTheDocumentListIsComplete_NoRunIsFlagged_EvenWithAWithheldOutput()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        await bed.Run.CreateApprovedRunWithOutputsOfAsync(bed.RunId, "issue-3519-second-run");
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["runs"]!.AsArray().Should().HaveCount(2);
         text.Should().NotContain("outputsMayBeIncomplete");
+        bed.Run.Logs.AllText().Should().NotContain("outputsMayBeIncomplete");
     }
 
     private static readonly Guid PastTheCapDocumentId = Guid.Parse("02400000-0000-4000-8000-0000000000d9");

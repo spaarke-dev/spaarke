@@ -239,7 +239,8 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "[UPLOAD-INDEX] the index job of uploaded document {DocumentId} could not be enqueued.",
+            // Debug, not Warning: the outcome below carries the exception type to the caller (PostUploadFollowUp), which logs the one Warning.
+            _logger.LogDebug(ex, "[UPLOAD-INDEX] the index job of uploaded document {DocumentId} could not be enqueued.",
                 request.DocumentId);
             return RelocatedFileIndexOutcome.Pending($"the index job could not be enqueued ({ex.GetType().Name})");
         }

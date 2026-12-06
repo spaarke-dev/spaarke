@@ -391,7 +391,7 @@ public class RelocatedFileIndexingTests
             "Matter", Guid.NewGuid(), "not-a-guid",
             new Sprk.Bff.Api.Services.Ai.Jobs.PostUploadFilePointers("b!drive", "01UPLOAD", "brief.pdf", 3, null),
             "application/pdf", "ConsoleUpload", "[TEST]", facade.Object, jobs,
-            new ConfigurationBuilder().Build(), "corr-1", logger.Object);
+            "corr-1", logger.Object);
 
         seen.Should().NotBeNull();
         seen!.ItemId.Should().Be("01UPLOAD");

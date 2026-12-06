@@ -363,7 +363,9 @@ describe('(C) the plan-described claim prerequisite', () => {
     expect(button('Next')).toBeDisabled();
   });
 
-  it('a refusal because the request moved past claiming: the plan read again carries no claim, so the button and the hold are gone (issue #3449)', async () => {
+  // Client-contract coverage only: the service double here returns a plan with no claim block, so this passes with or without the
+  // server fix of #3449 (a request past approval has no claim state). The server side is guarded by the BFF tests of that issue.
+  it('client contract: a refused claim re-reads the plan, and a plan that carries no claim block drops the button and the hold', async () => {
     const claim = jest
       .fn()
       .mockResolvedValue({ ok: false, message: 'The request is not waiting for approval or triage.' });

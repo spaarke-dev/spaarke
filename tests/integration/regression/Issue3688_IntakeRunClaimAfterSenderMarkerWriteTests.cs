@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Regression;
 /// </summary>
 public sealed class Issue3688_IntakeRunClaimAfterSenderMarkerWriteTests
 {
-    private const string BusyLog = "another delivery holds run";
+    private const string BusyLog = "was not claimed";
 
     [Fact]
     public async Task ProcessAsync_SendersMarkerWrittenBetweenReadAndClaim_ClaimsOnTheReReadAndRunsTheStages()

@@ -53,7 +53,6 @@ public static class PostUploadFollowUp
         string logTag,
         IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         string correlationId,
         ILogger logger)
     {

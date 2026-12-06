@@ -90,7 +90,7 @@ How each item is met:
    - The route-family theory has the route's two rows.
    - The owner-prerequisite table in the test fixture gains the processing-job Read.
 
-Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed). Since #3519 the drop is no longer silent: when the list was truncated and a run lost a released id, that run carries `outputsMayBeIncomplete: true` (a per-run boolean beside `outputDocumentIds`, omitted from the JSON when false; never set by the internal route) and one Information log line gives the request id and counts.
+Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed). Since #3519 the drop is no longer silent: when the list was cut short (its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way), EVERY run carries `outputsMayBeIncomplete: true` (a per-run boolean beside `outputDocumentIds`, omitted from the JSON when false; never set by the internal route) and one Information log line gives the request id and counts. The flag is deliberately not per-run-precise: an output can be absent because the requester may not see it (internal-only, Restricted, hidden invoice), and flagging only the runs that lost an id would tell the requester which run holds such an output.
 
 ## Review 2 follow-ups
 

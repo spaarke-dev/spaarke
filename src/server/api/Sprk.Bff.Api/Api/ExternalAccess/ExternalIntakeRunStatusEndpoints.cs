@@ -12,7 +12,9 @@
 // INTAKE_REQUEST_NOT_FOUND with no data. The handler is the internal route's (IntakeRunStatusEndpoints.ReadAsync): the same closed DTO,
 // 503 INTAKE_STATUS_UNAVAILABLE for a read fault after authorization. Output document ids are only those the requester's own
 // GET /servicerequests/{id}/documents would list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync; uac-r2 ruling item 3). When that
-// list is cut short at its row cap, a run that lost an id says outputsMayBeIncomplete: true (issue #3519), never a silent drop.
+// list is cut short (its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way), EVERY run says
+// outputsMayBeIncomplete: true (issue #3519), never a silent drop; the flag does not depend on which ids are missing, so it cannot tell the
+// requester that an output exists which they may not see. A parent check that could not be made at all is the 503 above.
 //
 // Workforce ceiling (uac-r2 ruling (a)): ReadServiceRequestRuns, Read on sprk_servicerequest and on sprk_processingjob, this route only.
 //
@@ -46,8 +48,8 @@ public static class ExternalIntakeRunStatusEndpoints
             .WithDescription(
                 "The request's intake stage and every intake run (oldest first) with its status, current stage, the ten stages " +
                 "(name, status, time) and its created and completed times. Output document ids only once a run is approved or returned, " +
-                "and only those the requester's own document list of the request would show; when that list was cut short at its row cap, a run " +
-                "that lost an output id carries outputsMayBeIncomplete: true (omitted otherwise). " +
+                "and only those the requester's own document list of the request would show; when that list was cut short, every run " +
+                "carries outputsMayBeIncomplete: true (omitted otherwise). " +
                 "Only the request's requester (sprk_requestedby) may read it; anyone else, and an unknown id, gets 404 " +
                 "INTAKE_REQUEST_NOT_FOUND. 503 INTAKE_STATUS_UNAVAILABLE when the status could not be read.")
             .Produces<IntakeRequestRunStatusDto>(StatusCodes.Status200OK)
@@ -83,8 +85,10 @@ public static class ExternalIntakeRunStatusEndpoints
     /// <summary>
     /// uac-r2 ruling item 3: the output ids a requester may see are the ids their own <c>GET /servicerequests/{id}/documents</c> would list
     /// (<see cref="ExternalProjectDataEndpoints.ListedDocumentIdsAsync"/>: that route's workforce ceiling, parent check, query and invoice rule). A check that
-    /// could not be made throws, so the route answers 503 rather than a partial list. Issue #3519: when that list was cut short at its row cap,
-    /// the filter says so, and a run that lost an output id is marked <c>outputsMayBeIncomplete</c> instead of silently showing fewer outputs.
+    /// could not be made (the parent check) throws, so the route answers 503 rather than a partial list. Issue #3519: when that list was cut
+    /// short (its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way and dropped rows), the filter says so and every run
+    /// is marked <c>outputsMayBeIncomplete</c> instead of silently showing fewer outputs; no run is singled out, so the flag cannot reveal
+    /// an output the requester may not see.
     /// </summary>
     private static async Task<IntakeOutputFilterResult> ListedOutputsAsync(
         Guid requestId, CallerPrincipal principal, ExternalDataService data, ExternalModuleRegistry modules,
