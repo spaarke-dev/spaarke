@@ -360,6 +360,8 @@ class MarkupReaderGoldenTests(unittest.TestCase):
                 md = markup_reader.read(os.path.join(corpus, f"{spec['id']}-text-markup.md"))
                 self.assertEqual(self.got(md), self.expected(spec, False))
                 self.assertEqual((md["comments"], md["warnings"]), ([], []))
+                # Equal here only because the builder writes no empty, table or text-box paragraphs; in general the
+                # two formats index paragraphs differently (schema $defs.paragraph).
                 docx_paras = {(c["kind"], c["anchor"]["paragraph"]) for c in out["changes"] if c["kind"] != "format"}
                 self.assertEqual({(c["kind"], c["anchor"]["paragraph"]) for c in md["changes"]}, docx_paras)
             with self.subTest(spec=spec["id"], source="clean"):

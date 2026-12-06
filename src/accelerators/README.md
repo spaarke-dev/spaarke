@@ -18,7 +18,7 @@ core/
     review_visuals.py   review dashboard (static HTML + SVG) and audit pack (.xlsx) from review.json + plan
     library_grid.py     documents x topics grid (.xlsx) and heatmap (HTML); quotes checked against the text
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
-  schemas/            edit-plan, review-result, legal-playbook, key-term-columns (JSON Schema)
+  schemas/            edit-plan, review-result, legal-playbook, key-term-columns, markup-changes (JSON Schema)
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
   skills/spaarke-accelerator-setup/
 practices/nda/
