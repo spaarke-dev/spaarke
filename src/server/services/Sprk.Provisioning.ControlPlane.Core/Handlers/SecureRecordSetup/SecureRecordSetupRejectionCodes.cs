@@ -420,6 +420,35 @@ public static class SecureRecordSetupRejectionCodes
     /// </summary>
     public const string OntologyWriterHoldsOtherProfile = "secure_setup.ontology_writer_holds_other_profile";
 
+    // ---- S24 (#3780, owner decision OQ-1 (a), 2026-12-06): the External Collaborators unit's default team ----
+
+    /// <summary>
+    /// S24: two or more business units carry the External Collaborators name, or the one unit reports other than one default
+    /// team (Resumable: which unit is reserved is not guessable — resolve the duplicate by hand, then resume). No such unit
+    /// is normal and refuses nothing.
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitUnresolved = "secure_setup.external_collaborators_bu_unresolved";
+
+    /// <summary>
+    /// S24: the unit Dataverse finds for the External Collaborators name is the customer's own unit (by id; names match
+    /// without case or accents) (QuarantineRequired, as <see cref="OntologyWriterBusinessUnitIsReserved"/> and
+    /// <see cref="BusinessUnitIsCustomerUnit"/>: renaming a unit is an owner decision).
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitIsCustomerUnit = "secure_setup.external_collaborators_bu_is_customer_bu";
+
+    /// <summary>
+    /// S24: the External Collaborators unit is not a DIRECT child of the root, or is the root (QuarantineRequired, as
+    /// <see cref="OntologyWriterBusinessUnitWrongParent"/>: re-parenting a unit is an owner decision).
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitWrongParent = "secure_setup.external_collaborators_bu_wrong_parent";
+
+    /// <summary>
+    /// S24: the External Collaborators unit's default team is a member of ANY field-security profile, reader or writer, at
+    /// the read or at the post-write re-check (QuarantineRequired, as <see cref="OntologyWriterHoldsOtherProfile"/>: nothing
+    /// is removed here; the operator removes it, owner OK).
+    /// </summary>
+    public const string ExternalCollaboratorsTeamHoldsProfile = "secure_setup.external_collaborators_team_holds_profile";
+
     // ---- S25 (task 267, #2618): "Spaarke Basic User" on the customer unit's default team ----
 
     /// <summary>
