@@ -48,11 +48,6 @@ src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx | src/client/pcf/Record
 src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
 src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/ThemeService.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
 
-# --- Tracked: lazy MSAL wrapper around BFF writes (#3097) ---
-src/client/pcf/CommunicationConnections/CommunicationConnections/bffWrites.ts | src/client/pcf/RegardingResolver/RegardingResolver/handlers/bffWrites.ts | #3097 | Same lazy MSAL wrapper around a BFF write; one shared provider planned.
-src/client/pcf/CommunicationConnections/CommunicationConnections/bffWrites.ts | src/solutions/EventDetailSidePane/src/services/childRecordWrites.ts | #3097 | Same lazy MSAL wrapper around a BFF write; one shared provider planned.
-src/client/pcf/CommunicationConnections/CommunicationConnections/bffWrites.ts | src/solutions/Notepad/src/services/memoWrites.ts | #3097 | Same lazy MSAL wrapper around a BFF write; one shared provider planned.
-
 # --- Tracked: Reconciliation host wiring (#3099) ---
 src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx | src/solutions/CommunicationReconciliation/src/main.tsx | #3099 | Reconciliation widget and page build the same host wiring; one host-props hook planned.
 

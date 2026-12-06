@@ -10,13 +10,7 @@ const mockAuthenticatedFetch = jest.fn();
 
 jest.mock('@spaarke/auth', () => ({
   authenticatedFetch: (...args: unknown[]) => mockAuthenticatedFetch(...args),
-  initAuth: jest.fn(async () => undefined),
-  resolveRuntimeConfig: jest.fn(async () => ({
-    msalClientId: 'client',
-    bffBaseUrl: 'https://bff.example',
-    bffOAuthScope: 'scope',
-    tenantId: '',
-  })),
+  ensureAuthFromRuntimeConfig: jest.fn(async () => 'https://bff.example'),
 }));
 
 const mockRealAdapter = jest.fn((): boolean => false);

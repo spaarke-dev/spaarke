@@ -12,36 +12,14 @@
  * ("zero BFF calls") — a CLAUDE.md §6.5 path-B amendment decided by UAC-r2 owner round 28 (main session, under the
  * owner's standing directive). Reads and the body/name saves stay on `Xrm.WebApi` as the user.
  *
- * MSAL is initialised lazily, on the first create (`initAuth` coalesces a duplicate init for the same client id).
+ * MSAL is initialised lazily, on the first create (`@spaarke/auth`'s `ensureAuthFromRuntimeConfig`).
  */
 
-import { authenticatedFetch, initAuth, resolveRuntimeConfig } from '@spaarke/auth';
+import { authenticatedFetch, ensureAuthFromRuntimeConfig } from '@spaarke/auth';
 import { createChildRecordViaBff } from '@spaarke/ui-components/utils/adapters/bffChildWriteAdapter';
-
-let bffBaseUrlPromise: Promise<string> | null = null;
-
-function ensureBffBaseUrl(): Promise<string> {
-  if (!bffBaseUrlPromise) {
-    bffBaseUrlPromise = (async () => {
-      const config = await resolveRuntimeConfig();
-      await initAuth({
-        clientId: config.msalClientId,
-        bffBaseUrl: config.bffBaseUrl,
-        bffApiScope: config.bffOAuthScope,
-        tenantId: config.tenantId || undefined,
-        proactiveRefresh: true,
-      });
-      return config.bffBaseUrl;
-    })();
-    bffBaseUrlPromise.catch(() => {
-      bffBaseUrlPromise = null;
-    });
-  }
-  return bffBaseUrlPromise;
-}
 
 /** Creates a `sprk_memo` through the BFF (G5) and returns its id. Rejects with the server's message. */
 export async function createMemoThroughBff(payload: Record<string, unknown>): Promise<string> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   return createChildRecordViaBff(authenticatedFetch, bffBaseUrl, 'sprk_memo', payload);
 }
