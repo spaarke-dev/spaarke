@@ -2,7 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
-using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -124,27 +124,25 @@ public sealed class EmailDocumentFilingMirror
     private readonly CoreAncestorRestamper _restamper;
     private readonly SecureChildReconciler _children;
     private readonly IGenericEntityService _appOnly;
-    private readonly IConfiguration _configuration;
     private readonly ILogger<EmailDocumentFilingMirror> _logger;
-    private readonly IPostUploadIndexingEnqueuer? _indexing;
+    private readonly IRelocatedFileIndexing? _indexing;
 
     /// <param name="appOnly">THE app-only <see cref="IGenericEntityService"/> (the BFF's own identity, as registered): the
     /// documents are written through it and <see cref="DocumentRefileCaller.None"/> reads through it (task 159 K2).</param>
-    /// <param name="indexing">The index refresh of each changed document; <c>null</c> in a composition without it (none runs).</param>
+    /// <param name="indexing">The index refresh of each changed document, through the AI PublicContracts facade (ADR-013 path C:
+    /// this is CRUD code and never takes the AI-internal enqueuer); <c>null</c> in a composition without it (none runs).</param>
     public EmailDocumentFilingMirror(
         IRecordOwnershipResolver ownership,
         CoreAncestorRestamper restamper,
         SecureChildReconciler children,
         IGenericEntityService appOnly,
-        IConfiguration configuration,
         ILogger<EmailDocumentFilingMirror> logger,
-        IPostUploadIndexingEnqueuer? indexing = null)
+        IRelocatedFileIndexing? indexing = null)
     {
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _restamper = restamper ?? throw new ArgumentNullException(nameof(restamper));
         _children = children ?? throw new ArgumentNullException(nameof(children));
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
-        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _indexing = indexing;
     }
@@ -425,49 +423,48 @@ public sealed class EmailDocumentFilingMirror
 
     /// <summary>
     /// Design §3.6: one index refresh per changed document — the app-only index job, which decides the chunks' parent from the
-    /// document row and replaces it. Each pass's jobs carry a key of their own (the item's earlier index would skip them
-    /// otherwise). Never throws.
+    /// document row and replaces it, enqueued through <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/>
+    /// (ADR-013 path C). Each pass's jobs carry a key of their own (the item's earlier index would skip them otherwise). Every id
+    /// is the document row's own, as this mirror read it (<see cref="ReadEmailDocumentsAsync"/>) and then wrote; none comes from
+    /// a request. Never throws. Returns how many documents' refresh did not settle (each logged as a Warning).
     /// </summary>
-    private async Task RefreshIndexesAsync(IReadOnlyCollection<Entity> documents)
+    private async Task<int> RefreshIndexesAsync(IReadOnlyCollection<Entity> documents)
     {
         if (_indexing is null || documents.Count == 0)
-            return;
+            return 0;
 
-        var tenantId = _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"];
-        if (string.IsNullOrWhiteSpace(tenantId))
-        {
-            _logger.LogWarning(
-                "Email-document mirror: no tenant id is configured, so {Count} re-filed document(s) keep their indexed parent until "
-                + "they are indexed again.", documents.Count);
-            return;
-        }
-
+        var pending = 0;
         var pass = Guid.NewGuid().ToString("N");
         foreach (var document in documents)
         {
             try
             {
-                await _indexing.EnqueueAppOnlyIfApplicableAsync(
-                    new PostUploadIndexingRequest(
-                        TenantId: tenantId,
+                var outcome = await _indexing.RefreshRefiledDocumentIndexAsync(
+                    new RefiledDocumentIndexRequest(
+                        DocumentId: document.Id,
                         DriveId: document.GetAttributeValue<string>(DriveIdColumn) ?? string.Empty,
                         ItemId: document.GetAttributeValue<string>(ItemIdColumn) ?? string.Empty,
                         FileName: document.GetAttributeValue<string>(FileNameColumn) ?? string.Empty,
-                        FileSizeBytes: null,
-                        ContentType: null,
-                        DocumentId: document.Id.ToString("D"),
-                        ParentEntity: null,
                         Source: IndexSourceTag,
-                        CorrelationId: document.Id.ToString("N"),
                         VersionDiscriminator: $"refile-{pass}"),
                     CancellationToken.None).ConfigureAwait(false);
+                if (!outcome.Settled)
+                {
+                    pending++;
+                    _logger.LogWarning(
+                        "Email-document mirror: the index refresh of document {DocumentId} is pending ({Detail}); it keeps its indexed "
+                        + "parent until it is indexed again.", document.Id, outcome.Detail);
+                }
             }
             catch (Exception ex)
             {
+                pending++;
                 _logger.LogWarning(ex, "Email-document mirror: the index refresh of document {DocumentId} could not be enqueued.",
                     document.Id);
             }
         }
+
+        return pending;
     }
 
     /// <summary>
@@ -603,6 +600,14 @@ public sealed class EmailDocumentFilingMirror
         }
 
         /// <summary>
+        /// How many of the documents the last <see cref="AlignAsync"/> re-filed have an index refresh that did not settle (each
+        /// logged as a Warning with the document id): their chunks keep the OLD parent until they are indexed again. Zero when
+        /// every refresh was enqueued (or no document changed, or no indexing is composed). Read by the resolver after
+        /// <see cref="AlignAsync"/>; it does not make the re-file unfinished (the documents' filing itself is whole).
+        /// </summary>
+        public int IndexRefreshesPending { get; private set; }
+
+        /// <summary>
         /// The alignment (review M1 / M3), run once C's change is written — after its owner settled, or after anything after the
         /// write failed (C as re-read then; review R1-1). Never throws. <see langword="false"/>: unfinished — C carries the marker
         /// and the writer answers <c>refile_unfinished</c>.
@@ -631,7 +636,7 @@ public sealed class EmailDocumentFilingMirror
                 aligned = false;
             }
 
-            await _mirror.RefreshIndexesAsync(changed.Values).ConfigureAwait(false);
+            IndexRefreshesPending = await _mirror.RefreshIndexesAsync(changed.Values).ConfigureAwait(false);
             if (!aligned)
                 await _mirror.MarkUnfinishedAsync(communicationId).ConfigureAwait(false);
 

@@ -2004,6 +2004,15 @@ public sealed record RecordOwnerResolution(
     public bool DocumentFilingUnfinished { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 condition 2): set on a WRITTEN re-file of an email communication when the index
+    /// refresh of at least one of its re-filed email documents did not settle (<c>EmailDocumentFilingMirror</c> logs each as a
+    /// Warning with the document id): the documents' filing is whole, but their chunks keep the OLD parent until they are indexed
+    /// again. Not an error to the writer (the re-file is done); a caller that reports to a person may say the search results
+    /// catch up later. <c>false</c> on every other answer.
+    /// </summary>
+    public bool IndexRefreshPending { get; init; }
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (review M5): set on a refused re-file of an email communication because the caller does
     /// not hold Read and AppendTo on a record its email documents would be filed to. Nothing was written (the communication
     /// included). An HTTP writer answers it exactly as a target that does not exist, so the refusal names and reveals nothing.
@@ -2754,9 +2763,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return answer;
         }
 
-        return await session.AlignAsync().ConfigureAwait(false)
-            ? answer
-            : answer with { DocumentFilingUnfinished = true };
+        var aligned = await session.AlignAsync().ConfigureAwait(false);
+        var settled = aligned ? answer : answer with { DocumentFilingUnfinished = true };
+        return session.IndexRefreshesPending > 0 ? settled with { IndexRefreshPending = true } : settled;
     }
 
     /// <summary>The re-file itself (<see cref="ReparentAsync"/>), with the email-document mirror's two hooks when one runs.</summary>

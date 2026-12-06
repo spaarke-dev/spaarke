@@ -15,7 +15,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
-using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -57,7 +57,7 @@ internal sealed class EmailFilingMirrorWorld
     public SecureChildShareWorld Shares { get; } = SecureChildShareWorld.Standard();
     public SecureChildShareWorld Stamps { get; } = SecureChildShareWorld.Standard();
     public FakeRecordShareTable ShareTable { get; } = new();
-    public Mock<IPostUploadIndexingEnqueuer> Indexing { get; } = new(MockBehavior.Strict);
+    public Mock<IRelocatedFileIndexing> Indexing { get; } = new(MockBehavior.Strict);
     public CapturingLogger<EmailDocumentFilingMirror> MirrorLog { get; } = new(); public Mock<IGenericEntityService> AppOnly { get; } = new(MockBehavior.Strict);
     public RecordOwnershipResolver Resolver { get; }
     public CoreAncestorRestamper Restamper { get; }
@@ -117,8 +117,8 @@ internal sealed class EmailFilingMirrorWorld
                 return Task.CompletedTask;
             });
         Indexing
-            .Setup(i => i.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.FromResult(PostUploadIndexingResult.Submitted(Guid.NewGuid())));
+            .Setup(i => i.RefreshRefiledDocumentIndexAsync(It.IsAny<RefiledDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult(RelocatedFileIndexOutcome.Done("enqueued")));
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -133,7 +133,7 @@ internal sealed class EmailFilingMirrorWorld
         RecordOwnershipResolver? resolver = null;
         var services = new ServiceCollection();
         services.AddScoped(_ => new EmailDocumentFilingMirror(
-            resolver!, Restamper, Children, AppOnly.Object, configuration, MirrorLog, Indexing.Object));
+            resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object));
         var provider = services.BuildServiceProvider();
         resolver = new RecordOwnershipResolver(
             AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,

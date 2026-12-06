@@ -20,7 +20,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
-using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -63,7 +63,10 @@ public sealed class EmailDocumentFilingMirrorTests
         public OwnershipDirectory Directory { get; } = OwnershipDirectory.Standard();
         public SecureChildShareWorld Shares { get; } = SecureChildShareWorld.Standard();
         public SecureChildShareWorld Stamps { get; } = SecureChildShareWorld.Standard();
-        public Mock<IPostUploadIndexingEnqueuer> Indexing { get; } = new(MockBehavior.Strict);
+        public Mock<IRelocatedFileIndexing> Indexing { get; } = new(MockBehavior.Strict);
+
+        /// <summary>What the index facade answers for a refresh (the default: settled).</summary>
+        public Func<RefiledDocumentIndexRequest, RelocatedFileIndexOutcome> IndexOutcome { get; set; } = _ => RelocatedFileIndexOutcome.Done("enqueued");
         public CapturingLogger<EmailDocumentFilingMirror> MirrorLog { get; } = new();
         public Mock<IGenericEntityService> AppOnly { get; } = new(MockBehavior.Strict);
         public RecordOwnershipResolver Resolver { get; }
@@ -81,7 +84,7 @@ public sealed class EmailDocumentFilingMirrorTests
         public List<(Guid Id, object Value, bool AccessRefreshedFirst)> MarkerWrites { get; } = new();
 
         /// <summary>Every index refresh the mirror enqueued.</summary>
-        public List<PostUploadIndexingRequest> IndexRefreshes { get; } = new();
+        public List<RefiledDocumentIndexRequest> IndexRefreshes { get; } = new();
 
         /// <summary>Every rights question the caller was asked (entity set, id).</summary>
         public List<(string Set, Guid Id)> RightsAsked { get; } = new();
@@ -132,11 +135,11 @@ public sealed class EmailDocumentFilingMirrorTests
                 });
 
             Indexing
-                .Setup(i => i.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
-                .Returns((PostUploadIndexingRequest request, CancellationToken _) =>
+                .Setup(i => i.RefreshRefiledDocumentIndexAsync(It.IsAny<RefiledDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((RefiledDocumentIndexRequest request, CancellationToken _) =>
                 {
                     IndexRefreshes.Add(request);
-                    return Task.FromResult(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+                    return Task.FromResult(IndexOutcome(request));
                 });
 
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -152,8 +155,7 @@ public sealed class EmailDocumentFilingMirrorTests
             RecordOwnershipResolver? resolver = null;
             var services = new ServiceCollection();
             services.AddScoped(_ => new EmailDocumentFilingMirror(
-                new RecordingResolver(resolver!, this), restamper, children, AppOnly.Object, configuration, MirrorLog,
-                Indexing.Object));
+                new RecordingResolver(resolver!, this), restamper, children, AppOnly.Object, MirrorLog, Indexing.Object));
             var provider = services.BuildServiceProvider();
             resolver = new RecordOwnershipResolver(
                 AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
@@ -402,8 +404,60 @@ public sealed class EmailDocumentFilingMirrorTests
         rig.MarkerWrites.Should().BeEmpty();
         rig.RightsAsked.Should().Equal(("sprk_matters", NewMatter));
         rig.IndexRefreshes.Select(r => r.DocumentId).Should().BeEquivalentTo(
-            new[] { Eml, Attachment, SavedAttachment }.Select(id => id.ToString("D")), "one index refresh per changed document");
+            new[] { Eml, Attachment, SavedAttachment }, "one index refresh per changed document");
         rig.IndexRefreshes.Should().OnlyContain(r => r.Source == EmailDocumentFilingMirror.IndexSourceTag);
+    }
+
+    [Fact]
+    public async Task TheIndexRefreshesOfOnePass_ShareOneRefilePassKey_AndSettledRefreshesAreNotReportedPending()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.Directory.Write("sprk_document", Eml, new() { ["sprk_graphdriveid"] = "drive-1", ["sprk_graphitemid"] = "item-eml" });
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IndexRefreshPending.Should().BeFalse();
+        rig.IndexRefreshes.Should().HaveCount(3);
+        rig.IndexRefreshes.Select(r => r.VersionDiscriminator).Distinct().Should().ContainSingle()
+            .Which.Should().StartWith("refile-");
+        var eml = rig.IndexRefreshes.Single(r => r.DocumentId == Eml);
+        eml.DriveId.Should().Be("drive-1", "the ids are the document row's own");
+        eml.ItemId.Should().Be("item-eml");
+        rig.MirrorLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task AnIndexRefreshThatIsNotSettled_IsLoggedAWarningNamingTheDocument_AndReportedPending_ButTheReFileIsDone()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.IndexOutcome = r => r.DocumentId == Attachment
+            ? RelocatedFileIndexOutcome.Pending("no tenant id is configured")
+            : RelocatedFileIndexOutcome.Done("enqueued");
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse("the documents' filing is whole; only their index is behind");
+        answer.IndexRefreshPending.Should().BeTrue();
+        ShouldBeFiledOnlyTo(rig.Row(Attachment), NewMatter);
+        rig.MarkerWrites.Should().BeEmpty();
+        rig.IndexRefreshes.Should().HaveCount(3, "a pending refresh does not stop the others");
+        rig.MirrorLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning)
+            .Which.Message.Should().Contain(Attachment.ToString("D")).And.NotContain(Eml.ToString("D"));
+    }
+
+    [Fact]
+    public async Task AnIndexFacadeThatThrows_IsALoggedWarning_ReportedPending_AndNeverFailsTheReFile()
+    {
+        var rig = new Rig().StandardDocuments();
+        rig.IndexOutcome = _ => throw new InvalidOperationException("search is down");
+
+        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        answer.IndexRefreshPending.Should().BeTrue();
+        rig.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(Eml.ToString("D")));
     }
 
     [Fact]

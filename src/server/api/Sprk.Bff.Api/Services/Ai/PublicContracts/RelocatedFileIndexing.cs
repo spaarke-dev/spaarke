@@ -146,4 +146,61 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
         return RelocatedFileIndexOutcome.Done(
             $"{indexed}; {removed} chunk(s) of the old item removed ({(request.OldItemRemoved ? "all" : "this document's")})");
     }
+
+    /// <inheritdoc />
+    public async Task<RelocatedFileIndexOutcome> RefreshRefiledDocumentIndexAsync(
+        RefiledDocumentIndexRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var tenantId = _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"];
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return RelocatedFileIndexOutcome.Pending("no tenant id is configured (TENANT_ID / AzureAd:TenantId)");
+        }
+
+        // The item did not move: only the index job is enqueued (it re-reads the row's parent when it runs); no chunk is deleted.
+        PostUploadIndexingResult enqueued;
+        try
+        {
+            enqueued = await _enqueuer.EnqueueAppOnlyIfApplicableAsync(
+                new PostUploadIndexingRequest(
+                    TenantId: tenantId,
+                    DriveId: request.DriveId,
+                    ItemId: request.ItemId,
+                    FileName: request.FileName ?? string.Empty,
+                    FileSizeBytes: null,
+                    ContentType: null,
+                    DocumentId: request.DocumentId.ToString("D"),
+                    ParentEntity: null,
+                    Source: request.Source,
+                    CorrelationId: request.DocumentId.ToString("N"),
+                    VersionDiscriminator: request.VersionDiscriminator),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[DOCUMENT-REFILE] the index refresh of document {DocumentId} could not be enqueued.",
+                request.DocumentId);
+            return RelocatedFileIndexOutcome.Pending($"the index refresh could not be enqueued ({ex.GetType().Name})");
+        }
+
+        if (enqueued.JobSubmitted)
+        {
+            return RelocatedFileIndexOutcome.Done($"index refresh of {request.ItemId} enqueued (job {enqueued.JobId})");
+        }
+
+        if (enqueued.FailureReason is { } failure)
+        {
+            return RelocatedFileIndexOutcome.Pending($"the index refresh could not be enqueued ({failure})");
+        }
+
+        if (enqueued.SkipReason is "FeatureFlagDisabled" or "MissingTenantId" or "MissingSpeIdentifiers")
+        {
+            return RelocatedFileIndexOutcome.Pending($"the document was not re-indexed ({enqueued.SkipReason})");
+        }
+
+        // The file itself is not indexable (empty, too large, a non-text type): there is nothing to refresh for it.
+        return RelocatedFileIndexOutcome.Done($"the document is not indexable ({enqueued.SkipReason})");
+    }
 }
