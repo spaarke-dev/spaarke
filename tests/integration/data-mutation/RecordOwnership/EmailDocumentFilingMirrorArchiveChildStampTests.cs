@@ -12,6 +12,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
 
@@ -142,5 +143,29 @@ public sealed class EmailDocumentFilingMirrorArchiveChildStampTests
         result.ListingTooLarge.Should().BeTrue();
         result.Documents.Should().BeEmpty();
         world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnInvoiceSubmissionC_IsSkippedAndCounted_NothingIsStamped_InApplyAndReport(bool apply)
+    {
+        // Part 2C2: the backfill already skips a submission C; the stamp must too (a submission email's documents stay as they are).
+        var world = World();
+        world.Document(Guid.Parse("15415415-0000-4000-8000-000000000a02"),
+            EmailAttachmentSource, ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            (InheritedAccessPermission.SubmissionMarkerColumn, true));
+        var childVersion = world.Directory.Version("sprk_document", SavedAttachment);
+
+        var result = await world.NewMirror().StampArchiveChildrenAsync(CommunicationId, apply, CancellationToken.None);
+
+        result.Skipped.Should().Be(BackfillSkipReason.Submission);
+        result.Documents.Should().BeEmpty("no child is in scope for a submission email");
+        result.Stamped.Should().Be(0);
+        result.WouldStamp.Should().Be(0);
+        world.DocumentWrites.Should().BeEmpty();
+        world.Directory.ConditionalWrites.Should().BeEmpty();
+        world.Directory.Version("sprk_document", SavedAttachment).Should().Be(childVersion);
+        Held(world.Row(SavedAttachment), "sprk_relatedcommunication").Should().BeNull();
     }
 }

@@ -99,6 +99,12 @@ public sealed record EmailDocumentBackfillFact(
     string? GraphDriveId,
     BackfillOwnerChange OwnerChange);
 
+/// <summary>One record C's filing sets on its documents: the column it goes in, its table and its id (ids only).</summary>
+/// <param name="Column">The document column the create-path shape puts the record in (a direct column or a <c>sprk_related*</c> one).</param>
+/// <param name="Table">The record's table.</param>
+/// <param name="RecordId">The record.</param>
+public sealed record BackfillTargetRecord(string Column, string Table, Guid RecordId);
+
 /// <summary>
 /// What <c>EmailDocumentFilingMirror.BackfillAsync</c> did, or in report mode would do, for one communication (task 158 part 2C;
 /// the manual run serializes it). Counts are computed from <see cref="Documents"/>, so they can never disagree with it.
@@ -123,6 +129,11 @@ public sealed record EmailDocumentBackfillResult
 
     /// <summary>Every document the listing read, in the order the mirror reads them (.eml archives first), with its decision.</summary>
     public IReadOnlyList<EmailDocumentBackfillFact> Documents { get; init; } = [];
+
+    /// <summary>Every record C's filing sets on a document (<see cref="EmailDocumentFilingMirror.TargetsOf"/>: the governing record
+    /// in its direct column, the others in their related columns); empty when C was skipped. The run report reads each record's
+    /// external path, Access Permission and container from it.</summary>
+    public IReadOnlyList<BackfillTargetRecord> Targets { get; init; } = [];
 
     public int Filled => Count(BackfillDocumentOutcome.Filled);
 
@@ -176,6 +187,11 @@ public sealed record ArchiveChildStampResult
 
     /// <summary>The listing was over the cap and was not read: nothing was stamped for C. Reported as unfinished.</summary>
     public bool ListingTooLarge { get; init; }
+
+    /// <summary><see cref="BackfillSkipReason.Submission"/> when a document of C is an invoice submission's
+    /// (<c>sprk_restrictedbysubmission</c>): nothing was stamped for C, as the backfill skips it; otherwise
+    /// <see cref="BackfillSkipReason.None"/>.</summary>
+    public BackfillSkipReason Skipped { get; init; }
 
     /// <summary>Each document in scope (ids), with what happened to it.</summary>
     public IReadOnlyList<ArchiveChildStampFact> Documents { get; init; } = [];

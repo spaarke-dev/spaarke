@@ -577,7 +577,12 @@ public sealed class EmailDocumentFilingMirror
         }
 
         var pendingIndexes = apply ? await RefreshIndexesAsync(changed.Values).ConfigureAwait(false) : 0;
-        return result with { Documents = facts, IndexRefreshesPending = pendingIndexes };
+        var targetRecords = targets
+            .Where(t => t.Value is { } reference && reference.Id != Guid.Empty)
+            .Select(t => new BackfillTargetRecord(t.Key, t.Value!.LogicalName, t.Value.Id))
+            .OrderBy(t => t.Column, StringComparer.Ordinal)
+            .ToArray();
+        return result with { Documents = facts, IndexRefreshesPending = pendingIndexes, Targets = targetRecords };
     }
 
     /// <summary>The document's <c>ownerid</c> now (<see langword="null"/>: not readable), for the backfill's owner-change fact.</summary>
@@ -601,7 +606,9 @@ public sealed class EmailDocumentFilingMirror
     /// document saved under an .eml archive of C that carries no communication link of its own (a parent-only child:
     /// <see cref="EmailDocumentClass.ArchiveChild"/> with the column empty). Run BEFORE <see cref="BackfillAsync"/>, so a stamped child is
     /// a candidate with its link in the same run. Report mode (<paramref name="apply"/> false) writes nothing and counts
-    /// <see cref="ArchiveChildStampOutcome.WouldStamp"/>.
+    /// <see cref="ArchiveChildStampOutcome.WouldStamp"/>. A communication one of whose documents is an invoice submission's
+    /// (<c>sprk_restrictedbysubmission</c>) is skipped and counted (<see cref="ArchiveChildStampResult.Skipped"/>), as
+    /// <see cref="BackfillAsync"/> skips it.
     /// </summary>
     /// <remarks>
     /// <para><b>Never overwrites</b> a non-empty value: only a child whose column is empty is in scope, and the write is conditional
@@ -628,6 +635,15 @@ public sealed class EmailDocumentFilingMirror
                 "Email-document backfill: communication {CommunicationId} has more than {Max} email documents; no child was stamped.",
                 communicationId, MaxEmailDocuments);
             return result with { ListingTooLarge = true };
+        }
+
+        if (listed.Any(IsSubmissionDocument))
+        {
+            // As BackfillAsync: an invoice-submission email's documents are not touched by this task's passes.
+            _logger.LogInformation(
+                "Email-document backfill: communication {CommunicationId} is an invoice-submission email; none of its documents is stamped.",
+                communicationId);
+            return result with { Skipped = BackfillSkipReason.Submission };
         }
 
         var classes = EmailDocumentClassifier.Classify(listed, communicationId);
