@@ -212,7 +212,8 @@ public partial class RouteAuthorizationGuardTests
             + "precondition (task 161; sweep S-07, S-33..S-35, S-58..S-62); GET /{id}/status was DELETED (S-79)."),
         new GovernedFile("Api/CommunicationTemplateEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's template render: Read on the regarding record and an impersonated template read (task 161; "
-            + "sweep S-08)."),
+            + "sweep S-08); and the template LIST (GET /api/communications/templates, ontology task 189, #3806): one query run "
+            + "AS the caller, no id, no app-only read."),
         new GovernedFile("Api/CommunicationDraftEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's AI draft over caller-supplied text."),
         new GovernedFile("Api/AcsEventGridEndpoints.cs", Scope.RouteLevelGate,
@@ -2304,6 +2305,10 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("GET /api/communications/threads", "ListThreadsAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ListThreadsAsync" },
             "The thread list is a query run AS the caller (CommunicationThreadReadService.cs:747): the query is "
             + "the gate."),
+        new HandlerDecision("GET /api/communications/templates", "ListTemplatesAsync", "IImpersonatedCommunicationQuery", Array.Empty<string>(),
+            "The template list is ONE query run AS the caller (CommunicationTemplateEndpoints.cs:364, caller resolved "
+            + ":349, unresolved = 403 CALLER_NOT_RESOLVED before any read): the query is the gate, no app-only read, no "
+            + "post-filter. Takes no id (CallerScopedOnly): it selects nothing by a caller-chosen id (ontology task 189, #3806)."),
         new HandlerDecision("GET /api/communications/by-regarding/{entityType}/{id:guid}", "GetCommunicationsByRegardingAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ReadByRegardingAsync" },
             "Threads and messages for the caller-chosen record are queried AS the caller "
             + "(CommunicationThreadReadService.cs:330)."),
