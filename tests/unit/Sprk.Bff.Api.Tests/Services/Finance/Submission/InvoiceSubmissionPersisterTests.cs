@@ -952,6 +952,36 @@ public partial class InvoiceSubmissionPersisterTests
             "the strict double proves no write outside the failed transaction");
     }
 
+    [Theory(DisplayName = "160 A2 (FR-20): a fault AFTER the lines - at the approval request or at the closing submission update - persists nothing; the submission is left for retry, never Accepted")]
+    [InlineData("Create sprk_invoiceapproval")]
+    [InlineData("Update sprk_invoicesubmission")]
+    public async Task AFaultAfterTheLines_PersistsNothing_Retry(string failingRequest)
+    {
+        var outcome = await new ProcessorHarness().RunAsync();
+        // Where the request sits in this outcome's transaction, read from a clean commit of the same outcome (the last one, for the update).
+        var clean = new Store();
+        (await clean.Build().PersistAsync(outcome, null)).Status.Should().Be(SubmissionPersistStatus.Committed, "control: the same outcome commits");
+        var described = clean.Transactions.Single().Select(Describe).ToList();
+        var index = described.LastIndexOf(failingRequest);
+        index.Should().BeGreaterThan(described.FindLastIndex(d => d == "Create sprk_billingevent"), "the fault is injected after every line request");
+        var store = new Store { TransactionFault = new DataverseTransactionException("refused", failedRequestIndex: index, outcomeUnknown: false, null) };
+
+        var result = await store.Build().PersistAsync(outcome, null);
+
+        result.Status.Should().Be(SubmissionPersistStatus.Retry);
+        result.InvoiceId.Should().BeNull("nothing was committed");
+        store.InvoiceExists.Should().BeFalse("no sprk_invoice");
+        store.StoredLines.Should().BeEmpty("no sprk_billingevent");
+        store.ApprovalExists.Should().BeFalse("no sprk_invoiceapproval");
+        clean.InvoiceExists.Should().BeTrue("control: the clean commit's double does hold the rows");
+        clean.ApprovalExists.Should().BeTrue();
+        clean.StoredLines.Should().NotBeEmpty();
+        store.Files.Dataverse.Rows.Should().BeEmpty("a rolled-back transaction leaves no Stored File row");
+        store.TotalsCalls.Should().BeEmpty();
+        store.Submission.Attributes.Should().NotContainKey("sprk_invoice");
+        store.Submission.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be((int)InvoiceSubmissionStatus.Processing);
+    }
+
     [Fact(DisplayName = "049 C: an unknown outcome whose re-read shows the link is committed (resume), with the totals")]
     public async Task OutcomeUnknown_Linked_IsCommitted()
     {
@@ -3878,6 +3908,9 @@ public partial class InvoiceSubmissionPersisterTests
 
         /// <summary>Fix round: whether the committed invoice row is still there.</summary>
         public bool InvoiceExists => CreatedRows.Any(r => r.Table == "sprk_invoice");
+
+        /// <summary>Task 160 A2: whether a committed transaction left an approval row.</summary>
+        public bool ApprovalExists => CreatedRows.Any(r => r.Table == InvoiceSubmissionPersister.ApprovalEntity);
 
         // ── Task 097c: the invoice a Correction replaces ──
 
