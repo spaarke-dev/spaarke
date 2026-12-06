@@ -178,4 +178,29 @@ What this step confirms: internal-only per-user shares that came from the secure
 
 Step 9: PASS. On dev the revoke path had no candidates; the live gate (step 11, AC-1..AC-10) exercises it with seeded shares.
 
-**Next:** step 10 (Office item grants, marker gate first), then step 11 (the live gate AC-1..AC-10), then 191j. Each needs an owner go.
+**Next (after step 9):** step 10 (done below), then step 11 (the live gate AC-1..AC-10), then 191j. Each needs an owner go.
+
+## Step 10: Office item grants (dev, 2026-12-06)
+
+The owner gave the go in uac-r2 on 2026-12-06 ("Yes, run step 10").
+
+**Marker gate (task-191g note §4).** The deployment (Kudu) console cannot see the managed-identity endpoint (a read-only probe answered absent), so the owner pasted the gate script into the spaarke-bff-dev SSH console (Route A). Every property the script writes is a throwaway `SprkPrb…` key that it removes again; it prints no ids, tokens or setting values.
+
+| Run | Result |
+|---|---|
+| v1, gate | write 200, delete 200, gone, UNDO-VERIFIED; "read-back=no" |
+| v2, gate and 5-case probe | the key was present on every case written; "read-back=no" again. P2 (71-character key): **400 invalidRequest, "Property name cannot have more than 64 characters"**. P3 (39-character key, 125-character value containing `\|`): write 200 |
+| v3, gate | **PASS**: write 200; the exact 100-character value read back on the first try through both the container read (`$select=customProperties`) and `/customProperties`; delete 200; UNDO-VERIFIED |
+
+v1 and v2 "failed" only because of the script's own check. Graph returns each property as `{"@odata.type": …, "value": …}`, and the check expected `value` first. The BFF reads markers through the Graph SDK (`SpeContainerMembershipService`, container read), which parses that shape. The 191g live failure (2026-11-12) is now explained by P2: its 71-character key was over Graph's 64-character name limit. The code writes 39-character keys.
+
+**Setting on.** BEFORE notices went to the deploy list. `ExternalAccess__FlaggedOfficeEdit__Enabled` was set to true at 21:05:46Z, which restarted the BFF; `/healthz` answered 200 at 21:06:52Z. The build is unchanged: candidate 64 (`4ade5f9186`), which contains the 191g code.
+
+Result:
+- The 21:10:07Z `[SPE-MEMBERSHIP-SYNC]` heartbeat shows `flaggedRoleSweep=True`; it was False in every run before. It also shows `flaggedRolesRemoved=0 itemGrants=0 failed=0 unknown=0`: no flagged user held a container role, and none has opened a file through Office yet.
+- Placement and the share job are unchanged (21:06–21:11Z: `placed=1 failed=0`, `reownWrites=True failure=(null)`).
+- No exceptions since the restart.
+
+Step 10: PASS. An item grant is first exercised by the live gate (step 11).
+
+**Next:** step 11 (the AC-1..AC-10 live gate with a test flagged user and an unflagged control), then 191j. Each needs an owner go.
