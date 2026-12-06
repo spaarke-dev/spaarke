@@ -96,8 +96,11 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      direct recipient and the three private-context references, so an absent one now refuses (was: noted, skipped).
     ///      CompletedPhases is per run, so a new run re-runs H7b whatever the version; the bump covers a redelivery of H7b's
     ///      queue message within the same run that recorded H7b complete under 13.
+    /// 15 = S28 requires the ninth message-access column, the email-document filing retry marker
+    ///      <c>sprk_communication.sprk_documentfilingunfinishedon</c> (spaarkeai-word-add-in-r1 task 154): SpaarkeMaster 1.3.7.0
+    ///      creates and locks it, so an absent or unlocked marker refuses. A run that recorded H7b complete under 14 re-runs S28.
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=14";
+    internal const string ProcedureVersion = "secure-setup-procedure=15";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;

@@ -761,6 +761,16 @@ public sealed class SecureRecordSetupProcedureTests
             { "a private-context column is absent (SpaarkeMaster before 1.3.6.0)", dv =>
                     dv.RemoveColumn("sprk_communication", "sprk_privatecontextworkassignment"),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "the document-filing retry marker is not secured", dv =>
+                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_documentfilingunfinishedon")] = false,
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "the document-filing retry marker is absent (SpaarkeMaster before 1.3.7.0)", dv =>
+                    dv.RemoveColumn("sprk_communication", "sprk_documentfilingunfinishedon"),
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "another profile may create the document-filing retry marker", dv =>
+                    dv.ColumnPermissions("sprk_documentfilingunfinishedon").Add(new SecureSetupFieldPermission(
+                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 4, 0)),
+                SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
             { "another profile may update a private-context column", dv =>
                     dv.ColumnPermissions("sprk_privatecontextworkassignment").Add(new SecureSetupFieldPermission(
                         dv.AddProfile("Mail Admins"), "sprk_communication", 4, 0, 4)),
@@ -1378,9 +1388,9 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Fact]
-    public async Task MessageAccessLock_AllEightColumnsWhole_Passes_WithoutAMessageAccessNote()
+    public async Task MessageAccessLock_AllNineColumnsWhole_Passes_WithoutAMessageAccessNote()
     {
-        // Must not fire: SpaarkeMaster 1.3.6.0 (#3729) ships all eight columns with the whole lock (NewEnv's shape).
+        // Must not fire: SpaarkeMaster 1.3.7.0 ships all nine columns with the whole lock (NewEnv's shape).
         var applied = (await RunAsync(NewEnv())).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
 
         applied.State.Notes.Should().NotContain(n => n.Contains("sprk_communication", StringComparison.Ordinal));
@@ -1407,6 +1417,26 @@ public sealed class SecureRecordSetupProcedureTests
         // F2: an absent column is not described as a weak lock.
         refused.Diagnostic.Should().NotContain("is incomplete").And.NotContain("a user could change who may read a message");
         // F1: never the "new run" remedy (a resume never re-imports at H6; a new run for a half-built customer is refused).
+        refused.Diagnostic.Should().NotContain("(a new run, H6)");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MessageAccessLock_TheMarkerFrom1370Absent_IsRefused_NamingTheMarkerAndTheRelease()
+    {
+        // Must fire (word-add-in-r1 task 154): an environment on a SpaarkeMaster before 1.3.7.0 lacks the retry marker the BFF
+        // fails closed without, so the stamp stops until the release that creates and locks it is imported by hand and the
+        // same run is resumed (never a new run).
+        var dv = NewEnv();
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingunfinishedon");
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
+
+        refused.Diagnostic.Should().Contain("sprk_communication.sprk_documentfilingunfinishedon")
+            .And.Contain("sprk_communication.sprk_documentfilingunfinishedon does not exist in this environment")
+            .And.Contain("1.3.7.0")
+            .And.Contain("import it by hand with scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1")
+            .And.Contain("then RESUME this run").And.Contain("Do not start a new run").And.Contain("Nothing was written");
         refused.Diagnostic.Should().NotContain("(a new run, H6)");
         dv.Writes.Should().BeEmpty();
     }
