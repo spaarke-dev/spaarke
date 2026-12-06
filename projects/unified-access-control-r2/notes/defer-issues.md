@@ -1576,3 +1576,7 @@ Accepted as a known limit of fm task 056b (approved at 2967cd5bd8). uac-r2 owns 
 ## Closed
 
 *(none yet)*
+
+### #3849: notification writers outside the action seam (filed 2026-12-06, #1548 review)
+
+Nine writers call `NotificationService.CreateNotificationAsync` directly and skip the per-recipient record check that #1548 adds to the seam. Filed under the wrap-up rule; each needs routing through the seam or a stated reason, plus an ArchTest.
