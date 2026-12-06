@@ -338,7 +338,7 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [x] **Firm list:** a list of two firms shows no scrollbar. *(Claude 2026-12-01: pass for two firms; a long list not tried, as there is no such record.)* A long list scrolls down only, with the thin grey scrollbar.
 - [ ] **Portal unchanged in words:** the firm portal's submit page still says "Your account belongs to more than one firm…" (its firm list gets the same thin scrollbar).
 
-## AH. Portal invoice submit: record list and "can submit" flag (#3632 + #3630, master 608b7b7cb9): dev BFF ace5b6e053 carries both (live 2026-12-04 ~14:08Z); test after spa-r4's next external portal deploy
+## AH. Portal invoice submit: record list and "can submit" flag (#3632 + #3630, master 608b7b7cb9): READY on dev: the BFF has carried both since ace5b6e053 (now 4ade5f9186), and the portal runs master 1d1f0c481e (tag external-spa-dev-1d1f0c481e, which includes #3630)
 
 - [ ] **Partner firm user, unchanged:** in the firm portal, Submit invoice lists the same matters, projects and work assignments as before.
 - [ ] **Workforce user (only if dev has one set up):** the record list offers only the record types that user's role can submit invoices to, and the portal offers Submit invoice only on those records. A role that can submit to none of them sees an empty list, not an error.
