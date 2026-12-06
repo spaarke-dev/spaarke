@@ -56,6 +56,9 @@ build/
 ```
 
 Needs a real Python 3.9+ (not the Windows Store stub) with `pyyaml`, `python-docx` (1.2 or later: the contract golden-set builder adds Word comments), `lxml`.
+Tests: `python -B -m unittest discover -s .` in `build/tests` and `python -B -m unittest discover -s tests` in `core/engines`
+(`jsonschema` adds the schema checks; the golden-set corpus needs `git lfs pull`). CI runs both on every non-docs pull request and
+master push: `ci-standalone-checks.yml`, job `accelerator-tests` (advisory, not a required check).
 Outputs in `build/out/nda/`:
 
 | Output | Use |
