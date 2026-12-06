@@ -58,6 +58,8 @@ public sealed class AuthorizationModuleCiamTests
     private const string StampCiamAppId = "44444444-4444-4444-4444-444444444444";
     private const string OtherCustomerCiamAppId = "55555555-5555-5555-5555-555555555555";
     private const string CopilotAudience = "api://auth-66666666-6666-6666-6666-666666666666";
+    // An audience already on the scheme before AddWorkforceAudiences runs (it must be kept, not dropped).
+    private const string ExistingOtherAudience = "api://existing-other-audience";
 
     private const string CiamIssuer = $"https://{CiamTenantId}.ciamlogin.com/{CiamTenantId}/v2.0";
     private const string WorkforceIssuerV2 = $"https://login.microsoftonline.com/{WorkforceTenantId}/v2.0";
@@ -134,14 +136,14 @@ public sealed class AuthorizationModuleCiamTests
     }
 
     [Fact]
-    public async Task DefaultScheme_CopilotAudienceToken_Returns200()
+    public async Task DefaultScheme_CopilotAudienceToken_Returns401_EvenWhenAgentTokenCopilotAudienceIsConfigured()
     {
         using var host = await StartHostAsync(ciamAudience: StampCiamAppId, ciamTenantId: CiamTenantId);
 
         var status = await GetAsync(host, WorkforceRoute,
             WorkforceToken(WorkforceIssuerV1, WorkforceTenantId, CopilotAudience));
 
-        status.Should().Be(HttpStatusCode.OK);
+        status.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Theory]
@@ -428,7 +430,8 @@ public sealed class AuthorizationModuleCiamTests
         var parameters = host.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
             .Get(JwtBearerDefaults.AuthenticationScheme).TokenValidationParameters;
 
-        parameters.ValidAudiences.Should().Contain(new[] { WorkforceBffClientId, WorkforceBffAudience, CopilotAudience });
+        parameters.ValidAudiences.Should().Contain(new[] { WorkforceBffClientId, WorkforceBffAudience });
+        parameters.ValidAudiences.Should().NotContain(CopilotAudience, "AgentToken:CopilotAudience is set in this harness but ignored");
         parameters.ValidAudiences.Should().NotContain(a => a == "api://" || string.IsNullOrWhiteSpace(a));
         parameters.ValidateAudience.Should().BeTrue();
         parameters.ValidateIssuer.Should().BeTrue();
@@ -519,7 +522,7 @@ public sealed class AuthorizationModuleCiamTests
         var parameters = new TokenValidationParameters
         {
             ValidAudience = WorkforceBffAudience,
-            ValidAudiences = new[] { CopilotAudience },
+            ValidAudiences = new[] { ExistingOtherAudience },
             ValidIssuers = new[] { WorkforceIssuerV2 },
             IssuerValidator = issuerValidator,
         };
@@ -528,7 +531,7 @@ public sealed class AuthorizationModuleCiamTests
         AuthorizationModule.AddWorkforceAudiences(parameters, WorkforceBffClientId);
 
         parameters.ValidAudience.Should().BeNull();
-        parameters.ValidAudiences.Should().BeEquivalentTo(new[] { WorkforceBffAudience, WorkforceBffClientId, CopilotAudience });
+        parameters.ValidAudiences.Should().BeEquivalentTo(new[] { WorkforceBffAudience, WorkforceBffClientId, ExistingOtherAudience });
         parameters.ValidIssuers.Should().BeEquivalentTo(new[] { WorkforceIssuerV2 });
         parameters.IssuerValidator.Should().BeSameAs(issuerValidator);
     }
@@ -544,6 +547,7 @@ public sealed class AuthorizationModuleCiamTests
             ["AzureAd:TenantId"] = WorkforceTenantId,
             ["AzureAd:ClientId"] = WorkforceBffClientId,
             ["AzureAd:Audience"] = WorkforceBffAudience,
+            // Retired setting, left SET on purpose: the default scheme must ignore it (spaarkeai-mcp-bff-api-r2).
             ["AgentToken:CopilotAudience"] = CopilotAudience,
             ["Ciam:Instance"] = $"https://{CiamTenantId}.ciamlogin.com/",
             ["Ciam:Audience"] = ciamAudience,

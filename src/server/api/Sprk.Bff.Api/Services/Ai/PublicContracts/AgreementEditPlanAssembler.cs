@@ -1,0 +1,721 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml;
+using Json.Schema;
+
+namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
+
+/// <summary>Raised by <see cref="AgreementEditPlanAssembler"/>; carries a reason code and the JSON path that failed, never content.</summary>
+internal sealed class AgreementOutputRefusal(string reasonCode, string path) : Exception($"Refused at '{path}'.")
+{
+    public string ReasonCode { get; } = reasonCode;
+
+    public string Path { get; } = path;
+}
+
+/// <summary>
+/// Turns the <c>agreement-edit-plan</c> Action's output (topic-keyed edits) into the complete plan the redline engines take, and
+/// refuses anything that is not safe to hand them (spaarke-intake-pipeline-r1 task 004, FR-02, NFR-09).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Who writes what.</b> The model writes only the edits: where (<c>para</c>, <c>find</c>/<c>after</c>), what
+/// (<c>old</c>, <c>replace</c>, <c>insert</c>), why (<c>comment</c>), which topic, and the words of its summary row. This class
+/// writes <c>author</c>, <c>initials</c>, <c>date</c>, <c>provenance</c>, <c>agreement</c>, <c>review_basis</c> (the pinned standard's
+/// name and version), the bookmarks and the summary numbering and links. A bookmark name or an <c>n</c> from a model could collide or
+/// skip a number and the engines refuse the plan, so neither is ever asked of it.
+/// </para>
+/// <para>
+/// <b>Structured Outputs.</b> The Action's output schema is the strict-mode subset: every member required, optional ones nullable,
+/// no <c>oneOf</c>, <c>format</c>, <c>pattern</c> or length bound. The rules that subset cannot express (an edit is a replacement or a
+/// pure insertion, never both; a pattern on the topic id; the date format) are enforced here by validating the assembled plan
+/// against the accelerator's own <c>edit-plan.schema.json</c>, plus the topic check against the pinned standard.
+/// </para>
+/// <para>
+/// <b>Anchoring = a closed para_key list plus an exact-match pre-check; there is no fuzzy matching anywhere.</b> See
+/// <see cref="AgreementSegmentation"/>. An edit whose anchors do not fit is listed as refused with a closed-set code and left out of the plan.
+/// </para>
+/// <para>
+/// <b>One edit's fault never costs the plan.</b> A malformed edit (a missing member, a topic outside the pinned standard, a shape the
+/// engine's <c>validate_plan</c> rejects) is refused on its own as <see cref="AgreementRefusalCodes.EditInvalid"/>. Only faults of the
+/// output as a whole are thrown: not an object, no <c>edits</c> or <c>unplaceable</c> array, or an <c>unplaceable</c> finding that names
+/// no section or no pinned topic. The summary row is one nullable object in the model's schema (<c>summaryRow</c>), so the model cannot
+/// write half a row (live run 2026-11-26, D1).
+/// </para>
+/// <para>
+/// <b>Refusals carry no content</b> (ADR-015): a reason code and a JSON path only. Schema errors are reduced to the instance location.
+/// </para>
+/// </remarks>
+internal static class AgreementEditPlanAssembler
+{
+    /// <summary>The skill named on the plan's provenance line: the Action's code.</summary>
+    internal const string SkillName = "agreement-edit-plan";
+
+    /// <summary>The Action's <c>$version</c>; a contract test pins it to <c>agreement-edit-plan.action.json</c>.</summary>
+    internal const string SkillVersion = "1";
+
+    private static readonly JsonSerializerOptions PlanJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static readonly Lazy<JsonSchema> EditPlanSchema = new(
+        () => JsonSchema.FromText(PinnedNdaStandard.ReadResource(PinnedNdaStandard.EditPlanSchemaResource)));
+
+    // JsonSchema.Net 7.3.4's Evaluate is not safe for concurrent calls on one schema instance (measured in
+    // RuleBodySchemaValidator, which serialises the same way); a false IsValid here would send a malformed plan to the engines.
+    private static readonly object EvaluationGate = new();
+
+    /// <summary>
+    /// Builds the plan from the model's <c>edits</c>. <paramref name="segmentation"/> is the closed list of anchors: an edit whose
+    /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never repaired.
+    /// </summary>
+    public static AgreementEditPlan Assemble(
+        JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt)
+    {
+        var root = RequireObject(output, "$");
+
+        var builder = new PlanBuilder(segmentation.BeginPlan());
+        var refused = new List<AgreementRefusedEdit>();
+        var index = -1;
+
+        foreach (var item in RequireArray(root, "edits", "$"))
+        {
+            index++;
+
+            // A fault in one edit refuses that edit only; the rest of the plan is kept (live run 2026-11-26, D1).
+            var e = ReadEdit(item, $"$.edits[{index}]", out var pinnedTopic);
+            if (e is null)
+            {
+                refused.Add(new AgreementRefusedEdit(index, AgreementRefusalCodes.EditInvalid, pinnedTopic ?? string.Empty)
+                {
+                    Content = pinnedTopic is null ? null : RawContent(item),
+                });
+                continue;
+            }
+
+            // Exact-match anchor pre-check, in plan order against the clause as the kept edits leave it. No repair, no closest match.
+            var code = builder.TryAdd(e);
+            if (code is not null)
+            {
+                refused.Add(new AgreementRefusedEdit(index, code, e.Topic) { Content = ContentOf(e) });
+            }
+        }
+
+        var edits = builder.Edits;
+        var bookmarks = builder.Bookmarks;
+        var topicIds = builder.TopicIds;
+        var unplaceable = ReadUnplaceable(root, segmentation);
+
+        var plan = new JsonObject
+        {
+            ["author"] = string.IsNullOrWhiteSpace(request.Author) ? AgreementEditPlanRequest.DefaultAuthor : request.Author.Trim(),
+            ["initials"] = string.IsNullOrWhiteSpace(request.Initials) ? AgreementEditPlanRequest.DefaultInitials : request.Initials.Trim(),
+            ["date"] = reviewedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["provenance"] = $"Standards: {PinnedNdaStandard.Name} v{PinnedNdaStandard.Version} (customer playbook) · Skill: {SkillName} v{SkillVersion}",
+        };
+
+        if (!string.IsNullOrWhiteSpace(request.FileName))
+        {
+            plan["agreement"] = new JsonObject { ["file_name"] = request.FileName.Trim() };
+        }
+
+        plan["review_basis"] = new JsonObject
+        {
+            ["playbook"] = PinnedNdaStandard.Name,
+            ["version"] = PinnedNdaStandard.Version,
+            ["source"] = "customer",
+            ["side"] = "mutual",
+            ["posture"] = "balanced",
+        };
+
+        if (bookmarks.Count > 0)
+        {
+            plan["bookmarks"] = bookmarks;
+        }
+
+        plan["edits"] = edits;
+
+        ValidateAgainstSchema(plan);
+
+        return new AgreementEditPlan
+        {
+            PlanJson = plan.ToJsonString(PlanJson),
+            StandardName = PinnedNdaStandard.Name,
+            StandardVersion = PinnedNdaStandard.Version,
+            TopicIds = topicIds,
+            EditCount = edits.Count,
+            RefusedEdits = refused,
+            UnplaceableFindings = unplaceable,
+        };
+    }
+
+    // ── Rewrite of refused edits (spaarke-intake-pipeline-r1 task 015b) ─────────────────────────────────────────────
+
+    /// <summary>True when a refused edit can be sent for a rewrite: it kept its content and names a topic of the pinned standard.</summary>
+    internal static bool CanRewrite(AgreementRefusedEdit refused) =>
+        refused.Content is not null && PinnedNdaStandard.TopicIds.Contains(refused.TopicId);
+
+    /// <summary>
+    /// Reads the kept plan (the first-pass plan without the refused edits) and checks it is a plan the engines would accept. A caller bug, so
+    /// an <see cref="ArgumentException"/> that names no content.
+    /// </summary>
+    internal static JsonObject ParseKeptPlan(string keptPlanJson, AgreementSegmentation segmentation)
+    {
+        JsonObject? plan;
+        try
+        {
+            plan = JsonNode.Parse(keptPlanJson) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            plan = null;
+        }
+
+        if (plan is null || plan["edits"] is not JsonArray)
+        {
+            throw new ArgumentException("The kept plan is not an edit plan.", nameof(keptPlanJson));
+        }
+
+        try
+        {
+            ValidateAgainstSchema(plan);
+        }
+        catch (AgreementOutputRefusal)
+        {
+            throw new ArgumentException("The kept plan does not validate against the edit plan schema.", nameof(keptPlanJson));
+        }
+
+        // Replay now, before any model call: a kept edit that does not fit the segmentation is a caller bug, and a rewrite cannot be checked against it.
+        _ = PlanBuilder.FromKeptPlan(segmentation, plan);
+        return plan;
+    }
+
+    /// <summary>
+    /// The kept plan's edits as the rewrite prompt shows them: the words each one changed, so a rewrite does not quote words an earlier kept
+    /// edit already replaced (live run 2026-11-26, D2). No comment or summary text.
+    /// </summary>
+    internal static IReadOnlyList<object> KeptEditsForPrompt(JsonObject keptPlan) =>
+        keptPlan["edits"]!.AsArray().OfType<JsonObject>().Select(e => (object)new
+        {
+            para = (string?)e["para"],
+            find = (string?)e["find"],
+            old = (string?)e["old"],
+            replace = (string?)e["replace"],
+            after = (string?)e["after"],
+            insert = (string?)e["insert"],
+        }).ToList();
+
+    /// <summary>
+    /// Turns the rewrite Action's output (at most one edit per refused edit, each with the <c>refused_index</c> it replaces) into the kept plan
+    /// with the accepted rewrites appended. Every rewrite goes through the SAME per-edit rules and the SAME exact-match anchor pre-check as a first-pass edit,
+    /// against the clause as the kept edits and the earlier accepted rewrites leave it; one that fails is reported as still refused with the
+    /// pre-check's code. Never repairs, never asks again.
+    /// </summary>
+    /// <param name="refused">Every refused edit of the request (those <see cref="CanRewrite"/> refuses are returned untouched).</param>
+    public static AgreementReplanResult AssembleReplan(
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused)
+    {
+        var root = RequireObject(output, "$");
+        var rewritable = refused.Where(CanRewrite).ToDictionary(r => r.Index);
+
+        // The first rewrite of an index wins; a second one for it, or one for an index that was not asked for, is dropped.
+        var byIndex = new SortedDictionary<int, JsonElement>();
+        var position = -1;
+        foreach (var item in RequireArray(root, "edits", "$"))
+        {
+            position++;
+            var path = $"$.edits[{position}]";
+            if (RequireObject(item, path).TryGetProperty("refused_index", out var indexElement)
+                && indexElement.ValueKind == JsonValueKind.Number && indexElement.TryGetInt32(out var refusedIndex))
+            {
+                if (rewritable.ContainsKey(refusedIndex))
+                {
+                    byIndex.TryAdd(refusedIndex, item);
+                }
+            }
+            else
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.refused_index");
+            }
+        }
+
+        var builder = PlanBuilder.FromKeptPlan(segmentation, keptPlan);
+        var replacements = new List<AgreementEditReplacement>();
+        var stillRefused = refused.Where(r => !rewritable.ContainsKey(r.Index)).ToList();
+
+        foreach (var original in rewritable.Values.OrderBy(r => r.Index))
+        {
+            if (!byIndex.TryGetValue(original.Index, out var item))
+            {
+                stillRefused.Add(original); // the model wrote no rewrite: the refusal and its code stand
+                continue;
+            }
+
+            // The same per-edit rules; a rewrite must keep the topic of the edit it replaces.
+            var e = ReadEdit(item, $"$.edits[{original.Index}]", out _);
+            var code = e is null || !string.Equals(e.Topic, original.TopicId, StringComparison.Ordinal)
+                ? AgreementRefusalCodes.EditInvalid
+                : builder.TryAdd(e);
+            if (code is null)
+            {
+                replacements.Add(new AgreementEditReplacement(original.Index, original.TopicId));
+            }
+            else
+            {
+                stillRefused.Add(new AgreementRefusedEdit(original.Index, code, original.TopicId) { Content = original.Content });
+            }
+        }
+
+        // The kept plan may have lost the edits the engine refused (their summary rows with them), so its numbers can have a gap that the
+        // engine's summary table does not accept (rows must be 1..N in plan order): renumber the merged plan.
+        builder.RenumberSummaries();
+
+        var plan = (JsonObject)keptPlan.DeepClone();
+        plan["edits"] = builder.Edits;
+        if (builder.Bookmarks.Count > 0)
+        {
+            plan["bookmarks"] = builder.Bookmarks;
+        }
+
+        ValidateAgainstSchema(plan);
+
+        return new AgreementReplanResult
+        {
+            PlanJson = plan.ToJsonString(PlanJson),
+            EditCount = builder.Edits.Count,
+            Replacements = replacements,
+            StillRefused = stillRefused.OrderBy(r => r.Index).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// The edits of one plan under construction and the exact-match anchor check they are made against. First-pass edits and rewrites both
+    /// go through <see cref="TryAdd"/>, so a rewrite is checked by exactly the rules (and numbered and bookmarked by exactly the code) of an edit of the first pass.
+    /// </summary>
+    private sealed class PlanBuilder
+    {
+        private readonly AgreementSegmentation.AnchorChecker _anchors;
+        private int _summaryNumber;
+
+        public PlanBuilder(AgreementSegmentation.AnchorChecker anchors) => _anchors = anchors;
+
+        public JsonArray Edits { get; } = new();
+
+        public JsonObject Bookmarks { get; private set; } = new();
+
+        public List<string> TopicIds { get; } = [];
+
+        /// <summary>
+        /// Starts from the kept plan: its edits are replayed through the anchor check (so the clause is as the kept edits leave it), its
+        /// bookmarks are kept, and summary numbering continues after its highest <c>n</c>.
+        /// </summary>
+        public static PlanBuilder FromKeptPlan(AgreementSegmentation segmentation, JsonObject keptPlan)
+        {
+            var builder = new PlanBuilder(segmentation.BeginPlan());
+            if (keptPlan["bookmarks"] is JsonObject bookmarks)
+            {
+                builder.Bookmarks = (JsonObject)bookmarks.DeepClone();
+            }
+
+            var i = -1;
+            foreach (var node in keptPlan["edits"]!.AsArray())
+            {
+                i++;
+                var edit = node as JsonObject ?? throw new ArgumentException("The kept plan has an edit that is not an object.", "keptPlanJson");
+                var code = builder._anchors.Check(
+                    (string)edit["para"]!, (string?)edit["find"], (string?)edit["old"], (string?)edit["replace"], (string?)edit["after"], (string?)edit["insert"]);
+                if (code is not null)
+                {
+                    // Never the text: the index and the engine's code only.
+                    throw new ArgumentException($"Kept plan edit {i} does not fit the segmentation ({code}).", "keptPlanJson");
+                }
+
+                builder.Edits.Add(edit.DeepClone());
+                if ((string?)edit["topic"] is { } topic && !builder.TopicIds.Contains(topic, StringComparer.Ordinal))
+                {
+                    builder.TopicIds.Add(topic);
+                }
+
+                if (edit["summary"]?["n"] is JsonValue n && n.TryGetValue<int>(out var number))
+                {
+                    builder._summaryNumber = Math.Max(builder._summaryNumber, number);
+                }
+            }
+
+            return builder;
+        }
+
+        /// <summary>Numbers the summary rows 1..k in plan order (only edits that carry a summary), as the engine's summary table requires.</summary>
+        public void RenumberSummaries()
+        {
+            var n = 0;
+            foreach (var edit in Edits)
+            {
+                if (edit?["summary"] is JsonObject summary)
+                {
+                    summary["n"] = ++n;
+                }
+            }
+
+            _summaryNumber = n;
+        }
+
+        /// <summary>Checks one well-formed edit against the clause and, when it fits, appends it. Returns the refusal code, or null when it was added.</summary>
+        public string? TryAdd(ModelEdit e)
+        {
+            var code = _anchors.Check(e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert);
+            if (code is not null)
+            {
+                return code;
+            }
+
+            var para = e.Para;
+            var edit = new JsonObject { ["para"] = para };
+            AddIfPresent(edit, "find", e.Find);
+            AddIfPresent(edit, "old", e.Old);
+            AddIfPresent(edit, "replace", e.Replace);
+            AddIfPresent(edit, "after", e.After);
+            AddIfPresent(edit, "insert", e.Insert);
+            AddIfPresent(edit, "comment", e.Comment);
+            edit["topic"] = e.Topic;
+
+            if (e.Summary is { } row)
+            {
+                if (Bookmarks[para] is null)
+                {
+                    var taken = Bookmarks.Select(b => (string?)b.Value).ToHashSet(StringComparer.Ordinal);
+                    var next = Bookmarks.Count + 1;
+                    while (taken.Contains($"NDA_Sec{next}"))
+                    {
+                        next++;
+                    }
+
+                    Bookmarks[para] = $"NDA_Sec{next}";
+                }
+
+                edit["summary"] = new JsonObject
+                {
+                    ["n"] = ++_summaryNumber,
+                    ["section"] = row.Section,
+                    ["bookmark"] = Bookmarks[para]!.GetValue<string>(),
+                    ["issue"] = row.Issue,
+                    ["revision"] = row.Revision,
+                    ["priority"] = row.Priority,
+                };
+            }
+
+            Edits.Add(edit);
+            if (!TopicIds.Contains(e.Topic, StringComparer.Ordinal))
+            {
+                TopicIds.Add(e.Topic);
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>The refused edit as the rewrite Action's edit item (topic, para, find, old, replace, after, insert, comment, summaryRow).</summary>
+    private static AgreementEditContent ContentOf(ModelEdit e)
+    {
+        var item = new JsonObject
+        {
+            ["topic"] = e.Topic,
+            ["para"] = e.Para,
+            ["find"] = e.Find,
+            ["old"] = e.Old,
+            ["replace"] = e.Replace,
+            ["after"] = e.After,
+            ["insert"] = e.Insert,
+            ["comment"] = e.Comment,
+            ["summaryRow"] = e.Summary is { } row
+                ? new JsonObject { ["section"] = row.Section, ["issue"] = row.Issue, ["revision"] = row.Revision, ["priority"] = row.Priority }
+                : null,
+        };
+        return new AgreementEditContent(e.Para, item.ToJsonString(PlanJson));
+    }
+
+    /// <summary>A malformed edit as the model wrote it, for a rewrite. Its para when readable, else empty.</summary>
+    private static AgreementEditContent? RawContent(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        string para;
+        try
+        {
+            para = item.TryGetProperty("para", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+        }
+        catch (InvalidOperationException)
+        {
+            para = string.Empty; // an escaped lone surrogate
+        }
+
+        return new AgreementEditContent(para, item.GetRawText());
+    }
+
+    /// <summary>One edit as the model wrote it, after its shape was checked. Null members were null in the output.</summary>
+    private sealed record ModelEdit(
+        string Topic, string Para, string? Find, string? Old, string? Replace, string? After, string? Insert, string? Comment, SummaryRow? Summary);
+
+    /// <summary>The four words of an edit's summary-table row: one nullable object in the model's schema, so all four or none.</summary>
+    private sealed record SummaryRow(string Section, string Issue, string Revision, string Priority);
+
+    private static readonly string[] Priorities = ["High", "Medium", "Low"];
+
+    /// <summary>
+    /// Reads and checks one edit. Returns null when the edit is malformed (a missing member, a wrong JSON kind, a topic outside the pinned
+    /// standard, or a shape the engine's <c>validate_plan</c> or <c>edit-plan.schema.json</c> rejects): such an edit is refused on its
+    /// own, because the engine would reject the whole plan for it. <paramref name="pinnedTopic"/> is the edit's topic when it is one of
+    /// the pinned standard's, else null (model text is never carried into a refusal).
+    /// </summary>
+    private static ModelEdit? ReadEdit(JsonElement item, string path, out string? pinnedTopic)
+    {
+        pinnedTopic = null;
+        try
+        {
+            var source = RequireObject(item, path);
+            var topic = RequireString(source, "topic", path);
+            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            {
+                return null; // never forwarded, never guessed at
+            }
+
+            pinnedTopic = topic;
+            var edit = new ModelEdit(
+                topic,
+                RequireString(source, "para", path),
+                OptionalString(source, "find", path),
+                OptionalString(source, "old", path),
+                OptionalString(source, "replace", path),
+                OptionalString(source, "after", path),
+                OptionalString(source, "insert", path),
+                OptionalString(source, "comment", path),
+                ReadSummaryRow(source, path));
+            return IsWellFormed(edit) ? edit : null;
+        }
+        catch (AgreementOutputRefusal)
+        {
+            return null;
+        }
+    }
+
+    /// <summary><c>summaryRow</c>: null, or an object whose four members are non-blank strings and a known priority.</summary>
+    private static SummaryRow? ReadSummaryRow(JsonElement source, string path)
+    {
+        if (!source.TryGetProperty("summaryRow", out var row))
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.summaryRow");
+        }
+
+        if (row.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        var rowPath = $"{path}.summaryRow";
+        var priority = RequireString(RequireObject(row, rowPath), "priority", rowPath);
+        if (!Priorities.Contains(priority, StringComparer.Ordinal))
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{rowPath}.priority");
+        }
+
+        return new SummaryRow(
+            RequireString(row, "section", rowPath), RequireString(row, "issue", rowPath), RequireString(row, "revision", rowPath), priority);
+    }
+
+    /// <summary>
+    /// The per-edit rules of the engine's <c>validate_plan</c> and of <c>edit-plan.schema.json</c> that the strict output schema cannot
+    /// state: exactly one of <c>find</c> and <c>after</c>; no blank quote; an insertion has text and no <c>replace</c>/<c>old</c>; a
+    /// replacement has no <c>insert</c>; a comment-only edit and a summary row each need a comment; a comment is never empty. Every
+    /// string the engine writes into the document is XML 1.0 text: the engine stops the WHOLE plan (not a skippable refusal) on a
+    /// control character, a lone surrogate or U+FFFE/U+FFFF (live run 2026-11-26: the model wrote U+0000 into four replacements).
+    /// </summary>
+    private static bool IsWellFormed(ModelEdit e)
+    {
+        static bool Blank(string? s) => s is not null && string.IsNullOrWhiteSpace(s);
+
+        if ((e.Find is null) == (e.After is null) || Blank(e.Find) || Blank(e.Old) || Blank(e.After) || e.Comment is { Length: 0 })
+        {
+            return false;
+        }
+
+        // Refused, never cleaned: removing the character would change what the model wrote (the live U+0000 stood in for an escape).
+        if (!new[] { e.Para, e.Find, e.Old, e.Replace, e.After, e.Insert, e.Comment, e.Summary?.Section, e.Summary?.Issue, e.Summary?.Revision }
+                .All(IsXmlText))
+        {
+            return false;
+        }
+
+        var hasComment = !string.IsNullOrEmpty(e.Comment);
+        if (e.After is not null
+            ? string.IsNullOrEmpty(e.Insert) || e.Replace is not null || e.Old is not null
+            : e.Insert is not null || (e.Replace is null && !hasComment))
+        {
+            return false;
+        }
+
+        return e.Summary is null || hasComment;
+    }
+
+    /// <summary>True when every character is an XML 1.0 <c>Char</c> (a surrogate only as part of a pair), as lxml requires; null is true.</summary>
+    private static bool IsXmlText(string? s)
+    {
+        if (s is null)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (XmlConvert.IsXmlChar(s[i]))
+            {
+                continue;
+            }
+
+            if (i + 1 < s.Length && XmlConvert.IsXmlSurrogatePair(s[i + 1], s[i]))
+            {
+                i++;
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The model's findings on sections that cannot be edited. A finding names a pinned topic and a section of the supplied
+    /// segmentation; it is reported, never anchored.
+    /// </summary>
+    private static List<AgreementUnplaceableFinding> ReadUnplaceable(JsonElement root, AgreementSegmentation segmentation)
+    {
+        var findings = new List<AgreementUnplaceableFinding>();
+        var index = -1;
+        foreach (var item in RequireArray(root, "unplaceable", "$"))
+        {
+            index++;
+            var path = $"$.unplaceable[{index}]";
+            var source = RequireObject(item, path);
+
+            var topic = RequireString(source, "topic", path);
+            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.PlanInvalid, $"{path}.topic");
+            }
+
+            if (!source.TryGetProperty("section_index", out var sectionIndex)
+                || sectionIndex.ValueKind != JsonValueKind.Number
+                || !sectionIndex.TryGetInt32(out var sectionNumber)
+                || !segmentation.HasSection(sectionNumber))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.section_index");
+            }
+
+            findings.Add(new AgreementUnplaceableFinding(topic, sectionNumber, RequireString(source, "comment", path)));
+        }
+
+        return findings;
+    }
+
+    private static void ValidateAgainstSchema(JsonObject plan)
+    {
+        EvaluationResults results;
+        try
+        {
+            lock (EvaluationGate)
+            {
+                results = EditPlanSchema.Value.Evaluate(
+                    plan, new EvaluationOptions { OutputFormat = OutputFormat.List, RequireFormatValidation = true });
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException or IndexOutOfRangeException)
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.PlanInvalid, "$");
+        }
+
+        if (results.IsValid)
+        {
+            return;
+        }
+
+        // Instance locations only (JSON pointers such as /edits/2/find): the library's error text can quote values.
+        var location = results.Details
+            .Where(d => d.HasErrors)
+            .Select(d => d.InstanceLocation.ToString())
+            .FirstOrDefault(l => !string.IsNullOrEmpty(l)) ?? "$";
+        throw new AgreementOutputRefusal(AgreementAiException.PlanInvalid, location);
+    }
+
+    // ── Strict readers for the Action's output (a missing member or a wrong JSON kind is OutputInvalid, never a default) ──
+
+    private static JsonElement RequireObject(JsonElement element, string path) =>
+        element.ValueKind == JsonValueKind.Object
+            ? element
+            : throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, path);
+
+    private static IEnumerable<JsonElement> RequireArray(JsonElement parent, string name, string path)
+    {
+        if (!parent.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.{name}");
+        }
+
+        return value.EnumerateArray();
+    }
+
+    private static string RequireString(JsonElement parent, string name, string path)
+    {
+        if (!parent.TryGetProperty(name, out var value)
+            || value.ValueKind != JsonValueKind.String
+            || ReadString(value, $"{path}.{name}") is not { } text
+            || string.IsNullOrWhiteSpace(text))
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.{name}");
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// A JSON string's value. An escaped lone surrogate (<c>\uD800</c>) is valid JSON that <see cref="JsonElement.GetString"/> cannot
+    /// decode (it throws <see cref="InvalidOperationException"/>): that is a refusal at this path, never an unhandled error.
+    /// </summary>
+    private static string ReadString(JsonElement value, string path)
+    {
+        try
+        {
+            return value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, path);
+        }
+    }
+
+    /// <summary>A member that must be present (strict mode lists every member) and is a string or null.</summary>
+    private static string? OptionalString(JsonElement parent, string name, string path)
+    {
+        if (!parent.TryGetProperty(name, out var value))
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.{name}");
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.Null => null,
+            JsonValueKind.String => ReadString(value, $"{path}.{name}"),
+            _ => throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.{name}"),
+        };
+    }
+
+    private static void AddIfPresent(JsonObject target, string name, string? value)
+    {
+        if (value is not null)
+        {
+            target[name] = value;
+        }
+    }
+}

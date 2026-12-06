@@ -229,7 +229,7 @@ is always refused). AI seed data, chart definitions, SPE upload, AI Search index
 
 **Data Sources:**
 - `scripts/demo-data/demo-records.json` — the dataset (`datasetVersion` 2.0.0)
-- `scripts/demo-data/sample-documents/` — 8 sample files (not uploaded yet; document rows are metadata only)
+- `scripts/demo-data/documents/` — the 18 documents' content (Markdown); `-Files` uploads them as .docx through the stamp BFF
 
 ---
 
@@ -642,7 +642,7 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 | 0 | (built-in) | Pre-flight checks: git clean, branch, auth, BFF URL validation |
 | 1 | `Build-AllClientComponents.ps1` | Build all client components in dependency order |
 | 2 | `Deploy-BffApi.ps1` | BFF API deployment (per environment) |
-| 2b | `Apply-WorklistGridConfiguration.ps1` | Ontology configuration (per environment): apply, then `-Verify -RequireRow`, the worklist grid configuration row (task 164, D-185). Runs after Phase 2 and before Phase 3, and does not run if Phase 2 failed (a skipped Phase 2, `-SkipPhase BffApi`, is an explicit operator choice and still runs it); a failure here, or a failed Phase 2, blocks Phase 3 for that environment even with `-StopOnFailure $false` |
+| 2b | `Apply-WorklistGridConfiguration.ps1`, then `Apply-ExternalRecordDocumentsGridConfiguration.ps1` | Ontology configuration (per environment): apply, then `-Verify -RequireRow`, the worklist grid configuration row (task 164, D-185), then the same for the external record Documents grid configuration row (D-28 / #2963; without it every external record's Documents section shows a load error and no Upload), which runs only after the worklist step succeeded. Runs after Phase 2 and before Phase 3, and does not run if Phase 2 failed (a skipped Phase 2, `-SkipPhase BffApi`, is an explicit operator choice and still runs it); a failure in either step, or a failed Phase 2, blocks Phase 3 for that environment even with `-StopOnFailure $false` |
 | 3 | `solution-authoring/Import-SpaarkeMasterPackage.ps1` | SpaarkeMaster import — the CI-published package, typed per environment (`solutionPackageType` in `config/environments.json`; `none` skips the authoring environment). T218f retired `Deploy-DataverseSolutions.ps1` |
 | 4 | `Deploy-AllWebResources.ps1` | Web resource deployment (per environment) |
 | 5 | `Validate-DeployedEnvironment.ps1` | Post-deploy validation (per environment) |
@@ -1397,6 +1397,20 @@ Detail: [`projects/spaarkeai-word-add-in-r1/notes/076-record-numbering.md`](../p
 .\Repair-SecureFlagNulls.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com"            # dry run (ids + counts)
 .\Repair-SecureFlagNulls.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com" -Apply     # PATCH If-Match:*, report
 .\Repair-SecureFlagNulls.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com" -Verify    # exit 0 = no NULL, default No
+```
+
+### `Repair-AssociationProvenanceDisplayValues.ps1`
+**Purpose:** One-time rewrite of `sprk_communication.sprk_associationprovenance` rows written before provenance version 2 to the id-only form: provenance stores ids, not display values; names are resolved for the reader at display time. Removes `name="…"` / `number="…"` from `record-name-match:` and `contact-name-match:` contributors and the file name from `attachment-document:` contributors (adds `targetid=` when the row still fits the 10,000-character column), replaces the `semantic:` index match reasons with a fixed reason, and sets `"version": 2` on each row it changes. The `ai-classify:` signal is unchanged. Only that column is written, only on rows whose JSON changes, with each row's own ETag (`If-Match`). A stored value is removed up to the next known key, so a pre-2026-07-22 value holding a raw `"` goes whole. A row that would grow past the cap under the default JSON escaping is retried with relaxed escaping; a row still over the cap is skipped, counted, and makes the run exit 1 (dry run and `-Apply`). Malformed JSON is skipped and counted. Prints counts only.
+**Usage:** 🔴 One-time per environment, after deploying a BFF that writes provenance version 2; idempotent (a re-run reports every row as already id-only). `-SelfTest` runs the transform offline.
+**Lifecycle:** ✅ Maintained (added 2026-12-04, `unified-access-control-r2`)
+**Dependencies:** Azure CLI (`az login`, Write on `sprk_communication`), PowerShell 7.3+ (`#Requires -Version 7.3`)
+**Owner:** `unified-access-control-r2`
+**Last Used:** Never run against an environment (self-test only).
+
+```powershell
+.\Repair-AssociationProvenanceDisplayValues.ps1 -SelfTest                                                       # offline transform check, exit 0 = pass
+.\Repair-AssociationProvenanceDisplayValues.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com"          # dry run (counts only)
+.\Repair-AssociationProvenanceDisplayValues.ps1 -EnvironmentUrl "https://spaarkedev1.crm.dynamics.com" -Apply   # PATCH If-Match:<row ETag>, counts
 ```
 
 ### `Set-ExternalFlagForB2BGuests.ps1`

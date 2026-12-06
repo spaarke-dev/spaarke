@@ -225,7 +225,9 @@ public sealed partial class SignalReadRouteTests
         var items = (await PageAsync(world, null)).Items;
 
         var item = items.Single(i => i.SignalId == privileged);
-        item.Title.Should().Contain("ZQX", "the seed carries the marker into the summary (seeding proof)");
+        // The slim row writes the title only when the rule name or the subject is missing (10ee14ebe2); this seed has both, so the
+        // marker reaches the summary through the subject name.
+        item.SubjectName.Should().Contain("ZQX", "the seed carries the marker into the summary (seeding proof)");
         item.PrivilegeFlagged.Should().BeTrue();
         items.Single(i => i.SignalId == plain).PrivilegeFlagged.Should().BeFalse();
     }

@@ -95,6 +95,9 @@ public sealed class WorkforceCeilingRouteFamilyTests : IClassFixture<ExternalDel
         { "GET", $"/servicerequests/{ServiceRequest}/messages", None, "sprk_servicerequest", AccessRights.Read },
         { "POST", $"/projects/{Project}/messages", Json, "sprk_communication", AccessRights.Create },
         { "POST", $"/servicerequests/{ServiceRequest}/messages", Json, "sprk_servicerequest", AccessRights.AppendTo },
+        // Intake run status (spaarke-intake-pipeline-r1 task 024, uac-r2 ruling (a)): the request and the run rows it returns
+        { "GET", $"/servicerequests/{ServiceRequest}/runs", None, "sprk_servicerequest", AccessRights.Read },
+        { "GET", $"/servicerequests/{ServiceRequest}/runs", None, "sprk_processingjob", AccessRights.Read },
         // Contact-side grants (the record from the body)
         { "POST", "/contact-grants", "grant", "sprk_externalrecordaccess", AccessRights.Create },
         { "POST", "/contact-grants", "grant", "sprk_project", AccessRights.AppendTo },
@@ -120,9 +123,8 @@ public sealed class WorkforceCeilingRouteFamilyTests : IClassFixture<ExternalDel
         // ebilling-r1 task 130-0 fix round 1: both submission reads read the submission's invoice, so they declare Read on it too
         { "GET", $"/invoice-submissions/{Item}", None, "sprk_invoice", AccessRights.Read },
         { "GET", "/invoice-submissions", None, "sprk_invoice", AccessRights.Read },
-        { "GET", "/invoice-submissions/firm-records", None, "sprk_matter", AccessRights.Read },
-        { "GET", "/invoice-submissions/firm-records", None, "sprk_project", AccessRights.Read },
-        { "GET", "/invoice-submissions/firm-records", None, "sprk_workassignment", AccessRights.Read },
+        // #3159 (owner 2026-12-03): the picker's route holds only Create on the submission table; each core table is checked per
+        // kind in the handler (SubmitInvoiceFlowTo), which leaves that kind out instead of refusing (InvoiceSubmissionEndpointsContractTests).
         { "GET", "/invoice-submissions/firm-records", None, "sprk_invoicesubmission", AccessRights.Create },
         // Firm outcomes (ebilling-r1 task 130b): each table the outcome returns (fix round 2 adds the Decision Record and Signal tables)
         { "GET", $"/ebilling/invoices/{Invoice}/outcome", None, "sprk_invoice", AccessRights.Read },

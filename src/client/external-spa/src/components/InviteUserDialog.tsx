@@ -1,12 +1,5 @@
 import * as React from 'react';
 import {
-  Dialog,
-  DialogTrigger,
-  DialogSurface,
-  DialogTitle,
-  DialogBody,
-  DialogContent,
-  DialogActions,
   Button,
   Field,
   Input,
@@ -19,7 +12,8 @@ import {
   MessageBarBody,
   MessageBarTitle,
 } from '@fluentui/react-components';
-import { PersonAdd20Regular, CheckmarkCircle20Regular, Dismiss20Regular } from '@fluentui/react-icons';
+import { PersonAdd20Regular, CheckmarkCircle20Regular } from '@fluentui/react-icons';
+import { SprkModal } from '@spaarke/ui-components/components/SprkModal';
 import { grantAccessAsContact, problemMessage, type ContactGrantResponse } from '../auth/bff-client';
 import { AccessLevel } from '../types';
 import { ACCESS_LEVEL_LABELS } from './record/recordAccess';
@@ -96,6 +90,8 @@ interface InviteUserDialogProps {
   onClose: () => void;
   /** Called after a grant was written, so the caller can refresh its list of issued grants. */
   onGranted?: (result: ContactGrantResponse) => void;
+  /** Reports a grant request in flight, so a record view behind the dialog can hold (D-53). */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 interface FormState {
@@ -130,6 +126,7 @@ export const InviteUserDialog: React.FC<InviteUserDialogProps> = ({
   isOpen,
   onClose,
   onGranted,
+  onBusyChange,
 }) => {
   const styles = useStyles();
   const levels = grantableLevels(accessLevel);
@@ -140,6 +137,19 @@ export const InviteUserDialog: React.FC<InviteUserDialogProps> = ({
   const [view, setView] = React.useState<DialogView>('form');
   const [result, setResult] = React.useState<ContactGrantResponse | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+
+  // A grant in flight holds whatever is behind the dialog; never leave it held if the dialog goes away mid-request.
+  const busyRef = React.useRef(onBusyChange);
+  busyRef.current = onBusyChange;
+  React.useEffect(() => {
+    busyRef.current?.(isSubmitting);
+  }, [isSubmitting]);
+  React.useEffect(
+    () => () => {
+      busyRef.current?.(false);
+    },
+    []
+  );
 
   // Reset form state when the dialog opens
   React.useEffect(() => {
@@ -200,176 +210,146 @@ export const InviteUserDialog: React.FC<InviteUserDialogProps> = ({
 
   function renderFormView(): React.ReactNode {
     return (
-      <>
-        <DialogContent>
-          <div className={styles.dialogContent}>
-            <Text>
-              Give a colleague from your organization access to this project. You can give them up to your own level of
-              access ({accessLevelLabel(accessLevel)}). Their access lasts 90 days, and never longer than yours.
-            </Text>
+      <div className={styles.dialogContent}>
+        <Text>
+          Give a colleague from your organization access to this project. You can give them up to your own level of
+          access ({accessLevelLabel(accessLevel)}). Their access lasts 90 days, and never longer than yours.
+        </Text>
 
-            <Field
-              label="Colleague's email address"
-              required
-              validationState={emailError ? 'error' : 'none'}
-              validationMessage={emailError ?? undefined}
-            >
-              <Input
-                type="email"
-                placeholder="colleague@example.com"
-                value={form.email}
-                onChange={handleEmailChange}
-                disabled={isSubmitting}
-                autoFocus
-              />
-            </Field>
-
-            <Field label="Access level" required>
-              <Select
-                value={String(form.selectedAccessLevel)}
-                onChange={handleAccessLevelChange}
-                disabled={isSubmitting}
-                aria-label="Access level"
-              >
-                {levels.map(level => (
-                  <option key={level} value={String(level)}>
-                    {accessLevelLabel(level)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
-        </DialogContent>
-
-        <DialogActions>
-          <DialogTrigger disableButtonEnhancement>
-            <Button appearance="secondary" onClick={onClose} disabled={isSubmitting}>
-              Cancel
-            </Button>
-          </DialogTrigger>
-          <Button
-            appearance="primary"
-            icon={isSubmitting ? <Spinner size="tiny" /> : <PersonAdd20Regular />}
-            onClick={handleSubmit}
+        <Field
+          label="Colleague's email address"
+          required
+          validationState={emailError ? 'error' : 'none'}
+          validationMessage={emailError ?? undefined}
+        >
+          <Input
+            type="email"
+            placeholder="colleague@example.com"
+            value={form.email}
+            onChange={handleEmailChange}
             disabled={isSubmitting}
+            autoFocus
+          />
+        </Field>
+
+        <Field label="Access level" required>
+          <Select
+            value={String(form.selectedAccessLevel)}
+            onChange={handleAccessLevelChange}
+            disabled={isSubmitting}
+            aria-label="Access level"
           >
-            {isSubmitting ? 'Granting access...' : 'Grant access'}
-          </Button>
-        </DialogActions>
-      </>
+            {levels.map(level => (
+              <option key={level} value={String(level)}>
+                {accessLevelLabel(level)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
     );
   }
 
   function renderSuccessView(): React.ReactNode {
     return (
-      <>
-        <DialogContent>
-          <div className={styles.successContent}>
-            <div className={styles.successIcon} aria-hidden="true">
-              <CheckmarkCircle20Regular style={{ width: '48px', height: '48px' }} />
-            </div>
+      <div className={styles.successContent}>
+        <div className={styles.successIcon} aria-hidden="true">
+          <CheckmarkCircle20Regular style={{ width: '48px', height: '48px' }} />
+        </div>
 
-            <Text size={500} weight="semibold">
-              Access granted
-            </Text>
+        <Text size={500} weight="semibold">
+          Access granted
+        </Text>
 
-            <Text>
-              <strong>{form.email}</strong> now has <strong>{accessLevelLabel(result?.grantedAccessLevel)}</strong>{' '}
-              access{result?.expiryDate ? ` until ${result.expiryDate}` : ''}.
-            </Text>
+        <Text>
+          <strong>{form.email}</strong> now has <strong>{accessLevelLabel(result?.grantedAccessLevel)}</strong> access
+          {result?.expiryDate ? ` until ${result.expiryDate}` : ''}.
+        </Text>
 
-            <div className={styles.notices}>
-              {result?.narrowed && (
-                <MessageBar intent="warning">
-                  <MessageBarBody>
-                    You can give at most your own access ({accessLevelLabel(accessLevel)}), so they were given{' '}
-                    {accessLevelLabel(result.grantedAccessLevel)} instead of{' '}
-                    {accessLevelLabel(form.selectedAccessLevel)}.
-                  </MessageBarBody>
-                </MessageBar>
-              )}
-              {result?.expiryNarrowed && (
-                <MessageBar intent="info">
-                  <MessageBarBody>
-                    Their access ends on {result.expiryDate}, when your own access to this project ends.
-                  </MessageBarBody>
-                </MessageBar>
-              )}
-            </div>
-          </div>
-        </DialogContent>
-
-        <DialogActions>
-          <Button appearance="primary" onClick={onClose}>
-            Done
-          </Button>
-        </DialogActions>
-      </>
+        <div className={styles.notices}>
+          {result?.narrowed && (
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                You can give at most your own access ({accessLevelLabel(accessLevel)}), so they were given{' '}
+                {accessLevelLabel(result.grantedAccessLevel)} instead of {accessLevelLabel(form.selectedAccessLevel)}.
+              </MessageBarBody>
+            </MessageBar>
+          )}
+          {result?.expiryNarrowed && (
+            <MessageBar intent="info">
+              <MessageBarBody>
+                Their access ends on {result.expiryDate}, when your own access to this project ends.
+              </MessageBarBody>
+            </MessageBar>
+          )}
+        </div>
+      </div>
     );
   }
 
   function renderErrorView(): React.ReactNode {
     return (
-      <>
-        <DialogContent>
-          <div className={styles.dialogContent}>
-            <MessageBar intent="error">
-              <MessageBarBody>
-                <MessageBarTitle>Access not granted</MessageBarTitle>
-                {errorMessage}
-              </MessageBarBody>
-            </MessageBar>
-          </div>
-        </DialogContent>
-
-        <DialogActions>
-          <Button appearance="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button appearance="primary" onClick={() => setView('form')}>
-            Try again
-          </Button>
-        </DialogActions>
-      </>
+      <div className={styles.dialogContent}>
+        <MessageBar intent="error">
+          <MessageBarBody>
+            <MessageBarTitle>Access not granted</MessageBarTitle>
+            {errorMessage}
+          </MessageBarBody>
+        </MessageBar>
+      </div>
     );
   }
 
   const dialogTitle =
     view === 'success' ? 'Access granted' : view === 'error' ? 'Access not granted' : 'Grant a colleague access';
 
-  return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(_, data) => {
-        if (!data.open && !isSubmitting) {
-          onClose();
-        }
-      }}
-    >
-      <DialogSurface aria-label={dialogTitle}>
-        <DialogBody>
-          <DialogTitle
-            action={
-              <DialogTrigger disableButtonEnhancement>
-                <Button
-                  appearance="subtle"
-                  aria-label="Close dialog"
-                  icon={<Dismiss20Regular />}
-                  onClick={onClose}
-                  disabled={isSubmitting}
-                />
-              </DialogTrigger>
-            }
-          >
-            {dialogTitle}
-          </DialogTitle>
+  // Form and error: Cancel in the left footer slot, the primary action on the right (ADR-050, the record's child-dialog
+  // standard). Success: Done only. One SprkModal for all three views, so moving between them never unmounts the dialog.
+  const handleClose = (): void => {
+    if (!isSubmitting) onClose();
+  };
+  const footerStart =
+    view === 'success' ? undefined : (
+      <Button appearance="secondary" onClick={onClose} disabled={isSubmitting}>
+        Cancel
+      </Button>
+    );
+  const footer =
+    view === 'success' ? (
+      <Button appearance="primary" onClick={onClose} autoFocus>
+        Done
+      </Button>
+    ) : view === 'error' ? (
+      <Button appearance="primary" onClick={() => setView('form')} autoFocus>
+        Try again
+      </Button>
+    ) : (
+      <Button
+        appearance="primary"
+        icon={isSubmitting ? <Spinner size="tiny" /> : <PersonAdd20Regular />}
+        onClick={handleSubmit}
+        disabled={isSubmitting}
+      >
+        {isSubmitting ? 'Granting access...' : 'Grant access'}
+      </Button>
+    );
 
-          {view === 'form' && renderFormView()}
-          {view === 'success' && renderSuccessView()}
-          {view === 'error' && renderErrorView()}
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
+  // `explicit` dismiss: Esc and the backdrop close nothing (neither this dialog nor the record behind it), so a half-typed
+  // address is never lost; the x and Cancel close it.
+  return (
+    <SprkModal
+      open={isOpen}
+      onClose={handleClose}
+      title={dialogTitle}
+      size="md"
+      dismiss="explicit"
+      footerStart={footerStart}
+      footer={footer}
+    >
+      {view === 'form' && renderFormView()}
+      {view === 'success' && renderSuccessView()}
+      {view === 'error' && renderErrorView()}
+    </SprkModal>
   );
 };
 

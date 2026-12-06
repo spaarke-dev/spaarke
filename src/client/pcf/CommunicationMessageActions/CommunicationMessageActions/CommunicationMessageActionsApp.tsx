@@ -36,7 +36,12 @@ import {
   getXrm,
 } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { usePcfAuthBootstrap, createHostContext } from '@spaarke/communication-components/logic/pcf-host';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  type IHostFormPage,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
@@ -69,32 +74,14 @@ const useStyles = makeStyles({
   },
 });
 
-// The typed Xrm page declares no data.entity, so each reader casts to the one member it calls.
-interface HostEntity {
-  getId?: () => unknown;
-  getEntityName?: () => unknown;
-}
-interface HostPage {
-  data?: { entity?: HostEntity };
-}
-const { getHostRecordId, getHostEntityName } = createHostContext({
-  readEntityId: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getId?.(),
-  readEntityName: () => (getXrm('page')?.Page as HostPage | undefined)?.data?.entity?.getEntityName?.(),
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
+const { getHostRecordId, getHostEntityName, getHostAttributeValue } = createHostContext({
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
+  readAttributeValue: name => hostPage()?.getAttribute?.(name)?.getValue?.(),
   cleanGuid,
 });
-
-function getHostThreadPrivacyState(): unknown {
-  // The thread form's own `sprk_privacystate` value - read from the form that is already loaded, never from
-  // Dataverse (task 068). `undefined` when the form does not carry the field.
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    return xrm?.Page?.getAttribute?.('sprk_privacystate')?.getValue?.() ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 async function refreshHostForm(): Promise<void> {
   // Shared cross-frame walker (task 081 / C-8).
@@ -125,10 +112,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
 }) => {
   const s = useStyles();
 
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -151,9 +135,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
   const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
     controlLabel: 'Message actions are',
     webApi,
-    manifestClientAppId,
-    manifestBffAppId,
-    manifestApiBaseUrl,
+    ...manifestAuth,
     env: PCF_ENV,
     getClientUrl,
   });
@@ -203,7 +185,7 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
       resolveInternalOnlySeed(
         target.mode,
         sourceIsInternalOnly,
-        target.mode === 'thread' ? getHostThreadPrivacyState() : undefined
+        target.mode === 'thread' ? getHostAttributeValue('sprk_privacystate') : undefined
       ),
     [target.mode, sourceIsInternalOnly]
   );

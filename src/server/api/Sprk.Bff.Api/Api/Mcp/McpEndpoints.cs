@@ -2,6 +2,10 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
 
@@ -17,7 +21,9 @@ namespace Sprk.Bff.Api.Api.Mcp;
 /// <para><b>Chain, outermost first.</b> <c>.RequireAuthorization()</c> on the default workforce scheme (ADR-028); then
 /// <see cref="McpConnectorTokenFilter"/>, which refuses with 401 every token that is not an ADR-028 A10 caller (CIAM, A9 home
 /// directory, Copilot audience, app-only) before the transport runs (per-tool <c>[Authorize]</c> policies are checked inside the
-/// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); the <c>mcp</c> rate-limit policy per caller (ADR-016); a 256 KiB request-body limit (ADR-001;
+/// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); then <see cref="McpOriginCheckFilter"/>
+/// (ISS-007: Host/Origin validation per the MCP transport rules; <c>Mcp:OriginCheck:Mode</c> LogOnly or Enforce; after auth, so an
+/// unauthenticated caller still gets 401); the <c>mcp</c> rate-limit policy per caller (ADR-016); a 256 KiB request-body limit (ADR-001;
 /// a Decision review is a few KB); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
 /// itself, and the route does not rely on that); then <see cref="McpEnabledFilter"/> (ADR-032 kill switch, after authorization: a
 /// switched-off server still answers an anonymous caller 401).</para>
@@ -48,16 +54,23 @@ public static class McpEndpoints
 
         // One startup warning when the server is on but this build carries no widget (a local or CI build that skipped the widget build):
         // tools/call still works, but resources/read answers an error and Copilot shows no decisions widget.
-        WarnIfWidgetMissing(
-            app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(McpEndpoints).FullName!),
-            app.Services.GetRequiredService<IOptions<McpOptions>>().Value.Enabled,
-            DecisionsWidgetResource.IsEmbedded);
+        var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(McpEndpoints).FullName!);
+        var mcpEnabled = app.Services.GetRequiredService<IOptions<McpOptions>>().Value.Enabled;
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, DecisionsWidgetResource.IsEmbedded);
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, BriefingWidgetResource.IsEmbedded, "briefing", BriefingWidgetResource.Uri, "spaarke-briefing");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, SearchResultsWidgetResource.IsEmbedded, "search-results", SearchResultsWidgetResource.Uri, "spaarke-search-results");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, PlaybookRunWidgetResource.IsEmbedded, "playbook-run", PlaybookRunWidgetResource.Uri, "spaarke-playbook-run");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, EmailComposeWidgetResource.IsEmbedded, "email-compose", EmailComposeWidgetResource.Uri, "spaarke-email-compose");
+
+        // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
+        McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);
 
         // The policy name is a literal on purpose: the health-probe policy guard (RouteAuthorizationGuardTests) reads only string literals.
         // Keep it equal to RateLimitingModule.McpPolicyName.
         app.MapMcp(LegalOperationsRoute)
             .RequireAuthorization()
             .RequireMcpConnectorToken()
+            .RequireMcpOriginCheck()
             .RequireRateLimiting("mcp")
             .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBodyBytes))
             .WithMetadata(new McpAreaMetadata(LegalOperationsArea))
@@ -66,14 +79,18 @@ public static class McpEndpoints
     }
 
     /// <summary>One Warning when the server is enabled but this build embeds no widget (<paramref name="embedded"/> false); nothing otherwise.</summary>
-    internal static void WarnIfWidgetMissing(ILogger logger, bool enabled, bool embedded)
+    internal static void WarnIfWidgetMissing(ILogger logger, bool enabled, bool embedded) =>
+        WarnIfWidgetMissing(logger, enabled, embedded, "decisions", DecisionsWidgetResource.Uri, "spaarke-decisions");
+
+    /// <summary>The same warning for any widget: its short <paramref name="widget"/> name, resource URI and source folder under <c>src/client/widgets/</c>.</summary>
+    internal static void WarnIfWidgetMissing(ILogger logger, bool enabled, bool embedded, string widget, string resourceUri, string folder)
     {
         if (enabled && !embedded)
         {
             logger.LogWarning(
-                "Mcp:Enabled is true but the decisions widget is not embedded in this build ({Resource}); resources/read will fail and hosts will show no widget. "
-                + "Build src/client/widgets/spaarke-decisions before publishing the BFF.",
-                DecisionsWidgetResource.Uri);
+                "Mcp:Enabled is true but the {Widget} widget is not embedded in this build ({Resource}); resources/read will fail and hosts will show no widget. "
+                + "Build src/client/widgets/{Folder} before publishing the BFF.",
+                widget, resourceUri, folder);
         }
     }
 

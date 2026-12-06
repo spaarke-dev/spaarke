@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="046" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Live verification on dev in both themes and both OS modes</title>
+    <phase>Deploy (phases 1-4)</phase>
+    <gate>blocked: needs 045, 041</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Post-deployment verification (integration/deployment phase) with explicit success criteria; creates the verification note; no code authored</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scripted browser checks against closed success criteria; no design judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Main session only: runs after 045 and 041 on the shared dev environment with a browser session; any fix that needs a redeploy returns to the owner-gated deploy path</parallel-reason>
+    <deps>045, 041</deps>
+    <tags>deploy, e2e-test, fluent-ui</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Run `/ui-test` checks on dev (`spaarkedev1`) that prove Success Criteria 1-5 and 8 of the spec, in Light and Dark and with the OS in light and dark mode, plus a two-browser-profile sync check, and record every result in `notes/verification-phase-1-4.md`.</prompt>
+  <role>SPAARKE platform developer and tester. Follow ADRs strictly. Experienced with browser-based checks of model-driven apps, code pages and PCFs.</role>
+  <goal>`notes/verification-phase-1-4.md` records a pass or fail with evidence for each check below, per theme and OS mode; every fail is fixed in scope or filed (defer-issue tracking) and reported.</goal>
+
+  <context>
+    <background>Spec Success Criteria 1-5 and 8 close phases 1-4. 041 deployed the ribbon switch; 045 deployed the rebuilt code pages, PCFs and web resources. A stored `auto` must render light (SC-2); with Spaarke Dark everything Spaarke renders dark including native scrollbars and form controls, and with Light everything is light even under an OS dark mode (SC-3). The navigateTo dialog frame stays light: that is a documented platform limit (project CLAUDE.md §6), not a fail.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/ui-test/SKILL.md</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/rebuild-list.md (task 045: the surfaces deployed)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/custom-page-list.md (task 042: full-page code pages)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md (task 041: -Verify output)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts (task 050: guard output for SC-8)</file>
+      <file role="modify">projects/spaarke-mda-darkmode-theme-r3/notes/defer-issues.md (only for failures that are filed, not fixed)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/regression-inventory.md (regression checklist: every row marked ✔)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="045" status="pending">Client components deployed to dev</dependency>
+      <dependency task="041" status="pending">Theme switch ribbon imported on dev</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-07">Applies to any dev write this task might need (a hotfix redeploy, a ribbon re-import, a form change): the owner's explicit go in the session before each one. Normal app use (switching the theme, which writes the user's own preference row) is not a deploy.</constraint>
+    <constraint source="project">Applies to judging results: the light `navigateTo` frame, MDA shell chrome and the SPE preview iframe are out of scope (platform limits / exclusions) and are recorded as known limits, not fails.</constraint>
+    <constraint source="project">Applies to every defect found: fixed in scope through the owning task, or filed with /project-defer-issue-tracking (defer-issues.md AND a GitHub issue) and reported (root CLAUDE.md §8.5).</constraint>
+    <constraint source="project">Applies to the note and any issue text: no person names, no tenant ids; state rules and results, not weaknesses (public repo).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (Success Criteria 1-5, 8; FR-05 to FR-19)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/CLAUDE.md (§6 gotchas)</file>
+    </files>
+    <patterns>
+      <pattern name="Browser UI test" location=".claude/skills/ui-test/SKILL.md">Navigate, act, screenshot, read console; record evidence per check.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Create `notes/verification-phase-1-4.md` with a matrix: check x (Spaarke Light, Spaarke Dark) x (OS light, OS dark).</step>
+    <step order="2">SC-1: on Matter, Document, Budget, Organization and Contact, view and main form show one switch; a subgrid shows none. The Console, the Events page and one grid page show the toggle at full page and none embedded. Attach 041's -Verify output.</step>
+    <step order="3">SC-2: no surface shows or labels "Auto"; set `localStorage['spaarke-theme']='auto'` and reload a code page, a PCF form and a wizard; each renders light.</step>
+    <step order="4">SC-3: over the FR-05 to FR-16 surfaces (wizards, SprkModal, DocumentUploadWizard, SpeDocumentViewer, EventCommands dialogs, the 8 usePcfTheme PCFs, the token-fixed sites), with Spaarke Dark every surface renders dark including native scrollbars and form controls; with Spaarke Light every surface is light under OS dark.</step>
+    <step order="5">SC-4: the five fixed step headers (CreateRecordWizard, CreateEventStep, CreateReportCardStep, CreateTodoStep, CreateEventFollowOnStep) show title and subtitle on separate lines; attach the render-test result for all 24 step files.</step>
+    <step order="6">SC-5 two-profile check: profile A sets Dark; profile B (same user, empty localStorage) loads the Console and shows Dark after one load. Then set profile B to Light, and in profile A confirm a stale Dataverse value does not override a newer local choice (local change stamp newer). Record timestamps.</step>
+    <step order="7">SC-8: run the task-050 guards (`npx jest src/__tests__/themeGuards.test.ts` in UIC) and record that no `prefers-color-scheme` outside `src/client/office-addins/**`, no `spaarke_theme` and no local theme-detection function remain beyond the baseline.</step>
+    <step order="8">For each fail: fix through the owning task (redeploy only with the owner's go) or file it; record the disposition in the note.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="10">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before EACH dev write a fix would need (code page or PCF redeploy, web resource upload, ribbon import, form change), STOP and ask the owner for the go in the session.</trigger>
+    <trigger>If a fail traces to a platform limit not already recorded (project CLAUDE.md §6), STOP and escalate rather than classing it as a known limit yourself.</trigger>
+    <trigger>If the two-profile check shows a stale Dataverse value overriding a newer local choice, STOP and escalate: it is a FR-11 contract failure, not a test flake.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="SC-1 switch placement">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entitylist&amp;etn=sprk_matter</url>
+      <steps>
+        <step>Open view and main form for sprk_matter, sprk_document, sprk_budget, sprk_organization, contact</step>
+        <step>Verify exactly one Light/Dark switch on each command bar</step>
+        <step>Open a form with a subgrid; verify the subgrid command bar has no switch</step>
+        <step>Open the Console, the Events page and one grid page full page (toggle present) and embedded (no toggle)</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>One switch per view/form; none on subgrids or embedded surfaces; no console errors</expected>
+    </test>
+    <test name="SC-2 stored auto renders light">
+      <steps>
+        <step>Set localStorage spaarke-theme to auto; reload a code page, a PCF form and a wizard</step>
+        <step>Search each surface and the ribbon menu for the text "Auto"</step>
+      </steps>
+      <expected>Each renders light; no "Auto" option or label anywhere</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021) and SC-3 OS independence">
+      <steps>
+        <step>Spaarke Dark with OS light: verify backgrounds, text, native scrollbars and form controls are dark on every FR-05 to FR-16 surface</step>
+        <step>Spaarke Light with OS dark: verify every such surface is light</step>
+        <step>Verify icons use currentColor</step>
+      </steps>
+      <expected>Every Spaarke surface follows the Spaarke choice, never the OS, using Fluent v9 semantic tokens</expected>
+    </test>
+    <test name="SC-4 step headers">
+      <steps>
+        <step>Open each of the five fixed wizard steps in both themes</step>
+        <step>Verify title and subtitle sit on separate lines</step>
+      </steps>
+      <expected>Separate lines in all five; no "TitleSubtitle" run-on</expected>
+    </test>
+    <test name="SC-5 two-profile sync">
+      <steps>
+        <step>Profile A: choose Dark</step>
+        <step>Profile B: open the Console once</step>
+        <step>Profile B: choose Light; Profile A: reload and confirm the newer choice wins by modifiedon against the local stamp</step>
+      </steps>
+      <expected>Dark appears in B after one load; a stale Dataverse value never overrides a newer local choice</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="browser">/ui-test checks; two browser profiles</tool>
+    <tool name="npm">Run the UIC guard tests for SC-8</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/verification-phase-1-4.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note has a pass/fail with evidence for SC-1, SC-2, SC-3, SC-4, SC-5, SC-8 and SC-11, for each applicable combination of Spaarke theme and OS mode.</criterion>
+    <criterion testable="true">SC-1: switch on view and form of the five tables; negative: none on subgrids, none embedded, no table with two.</criterion>
+    <criterion testable="true">SC-2: no "Auto" anywhere; a stored `auto` renders light on a code page, a PCF form and a wizard.</criterion>
+    <criterion testable="true">SC-3: with Spaarke Dark every listed surface is dark including native scrollbars and form controls; negative: with Spaarke Light and OS dark, no listed surface renders dark.</criterion>
+    <criterion testable="true">SC-4: the five fixed steps show title and subtitle on separate lines.</criterion>
+    <criterion testable="true">SC-5: Dark on profile A shows on profile B after one load; negative: a stale Dataverse value does not override a newer local choice.</criterion>
+    <criterion testable="true">SC-8: guard output shows no violation beyond the baseline.</criterion>
+    <criterion testable="true">SC-11: the app header logo is black in Light and white in Dark, after a switch and after a fresh load (FR-26).</criterion>
+    <criterion testable="true">Every fail is fixed (with a recorded go for any redeploy) or filed in defer-issues.md AND as a GitHub issue; none is left undisposed.</criterion>
+    <criterion testable="true">Regression: the note records pass/fail for every ✔ row of `notes/regression-inventory.md`. A row whose capability is lost without its verdict saying so is a fail.</criterion>
+  </acceptance-criteria>
+
+  <notes>Success Criteria 6 (phase 6), 7 (CI), 9 (docs, task 051/062) and 10 (task 052) are checked elsewhere. Known limits to record, not fail: navigateTo frame, MDA shell chrome, SPE preview iframe, Office add-ins.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

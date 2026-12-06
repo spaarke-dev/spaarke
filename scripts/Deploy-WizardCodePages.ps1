@@ -51,6 +51,7 @@ $webResources = @(
     @{ Name = 'sprk_findsimilar';                    DisplayName = 'Find Similar Documents';         Type = 1; Path = 'src\solutions\FindSimilarCodePage\dist\index.html' }
     @{ Name = 'sprk_playbooklibrary';                DisplayName = 'Playbook Library';               Type = 1; Path = 'src\solutions\PlaybookLibrary\dist\index.html' }
     @{ Name = 'sprk_recordfamily';                   DisplayName = 'Record Family';                  Type = 1; Path = 'src\solutions\RecordFamily\dist\index.html' }
+    @{ Name = 'sprk_recorddecisions';                DisplayName = 'Record Decisions';               Type = 1; Path = 'src\solutions\RecordDecisions\dist\index.html' }
     # JS command handler
     @{ Name = 'sprk_wizard_commands';                DisplayName = 'Wizard Command Handlers';        Type = 3; Path = 'src\client\webresources\js\sprk_wizard_commands.js' }
     # Updated existing
@@ -60,6 +61,15 @@ $webResources = @(
     # See docs/architecture/LEGALWORKSPACE-RETIREMENT.md. Re-enable ONLY for emergency rollback.
     # @{ Name = 'sprk_corporateworkspace';             DisplayName = 'Corporate Workspace';            Type = 1; Path = 'src\solutions\LegalWorkspace\dist\corporateworkspace.html' }
     @{ Name = 'sprk_workspacelayoutwizard';          DisplayName = 'Workspace Layout Wizard';        Type = 1; Path = 'src\solutions\WorkspaceLayoutWizard\dist\sprk_workspacelayoutwizard.html' }
+    # #3691 (ISS-066), DEV ONLY (stamps get these pages from SpaarkeMaster; an unmanaged copy here would sit over the
+    # managed one): MSAL sign-in redirect pages used by @spaarke/auth inside Dataverse. Deploy them, and register
+    # both URLs as SPA redirect URIs on the environment's BFF app registration, BEFORE any page built with the new
+    # @spaarke/auth reaches the environment (src/client/shared/Spaarke.Auth/src/redirectPage.ts). Id = the SpaarkeMaster
+    # webresourceid (src/dataverse/solutions/SpaarkeMaster/WebResources/*.data.xml), so a later SpaarkeMaster import matches.
+    # The bridge page deploys from its committed SpaarkeMaster copy (the AuthRedirectBridge build writes it; dist/ is
+    # gitignored).
+    @{ Name = 'sprk_authredirect.html';              DisplayName = 'Spaarke sign-in (redirect)';     Type = 1; Path = 'src\solutions\webresources\sprk_authredirect.html'; Id = 'fac66699-a7cd-4f87-aa06-7a2efa1b8b06' }
+    @{ Name = 'sprk_authbridge.html';                DisplayName = 'Spaarke sign-in (bridge)';       Type = 1; Path = 'src\dataverse\solutions\SpaarkeMaster\WebResources\sprk_authbridge.html'; Id = '1d7029cc-c57b-4cb1-a682-5c37334ff941' }
 
 )
 
@@ -72,6 +82,9 @@ foreach ($wr in $webResources) {
     $filePath = Join-Path $repoRoot $wr.Path
 
     if (-not (Test-Path $filePath)) {
+        # Entries pinned to a SpaarkeMaster id are committed files the environment's sign-in depends on (#3691): a
+        # missing one is an error, never a skip.
+        if ($wr.Id) { throw "Required web resource file not found: $($wr.Path)" }
         Write-Host "[$step/$total] SKIP $($wr.Name) - file not found: $($wr.Path)" -ForegroundColor Yellow
         continue
     }
@@ -99,7 +112,9 @@ foreach ($wr in $webResources) {
             displayname = $wr.DisplayName
             webresourcetype = $wr.Type
             content = $fileContent
-        } | ConvertTo-Json
+        }
+        if ($wr.Id) { $createBody.webresourceid = $wr.Id }
+        $createBody = $createBody | ConvertTo-Json
         $createHeaders = @{
             'Authorization' = "Bearer $accessToken"
             'Content-Type'  = 'application/json'

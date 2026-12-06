@@ -219,6 +219,26 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         doc.RootElement.GetProperty("title").GetString().Should().Be("Forbidden");
         doc.RootElement.GetProperty("detail").GetString().Should().Be($"You do not have access to this {noun}");
+        // ADR-019 (review F2): the out-of-scope-root deny carries the stable code its sibling denies carry.
+        doc.RootElement.GetProperty("reasonCode").GetString().Should().Be("sdap.access.deny.insufficient_rights");
+    }
+
+    [Theory]
+    [MemberData(nameof(Roots))]
+    public async Task Events_ForACallerWithRead_AnswerNoProblemBody_AndNoReasonCode(string segment)
+    {
+        // Must not fire: the deny code belongs to the 403 only; an allowed read is a 200 collection, not a problem.
+        _fixture.Principal = Principal(segment, ExternalAccessLevel.ViewOnly, RecordA);
+        _fixture.Data.Add(segment, RecordA, "Hearing");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/events");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("reasonCode", out _).Should().BeFalse();
+        doc.RootElement.TryGetProperty("title", out _).Should().BeFalse();
+        doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(1);
     }
 
     // =====================================================================
@@ -546,6 +566,25 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
         public Dictionary<string, HttpStatusCode> KeyReadFaults { get; } = new();
 
         /// <summary>
+        /// D-57 review F4: entity sets whose lookup-filtered reads (<c>_sprk_..._value eq {guid}</c>, e.g. the requested-by read of
+        /// <c>sprk_servicerequests</c>) answer this status, as Dataverse failing that one read. By-key reads are unaffected.
+        /// </summary>
+        public Dictionary<string, HttpStatusCode> LookupReadFaults { get; } = new();
+
+        /// <summary>
+        /// D-57 review F4: a copy of the seeded HTTP-side row of <paramref name="set"/> whose <paramref name="idColumn"/> is
+        /// <paramref name="id"/>, as stored (lookups as <c>_x_value</c> id text), so a test builds the module row from the SAME seed.
+        /// </summary>
+        public IReadOnlyDictionary<string, object?> StoredRow(string set, string idColumn, string id)
+        {
+            lock (_sets)
+            {
+                return new Dictionary<string, object?>(_sets[set]
+                    .Single(r => string.Equals(r[idColumn] as string, id, StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+
+        /// <summary>
         /// ebilling-r1 task 130-0 F3b: when set, a by-key read whose <c>$select</c> names this text answers 503. Used to fail the invoice
         /// chain read (it alone selects an invoice link column of a parent document) while the document narrowing's own hop reads
         /// still answer.
@@ -641,6 +680,7 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             FlagFault = null;
             FlagReadThrows = false;
             KeyReadFaults.Clear();
+            LookupReadFaults.Clear();
             KeyReadFaultWhenSelecting = null;
             MaskedColumns.Clear();
             FilingReadThrows = false;
@@ -988,12 +1028,15 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             AddFilingRow("sprk_invoice", id, lookups.ToArray());
         }
 
-        /// <summary>Seeds a service request with its requester contact (what <c>GetServiceRequestRequesterAsync</c> reads).</summary>
-        public void AddServiceRequest(Guid id, Guid requester) =>
+        /// <summary>Seeds a service request with its requester contact (what <c>GetServiceRequestRequesterAsync</c> reads) and, D-57,
+        /// the invoice it regards (<c>sprk_regardinginvoice</c>, what <c>GetServiceRequestInvoiceLinksAsync</c> reads), if any.</summary>
+        public void AddServiceRequest(Guid id, Guid requester, Guid? invoice = null) =>
             Seed("sprk_servicerequests", new Dictionary<string, object?>
             {
                 ["sprk_servicerequestid"] = id.ToString(),
+                ["sprk_name"] = $"request {id}",
                 ["_sprk_requestedby_value"] = requester.ToString(),
+                ["_sprk_regardinginvoice_value"] = invoice?.ToString(),
             });
 
         /// <summary><see cref="AddDocument"/> with a link column set to an arbitrary raw value (a malformed lookup).</summary>
@@ -1168,6 +1211,8 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             }
 
             var filter = Regex.Match(url, @"(_sprk_\w+_value) eq ([0-9a-fA-F-]{36})");
+            if (filter.Success && LookupReadFaults.TryGetValue(set, out var lookupFault))
+                return Task.FromResult(new HttpResponseMessage(lookupFault));
             var select = Regex.Match(url, @"\$select=([^&]*)");
             var columns = select.Success ? select.Groups[1].Value.Split(',').ToHashSet(StringComparer.Ordinal) : null;
 

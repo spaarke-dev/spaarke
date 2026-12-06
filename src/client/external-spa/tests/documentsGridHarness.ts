@@ -104,6 +104,16 @@ export async function documentRow(name: string): Promise<HTMLElement> {
   return row as HTMLElement;
 }
 
-/** A row action by its label (its tooltip equals its aria-label): `Download`, `Version history`, `Delete`. */
+/**
+ * What each Documents row action's accessible name looks like: the grid names it for its row (D-26, #2961), so no two rows
+ * have identical buttons. The tooltip is still the short label.
+ */
+const ROW_ACTION_NAME: Record<string, RegExp> = {
+  Download: /^Download(\s|$)/,
+  'Version history': /^View version history(\s|$)/,
+  Delete: /^Delete(\s|$)/,
+};
+
+/** A row action by its short label: `Download`, `Version history`, `Delete` (matched by its per-row accessible name). */
 export const rowAction = (row: HTMLElement, label: string): HTMLElement | null =>
-  within(row).queryByRole('button', { name: label });
+  within(row).queryByRole('button', { name: ROW_ACTION_NAME[label] ?? label });

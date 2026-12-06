@@ -45,6 +45,10 @@ public interface IBackgroundJobStore
     /// (FR-2.3 idempotency requirement; tasks 015/016 add <c>sprk_backgroundjobrun.sprk_scheduledfireon</c>).
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>
+    /// The run's id: non-empty and unique per run. The host gives it to the job as <see cref="JobRunContext.RunId"/>
+    /// and logs it on every line of the run, and the admin jobs API returns it (GitHub #3400).
+    /// </returns>
     Task<Guid> RecordRunStartAsync(
         string jobId,
         JobRunTrigger trigger,

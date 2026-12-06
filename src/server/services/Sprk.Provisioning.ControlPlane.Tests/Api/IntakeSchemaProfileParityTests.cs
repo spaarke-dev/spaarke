@@ -331,6 +331,31 @@ public sealed class IntakeSchemaProfileParityTests
     }
 
     /// <summary>
+    /// eBilling (#2232 / #1915): ebillingEnabled is an OPTIONAL boolean, false by default, and a Model 2 intake may not set it
+    /// true — the rule POST /api/runs and H2a apply (EbillingIntakeRule, intake-ebilling-model2-unsupported).
+    /// </summary>
+    [Fact]
+    public void Ebilling_IsAnOptionalBoolean_FalseByDefault_AndFalseOnModel2()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(ResolveRepoRelativePath(IntakeSchemaRelativePath)));
+        var property = doc.RootElement.GetProperty("properties")
+            .GetProperty(Sprk.Provisioning.ControlPlane.Models.IntakeParameterCatalog.EbillingEnabled);
+
+        ReadStringArrayFromSchema("required").Should().NotContain("ebillingEnabled");
+        property.GetProperty("type").GetString().Should().Be("boolean");
+        property.GetProperty("default").GetBoolean().Should().BeFalse();
+        var model2Rules = doc.RootElement.GetProperty("allOf").EnumerateArray()
+            .Where(rule => rule.TryGetProperty("if", out var condition)
+                && condition.GetProperty("properties").TryGetProperty("tenancyModel", out var tm)
+                && tm.GetProperty("const").GetString() == "Model2")
+            .ToList();
+        model2Rules.Select(rule => rule.GetProperty("then").TryGetProperty("properties", out var then)
+                && then.TryGetProperty("ebillingEnabled", out var ebilling)
+                && ebilling.GetProperty("const").ValueKind == JsonValueKind.False)
+            .Should().Contain(true, "a Model 2 intake may not set ebillingEnabled true");
+    }
+
+    /// <summary>
     /// T218b: solutionPackageType is OPTIONAL (managed is the default) and the schema's enum is exactly the set
     /// POST /api/runs accepts (IntakeParameterCatalog.AllowedSolutionPackageTypes).
     /// </summary>

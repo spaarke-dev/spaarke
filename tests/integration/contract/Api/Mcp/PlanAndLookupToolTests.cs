@@ -31,6 +31,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Scheduling;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Signals;
@@ -589,6 +590,9 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
     internal static readonly DateTimeOffset Now = new(2026, 11, 13, 9, 30, 0, TimeSpan.Zero);
     private static readonly SymmetricSecurityKey SigningKey = new(Encoding.UTF8.GetBytes("mcp-contract-test-signing-key-0123456789-0123456789"));
 
+    private static InvalidOperationException RefreshRouteNotHosted()
+        => new("This host maps the worklist refresh routes only so the decision routes beside them can start; no test may call them.");
+
     private readonly WebApplication _app;
     private readonly HttpClient _client;
     private readonly string _token;
@@ -659,6 +663,15 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
         builder.Services.AddSingleton(new DecisionLookupSearch(access, plans, users.Object, NullLogger<DecisionLookupSearch>.Instance));
         builder.Services.AddScoped<IDecisionLookupSearch>(sp =>
             new PlanAndLookupSearch(sp.GetRequiredService<DecisionLookupSearch>(), sp.GetRequiredService<IHttpContextAccessor>(), script));
+
+        // MapSignalReadEndpoints also maps the on-demand worklist refresh routes (#3421). These tests never call them, but minimal APIs
+        // infer every route's parameters when the host starts, so the refresh route's services must be registered or no test can start
+        // the host. Resolving one means a test reached the refresh route, and fails it loudly.
+        builder.Services.AddDistributedMemoryCache();
+        builder.Services.AddSingleton<ScheduledJobHost>(_ => throw RefreshRouteNotHosted());
+        builder.Services.AddSingleton<ScheduledJobHostOptions>(_ => throw RefreshRouteNotHosted());
+        builder.Services.AddSingleton<IBackgroundJobStore>(_ => throw RefreshRouteNotHosted());
+        builder.Services.AddSingleton<IScheduledJobLease>(_ => throw RefreshRouteNotHosted());
 
         var app = builder.Build();
         app.UseAuthentication();

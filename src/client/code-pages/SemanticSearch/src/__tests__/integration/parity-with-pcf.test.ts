@@ -171,10 +171,12 @@ describe('FR-PARITY-02 — searchIndexName forwarding parity (PCF vs code-page)'
         fileType: 'pdf',
       })),
       metadata: {
-        totalResults: 50,
+        totalResults: 20,
         returnedResults: 20,
         searchDurationMs: 100,
         embeddingDurationMs: 10,
+        // The server reports a next page (#3318); without it loadMore() has nothing to fetch.
+        nextOffset: 20,
       },
     };
     mockSearch.mockResolvedValueOnce(page1);

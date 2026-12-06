@@ -23,23 +23,23 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 /// <para><b>Outbound</b> — the credential the BFF presents when authenticating AS ITSELF to Entra:
 /// <c>IClientAssertionProvider</c> (ADR-028 Amendment A4, added by auth-v4 task 020). Kept in this
 /// module because it answers the same question as everything else here — how the BFF authenticates —
-/// and because it serves Graph, Dataverse and the Copilot agent alike rather than belonging to any one
-/// of them.</para>
+/// and because it serves Graph, Dataverse and the other outbound callers alike rather than belonging to any
+/// one of them.</para>
 /// </summary>
 public static class AuthorizationModule
 {
-    // Idempotency guard for the default scheme's Copilot-audience PostConfigure delegate (task 046; per options
+    // Idempotency guard for the default scheme's auth-failure-logging PostConfigure delegate (task 046; per options
     // instance since ISS-001 / #1623).
     // The delegate chains an OnAuthenticationFailed handler on top of the existing one, so running it twice on the
     // SAME JwtBearerOptions instance would wrap the event twice (every failure logged twice). The guard is therefore
     // keyed on the options INSTANCE: the first pass on an instance wins and any later pass on it is a no-op, while a
     // new instance (a second host in the process, or an instance rebuilt after a configuration reload) is configured
     // in full. It was a process-wide flag until ISS-001, which left every instance after the first without the
-    // Copilot audience (Copilot tokens answered 401) and without the CopilotAuth failure logging.
+    // CopilotAuth failure logging.
     // ConditionalWeakTable holds its keys weakly, so a discarded instance is not kept alive by this table, and TryAdd
     // is atomic, so only one caller can claim an instance even if PostConfigure ran concurrently.
-    private static readonly ConditionalWeakTable<JwtBearerOptions, object> _copilotMergeApplied = new();
-    private static readonly object _copilotMergeMarker = new();
+    private static readonly ConditionalWeakTable<JwtBearerOptions, object> _failureLoggingApplied = new();
+    private static readonly object _failureLoggingMarker = new();
 
     /// <summary>
     /// Adds authentication (Azure AD JWT), authorization handler, and all authorization policies.
@@ -110,37 +110,23 @@ public static class AuthorizationModule
                     options.IdentityName = "rag-api-key";
                 });
 
-        // Accept tokens from M365 Copilot API Plugin (uses a different audience URI
-        // issued via the Teams Developer Portal Entra SSO registration).
-        // PostConfigure runs AFTER AddMicrosoftIdentityWebApi's own configuration,
-        // ensuring our audience list isn't overwritten by the library.
+        // The merge of AgentToken:CopilotAudience into the default scheme's valid audiences was REMOVED
+        // (spaarkeai-mcp-bff-api-r2, 2026-12-01). The legacy M365 Copilot agent / API plugin surface is gone and the
+        // MCP connector refuses that audience (ADR-028 A10, Api/Mcp/McpToolAuthorization.cs), so the default scheme
+        // accepts only the configured AzureAd audience(s) (plus the A9 bare-app-id form added below). The setting is
+        // ignored if still present in configuration.
+        // PostConfigure runs AFTER AddMicrosoftIdentityWebApi's own configuration, so the failure-logging wrap
+        // below is applied on top of the library's own events.
         services.PostConfigure<JwtBearerOptions>(
             JwtBearerDefaults.AuthenticationScheme,
             options =>
             {
-                // Idempotency guard (task 046; per options instance since ISS-001): the audience merge and the
-                // event-handler wrap run at most once for THIS instance. TryAdd is false when the instance was
-                // already configured, so a second pass over it is a no-op; every other instance is configured in full.
-                if (!_copilotMergeApplied.TryAdd(options, _copilotMergeMarker))
+                // Idempotency guard (task 046; per options instance since ISS-001): the event-handler wrap runs at
+                // most once for THIS instance. TryAdd is false when the instance was already configured, so a second
+                // pass over it is a no-op; every other instance is configured in full.
+                if (!_failureLoggingApplied.TryAdd(options, _failureLoggingMarker))
                 {
                     return;
-                }
-
-                var copilotAudience = configuration["AgentToken:CopilotAudience"];
-                if (!string.IsNullOrEmpty(copilotAudience))
-                {
-                    var existingAudiences = options.TokenValidationParameters.ValidAudiences?.ToList()
-                        ?? [];
-                    var primaryAudience = options.TokenValidationParameters.ValidAudience;
-
-                    var audiences = new HashSet<string>(existingAudiences, StringComparer.OrdinalIgnoreCase);
-                    if (!string.IsNullOrEmpty(primaryAudience))
-                        audiences.Add(primaryAudience);
-                    audiences.Add(copilotAudience);
-
-                    options.TokenValidationParameters.ValidAudiences = audiences;
-                    // Clear singular to avoid conflicts with the plural list
-                    options.TokenValidationParameters.ValidAudience = null;
                 }
 
                 // Loud warning if the audience list is empty after PostConfigure — every
@@ -154,7 +140,7 @@ public static class AuthorizationModule
                 {
                     Console.Error.WriteLine(
                         "[CRITICAL] JWT audience list is empty after PostConfigure — all tokens will fail validation. " +
-                        "Check AzureAd:ClientId and AgentToken:CopilotAudience configuration.");
+                        "Check AzureAd:ClientId configuration.");
                 }
 
                 // Log auth failures so Copilot token issues can be diagnosed WITHOUT logging the token's claims.
@@ -213,9 +199,8 @@ public static class AuthorizationModule
 
         // Task 077 (ADR-028 A9): the default scheme accepts the BFF app's audience in both forms, so the app's switch
         // to requestedAccessTokenVersion = 2 (aud = the bare app id for every caller) does not turn into a 401 on every
-        // workforce surface. A SEPARATE PostConfigure, NOT inside the Copilot delegate above: that one has its own
-        // per-instance guard and only merges when AgentToken:CopilotAudience is set. Only the audience changes
-        // (AddWorkforceAudiences).
+        // workforce surface. A SEPARATE PostConfigure, NOT inside the failure-logging delegate above: that one has its
+        // own per-instance guard. Only the audience changes (AddWorkforceAudiences).
         // An ID token issued to a client signing in AS the BFF app also carries aud = the bare app id; it is refused here
         // (077 review F4) because it carries neither azpacr (v2) nor appidacr (v1), which every Entra access token has.
         services.PostConfigure<JwtBearerOptions>(
@@ -252,8 +237,8 @@ public static class AuthorizationModule
         // A third rule — the tenant path segment of iss equals Ciam:TenantId — is a strict superset that also
         // catches a tid-less token and CIAM custom URL domains (relies on Ciam:TenantId being set).
         //
-        // Deliberately a SEPARATE PostConfigure, NOT inside the Copilot delegate above: a security guard must not
-        // share that delegate's early return (_copilotMergeApplied) or its AgentToken:CopilotAudience condition.
+        // Deliberately a SEPARATE PostConfigure, NOT inside the failure-logging delegate above: a security guard must
+        // not share that delegate's early return (_failureLoggingApplied).
         // It applies to every instance of the default scheme on its own.
         //
         // Effect on the shared ExternalCollaboration policy (Ciam + default): a CIAM token still
@@ -333,8 +318,9 @@ public static class AuthorizationModule
         // authenticates as ITSELF to Entra (OBO exchanges and app-only confidential clients).
         //
         // Placed here rather than in SpaarkeCore because the provider is not a Dataverse concern —
-        // task 022 wires it into GraphClientFactory, DataverseAccessDataSource, DataverseUserClient
-        // and AgentTokenService alike. This module is where a reader looks for "how does the BFF
+        // task 022 wires it into GraphClientFactory, DataverseAccessDataSource and DataverseUserClient
+        // alike (and into the legacy agent's token service, which spaarkeai-mcp-bff-api-r2 task 001
+        // later removed). This module is where a reader looks for "how does the BFF
         // authenticate", and that question now has both an inbound and an outbound answer.
         //
         // NOT registered inline in Program.cs: ADR-010 forbids inline registrations, and the
@@ -605,8 +591,8 @@ public static class AuthorizationModule
     /// on the <c>organizations</c> authority, so Identity Web sets the multitenant <c>AadIssuerValidator</c> (the issuer must
     /// be the v1 or v2 Entra issuer for the token's own <c>tid</c>) and calls <c>EnableAadSigningKeyIssuerValidation()</c>.
     /// The issuer validator is NOT replaced and <c>ValidIssuers</c> is NOT set (design §9). The audience is the stamp BFF
-    /// app only, in both forms (bare id or <c>api://{id}</c>) — never the Copilot audience, which the default scheme's
-    /// merge adds to the default scheme only. No token acquisition is enabled: there is no OBO on this plane.</para>
+    /// app only, in both forms (bare id or <c>api://{id}</c>) — and the default scheme accepts no other audience either.
+    /// This plane has no OBO: no token acquisition is enabled.</para>
     /// <para><b>A9 allowlist (<c>OnTokenValidated</c>, after the library).</b> See
     /// <see cref="WorkforceHomeDenyReason"/>. <c>WorkforceIdentity:CustomerTenantIds</c> is read through
     /// <c>IOptionsMonitor</c> per request, so a change applies without a restart; an empty list rejects every token.</para>
@@ -838,7 +824,7 @@ public static class AuthorizationModule
     /// <summary>
     /// Task 077 (ADR-028 A9): adds the BFF app's own audience in both forms — the bare app id (v2 access tokens) and
     /// <c>api://{appId}</c> (v1) — to the default scheme, merged with what is already accepted
-    /// (<c>AzureAd:Audience</c>, the Copilot audience).
+    /// (<c>AzureAd:Audience</c>).
     /// </summary>
     /// <remarks>
     /// A9 sets <c>requestedAccessTokenVersion</c> = 2 on the BFF app, which makes <c>aud</c> the bare app id for every
@@ -863,7 +849,7 @@ public static class AuthorizationModule
         audiences.UnionWith(BuildCiamValidAudiences(clientId));
 
         parameters.ValidAudiences = audiences;
-        // Clear the singular so the plural list is the one source, as the Copilot merge does.
+        // Clear the singular so the plural list is the one source, as the library configuration does.
         parameters.ValidAudience = null;
     }
 
@@ -1029,7 +1015,8 @@ public static class AuthorizationModule
         services.AddSingleton<IValidateOptions<CredentialSelectionOptions>, IdentityConfigurationValidator>();
 
         // SINGLETON, and it owns the ONE confidential-client cache. Task 022 collapses the three
-        // per-class CCA caches (DataverseAccessDataSource, DataverseUserClient, AgentTokenService) onto
+        // per-class CCA caches (DataverseAccessDataSource, DataverseUserClient and the since-removed legacy
+        // agent token service) onto
         // it — which is what CLOSES task 011's time-boxed A4 exception. If this cache is not authored
         // here, that exception becomes permanent.
         //

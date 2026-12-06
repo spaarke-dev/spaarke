@@ -177,9 +177,10 @@ public static class SecureRecordSetupRejectionCodes
     // ---- Message-access columns (field-mapping-server-write-path-r1 task 054b; task 270) ----
 
     /// <summary>
-    /// S28: the shipped lock on a column of <see cref="SecureRecordSetupProcedure.MessageAccessColumns"/> (or on the direct
-    /// recipient, where it exists) is incomplete (Resumable: import SpaarkeMaster 1.3.1.0 or later, or, only where the direct
-    /// recipient exists and H7b completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1 on the environment).
+    /// S28: a column of <see cref="SecureRecordSetupProcedure.MessageAccessColumns"/> is absent, or its shipped lock is
+    /// incomplete (Resumable: on a SpaarkeMaster older than 1.3.6.0 (#3729), which creates and locks all eight, import it by
+    /// hand and resume — a resume never re-runs H6; on 1.3.6.0 or later remove the unmanaged layer, or, only where H7b
+    /// completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1, and resume — see MessageAccessLockRemedy).
     /// </summary>
     public const string MessageAccessLockIncomplete = "secure_setup.message_access_lock_incomplete";
 
@@ -311,9 +312,11 @@ public static class SecureRecordSetupRejectionCodes
     public const string DecisionRecordReaderRoleUnresolved = "secure_setup.decision_record_reader_role_unresolved";
 
     /// <summary>
-    /// S29: the role in the root unit does not hold exactly <c>prvReadsprk_DecisionRecord</c> at Global (a privilege Dataverse
-    /// added, or the declared one missing or at another depth). Verified, never written: Resumable, remedy
-    /// <c>scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1 -Apply</c>.
+    /// S29: the role in the root unit does not hold exactly <c>prvReadsprk_DecisionRecord</c> at Global plus only the
+    /// platform-added privileges (<c>DecisionRecordReaderPlatformAddedPrivileges</c>, reported and accepted). Verified, never
+    /// written: Resumable. Remedy for a privilege outside that set: <c>scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1 -Apply</c>,
+    /// which strips only those. A declared privilege that is missing or at another depth is not something the script repairs
+    /// (it exits 2): restore the role from SpaarkeMaster.
     /// </summary>
     public const string DecisionRecordReaderRoleDrift = "secure_setup.decision_record_reader_role_drift";
 

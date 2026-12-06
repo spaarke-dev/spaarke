@@ -634,7 +634,10 @@ public class RefileFileRelocationTests
         private readonly IConfigurationRoot _configuration = new ConfigurationBuilder().AddInMemoryCollection().Build();
         private readonly SecureChildReconciliationJob _job;
 
-        public JobHarness(SecureChildShareWorld world, T.Rig rig, TimeProvider? time = null)
+        /// <param name="logger">#3390: the job's logger, for a test that asserts what a run reports (default: none).</param>
+        public JobHarness(
+            SecureChildShareWorld world, T.Rig rig, TimeProvider? time = null,
+            Microsoft.Extensions.Logging.ILogger<SecureChildReconciliationJob>? logger = null)
         {
             var services = new ServiceCollection();
             services.AddSingleton(SecureChildShareWorld.EntitiesOver(() => world).Object);
@@ -648,7 +651,7 @@ public class RefileFileRelocationTests
                 _configuration[key] = value;
             _job = new SecureChildReconciliationJob(
                 provider.GetRequiredService<IServiceScopeFactory>(), time ?? TimeProvider.System, _configuration,
-                NullLogger<SecureChildReconciliationJob>.Instance);
+                logger ?? NullLogger<SecureChildReconciliationJob>.Instance);
         }
 
         /// <summary>The last run's whole report.</summary>

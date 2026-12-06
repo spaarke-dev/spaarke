@@ -80,7 +80,7 @@ public sealed class DecideLaneCategoriesParityTests
     public void Keys_AreTheDecideLanesLaneFilterKeys_InCardOrder()
     {
         // The closed enum of spaarke_show_decisions' category: LaneFilterKey restricted to the Decide lane (laneCountFilters.ts L32).
-        DecideLaneCategories.Keys.Should().Equal("all", "invoiceDecisions", "askOutsideCounsel", "approveOrRebudget", "chaseReply", "other");
+        DecideLaneCategories.Keys.Should().Equal("all", "invoiceDecisions", "reviewIntake", "askOutsideCounsel", "approveOrRebudget", "chaseReply", "other");
     }
 
     [Fact]

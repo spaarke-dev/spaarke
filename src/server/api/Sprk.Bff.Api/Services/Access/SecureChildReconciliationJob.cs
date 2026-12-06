@@ -649,11 +649,13 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
             "sharesWritten={SharesWritten} mirrorsRevoked={MirrorsRevoked} incompleteRoots={IncompleteRoots} " +
             "recentSince={RecentSince:o} recentRowsChanged={RecentRows} recentRoots={RecentRoots} " +
             "recentRootsChanged={RecentRootsChanged} " +
-            "recentUndetermined={RecentUndetermined} recentFailure={RecentFailure} attempt={Attempt} durationMs={DurationMs} " +
+            "recentUndetermined={RecentUndetermined} recentFailure={RecentFailure} " +
+            "undecidable={Undecidable} undecidableRefused={UndecidableRefused} attempt={Attempt} durationMs={DurationMs} " +
             "trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             mode, batch.Count, roots.Count, passComplete, passComplete ? null : lastKey, totals[0], totals[1], totals[2],
             totals[3], totals[4], totals[5], totals[6], totals[7], sharesWritten, mirrorsRevoked, incompleteRoots.Count,
             since, recent.RowsChanged, recent.Roots.Count, rootsChanged.Count, recent.Undetermined.Count, recent.Failure,
+            refile.Undecidable.Count, refile.UndecidableRefused.Count,
             context.Attempt, (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
 
         var problems = incompleteRoots.Take(20)
@@ -862,6 +864,8 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                     sourceUnverified = refile.SourceUnverified.Count,
                     fileMissing = refile.FileMissing.Count,
                     undecidable = refile.Undecidable.Count,
+                    // #3390: the undecidable documents the resolver refused (counted, named; they do not fail the run).
+                    undecidableRefused = refile.UndecidableRefused.Count,
                     undecidableDropped = refile.UndecidableDropped.Count,
                     failed = refile.Failed.Count,
                     deferred = refile.Deferred.Count,
@@ -876,6 +880,8 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                     sourceUnverifiedDocuments = refile.SourceUnverified.Take(MaxSampledRefileIds).ToArray(),
                     fileMissingDocuments = refile.FileMissing.Take(MaxSampledRefileIds).ToArray(),
                     undecidableDocuments = refile.Undecidable.Take(MaxSampledRefileIds).ToArray(),
+                    undecidableRefusedDocuments = refile.UndecidableRefused.OrderBy(d => d.Key).Take(MaxSampledRefileIds)
+                        .Select(d => new { id = d.Key, code = d.Value }).ToArray(),
                     undecidableDroppedDocuments = refile.UndecidableDropped.Take(MaxSampledRefileIds).ToArray(),
                     failedDocuments = refile.Failed.Take(MaxSampledRefileIds).ToArray(),
                     deferredDocuments = refile.Deferred.Take(MaxSampledRefileIds).ToArray(),
@@ -1907,6 +1913,14 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
 
         /// <summary>B6: undecidable for <see cref="MaxUndecidableRuns"/> consecutive runs — reported once and no longer carried.</summary>
         public List<Guid> UndecidableDropped { get; } = new();
+
+        /// <summary>
+        /// #3390: the <see cref="Undecidable"/> documents the container resolver REFUSED as undecidable data (the 409
+        /// <c>container_ancestor_ambiguous</c> / <c>container_ancestor_unresolved</c>), with that code. Each is named in a
+        /// warning, carried like any undecidable row and never moved — but it is the data's state, not a fault of the run, so
+        /// it does not make the run incomplete. A failed read (the 503 form) is not here.
+        /// </summary>
+        public Dictionary<Guid, string> UndecidableRefused { get; } = new();
         public List<Guid> Failed { get; } = new();
         public List<Guid> Deferred { get; } = new();
 
@@ -1918,9 +1932,11 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
 
         /// <summary>
         /// Not a finished run: the listing failed, a move failed, a move still owes a step, or a document could not be decided
-        /// (B6). A held or checked-out document is not unfinished work (B7, B4): no run of this pass can release it.
+        /// (B6) for any reason other than the resolver's undecidable verdict (#3390: <see cref="UndecidableRefused"/>). A held
+        /// or checked-out document is not unfinished work (B7, B4): no run of this pass can release it.
         /// </summary>
-        public bool Incomplete => Failure is not null || Failed.Count > 0 || StillOwed.Count > 0 || Undecidable.Count > 0;
+        public bool Incomplete => Failure is not null || Failed.Count > 0 || StillOwed.Count > 0
+                                  || Undecidable.Any(id => !UndecidableRefused.ContainsKey(id));
     }
 
     /// <summary>#2159 B5: a terminal document and its cause (<see cref="DocumentRelocationOutcome.TerminalCause"/>).</summary>
@@ -2129,8 +2145,9 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
 
         void Undecidable(Guid id)
         {
-            // B6: an undecidable row fails the run and is carried; after MaxUndecidableRuns consecutive runs it is dropped
-            // (reported once) — a row whose parent is gone for good must not hold the carry for ever.
+            // B6: an undecidable row fails the run (unless the resolver refused it as undecidable data, #3390) and is
+            // carried; after MaxUndecidableRuns consecutive runs it is dropped (reported once) — a row whose parent is gone
+            // for good must not hold the carry for ever.
             run.Undecidable.Add(id);
             var runs = undecidableRuns.GetValueOrDefault(id) + 1;
             if (runs >= MaxUndecidableRuns)
@@ -2164,6 +2181,16 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                 var derivation = await resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
                 if (!derivation.Decided)
                 {
+                    if (derivation.RefusalCode is { } refusal)
+                    {
+                        // #3390: one named line per document per run — a verdict on the data, not an exception.
+                        run.UndecidableRefused[documentId] = refusal;
+                        _logger.LogWarning(
+                            "[SECURE-CHILD-RECONCILE] refile run={RunId}: document {DocumentId} is undecidable ({Code}): the " +
+                            "container resolver refused what it is filed under, so nothing was moved. Its records' filing " +
+                            "needs repair; the run is not failed for it.", runId, documentId, refusal);
+                    }
+
                     Undecidable(documentId);
                     Handled(documentId, inWindow);
                     continue;
@@ -2295,11 +2322,13 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
             "underChangedRecords={UnderChangedRecords} examined={Examined} windowDrained={WindowDrained} " +
             "watermarkHeld={WatermarkHeld} inPlace={InPlace} moved={Moved} wouldMove={WouldMove} heldIsolated={HeldIsolated} " +
             "checkedOut={CheckedOut} unfiledHomeUnknown={UnfiledHomeUnknown} sourceUnverified={SourceUnverified} " +
-            "undecidable={Undecidable} undecidableDropped={UndecidableDropped} failed={Failed} deferred={Deferred} carried={Carried}",
+            "undecidable={Undecidable} undecidableRefused={UndecidableRefused} undecidableDropped={UndecidableDropped} " +
+            "failed={Failed} deferred={Deferred} carried={Carried}",
             runId, mode, since, result.Listed, result.ListedUnderChangedRecords, result.Examined, result.WindowDrained,
             result.WatermarkHeld, result.InPlace, result.Moved.Count, result.WouldMove.Count, result.HeldIsolated.Count,
             result.CheckedOut.Count, result.UnfiledHomeUnknown.Count, result.SourceUnverified.Count, result.Undecidable.Count,
-            result.UndecidableDropped.Count, result.Failed.Count, result.Deferred.Count, result.Carried);
+            result.UndecidableRefused.Count, result.UndecidableDropped.Count, result.Failed.Count, result.Deferred.Count,
+            result.Carried);
         return result;
 
         // Under _cursorGate.

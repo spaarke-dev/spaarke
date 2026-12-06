@@ -78,6 +78,17 @@ public static class TelemetryModule
                 tracing.AddRedisInstrumentation();
             });
 
+        // ILogger scopes → Azure Monitor (#3240). OpenTelemetry leaves IncludeScopes off by default, and the
+        // Azure Monitor distro (UseAzureMonitor in Program.cs) does not turn it on, so no BeginScope value
+        // reached App Insights: AuditEnrichmentMiddleware's SIEM fields (oid / appid / obo / tenantId /
+        // correlationId) and every job scope (JobId, RunId, CorrelationId) were dropped from every log
+        // record. Every BeginScope site in this app carries identifiers only (checked 2026-12-01; keep it
+        // that way, ADR-015). Framework scopes also export: hosting's RequestId / RequestPath and
+        // IHttpClientFactory's "HTTP {HttpMethod} {Uri}" (query string redacted). Those paths are already
+        // exported by request and dependency telemetry and the factory's own Information records, so this
+        // adds no new kind of data; a Graph path can name a mailbox address (e.g. /users/{address}/...).
+        services.Configure<OpenTelemetry.Logs.OpenTelemetryLoggerOptions>(options => options.IncludeScopes = true);
+
         // Circuit Breaker Registry
         services.AddSingleton<Sprk.Bff.Api.Infrastructure.Resilience.ICircuitBreakerRegistry,
             Sprk.Bff.Api.Infrastructure.Resilience.CircuitBreakerRegistry>();

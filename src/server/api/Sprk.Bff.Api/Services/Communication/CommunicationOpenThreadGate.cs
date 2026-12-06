@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Membership;
 
 namespace Sprk.Bff.Api.Services.Communication;
@@ -66,6 +67,12 @@ internal static class CommunicationOpenThreadGate
     internal const string CommunicationPkField = "sprk_communicationid";
 
     /// <summary>
+    /// Task 160: the communication's own Access Permission (a choice column), read only by the opt-in Restricted veto of
+    /// <see cref="ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, RowQuery, CancellationToken, bool)"/>.
+    /// </summary>
+    internal const string AccessPermissionField = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column;
+
+    /// <summary>
     /// Stands for a communication link that is present but unreadable (not null, not a GUID). Never read and never in a
     /// visible set, so whatever carries it stays hidden (fail closed).
     /// </summary>
@@ -129,16 +136,31 @@ internal static class CommunicationOpenThreadGate
     /// <see cref="UnreadableLink"/> and an id that does not come back are not in the set (hidden, fail closed). A failed read
     /// THROWS. An empty input makes no query.
     /// </remarks>
+    internal static Task<HashSet<Guid>> ReadVisibleCommunicationIdsAsync(
+        IEnumerable<Guid> communicationIds, RowQuery query, CancellationToken ct) =>
+        ReadVisibleCommunicationIdsAsync(communicationIds, query, ct, hideRestrictedAccess: false);
+
+    /// <summary>
+    /// <see cref="ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, RowQuery, CancellationToken)"/> with spaarkeai-word-add-in-r1
+    /// task 160's opt-in Restricted veto (uac-r2 review M4 / R2-M2a–b), for THE external document narrowing only: when
+    /// <paramref name="hideRestrictedAccess"/> is set, the SAME communication read also selects
+    /// <see cref="AccessPermissionField"/>, and a communication whose own value is Restricted or unreadable (an absent column, a
+    /// value that is not an integer, an unknown option; <see cref="ExternalDocumentNarrowing.AccessPermissionOf"/>) is left out of
+    /// the set. An explicit null, Standard and Limited change nothing. No request is added. <c>false</c> is the 065 rule unchanged,
+    /// byte for byte (the query included): <see cref="ExternalVisibility"/>'s communication-node rule calls it that way.
+    /// </summary>
     internal static async Task<HashSet<Guid>> ReadVisibleCommunicationIdsAsync(
-        IEnumerable<Guid> communicationIds, RowQuery query, CancellationToken ct)
+        IEnumerable<Guid> communicationIds, RowQuery query, CancellationToken ct, bool hideRestrictedAccess)
     {
         ArgumentNullException.ThrowIfNull(communicationIds);
         ArgumentNullException.ThrowIfNull(query);
 
         var distinct = communicationIds.Where(id => id != Guid.Empty && id != UnreadableLink).Distinct().ToList();
         var threadOf = new Dictionary<Guid, Guid>();
+        var select = $"{CommunicationPkField},{CommunicationInternalOnlyFloor.InternalOnlyField},{MessageThreadLookupValue}"
+                     + (hideRestrictedAccess ? $",{AccessPermissionField}" : string.Empty);
         var communicationChunks = await ReadChunksAsync(distinct, (chunk, c) => query(CommunicationSet,
-            $"$select={CommunicationPkField},{CommunicationInternalOnlyFloor.InternalOnlyField},{MessageThreadLookupValue}" +
+            $"$select={select}" +
             $"&$filter={string.Join(" or ", chunk.Select(id => $"{CommunicationPkField} eq {id:D}"))}&$top={chunk.Length}", c),
             ct).ConfigureAwait(false);
         foreach (var (chunk, rows) in communicationChunks)
@@ -148,6 +170,9 @@ internal static class CommunicationOpenThreadGate
                 if (TryGuid(row, CommunicationPkField) is not { } id || id == Guid.Empty || !chunk.Contains(id)) continue;
                 if (!(row.TryGetValue(CommunicationInternalOnlyFloor.InternalOnlyField, out var flag) && flag.ValueKind == JsonValueKind.False))
                     continue;
+                if (hideRestrictedAccess && ExternalDocumentNarrowing.AccessPermissionOf(
+                        row.TryGetValue(AccessPermissionField, out var access) ? access : null) != DocumentPermission.NotNarrowed)
+                    continue; // task 160: a Restricted or unreadable communication hides what comes from it
                 if (TryGuid(row, MessageThreadLookupValue) is not { } threadId || threadId == Guid.Empty) continue;
                 threadOf[id] = threadId;
             }

@@ -30,12 +30,13 @@ Every scrollable list / record collection in this library uses **infinite lazy-s
 
 - **Dataverse-backed list → use `<DataGrid configId=… />`.** It ships infinite lazy-scroll (internal `useLazyLoad` + a bottom-sentinel `IntersectionObserver`) AND the thin scrollbar out of the box. Don't build a parallel list component.
 - **Any scroll container → spread `thinScrollbarStyle`** (single scroller) or `thinScrollbarDescendantStyle` (surface root) from this package's `theme/scrollbar`. Never hand-roll `::-webkit-scrollbar` or a hex thumb (breaks dark mode; see [`.claude/patterns/ui/thin-scrollbar.md`](../../../.claude/patterns/ui/thin-scrollbar.md)).
+- **Both styles are hidden until hover** (ADR-051 A1, solution-wide): the thumb shows only while the scroller is hovered or has focus-within; the 8px width stays reserved so nothing shifts. Change the look in `theme/scrollbar.ts` only, and update the mirrors (Office add-ins' local copies, `SpeAdminApp`'s `useThinScrollbars`) in the same PR.
 - **`hasMore` = `moreRecords === true || page-was-full`.** The MDA `Xrm.WebApi` client strips the FetchXML `morerecords`/paging-cookie annotations, so `useLazyLoad` falls back to page fullness — do not regress this to a `moreRecords`-only check (it silently caps MDA lists at page 1 / "shows only 25").
 
 | ✅ DO | ❌ DON'T |
 |-------|----------|
 | Reuse `<DataGrid>` for record lists; page incrementally (`pageSize` ~25–50) | Add a "Load more" button, prev/next, numbered pages, or a down-arrow/chevron next-page control |
-| Spread `thinScrollbarStyle` on the real `overflow:auto` element | Hand-roll `::-webkit-scrollbar` rules or a hex scrollbar thumb |
+| Spread `thinScrollbarStyle` on the real `overflow:auto` element | Hand-roll `::-webkit-scrollbar` rules, a hex thumb, a hover reveal, or an unexplained `scrollbar-width: none` |
 | Keep the page-fullness `hasMore` fallback | Rely on `moreRecords` alone (stripped under MDA `Xrm.WebApi`) |
 | Verify scroll advances past page 1 in each host | Load the whole set in one giant page (`pageSize=500`) to "show all" |
 

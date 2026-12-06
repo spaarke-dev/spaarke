@@ -688,7 +688,9 @@ public class SpeContainerMembershipSync
         try
         {
             var row = await _dataverse.RetrieveAsync(entity, recordId, ["sprk_accesspermission"], ct).ConfigureAwait(false);
-            if (row?.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value == ExternalParticipationService.AccessPermissionRestricted)
+            // #3705: an own value that is no known level ranks as Restricted.
+            if (row is not null && Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RanksAsRestricted(
+                    row.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value))
                 return true;
             return row is null
                 ? false

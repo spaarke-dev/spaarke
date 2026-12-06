@@ -36,8 +36,10 @@ namespace Sprk.Bff.Api.Services.Access;
 /// ones: it is one rule.
 /// </summary>
 /// <remarks>
-/// <para><b>Fail closed, never widening.</b> Nothing here grants. Whether the target is Restricted that cannot be decided removes
-/// nothing (logged), as the remover does for unreadable flags. A user is barred only on a STORED <c>sprk_isexternal = true</c>
+/// <para><b>Fail closed, never widening.</b> Nothing here grants. The grant reads the message's own value first (it only
+/// withholds); the removal decides on the EFFECTIVE value (#3707): the inherited value while the message is filed, its own value
+/// when it is filed under nothing. Restricted, or a value that is no known level (#3705), bars. An inherited value that cannot be
+/// decided removes nothing (logged), as the remover does for unreadable flags. A user is barred only on a STORED <c>sprk_isexternal = true</c>
 /// (a blank flag is internal, owner round 67); a user-flag read that faults removes nothing; a user the read did not return is
 /// logged and left for the next pass. A share read that faults leaves that row as it is. A revoke is confirmed by a strict
 /// read-back; one not confirmed is logged and reported incomplete.</para>
@@ -94,20 +96,23 @@ internal sealed class RestrictedFilingShareBar
     internal sealed record Outcome(bool? TargetRestricted, IReadOnlyList<(string Table, Guid RowId, Guid UserId)> Removed, bool Complete);
 
     /// <summary>
-    /// After a re-file: decides whether the message's target is Restricted (the inherited Access Permission over its live
-    /// filing) and, when it is, removes the barred users' shares. Never throws (cancellation aside).
+    /// After a re-file: decides whether the message's EFFECTIVE value is Restricted (#3707) — filed, the inherited value over
+    /// its live filing (its stored value may still be the old target's); filed under nothing, its own value (Restricted, or a
+    /// value that is no known level) — and, when it is, removes the barred users' shares. An inherited value that cannot be
+    /// decided removes nothing (logged). Never throws (cancellation aside).
     /// </summary>
     internal async Task<Outcome> AfterFilingAsync(Guid communicationId, CancellationToken ct)
     {
         bool? restricted;
         try
         {
-            restricted = await TargetIsRestrictedAsync(communicationId, ct).ConfigureAwait(false);
+            restricted = await TargetIsRestrictedAsync(communicationId, includeOwnValue: false, ownValueWhenParentless: true, ct)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogError(ex, "[RESTRICTED-FILING] {Table} {Id}: whether the record it is filed under is Restricted could not be " +
-                "read; no share was removed.", CommunicationTable, communicationId);
+            _logger.LogError(ex, "[RESTRICTED-FILING] {Table} {Id}: whether it is Restricted could not be read; no share was removed.",
+                CommunicationTable, communicationId);
             restricted = null;
         }
 
@@ -272,13 +277,21 @@ internal sealed class RestrictedFilingShareBar
 
     /// <summary>
     /// <c>true</c> when the message is filed under a Restricted record (inherited through its filing) — or, with
-    /// <paramref name="includeOwnValue"/>, when its own <c>sprk_accesspermission</c> is Restricted; <c>false</c> when it is
-    /// filed under none or the value is not Restricted; <c>null</c> when that cannot be decided (logged).
+    /// <paramref name="includeOwnValue"/>, when its own <c>sprk_accesspermission</c> ranks as Restricted (Restricted, or #3705 a
+    /// value that is no known level); <c>false</c> when it is filed under none or the value is not Restricted; <c>null</c> when
+    /// the inherited value cannot be decided (logged). The grant (<see cref="EligibilityForGrantAsync"/>,
+    /// <see cref="RestrictedForGrantAsync"/>) passes <paramref name="includeOwnValue"/> = <c>true</c>: it only withholds, and the
+    /// backstop retries, so it may be stricter.
     /// </summary>
-    private async Task<bool?> TargetIsRestrictedAsync(Guid communicationId, CancellationToken ct) =>
-        await TargetIsRestrictedAsync(communicationId, includeOwnValue: false, ct).ConfigureAwait(false);
+    private Task<bool?> TargetIsRestrictedAsync(Guid communicationId, bool includeOwnValue, CancellationToken ct) =>
+        TargetIsRestrictedAsync(communicationId, includeOwnValue, ownValueWhenParentless: false, ct);
 
-    private async Task<bool?> TargetIsRestrictedAsync(Guid communicationId, bool includeOwnValue, CancellationToken ct)
+    /// <param name="ownValueWhenParentless">The removal's rule (#3707, main-session decision): the message's EFFECTIVE value.
+    /// Filed under nothing, that is its own value (Restricted or no known level is <c>true</c>; blank, Standard or Limited
+    /// <c>false</c>). Filed, it is the inherited value alone: the reconcile overwrites a filed message's stored value, and
+    /// after a re-file the stored value may still be the old target's.</param>
+    private async Task<bool?> TargetIsRestrictedAsync(
+        Guid communicationId, bool includeOwnValue, bool ownValueWhenParentless, CancellationToken ct)
     {
         if (_probe is null)
         {
@@ -295,18 +308,56 @@ internal sealed class RestrictedFilingShareBar
             return null;
         }
 
-        if (includeOwnValue
-            && row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value == InheritedAccessPermission.Restricted)
-            return true;
+        if (includeOwnValue)
+        {
+            var own = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            if (own != InheritedAccessPermission.Restricted && InheritedAccessPermission.RanksAsRestricted(own))
+            {
+                // #3705: an own value that is no known level ranks as Restricted (the most restrictive level), the same as
+                // ExternalDocumentNarrowing's reader of this column: a user flagged external is not granted, and their shares
+                // are removed. Blank is Standard.
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: its own Access Permission is not a known level ({Value}); " +
+                    "it is treated as Restricted.", CommunicationTable, communicationId, own);
+            }
+
+            if (InheritedAccessPermission.RanksAsRestricted(own))
+                return true;
+        }
+
+        // Filed under nothing: no target. The removal then decides on the message's own value (its effective value).
+        bool Parentless() => ownValueWhenParentless
+            && InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value);
 
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
         if (parents.Count == 0)
-            return false; // filed under nothing: no target, no bar
+            return Parentless();
+
+        // #3707: a message whose only parent is a thread with no regarding (the per-user master thread, or an unanchored Direct
+        // thread) is filed under nothing (DirectMessageParticipantShares.IsUnfiledForAccessPermissionAsync): the removal decides
+        // on its own value, not the thread's blank. Asked only by the removal; a read that faults removes nothing.
+        if (ownValueWhenParentless)
+        {
+            var unfiled = await DirectMessageParticipantShares
+                .IsUnfiledForAccessPermissionAsync(_dataverse, communicationId, parents, _logger, ct).ConfigureAwait(false);
+            if (unfiled is null)
+            {
+                _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: whether it is filed under nothing could not be read; " +
+                    "no share was removed.", CommunicationTable, communicationId);
+                return null;
+            }
+
+            if (unfiled == true)
+                return Parentless();
+        }
 
         var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (CommunicationTable, communicationId))
             .ConfigureAwait(false);
         if (answer.Status == ParentTopsStatus.NoParent)
-            return false;
+            return Parentless();
+        // #3705: every top was read and one ranks as Restricted (Restricted, or a value that is no known level): a settled bar,
+        // for the removal and the grant alike. A read fault, a missing top or a depth/loop limit stays undecided below.
+        if (answer.AnyTopRanksAsRestricted)
+            return true;
         if (answer.Status != ParentTopsStatus.Found || answer.Value is not { } value)
         {
             _logger.LogWarning("[RESTRICTED-FILING] {Table} {Id}: the Access Permission of the record it is filed under cannot be " +

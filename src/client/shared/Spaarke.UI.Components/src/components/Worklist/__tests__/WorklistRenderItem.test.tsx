@@ -59,7 +59,6 @@ describe('WorklistLanePanel renderItem seam', () => {
   );
 
   it('reaches every card, and the count and start button are unchanged by it', () => {
-    window.localStorage.setItem('spaarke.worklist.laneOpen', JSON.stringify({ Decide: true }));
     const view = buildLaneView(data.Decide, 'Decide', 'all');
     renderThemed(
       <WorklistLanePanel
@@ -81,11 +80,9 @@ describe('WorklistLanePanel renderItem seam', () => {
     expect(within(region).queryAllByTestId('issue-line')).toHaveLength(0);
     expect(screen.getByTestId('lane-count-Decide')).toHaveTextContent('2');
     expect(screen.getByTestId('lane-start-Decide')).toBeEnabled();
-    window.localStorage.clear();
   });
 
   it('belowHeader renders after the header and before the cards and the list; absent adds nothing', () => {
-    window.localStorage.setItem('spaarke.worklist.laneOpen', JSON.stringify({ Decide: true }));
     const view = buildLaneView(data.Decide, 'Decide', 'all');
     const props = {
       lane: 'Decide' as const,
@@ -101,7 +98,9 @@ describe('WorklistLanePanel renderItem seam', () => {
     const region = screen.getByTestId('lane-region-Decide');
     expect(start.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(below.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(below.compareDocumentPosition(screen.getAllByTestId('issue-line')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      below.compareDocumentPosition(screen.getAllByTestId('issue-line')[0]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
 
     rerender(
       <FluentProvider theme={webLightTheme}>
@@ -109,7 +108,5 @@ describe('WorklistLanePanel renderItem seam', () => {
       </FluentProvider>
     );
     expect(screen.queryByTestId('below')).not.toBeInTheDocument();
-    window.localStorage.clear();
   });
 });
-

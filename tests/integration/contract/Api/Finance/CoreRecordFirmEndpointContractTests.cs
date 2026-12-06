@@ -955,9 +955,12 @@ public sealed class CoreRecordFirmEndpointContractTests
                 .Which.GrantedBySystemUserId.Should().Be(CallerSystemUser, "the grantor is the caller, from the token's oid");
         }
 
+        // DEF-073: the first add onto a record with no Billing firm also sets it (same write); the second finds it set and writes the slot only.
         host.World.Writes.Select(w => string.Join(",", w.Fields.Keys)).Should().Equal(
-            CoreRecordFirmAssignmentService.Slot1Column, CoreRecordFirmAssignmentService.Slot2Column);
-        host.World.Writes.Should().OnlyContain(w => w.Fields.Count == 1, "only the slot column, nothing else");
+            CoreRecordFirmAssignmentService.Slot1Column + "," + CoreRecordFirmAssignmentService.BillingFirmColumn,
+            CoreRecordFirmAssignmentService.Slot2Column);
+        host.World.Writes[1].Fields.Count.Should().Be(1, "only the slot column, nothing else");
+        host.World.BillingFirmOf(MatterId).Should().Be(FirmA, "the second add never overwrites the Billing firm the first one set");
     }
 
     [Fact(DisplayName = "095g positive: a repeat add is a no-op (changed false, no write) and the access pass still runs")]
@@ -1667,6 +1670,23 @@ public sealed class CoreRecordFirmEndpointContractTests
             return (row.GetAttributeValue<EntityReference>(CoreRecordFirmAssignmentService.Slot1Column)?.Id,
                 row.GetAttributeValue<EntityReference>(CoreRecordFirmAssignmentService.Slot2Column)?.Id);
         }
+
+        /// <summary>The record's Billing firm (DEF-073), set directly on the row as another writer would (the version is not moved).</summary>
+        public void SetBillingFirm(Guid id, Guid? firm)
+        {
+            var row = Records.Single(r => r.Key.Id == id).Value;
+            if (firm is { } f)
+            {
+                row[CoreRecordFirmAssignmentService.BillingFirmColumn] = new EntityReference(CoreRecordFirmAssignmentService.OrganizationEntity, f);
+            }
+            else
+            {
+                row.Attributes.Remove(CoreRecordFirmAssignmentService.BillingFirmColumn);
+            }
+        }
+
+        public Guid? BillingFirmOf(Guid id) =>
+            Records.Single(r => r.Key.Id == id).Value.GetAttributeValue<EntityReference>(CoreRecordFirmAssignmentService.BillingFirmColumn)?.Id;
 
         /// <summary>Another writer changed a column this route does not write: the version moves, the slots do not.</summary>
         public void BumpVersion(Guid id)

@@ -103,9 +103,14 @@ public class OfficeJobQueue
                     // (gated on HasAttachments) never ran and attachment child Documents were
                     // never created. Consider both signals.
                     HasAttachments = request.Email.Attachments?.Count > 0
-                        || request.Email.SelectedAttachmentFileNames?.Count > 0,
+                        || request.Email.SelectedAttachmentFileNames?.Count > 0
+                        || request.Email.SelectedAttachments?.Count > 0,
                     Importance = 1, // Normal
-                    SelectedAttachmentFileNames = request.Email.SelectedAttachmentFileNames
+                    SelectedAttachmentFileNames = request.Email.SelectedAttachmentFileNames,
+                    // Task 145: the selection by name AND content when the request sends SelectedAttachments (each Office
+                    // attachment id turned into the attachment's name and the SHA-256 of the bytes the .eml carries for it);
+                    // null otherwise, and the worker selects by SelectedAttachmentFileNames as before.
+                    SelectedAttachments = EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email),
                 }
                 : null,
             AttachmentMetadata = request.ContentType == SaveContentType.Attachment && request.Attachment != null

@@ -444,7 +444,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // have been easy to misread as an authorization failure. An empty stream closes cleanly, which is
         // all this test needs: it asserts the response SHAPE (200 + text/event-stream), not the frames.
         factory.OfficeServiceMock
-            .Setup(s => s.StreamJobStatusAsync(jobId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.StreamJobStatusAsync(jobId, It.IsAny<string?>(), It.IsAny<Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>>>(), It.IsAny<CancellationToken>()))
             .Returns(EmptyEventStream());
 
         var client = factory.CreateClient();
@@ -1195,6 +1195,21 @@ public sealed class OfficeVersionSaveWorld
 
         /// <summary>Task 138: the row's <c>sprk_parentdocument</c> (an email attachment's <c>.eml</c>), written in the create.</summary>
         public Guid? ParentDocumentId { get; set; }
+
+        /// <summary>Task 141 review: the row's <c>sprk_emailmessageid</c>, written by the email save's update.</summary>
+        public string? EmailMessageId { get; set; }
+
+        /// <summary>Task 141 review: the row's <c>sprk_relatedcommunication</c>, written in the create.</summary>
+        public Guid? RelatedCommunicationId { get; set; }
+
+        /// <summary>Task 141 review (F3): the row's <c>sprk_isemailarchive</c>, written by the email save's update.</summary>
+        public bool? IsEmailArchive { get; set; }
+
+        /// <summary>Task 141 review (F4): the row's <c>sprk_emailconversationindex</c>, written by the email save's update.</summary>
+        public string? EmailConversationIndex { get; set; }
+
+        /// <summary>Task 141 review (F5): the row's invoice-submission marker (<c>sprk_restrictedbysubmission</c>), written in the create.</summary>
+        public bool RestrictedBySubmission { get; set; }
     }
 
     public sealed class SpeItem
@@ -1213,6 +1228,9 @@ public sealed class OfficeVersionSaveWorld
     public Dictionary<string, SpeItem> SpeItems { get; } = new(StringComparer.Ordinal);
     public Dictionary<Guid, AccessRights> AccessByDocumentId { get; } = new();
     public HashSet<string> LockedItemIds { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Task 143 (owner A1): documents whose caller access check THROWS (the access data source faults).</summary>
+    public HashSet<Guid> FaultingAccessChecks { get; } = new();
     public List<string> AccessChecks { get; } = new();
     public List<string> DocumentReads { get; } = new();
     public List<(string DocumentId, UpdateDocumentRequest Update)> DocumentUpdates { get; } = new();
@@ -1336,6 +1354,15 @@ public sealed class OfficeVersionSaveWorld
     public Dictionary<string, Guid> CommunicationsByMessageId { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// Task 143 (fix B): the record a registered communication is filed to — its <c>sprk_regarding*</c> column and the record —
+    /// by communication id. Empty by default: every communication is filed to none, as before.
+    /// </summary>
+    public Dictionary<Guid, (string Column, Microsoft.Xrm.Sdk.EntityReference Record)> CommunicationFiling { get; } = new();
+
+    /// <summary>Task 143 (fix B): communications whose read throws. Empty by default.</summary>
+    public HashSet<Guid> FaultingCommunicationReads { get; } = new();
+
+    /// <summary>
     /// SECURE records by LOGICAL name + id → the record's own SPE container (task 080 review, F1). Empty by default,
     /// which keeps every other test's registry answer "nothing is securable", exactly as before. When populated, the
     /// factory's <see cref="ISecurableEntityRegistry"/> double reports those LOGICAL names securable — and only the
@@ -1360,14 +1387,23 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>The root business unit: it owns every row and stamps every drive in this world.</summary>
     public static readonly Guid PointerRootBusinessUnit = Guid.Parse("17140000-0000-4000-8000-0000000000b0");
 
+    /// <summary>
+    /// Task 145: items another person uploaded, so the pointer check's ITEM half does not verify a row naming them. Empty by
+    /// default (every pointer verifies, as before).
+    /// </summary>
+    public HashSet<string> UnverifiedPointerItems { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Who created an item (Graph <c>createdBy</c>) — the pointer check's ITEM half.</summary>
     internal SpeItemCreator? ItemCreator(string driveId, string itemId)
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
-                ? new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null)
-                : null;
+            if (!SpeItems.TryGetValue(itemId, out var item) || !string.Equals(item.DriveId, driveId, StringComparison.Ordinal))
+                return null;
+
+            return UnverifiedPointerItems.Contains(itemId)
+                ? new SpeItemCreator(item.Name, "17140000-0000-4000-8000-0000000000ff", ApplicationId: null)
+                : new SpeItemCreator(item.Name, PointerCreatorObjectId.ToString(), ApplicationId: null);
         }
     }
 
@@ -1424,9 +1460,37 @@ public sealed class OfficeVersionSaveWorld
                         document["sprk_matter"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", matterId);
                     if (row.RelatedMatterId is { } relatedMatterId)
                         document["sprk_relatedmatter"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", relatedMatterId);
+                    // Task 141 review: the named add compares the row's own message id and takes its communication.
+                    if (row.EmailMessageId is { } emailMessageId)
+                        document["sprk_emailmessageid"] = emailMessageId;
+                    if (row.RelatedCommunicationId is { } communicationId)
+                        document["sprk_relatedcommunication"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", communicationId);
+                    // Task 141 review (F4, F5): the named add takes the row's conversation index and refuses a submission's .eml.
+                    if (row.EmailConversationIndex is { } conversationIndex)
+                        document["sprk_emailconversationindex"] = conversationIndex;
+                    if (row.RestrictedBySubmission)
+                        document["sprk_restrictedbysubmission"] = true;
+                    // Task 143 (owner A1): the name a content-duplicate save's answer reports. Unset rows omit it, as Dataverse does.
+                    if (row.DocumentName is { } documentName)
+                        document["sprk_documentname"] = documentName;
                     return document;
                 }
             }
+        }
+
+        // Task 143 (fix B): a communication whose read faults.
+        if (entity == "sprk_communication" && FaultingCommunicationReads.Contains(id))
+            throw new InvalidOperationException("Test: Dataverse could not read the sprk_communication.");
+
+        // Task 141 review: a communication registered by Message-ID, read back with that Message-ID. Task 143 (fix B): with
+        // the record it is filed to, when a test files it (CommunicationFiling).
+        if (entity == "sprk_communication"
+            && CommunicationsByMessageId.FirstOrDefault(c => c.Value == id) is { Key: { } internetMessageId })
+        {
+            var communication = new Microsoft.Xrm.Sdk.Entity("sprk_communication", id) { ["sprk_internetmessageid"] = internetMessageId };
+            if (CommunicationFiling.TryGetValue(id, out var filed))
+                communication[filed.Column] = filed.Record;
+            return communication;
         }
 
         return null;
@@ -1462,6 +1526,8 @@ public sealed class OfficeVersionSaveWorld
                 FileName = request.Name,
                 DocumentName = request.Name,
                 ParentDocumentId = request.ParentDocumentLookup,
+                RelatedCommunicationId = request.RelatedCommunicationId,
+                RestrictedBySubmission = request.RestrictedBySubmission,
             };
             // Field-mapping task 030b: the save's association moved from the follow-up update into the CREATE
             // (CreateDocumentRequest.Association), so the world files the row to its matter here, as Dataverse does.
@@ -1505,6 +1571,10 @@ public sealed class OfficeVersionSaveWorld
             row.FileSize = update.FileSize ?? row.FileSize;
             row.FilePath = update.FilePath ?? row.FilePath;
             row.CanonicalHash = update.CanonicalHash ?? row.CanonicalHash;
+            row.EmailMessageId = update.EmailMessageId ?? row.EmailMessageId;
+            // Task 141 review (F3, F4): the email save's update flags the archive and stores its conversation index.
+            row.IsEmailArchive = update.IsEmailArchive ?? row.IsEmailArchive;
+            row.EmailConversationIndex = update.EmailConversationIndex ?? row.EmailConversationIndex;
             // Task 055: the ASSOCIATION the save writes. (Since field-mapping task 030b the save puts it on the CREATE,
             // read above; this line stays for any update that still carries one.) DocumentAssociationMap.TryApply put it on the
             // UPDATE (Spaarke.Dataverse/Models.cs:78-110) and DataverseServiceClientImpl:922-931 writes it to
@@ -1534,6 +1604,7 @@ public sealed class OfficeVersionSaveWorld
                     FileName = row.FileName,
                     GraphDriveId = row.DriveId,
                     GraphItemId = row.ItemId,
+                    IsEmailArchive = row.IsEmailArchive,
                 }
                 : null;
         }
@@ -2061,11 +2132,15 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDownloads { get; set; }
 
     /// <summary>Task 047: the item's CURRENT content (its newest version); <c>null</c> for an unknown item (the facade's 404 shape).</summary>
+    /// <summary>Task 145: every item whose content was read, in order (one entry per <see cref="Download"/> call).</summary>
+    public List<string> DownloadedItemIds { get; } = new();
+
     internal Stream? Download(string itemId)
     {
         lock (_gate)
         {
             DownloadCalls++;
+            DownloadedItemIds.Add(itemId);
             if (FailDownloads)
                 throw new InvalidOperationException("Test: Failed to download file: Graph refused the read.");
             return SpeItems.TryGetValue(itemId, out var item) ? new MemoryStream(item.Versions[^1].ToArray()) : null;
@@ -2099,6 +2174,8 @@ public sealed class OfficeVersionSaveWorld
         lock (_gate)
         {
             AccessChecks.Add(resourceId);
+            if (Guid.TryParse(resourceId, out var faulting) && FaultingAccessChecks.Contains(faulting))
+                throw new InvalidOperationException("The access data source failed (test fault).");
             var rights = Guid.TryParse(resourceId, out var id) && AccessByDocumentId.TryGetValue(id, out var granted)
                 ? granted
                 : AccessRights.None;
@@ -2113,6 +2190,13 @@ public sealed class OfficeVersionSaveWorld
     /// sets it false and sets the marks itself (<see cref="OfficeVersionSaveTestWebAppFactory.MarkFinalizationProcessedAsync"/>).
     /// </summary>
     public bool WorkersFinishInstantly { get; set; } = true;
+
+    /// <summary>
+    /// Runs inside the Service Bus send, BEFORE the message is recorded, with the message's JSON. A test uses it to look at the
+    /// job row at the moment the save queues (what the worker would find) or to record a worker's outcome on that row (a worker
+    /// that finishes before the save's own request returns); a throw is a queue that failed.
+    /// </summary>
+    public Action<string>? OnFinalizationSend { get; set; }
 
     /// <summary>
     /// Task 138 (H2): makes the saved job look <paramref name="age"/> old to the code that reads it back. The effective view
@@ -2216,11 +2300,17 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
     /// <summary>
     /// Task 138: sets the "processed" mark the upload-finalization worker sets when it has finished a message, under that
     /// message's key — through the same cache resource, version and tenant id the worker uses, so the re-save's read sees it.
+    /// Call it on the factory the test saves through: a factory made from this one with <c>WithWebHostBuilder</c> runs a
+    /// host of its own.
     /// </summary>
-    public async Task MarkFinalizationProcessedAsync(string messageKey)
+    public Task MarkFinalizationProcessedAsync(string messageKey) => MarkProcessedAsync(
+        Services.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(),
+        Services.GetRequiredService<IConfiguration>(),
+        messageKey);
+
+    private static async Task MarkProcessedAsync(
+        Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration, string messageKey)
     {
-        var cache = Services.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>();
-        var configuration = Services.GetRequiredService<IConfiguration>();
         await cache.SetAsync<string>(
             Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker.TenantIdForCache(configuration),
             Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker.ProcessedMarkResource,
@@ -2379,25 +2469,43 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton(access.Object);
 
-            var sender = new Mock<ServiceBusSender>();
-            sender
-                .Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
-                // Awaited, never blocked on: a sync-over-async wait here held a thread-pool thread inside every save request
-                // and added about 1.8 s to each test that queues a finalization.
-                .Returns(async (ServiceBusMessage message, CancellationToken _) =>
-                {
-                    var messageKey = world.RecordFinalization(message.Body.ToString());
-                    if (world.WorkersFinishInstantly && messageKey is not null)
-                        await MarkFinalizationProcessedAsync(messageKey);
-                });
-            var serviceBus = new Mock<ServiceBusClient>();
-            serviceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
             services.RemoveAll<OfficeJobQueue>();
             services.AddScoped(sp => new OfficeJobQueue(
-                serviceBus.Object,
+                FinalizationBus(world, sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), sp.GetRequiredService<IConfiguration>()),
                 Options.Create(new ServiceBusOptions()),
                 sp.GetRequiredService<ILogger<OfficeJobQueue>>()));
         });
+    }
+
+    /// <summary>
+    /// The Service Bus double for one host: it records each finalization message in the world and, while
+    /// <see cref="OfficeVersionSaveWorld.WorkersFinishInstantly"/>, sets the message's "processed" mark in
+    /// <paramref name="cache"/>, the cache of the host that sent it.
+    /// </summary>
+    /// <remarks>
+    /// The mark must not go through this factory's own <see cref="WebApplicationFactory{TEntryPoint}.Services"/>. For a factory
+    /// made with <c>WithWebHostBuilder</c>, the host that saves is the derived one, and reading <c>Services</c> here started
+    /// this factory's own host instead: the mark landed in a cache the save never reads, and that second host was never
+    /// disposed, so it and the derived host stayed in memory for the rest of the test run.
+    /// </remarks>
+    private static ServiceBusClient FinalizationBus(
+        OfficeVersionSaveWorld world, Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration)
+    {
+        var sender = new Mock<ServiceBusSender>();
+        sender
+            .Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
+            // Awaited, never blocked on: a sync-over-async wait here held a thread-pool thread inside every save request
+            // and added about 1.8 s to each test that queues a finalization.
+            .Returns(async (ServiceBusMessage message, CancellationToken _) =>
+            {
+                world.OnFinalizationSend?.Invoke(message.Body.ToString());
+                var messageKey = world.RecordFinalization(message.Body.ToString());
+                if (world.WorkersFinishInstantly && messageKey is not null)
+                    await MarkProcessedAsync(cache, configuration, messageKey);
+            });
+        var serviceBus = new Mock<ServiceBusClient>();
+        serviceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
+        return serviceBus.Object;
     }
 }
 

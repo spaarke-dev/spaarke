@@ -9,8 +9,17 @@ namespace Sprk.Bff.Api.Services.Communication.Engine;
 /// </summary>
 public sealed record AssociationProvenance
 {
-    /// <summary>Schema version of this provenance document.</summary>
-    public int Version { get; init; } = 1;
+    /// <summary>
+    /// Schema version of this provenance document. <c>2</c>: provenance stores ids, not display values — the
+    /// contributor strings carry no candidate names, record numbers, file names or index match reasons
+    /// (<c>record-name-match:</c> / <c>contact-name-match:</c> drop <c>name="…"</c> / <c>number="…"</c>,
+    /// <c>attachment-document:</c> drops the file name and gains <c>targetid=</c>, <c>semantic:</c> stores a fixed
+    /// reason). Names are resolved for the reader at display time. <c>1</c>: the earlier format.
+    /// </summary>
+    public int Version { get; init; } = CurrentVersion;
+
+    /// <summary>The version this build writes (see <see cref="Version"/>).</summary>
+    public const int CurrentVersion = 2;
 
     /// <summary>Message direction the decision was made for (<c>Incoming</c>/<c>Outgoing</c>) — decision is direction-symmetric.</summary>
     public required string Direction { get; init; }

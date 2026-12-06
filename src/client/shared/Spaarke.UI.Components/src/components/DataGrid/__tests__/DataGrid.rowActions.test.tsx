@@ -258,3 +258,83 @@ describe('DataGrid — rowActions', () => {
     expect(actionsHeader.querySelector('[role="separator"], .fui-TableResizeHandle')).toBeNull();
   });
 });
+
+describe('DataGrid - rowActions ariaLabel (D-26, #2961)', () => {
+  const NAMED_DOWNLOAD: DataGridRowAction = {
+    ...DOWNLOAD,
+    ariaLabel: record => `Download ${String(record.sprk_name)}`,
+  };
+  const NAMED_DELETE: DataGridRowAction = { ...DELETE, ariaLabel: record => `Delete ${String(record.sprk_name)}` };
+
+  beforeEach(() => {
+    jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('must fire: an action with ariaLabel is named for its row, so no two rows share a button name', async () => {
+    renderGrid({ rowActions: [NAMED_DOWNLOAD, NAMED_DELETE] });
+    expect(await screen.findByText('With file')).toBeInTheDocument();
+
+    const withFile = within(rowOf('With file'));
+    expect(withFile.getByRole('button', { name: 'Download With file' })).toBeInTheDocument();
+    expect(withFile.getByRole('button', { name: 'Delete With file' })).toBeInTheDocument();
+    const noFile = within(rowOf('No file'));
+    expect(noFile.getByRole('button', { name: 'Delete No file' })).toBeInTheDocument();
+
+    // The static label is no longer the accessible name of a row action (the toolbar's own Delete is not one).
+    expect(withFile.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(noFile.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    // Every action button in the grid has a distinct accessible name.
+    const names = screen
+      .getAllByTestId('datagrid-row-actions')
+      .flatMap(cell => Array.from(cell.querySelectorAll('button')).map(b => b.getAttribute('aria-label')));
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('the tooltip keeps the short label', async () => {
+    renderGrid({ rowActions: [NAMED_DOWNLOAD] });
+    expect(await screen.findByText('With file')).toBeInTheDocument();
+    const button = within(rowOf('With file')).getByRole('button', { name: 'Download With file' });
+    fireEvent.pointerEnter(button);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Download');
+    expect(tooltip).not.toHaveTextContent('With file');
+  });
+
+  it('must not fire: an action without ariaLabel keeps its static label as the accessible name', async () => {
+    renderGrid({ rowActions: [DOWNLOAD, NAMED_DELETE] });
+    expect(await screen.findByText('With file')).toBeInTheDocument();
+    const withFile = within(rowOf('With file'));
+    expect(withFile.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(withFile.getByRole('button', { name: 'Delete With file' })).toBeInTheDocument();
+  });
+
+  it('must not fire: a blank ariaLabel result falls back to the static label', async () => {
+    renderGrid({ rowActions: [{ ...DELETE, ariaLabel: () => '   ' }] });
+    expect(await screen.findByText('With file')).toBeInTheDocument();
+    expect(within(rowOf('With file')).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+  });
+
+  it('a folded menu item is named for its row too, shows the short label, and still invokes', async () => {
+    const onRecordAction = jest.fn();
+    const VERSIONS: DataGridRowAction = { id: 'versions', label: 'Version history', icon: <History20Regular /> };
+    const SHARE: DataGridRowAction = {
+      id: 'share',
+      label: 'Share',
+      icon: <Share20Regular />,
+      ariaLabel: record => `Share ${String(record.sprk_name)}`,
+    };
+    renderGrid({ rowActions: [NAMED_DOWNLOAD, VERSIONS, SHARE, NAMED_DELETE], onRecordAction });
+    expect(await screen.findByText('With file')).toBeInTheDocument();
+
+    fireEvent.click(within(rowOf('With file')).getByRole('button', { name: 'More actions' }));
+    const share = await screen.findByRole('menuitem', { name: 'Share With file' });
+    expect(share).toHaveTextContent('Share');
+    // A folded action without ariaLabel keeps its label as the name.
+    const del = screen.getByRole('menuitem', { name: 'Delete With file' });
+    fireEvent.click(del);
+    await waitFor(() =>
+      expect(onRecordAction).toHaveBeenCalledWith('delete', 't-1', expect.anything(), expect.anything())
+    );
+  });
+});

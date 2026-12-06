@@ -28,12 +28,6 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{fd42f9af-4de5-48f2-80b8-3dfe8d9255ef}" locklevel="0" colspan="1" rowspan="1">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_threadtype" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_threadtype" disabled="false" />
-                      </cell>
                     </row>
                     <row>
                       <cell id="{4e820473-f460-4226-867d-b31560b99dc2}" locklevel="0" colspan="1" rowspan="1">
@@ -60,12 +54,6 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{cefb85f0-f302-4ba1-950b-fd251fce035c}" locklevel="0" colspan="1" rowspan="1">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
-                        <control id="sprk_isdefaultthread" classid="{67FAC785-CD58-4F9F-ABB3-4B7DDC6ED5ED}" datafieldname="sprk_isdefaultthread" disabled="false" />
-                      </cell>
                     </row>
                   </rows>
                 </section>

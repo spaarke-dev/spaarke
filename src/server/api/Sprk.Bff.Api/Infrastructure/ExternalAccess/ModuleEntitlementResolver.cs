@@ -121,14 +121,19 @@ public class ModuleEntitlementResolver
     /// tabs). The set is the one the caller-principal filter already composed for this request
     /// (<c>WorkforcePrincipalStrategy.ComposeAsync</c>): no extra read. Every list behind those tabs stays Tier-2-scoped
     /// by the same set, so this decides only whether the tabs are offered, never which records they list. A licensed
-    /// <c>systemuser</c> is never one, whatever it holds: licensed users keep their own model.
+    /// <c>systemuser</c> is not one on what it holds itself: licensed users keep their own model.
+    /// <para>#3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): EXCEPT what its A9-linked WorkforceHome contact's grants
+    /// open. A systemuser reached through the stored home link whose linked contact's grants open at least one record after
+    /// every veto (<see cref="CallerPrincipal.LinkedContactGrantsOpenRecords"/>, composed by the same filter, no extra read)
+    /// gets the record tabs those grants open. Its own Dataverse access, and its derived contact's grants, still never do.</para>
     /// </summary>
     internal static bool IsGrantedWorkforceContact(CallerPrincipal principal) =>
         principal.Plane == CallerPrincipalPlane.Workforce
-        && principal.IsContactPrincipal
-        && (principal.ReadableProjects.Any()
-            || principal.AccessibleMatterIds.Count > 0
-            || principal.AccessibleWorkAssignmentIds.Count > 0);
+        && ((principal.IsContactPrincipal
+             && (principal.ReadableProjects.Any()
+                 || principal.AccessibleMatterIds.Count > 0
+                 || principal.AccessibleWorkAssignmentIds.Count > 0))
+            || (principal.SystemUserId is not null && principal.LinkedContactGrantsOpenRecords));
 
     /// <summary>
     /// THE server-side Tier-1 check for a module-gated route (r3 task 035; review 011 K2): whether

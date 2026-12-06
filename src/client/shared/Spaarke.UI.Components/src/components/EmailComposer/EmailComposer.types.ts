@@ -257,6 +257,24 @@ export interface IRecipient {
   entityType?: 'contact' | 'systemuser';
 }
 
+/**
+ * One advanced-lookup pick that could not be turned into a recipient: the record's display name and a short,
+ * user-facing reason ("the record could not be read ...", "it has no email address on file").
+ */
+export interface IRecipientLookupSkip {
+  /** The picked record's display name (a generic label when the picker gave none). */
+  name: string;
+  /** Why it was not added, as a clause that follows "Could not add {name}: ". */
+  reason: string;
+}
+
+/**
+ * What `onLookupRecipients` may return: the recipients to append, optionally carrying `skipped` - the picks that
+ * could not be resolved. It IS an `IRecipient[]`, so a host that declares the narrower `Promise<IRecipient[] | null>`
+ * still compiles; only the composer reads `skipped` and shows it, instead of dropping a pick silently.
+ */
+export type IRecipientLookupResult = IRecipient[] & { skipped?: IRecipientLookupSkip[] };
+
 // ---------------------------------------------------------------------------
 // Validation contract (design §5.8)
 // ---------------------------------------------------------------------------
@@ -455,6 +473,21 @@ export interface IEmailComposerProps {
   associations?: ICommunicationAssociation[];
   /** Default `true` — renders `associations[]` as read-only Fluent Tags via `AssociationChips`. */
   showAssociations?: boolean;
+  /**
+   * Default `true`. `false` keeps the "Related to" chips but makes them NOT removable (no ×): a host that files the email
+   * under a record it fixed (the MCP host's regarding matter) must not let the user detach it.
+   */
+  associationsRemovable?: boolean;
+  /**
+   * Default `true`. `false` hides the "Bcc" toggle and field (the host's send route carries no Bcc). A host that hides it
+   * must refuse a request that still carries `bcc`, rather than drop it.
+   */
+  showBcc?: boolean;
+  /**
+   * Default `true`. `false` hides the "External | Internal Only" control (the host's send route carries no
+   * `isInternalOnly`); a compose send then carries `isInternalOnly: false`.
+   */
+  showInternalOnly?: boolean;
 
   // — "Internal Only" (task 068; owner 2026-10-14) — both optional/additive —
   /**
@@ -553,7 +586,7 @@ export interface IEmailComposerProps {
    * and resolves the picked record(s) to email address(es). Additive to the typeahead — the
    * user can still type. Returns the recipients to append (or empty/null if cancelled).
    */
-  onLookupRecipients?: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipient[] | null>;
+  onLookupRecipients?: (field: 'to' | 'cc' | 'bcc') => Promise<IRecipient[] | IRecipientLookupResult | null>;
 
   /**
    * Record-lookup targets for the attachments "look up a record" tool (owner UAT round 5).

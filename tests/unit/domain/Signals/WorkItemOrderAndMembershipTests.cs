@@ -77,18 +77,52 @@ public class WorkItemOrderAndMembershipTests
         ModelReach.IsMatch(prose).Should().BeFalse();
     }
 
+    /// <summary>
+    /// A server file the rank-score rule governs: shipped code, not build output and not a test project. A test project under
+    /// <c>src/server</c> (Sprk.Provisioning.ControlPlane.Tests) names <c>sprk_rankscore</c> on purpose, to prove the worklist lint
+    /// rejects a query that orders by it; that is the rule being enforced, not broken.
+    /// </summary>
+    private static bool IsShippedServerSource(string path)
+    {
+        var parts = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return !parts.Any(p => p is "obj" or "bin" || p.EndsWith(".Tests", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool NamesRankScore(string source) =>
+        CodeOnly(source).Contains("sprk_rankscore", StringComparison.OrdinalIgnoreCase);
+
     [Fact]
     public void NothingWritesOrReadsASavedRankScore_RankLivesInTheReadRoute()
     {
-        var offenders = Directory
+        // Judged on the repo-relative path, so a folder above the repo (a "bin" or "*.Tests" checkout dir) cannot empty the scan.
+        var scanned = Directory
             .EnumerateFiles(Path.Combine(RepoRoot(), "src", "server"), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") &&
-                        !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
-            .Where(f => CodeOnly(File.ReadAllText(f)).Contains("sprk_rankscore", StringComparison.OrdinalIgnoreCase))
             .Select(f => Path.GetRelativePath(RepoRoot(), f))
+            .Where(IsShippedServerSource)
             .ToArray();
+        var offenders = scanned.Where(f => NamesRankScore(File.ReadAllText(Path.Combine(RepoRoot(), f)))).ToArray();
 
+        scanned.Should().Contain(Path.Combine("src", "server", "api", "Sprk.Bff.Api", "Services", "Signals", "SignalReadService.cs"),
+            "the scan must cover the read route, or the guard passes on nothing");
         offenders.Should().BeEmpty("D-42 as amended: nothing writes sprk_rankscore; the order is computed in SignalReadService on every read");
+    }
+
+    [Fact]
+    public void TheRankScoreGuard_Fires_OnShippedCodeThatNamesTheColumn()
+    {
+        // Must-fire control: shipped server code that reads the column is an offender.
+        IsShippedServerSource(Path.Combine("src", "server", "api", "Sprk.Bff.Api", "Services", "Signals", "X.cs")).Should().BeTrue();
+        IsShippedServerSource(Path.Combine("src", "server", "services", "Sprk.Provisioning.ControlPlane", "Handlers", "X.cs")).Should().BeTrue();
+        NamesRankScore("var cols = new[] { \"sprk_rankscore\" };").Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheRankScoreGuard_DoesNotFire_OnTestProjectsBuildOutputOrComments()
+    {
+        // Must-not-fire controls: a test project's lint fixture, build output, and prose are not shipped code.
+        IsShippedServerSource(Path.Combine("src", "server", "services", "Sprk.Provisioning.ControlPlane.Tests", "Handlers", "X.cs")).Should().BeFalse();
+        IsShippedServerSource(Path.Combine("src", "server", "api", "Sprk.Bff.Api", "obj", "Debug", "X.cs")).Should().BeFalse();
+        NamesRankScore("// sprk_rankscore is never written\nvar x = 1;").Should().BeFalse();
     }
 
     [Fact]

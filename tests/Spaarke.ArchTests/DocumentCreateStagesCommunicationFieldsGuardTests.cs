@@ -136,47 +136,74 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
 
     // ── The own-narrowing record has one setter (#2177 UAC pass 1, K2) ─────────────────────────────────
 
-    /// <summary>The one member that may set <c>CreateDocumentRequest.AccessInheritanceRecord</c>.</summary>
+    /// <summary>The member that decides an email-derived document's own narrowing (linked or Restricted).</summary>
     private const string OutcomeFile = "src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs";
     private const string OutcomeMethod = "ApplyEmailCommunicationOutcome";
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 015: the NDA intake outputs (redline, reports) are created Restricted until the request's
+    /// Return releases them, so the external requester's document listing never shows them before approval.
+    /// </summary>
+    private const string IntakeOutputFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
+    private const string IntakeOutputMethod = "RestrictUntilReturn";
+
+    /// <summary>
+    /// The closed set of members that may set <c>CreateDocumentRequest.AccessInheritanceRecord</c>, each with the minimum
+    /// number of assignments its body must still show (the scan's own signal).
+    /// </summary>
+    private static readonly (string File, string Method, int MinAssignments)[] Setters =
+    {
+        (OutcomeFile, OutcomeMethod, 2),
+        (IntakeOutputFile, IntakeOutputMethod, 1),
+    };
 
     private static readonly Regex RecordAssignment = new(
         @"\bAccessInheritanceRecord\s*(?:\?\?|[-+*/%&|^]|<<|>>)?=(?![=>])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// The <c>AccessInheritanceRecord</c> assignments in <paramref name="source"/> (code text) that are NOT inside
-    /// <see cref="OutcomeMethod"/>, when <paramref name="isOutcomeFile"/>; every assignment otherwise.
+    /// <paramref name="allowedMethod"/>; every assignment when it is null.
     /// </summary>
-    internal static int RecordAssignmentsOutsideTheOutcome(string source, bool isOutcomeFile)
+    internal static int RecordAssignmentsOutside(string source, string? allowedMethod)
     {
         var total = RecordAssignment.Matches(SourceScan.CodeText(source.Split('\n'))).Count;
-        var inOutcome = isOutcomeFile && MethodBody(source, OutcomeMethod) is { } body ? RecordAssignment.Matches(body).Count : 0;
-        return total - inOutcome;
+        var inside = allowedMethod is not null && MethodBody(source, allowedMethod) is { } body ? RecordAssignment.Matches(body).Count : 0;
+        return total - inside;
     }
 
-    [Fact(DisplayName = "Task 130 (I-19): only ApplyEmailCommunicationOutcome sets a document's own-narrowing record")]
+    /// <summary>The outcome file's form (kept for the controls): assignments outside <see cref="OutcomeMethod"/>.</summary>
+    internal static int RecordAssignmentsOutsideTheOutcome(string source, bool isOutcomeFile) =>
+        RecordAssignmentsOutside(source, isOutcomeFile ? OutcomeMethod : null);
+
+    [Fact(DisplayName = "Task 130 (I-19): only the listed setters set a document's own-narrowing record")]
     public void AccessInheritanceRecord_IsSetOnlyByTheEmailCommunicationOutcome()
     {
-        // The stager writes a document's own Access Permission only with this record (task 189), so the one setter of the
-        // record is the one place a create can carry an own narrowing. A second setter would be a new document writer that
-        // 189's writer guard cannot see: it lists the stager, not the stager's callers.
+        // The stager writes a document's own Access Permission only with this record (task 189), so the setters of the
+        // record are the only places a create can carry an own narrowing. Another setter would be a new document writer that
+        // 189's writer guard cannot see: it lists the stager, not the stager's callers. The set is closed (Setters).
         var problems = new List<string>();
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var outside = RecordAssignmentsOutsideTheOutcome(System.IO.File.ReadAllText(file), relative == OutcomeFile);
+            var allowed = Setters.FirstOrDefault(s => s.File == relative).Method;
+            var outside = RecordAssignmentsOutside(System.IO.File.ReadAllText(file), allowed);
             if (outside > 0)
-                problems.Add($"{relative}: {outside} assignment(s) of AccessInheritanceRecord outside {OutcomeMethod}");
+                problems.Add($"{relative}: {outside} assignment(s) of AccessInheritanceRecord outside {allowed ?? "a listed setter"}");
         }
 
-        var outcomePath = Path.Combine(SourceScan.RepoRoot, OutcomeFile.Replace('/', Path.DirectorySeparatorChar));
-        Assert.True(
-            MethodBody(System.IO.File.ReadAllText(outcomePath), OutcomeMethod) is { } body && RecordAssignment.Matches(body).Count >= 2,
-            $"{OutcomeFile} {OutcomeMethod} should set AccessInheritanceRecord (linked and Restricted): the scan lost its signal.");
+        foreach (var (file, method, min) in Setters)
+        {
+            var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(
+                System.IO.File.Exists(path) && MethodBody(System.IO.File.ReadAllText(path), method) is { } body
+                    && RecordAssignment.Matches(body).Count >= min,
+                $"{file} {method} should set AccessInheritanceRecord ({min}+ assignment(s)): the scan lost its signal.");
+        }
+
         Assert.True(problems.Count == 0,
-            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome " +
-            "(write-path registry I-19, #2177). Decide a new own narrowing there, or add it to task 189's writer guard:\n" +
-            string.Join("\n", problems));
+            "CreateDocumentRequest.AccessInheritanceRecord is set only by OfficeDocumentPersistence.ApplyEmailCommunicationOutcome "
+            + "and NdaIntakeHarness.RestrictUntilReturn (write-path registry I-19, #2177). Decide a new own narrowing in one of "
+            + "them, or list the new setter here and in task 189's writer guard:\n" + string.Join("\n", problems));
     }
 
     // ── Controls ──────────────────────────────────────────────────────────────────────────────────────
@@ -205,6 +232,27 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
 
         Assert.Equal(2, RecordAssignmentsOutsideTheOutcome(source, isOutcomeFile: true));
         Assert.Equal(4, RecordAssignmentsOutsideTheOutcome(source, isOutcomeFile: false));
+    }
+
+    [Fact(DisplayName = "Task 015 guard control: the intake harness may set the record only inside RestrictUntilReturn")]
+    public void Control_IntakeSetterOutsideRestrictUntilReturn_IsCounted()
+    {
+        const string source = """
+            internal static void RestrictUntilReturn(CreateDocumentRequest create)
+            {
+                create.AccessPermission = Restricted;
+                create.AccessInheritanceRecord = AccessInheritance.OwnNarrowing(Restricted).Serialize();
+            }
+
+            private void FileOutput(CreateDocumentRequest create)
+            {
+                create.AccessInheritanceRecord = null;
+            }
+            """;
+
+        Assert.Equal(1, RecordAssignmentsOutside(source, IntakeOutputMethod));
+        Assert.Equal(2, RecordAssignmentsOutside(source, allowedMethod: null));
+        Assert.Equal(2, RecordAssignmentsOutside(source, OutcomeMethod));
     }
 
     [Fact(DisplayName = "Task 130 guard control: a CreateDocumentAsync body without the stager call fails the scan")]

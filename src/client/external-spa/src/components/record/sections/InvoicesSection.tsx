@@ -19,6 +19,7 @@ import { useRelatedRows, type ListState } from '../recordReads';
 import type { RecordSectionContext } from '../recordTemplate.types';
 import { REVIEW_DETAIL_COLUMN, reviewDetailCellText } from '../reviewDetail';
 import { RecordSectionCard } from './RecordSectionCard';
+import { PHONE_MEDIA } from '../../phoneLayout';
 
 const useStyles = makeStyles({
   body: {
@@ -65,6 +66,8 @@ const useStyles = makeStyles({
     font: 'inherit',
     textAlign: 'start',
     cursor: 'pointer',
+    // D-49: at phone width the app-wide rule makes this row at least 44px high; centre its content in that height.
+    [PHONE_MEDIA]: { alignItems: 'center' },
     ':hover': { backgroundColor: tokens.colorSubtleBackgroundHover },
     ':focus-visible': {
       outlineStyle: 'solid',

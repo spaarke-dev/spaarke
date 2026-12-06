@@ -182,8 +182,6 @@ async function openMatter(): Promise<HTMLElement> {
   render(<Harness />);
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByTestId('record-template-columns', undefined, WAIT);
-  // The ~250 ms aria-hidden pass of the parent (tabster) must have run before a child is opened.
-  await settle(350);
   return dialog;
 }
 
@@ -326,7 +324,12 @@ describe('a document name opens the document record over the matter', () => {
       expect(dialogTitles()).toEqual(['Matter MAT-1', 'Document Contract.pdf']);
       await within(child).findByTestId('record-template-columns', undefined, WAIT);
       // Its own actions, as when opened from a grid: this document has a file and a parent link, so Download is offered.
-      expect(await within(child).findByRole('button', { name: 'Download Contract.pdf' }, WAIT)).toBeTruthy();
+      // (the labelled record bar names the button by its text, `Download`; "Download Contract.pdf" is its tooltip)
+      const bar = within(child).getByTestId('record-command-bar');
+      const download = await within(bar).findByRole('button', { name: 'Download' }, WAIT);
+      expect(document.getElementById(download.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+        'Download Contract.pdf'
+      );
       // Nothing of the matter's actions is inherited (Submit invoice, Upload, New message).
       expect(within(child).queryByRole('button', { name: /Submit invoice|Upload|New message/ })).toBeNull();
 

@@ -19,7 +19,7 @@
  * `CommunicationsWorkspaceWidget.test.ts`.
  */
 import * as React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 
 // Mock @spaarke/auth — the component imports the free-function `authenticatedFetch`
@@ -30,6 +30,7 @@ jest.mock('@spaarke/auth', () => ({
   authenticatedFetch: (...args: [string, RequestInit?]) => mockAuthenticatedFetch(...args),
 }));
 
+import { sanitizeEmailHtml } from '@spaarke/ui-components';
 import { EmailBodyView } from '../EmailBodyView';
 import type { EmailBodyViewProps } from '../EmailBodyView.types';
 
@@ -270,5 +271,94 @@ describe('EmailBodyView — dark mode (ADR-021)', () => {
 
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Dark-mode email colours (spaarke-mda-darkmode-theme-r3 task 014)
+//
+// Dark is decided from the stored Spaarke choice (`spaarke-theme`), the shared resolver, not from the FluentProvider.
+// jsdom cannot resolve CSS variables, so the assertions are on the output HTML strings.
+// ---------------------------------------------------------------------------
+describe('EmailBodyView — email colours follow the theme (task 014)', () => {
+  const OUTLOOK_BODY = '<p style="color:rgb(36,36,36);margin:0">Outlook text</p><script>window.__dark = 1;</script>';
+  const EML_DOC =
+    '<html><head><title>t</title></head><body><p style="color:rgb(36,36,36)">Hi</p><img src="data:image/png;base64,AAAA"></body></html>';
+
+  afterEach(() => {
+    window.localStorage.removeItem('spaarke-theme');
+  });
+
+  describe('light theme: identical to the pre-change output', () => {
+    it('fallback HTML is exactly sanitizeEmailHtml(body)', () => {
+      renderBody({ emlDocumentId: undefined, body: OUTLOOK_BODY });
+      const content = screen.getByTestId('email-body-fallback-content');
+      expect(content.innerHTML).toBe(sanitizeEmailHtml(OUTLOOK_BODY));
+      expect(content.querySelector('p')?.getAttribute('style')).toBe('color:rgb(36,36,36);margin:0');
+    });
+
+    it('iframe srcDoc is exactly the server HTML', async () => {
+      mockAuthenticatedFetch.mockResolvedValue(okHtml(EML_DOC));
+      renderBody({ emlDocumentId: 'eml-doc-1' });
+      const iframe = await screen.findByTestId('email-body-iframe');
+      expect(iframe.getAttribute('srcdoc')).toBe(EML_DOC);
+    });
+  });
+
+  describe('dark theme', () => {
+    beforeEach(() => {
+      window.localStorage.setItem('spaarke-theme', 'dark');
+    });
+
+    it('fallback body drops the near-black inline colour, keeps other styles, and the sanitizer still ran', () => {
+      renderBody({ emlDocumentId: undefined, body: OUTLOOK_BODY }, webDarkTheme);
+      const content = screen.getByTestId('email-body-fallback-content');
+      expect(content).toHaveTextContent('Outlook text');
+      expect(content.querySelector('p')?.getAttribute('style')).toBe('margin:0');
+      expect(content.innerHTML).not.toMatch(/color:\s*rgb\(36/);
+      // The sanitizer still has the last word: the script in the input is absent and never ran.
+      expect(content.querySelector('script')).toBeNull();
+      expect((window as unknown as Record<string, unknown>).__dark).toBeUndefined();
+    });
+
+    it('fallback body keeps a readable colour and re-sanitizes adapted output (a hostile style survives nowhere)', () => {
+      renderBody(
+        {
+          emlDocumentId: undefined,
+          body: '<p style="color:#60cdff">light</p><div title="o" style="position:fixed;color:#000;background:#fff">x</div>',
+        },
+        webDarkTheme
+      );
+      const content = screen.getByTestId('email-body-fallback-content');
+      expect(content.querySelector('p')?.getAttribute('style')).toBe('color:#60cdff');
+      expect(content.querySelector('[title="o"]')?.hasAttribute('style')).toBe(false);
+    });
+
+    it('iframe srcDoc has the adapted colours, the color-scheme meta and the theme style, and keeps sandbox=""', async () => {
+      mockAuthenticatedFetch.mockResolvedValue(okHtml(EML_DOC));
+      renderBody({ emlDocumentId: 'eml-doc-1' }, webDarkTheme);
+      const iframe = await screen.findByTestId('email-body-iframe');
+      expect(iframe).toHaveAttribute('sandbox', '');
+      const srcDoc = iframe.getAttribute('srcdoc') ?? '';
+      expect(srcDoc).toContain('<meta name="color-scheme" content="dark">');
+      expect(srcDoc).toContain(`color: ${webDarkTheme.colorNeutralForeground1}`);
+      expect(srcDoc).toContain(`a { color: ${webDarkTheme.colorBrandForegroundLink}; }`);
+      expect(srcDoc).not.toMatch(/rgb\(36/);
+      expect(srcDoc).toContain('data:image/png;base64,AAAA');
+    });
+
+    it('re-renders the body in the new theme when the stored choice changes, without a reload', () => {
+      renderBody({ emlDocumentId: undefined, body: OUTLOOK_BODY }, webDarkTheme);
+      const content = screen.getByTestId('email-body-fallback-content');
+      expect(content.querySelector('p')?.getAttribute('style')).toBe('margin:0');
+
+      act(() => {
+        window.localStorage.setItem('spaarke-theme', 'light');
+        window.dispatchEvent(new Event('spaarke-theme-change'));
+      });
+      expect(screen.getByTestId('email-body-fallback-content').querySelector('p')?.getAttribute('style')).toBe(
+        'color:rgb(36,36,36);margin:0'
+      );
+    });
   });
 });

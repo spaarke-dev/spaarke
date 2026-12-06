@@ -92,6 +92,40 @@ public interface IDecisionCapability
     /// <see cref="DecisionCapability.UserContextRequiredCommitResult"/> before the service is called.
     /// </summary>
     Task<DecisionCommitResult> CommitAsync(HttpContext? http, Guid signalId, DecisionReview review, CancellationToken ct);
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 025: claims a Decide-lane Work Item for the caller. The Signal is authorized AS THE CALLER first
+    /// (<see cref="SignalCoreRecordAccess.AuthorizeAsync"/>: an unreadable Signal or core record is the uniform 404); then the claim handler
+    /// of the Signal's core table (<see cref="WorkItemClaims.HandlerFor"/>; none, or a lane other than Decide, is the same uniform 404) claims
+    /// the Signal's OWN core record, read on the server, never an id from the client. The default answers that uniform 404, so a host or
+    /// double that does not implement claiming claims nothing.
+    /// </summary>
+    Task<SignalClaimResult> ClaimAsync(HttpContext? http, Guid signalId, CancellationToken ct) =>
+        Task.FromResult(SignalClaimResult.NotAllowed(signalId, SignalAccessOutcome.NotFound));
+}
+
+/// <summary>What a <see cref="IDecisionCapability.ClaimAsync"/> call decided (task 025).</summary>
+public enum SignalClaimStatus
+{
+    /// <summary>No signed-in caller: nothing was read.</summary>
+    UserContextRequired,
+
+    /// <summary>The Signal was not authorized (<see cref="SignalClaimResult.Access"/> says how), or it has no claim handler: nothing was claimed.</summary>
+    NotAllowed,
+
+    /// <summary>The handler answered (<see cref="SignalClaimResult.Claim"/>).</summary>
+    Handled,
+}
+
+/// <summary>A <see cref="IDecisionCapability.ClaimAsync"/> answer, mapped by <c>DecisionResultMapper</c>.</summary>
+public sealed record SignalClaimResult(Guid SignalId, SignalClaimStatus Status, SignalAccessOutcome Access = SignalAccessOutcome.Allowed, WorkItemClaimResult? Claim = null)
+{
+    public static SignalClaimResult UserContextRequired(Guid signalId) => new(signalId, SignalClaimStatus.UserContextRequired);
+
+    public static SignalClaimResult NotAllowed(Guid signalId, SignalAccessOutcome access) => new(signalId, SignalClaimStatus.NotAllowed, access);
+
+    public static SignalClaimResult Handled(Guid signalId, WorkItemClaimResult claim) =>
+        new(signalId, SignalClaimStatus.Handled, Claim: claim ?? throw new ArgumentNullException(nameof(claim)));
 }
 
 /// <summary>What a <see cref="IDecisionCapability.ListDecidePageAsync"/> call decided.</summary>

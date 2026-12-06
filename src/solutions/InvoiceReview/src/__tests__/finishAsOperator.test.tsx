@@ -43,9 +43,11 @@ function renderDecisions(reviews: InvoiceReview | InvoiceReview[], decision: Moc
 }
 
 const held = () => approval({ held: true, canApprove: false });
-// The open form, by role alone. Fluent's focus handling can mark an open surface aria-hidden once the page moves under it (the banner that
-// held its trigger goes), which makes the surface's accessible NAME empty: a query by name then misses a form that is still open, and a
-// negative "is gone" check by name passes too early. Which form is meant is checked on the element found (its title text), not by name.
+// The open form, by role alone. In jsdom, Fluent's focus manager (tabster) can mark an open surface aria-hidden: it hides every modal that
+// is not the active one, and activates a modal only on a focus event, which an unfocused document (jsdom) does not always fire. That empties
+// the surface's accessible NAME: a query by name then misses a form that is still open, and a negative "is gone" check by name passes too
+// early. Which form is meant is checked on the element found (its title text), not by name. ISS-036 (#2891) checked this in a focused
+// Chromium (2026-11-28): the open form stays visible and active when the hold clears under it, so this is a test-environment artifact only.
 const anyDialog = () => screen.queryByRole('dialog', { hidden: true });
 const dialogOf = (name = 'Finish as operator') => screen.findByRole('dialog', { name, hidden: true });
 const reasonOf = (d: HTMLElement) => within(d).getByLabelText('Reason') as HTMLTextAreaElement;

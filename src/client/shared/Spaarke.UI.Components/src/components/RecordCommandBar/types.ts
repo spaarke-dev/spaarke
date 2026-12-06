@@ -2,10 +2,14 @@
  * RecordCommandBar type contract.
  *
  * FR-04 (spaarke-SPA-external-access-platform-r4): a record-level action
- * descriptor carries exactly `id`, `label`, `icon`, `onClick`, `visible`,
- * `tooltip` and an optional `overflow`. There is deliberately NO `disabled`
- * field: an action the caller may not use is hidden, never shown disabled
- * (owner decision 2026-11-08, "hide, don't disable").
+ * descriptor carries `id`, `label`, `icon`, `onClick`, `visible`, `tooltip`
+ * and optional `overflow`, `disabled` and `testId`.
+ *
+ * Hide, don't disable (owner decision 2026-11-08): an action the caller may
+ * not use for ACCESS reasons is left out (`visible: false`), never shown
+ * disabled. `disabled` exists only for passing states, such as a save in
+ * flight or a missing prerequisite (owner decision EB-D-269, 2026-11-30;
+ * ebilling-r1 DEF-074).
  *
  * The component is data-free (ADR-012): the host decides visibility from its
  * own access data and passes plain descriptors in.
@@ -24,9 +28,10 @@ export interface RecordCommandBarAction {
   id: string;
 
   /**
-   * Visible text of the action when it renders as an item in the
-   * "More actions" overflow menu. Inline actions are icon-only, so the label
-   * is not shown for them; their accessible name comes from `tooltip`.
+   * Visible text of the action: the button text in the `labelled` variant and
+   * the item text in the "More actions" overflow menu. Inline actions of the
+   * default `icon` variant are icon-only, so the label is not shown for them;
+   * their accessible name comes from `tooltip`.
    */
   label: string;
 
@@ -47,7 +52,7 @@ export interface RecordCommandBarAction {
   /**
    * Whether the caller may use this action. Only `true` renders it; any other
    * value means the action is not rendered at all (not in the DOM, no tab
-   * stop). Hide, don't disable.
+   * stop). Hide, don't disable: this is how an access decision is expressed.
    */
   visible: boolean;
 
@@ -61,10 +66,34 @@ export interface RecordCommandBarAction {
 
   /**
    * When `true`, the action renders inside the "More actions" overflow menu
-   * instead of as an inline icon button. Default `false`.
+   * instead of as an inline button. Default `false`.
    */
   overflow?: boolean;
+
+  /**
+   * Passing-state disable. When `true` the action is rendered but disabled and
+   * its `onClick` does not fire. Use it ONLY for a state that will pass, such
+   * as a save in flight or a missing prerequisite. An action the user may not
+   * take for access reasons is NOT disabled: leave it out with `visible: false`.
+   * Default `false`.
+   */
+  disabled?: boolean;
+
+  /**
+   * Optional `data-testid`. Rendered on the inline button of the `labelled`
+   * variant and on the action's overflow menu item (which otherwise gets
+   * `record-command-bar-item-{id}`). The `icon` variant's inline buttons keep
+   * their `HeaderToolbar` test ids.
+   */
+  testId?: string;
 }
+
+/**
+ * Layout of the bar. `icon` (default): right-aligned icon-only buttons.
+ * `labelled`: left-aligned buttons with icon and text, like the model-driven
+ * form command bar.
+ */
+export type RecordCommandBarVariant = 'icon' | 'labelled';
 
 /**
  * Props for {@link RecordCommandBar}.
@@ -86,4 +115,15 @@ export interface RecordCommandBarProps {
    * layout (margins, width). Use Fluent tokens in the caller's styles.
    */
   className?: string;
+
+  /**
+   * Bar layout. Default `'icon'`, which is unchanged for existing consumers.
+   */
+  variant?: RecordCommandBarVariant;
+
+  /**
+   * Content placed at the end of the bar, for example a "Saving…" spinner.
+   * Rendered only in the `labelled` variant.
+   */
+  trailing?: React.ReactNode;
 }

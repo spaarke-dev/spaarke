@@ -48,7 +48,6 @@ import {
   resolveRegardingPairTable,
   type IRetrieveRecordWebApi,
   resolveRegardingRecordTarget,
-  resolveRecordDisplayNameFieldName,
   type IPolymorphicWebApi,
   OOB_MODAL_SIZES,
   getXrm,
@@ -60,8 +59,13 @@ import {
   deriveConnections,
   mergeFiledConnections,
   groupConnectionsByAction,
-  connectionTarget,
   COMMUNICATION_REGARDING_FIELDS,
+  candidateDisplayKey,
+  entityLabel,
+  looksLikeGuid,
+  resolveCandidateDisplayValues,
+  type CandidateDisplayLookup,
+  type CandidateDisplayValue,
   type Connection,
   applyRegardingSelection,
   advanceAssociationStatus,
@@ -94,12 +98,10 @@ const useStyles = makeStyles({
   // Row 1 = OOB-styled uppercase title (non-clickable) + refresh + lookup; Row 2 =
   // 1fr:2fr Regarding Number (Link) / Regarding Name (Text) grid with OOB field labels.
   //
-  // Path-A OOB-parity exception to ADR-021 (documented, owner-approved): the `title`,
-  // `fieldLabel`, and `recordName` styles use hardcoded Segoe/px/#hex literals COPIED
-  // VERBATIM from RegardingResolverApp so both cards match the Dataverse OOB
-  // section-header + field-label spec exactly (Segoe UI 14px/600/#242424 title;
-  // 12px/400/#616161 labels). Semantic tokens are the visual target elsewhere; here
-  // OOB parity is. Mirrors the RegardingResolver styles-block exception note.
+  // OOB-parity typography: the `title` style copies the Segoe/px values from
+  // RegardingResolverApp so both cards match the Dataverse OOB section header;
+  // `fieldLabel` / `recordName` come from the shared regardingRowStyles. Colours are
+  // Fluent tokens so they follow the theme in light and dark (ADR-021).
   card: {
     display: 'flex',
     flexDirection: 'column',
@@ -118,15 +120,14 @@ const useStyles = makeStyles({
     minHeight: '32px',
   },
   // Row-1 title — Dataverse OOB section-header parity (copied verbatim from
-  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / #242424 / padding
-  // '2px 0px 4px' / uppercase / letterSpacing 0). Documented Path-A exception to
-  // ADR-021. This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
+  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / primary text colour token /
+  // padding '2px 0px 4px' / uppercase / letterSpacing 0). This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
   title: {
     fontFamily:
       '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
     fontSize: '14px',
     fontWeight: 600,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     padding: '2px 0px 4px',
     letterSpacing: 0,
     textTransform: 'uppercase',
@@ -193,29 +194,6 @@ const useStyles = makeStyles({
     paddingTop: tokens.spacingVerticalM,
   },
 });
-
-// Fallback primary-name field per entity, used ONLY when the `sprk_recordtype_ref`
-// catalog has no `sprk_recorddisplaynamefield` row (resolveRecordDisplayNameFieldName
-// returns null). The catalog is authoritative (SRFR-052); this map just guarantees
-// the common targets never fall back to a raw GUID. OOB entities are certain;
-// sprk_* entries follow the platform naming convention (a wrong guess simply 400s
-// on $select and degrades to the GUID — no worse than before).
-const PRIMARY_NAME_FALLBACK: Record<string, string> = {
-  contact: 'fullname',
-  account: 'name',
-  sprk_matter: 'sprk_mattername',
-  sprk_organization: 'sprk_name',
-  sprk_project: 'sprk_name',
-  sprk_invoice: 'sprk_name',
-  sprk_event: 'sprk_name',
-  sprk_servicerequest: 'sprk_name',
-  sprk_workassignment: 'sprk_name',
-};
-
-/** Stable key for the resolved-display-name map: entity + normalized GUID. */
-function displayNameKey(entity: string, id: string): string {
-  return `${entity}:${cleanGuid(id)}`;
-}
 
 /** A regarding lookup that is actually populated on the communication (a filed association). */
 export interface IFiledAssociation {
@@ -350,60 +328,6 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
 
   const provenance = React.useMemo(() => parseProvenance(provenanceRaw), [provenanceRaw]);
 
-  // Resolve friendly display names for the suggested targets. The Association
-  // Engine writes only the target GUID into the provenance JSON (no `targetName`),
-  // so without this the review slots render a raw GUID. We resolve the per-entity
-  // display-name field from the `sprk_recordtype_ref` catalog (the same SRFR-052
-  // mechanism the write path uses) and read that field off each target record.
-  // Best-effort: any failure leaves the slot on its GUID fallback (S-nonfatal).
-  const [displayNames, setDisplayNames] = React.useState<ReadonlyMap<string, string>>(new Map());
-
-  React.useEffect(() => {
-    if (!provenance) return;
-    let cancelled = false;
-    const api = context.webAPI as unknown as IPolymorphicWebApi;
-
-    // Unique (entity, id) pairs that still need a name (engine supplied none).
-    const seen = new Set<string>();
-    const pairs: { entity: string; id: string; key: string }[] = [];
-    for (const c of provenance.candidates) {
-      if (!c.targetEntity || !c.targetId || c.targetName) continue;
-      const key = displayNameKey(c.targetEntity, c.targetId);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pairs.push({ entity: c.targetEntity, id: cleanGuid(c.targetId), key });
-    }
-    if (pairs.length === 0) return;
-
-    void (async () => {
-      const next = new Map<string, string>();
-      await Promise.all(
-        pairs.map(async ({ entity, id, key }) => {
-          try {
-            const field = (await resolveRecordDisplayNameFieldName(api, entity)) ?? PRIMARY_NAME_FALLBACK[entity];
-            if (!field) return;
-            const rec = await context.webAPI.retrieveRecord(entity, id, `?$select=${field}`);
-            const name = rec?.[field];
-            if (typeof name === 'string' && name.trim().length > 0) next.set(key, name.trim());
-          } catch (err) {
-            console.warn(`[CommunicationConnections] display-name resolve failed for ${entity} ${id}:`, err);
-          }
-        })
-      );
-      if (!cancelled && next.size > 0) setDisplayNames(next);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [provenance, context.webAPI]);
-
-  /** Look up a resolved friendly name for a target, or undefined to use the fallback. */
-  const resolveDisplayName = React.useCallback(
-    (entity: string, id: string): string | undefined => displayNames.get(displayNameKey(entity, id)),
-    [displayNames]
-  );
-
   // Host record GUID is stable for the lifetime of a review surface (the record
   // always exists) — capture once (S5).
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -495,6 +419,48 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     // after the form is already open), not only on our own writes (reloadKey).
   }, [hostRecordId, context.webAPI, reloadKey, provenanceRaw, status]);
 
+  // Display values for the suggested and filed targets. Candidate names are resolved through the reader's own access;
+  // provenance tokens are not a source of display values. The shared resolver reads the catalog-nominated name and
+  // number columns through context.webAPI, one read per table; a record the reader cannot read comes back null and its
+  // row shows the record type only (no name, no number).
+  const [displayValues, setDisplayValues] = React.useState<ReadonlyMap<string, CandidateDisplayValue | null>>(
+    new Map()
+  );
+
+  React.useEffect(() => {
+    const targets = [
+      ...(provenance?.candidates ?? []).map(c => ({ entity: c.targetEntity, id: c.targetId })),
+      ...filedAssociations.map(f => ({ entity: f.entityType, id: f.recordId })),
+    ].filter(t => !!t.entity && !!t.id);
+    if (targets.length === 0) return;
+    let cancelled = false;
+    void resolveCandidateDisplayValues(context.webAPI as unknown as IPolymorphicWebApi, targets).then(values => {
+      if (!cancelled) setDisplayValues(values);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provenance, filedAssociations, context.webAPI]);
+
+  /** A target's display values: a value (readable), null (not readable) or undefined (not resolved yet). */
+  const resolveDisplay = React.useCallback<CandidateDisplayLookup>(
+    (entity, id) => displayValues.get(candidateDisplayKey(entity, id)),
+    [displayValues]
+  );
+
+  /**
+   * The selection a confirm writes. The record name is the one the reader can read, or empty: provenance stores ids, not
+   * display values, so the connection's `targetName` is the target id and must never be written as the regarding name.
+   */
+  const selectionFor = React.useCallback(
+    (entityType: string, recordId: string): IRegardingSelection => ({
+      entityType,
+      recordId,
+      recordName: resolveDisplay(entityType, recordId)?.name ?? '',
+    }),
+    [resolveDisplay]
+  );
+
   // Full review slot set (used to decide when to advance status to Resolved).
   const reviewSlots = React.useMemo<Connection[]>(() => {
     if (!provenance) return [];
@@ -537,10 +503,26 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   // association's provenance-derived reference number, falling back to the denorm
   // number (correct for outbound). Both fall back to the denorm fields when nothing
   // is filed yet.
+  // Names are resolved through the reader's own access: a GUID-looking value (the id fallback of a lookup read without
+  // its formatted value, or of a name the reader could not read) is no name. Then the written denormalised name — only
+  // when it belongs to this record (the row's pair names it, or names nothing) — else the record type.
+  const primaryFiledDisplay = primaryFiled ? resolveDisplay(primaryFiled.entity, primaryFiled.targetId) : undefined;
+  const isName = (value: string | null | undefined): value is string =>
+    typeof value === 'string' && value.trim().length > 0 && !looksLikeGuid(value);
+  const denormNameForPrimary =
+    primaryFiled &&
+    isName(primaryDenorm.name) &&
+    (!primaryDenorm.pairId || cleanGuid(primaryDenorm.pairId) === cleanGuid(primaryFiled.targetId))
+      ? primaryDenorm.name
+      : undefined;
   const cardName = primaryFiled
-    ? (resolveDisplayName(primaryFiled.entity, primaryFiled.targetId) ?? primaryFiled.targetName)
+    ? ([primaryFiledDisplay?.name, primaryFiled.targetName].find(isName) ??
+      denormNameForPrimary ??
+      entityLabel(primaryFiled.entity))
     : primaryDenorm.name;
-  const cardNumber = primaryFiled ? (primaryFiled.recordNumber ?? primaryDenorm.number) : primaryDenorm.number;
+  const cardNumber = primaryFiled
+    ? (primaryFiledDisplay?.recordNumber ?? primaryFiled.recordNumber ?? primaryDenorm.number)
+    : primaryDenorm.number;
 
   // Override-reason dialog state.
   const [overrideConn, setOverrideConn] = React.useState<Connection | null>(null);
@@ -584,16 +566,13 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
 
   const handleConfirm = React.useCallback(
     (conn: Connection, chosen?: { targetEntity: string; targetId: string; targetName?: string }): void => {
-      const selection: IRegardingSelection = chosen
-        ? {
-            entityType: chosen.targetEntity,
-            recordId: chosen.targetId,
-            recordName: chosen.targetName ?? chosen.targetId,
-          }
-        : connectionTarget(conn);
+      // The name the reader can read (never one recorded in the provenance); empty otherwise, never the id.
+      const selection = chosen
+        ? selectionFor(chosen.targetEntity, chosen.targetId)
+        : selectionFor(conn.entity, conn.targetId);
       void fileSelection(conn.field, selection);
     },
-    [fileSelection]
+    [fileSelection, selectionFor]
   );
 
   const handleAcceptAll = React.useCallback(
@@ -610,7 +589,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         const ordered = [...conns].reverse();
         try {
           for (const conn of ordered) {
-            const res = await applyRegardingSelection(writeCtx, connectionTarget(conn));
+            const res = await applyRegardingSelection(writeCtx, selectionFor(conn.entity, conn.targetId));
             if (!res.success) {
               setError(res.error ?? `Could not file ${conn.slotLabel}.`);
               // Persist the successes so far so the UI reflects reality (W1).
@@ -631,7 +610,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         }
       })();
     },
-    [writeCtx, confirmedFields, maybeAdvanceStatus]
+    [writeCtx, confirmedFields, maybeAdvanceStatus, selectionFor]
   );
 
   const handleLinkAnother = React.useCallback(
@@ -716,9 +695,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       // (already-confirmed) target is idempotent for its typed lookup and points
       // the denorm fields at it — additive, so sibling associations are untouched.
       setPrimaryField(conn.field);
-      void fileSelection(conn.field, connectionTarget(conn));
+      void fileSelection(conn.field, selectionFor(conn.entity, conn.targetId));
     },
-    [fileSelection]
+    [fileSelection, selectionFor]
   );
 
   const handleChange = React.useCallback((conn: Connection): void => {
@@ -823,7 +802,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   );
 
   const hasNumber = typeof cardNumber === 'string' && cardNumber.trim().length > 0;
-  const hasName = typeof cardName === 'string' && cardName.trim().length > 0;
+  const hasName = typeof cardName === 'string' && cardName.trim().length > 0 && !looksLikeGuid(cardName);
 
   return (
     <div className={s.root}>
@@ -925,7 +904,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
                 busy={busy}
                 confirmedFields={confirmedFields}
                 primaryField={primaryField ?? undefined}
-                resolveDisplayName={resolveDisplayName}
+                resolveDisplay={resolveDisplay}
                 filedAssociations={filedAssociations}
                 onConfirm={handleConfirm}
                 onAcceptAll={handleAcceptAll}

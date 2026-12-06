@@ -26,6 +26,11 @@
     fail the whole read with DV_FETCHXML_COLUMN_NOT_PERMITTED), and show exactly Name, Type, Date Added and AI Summary with
     truncateWithTooltip on.
 
+    PROVISIONING (#3426, D-51): the L2 control plane seeds this same row on a new stamp (H12b, scope
+    `external-record-documents`) and H13 step 7g verifies it is present, active and in sync. The C# port of Test-Definition
+    is src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/ExternalRecordDocumentsGridConfiguration.cs:
+    change the lint rules in both places together.
+
     This script is a Dataverse data change when it writes. It is NOT run by the task that created it: it is run in task 028
     with the owner's approval (-WhatIf, then apply, then -Verify -RequireRow).
 

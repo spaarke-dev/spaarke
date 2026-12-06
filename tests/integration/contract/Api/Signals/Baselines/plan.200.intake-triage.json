@@ -1,0 +1,46 @@
+{
+  "case": "plan.200.intake-triage",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": "{\"signalId\":\"c0430000-0000-4000-8000-000000000031\",\"lane\":\"Decide\",\"policyVersionId\":\"c0430000-0000-4000-8000-000000000e11\",\"actions\":[{\"code\":\"complete-triage\",\"label\":\"Complete triage\",\"workType\":null,\"recordClass\":\"Judgement\",\"isRecommended\":true,\"parameters\":[{\"code\":\"note\",\"label\":\"Triage note\",\"kind\":\"TextArea\",\"required\":false,\"hint\":null,\"lookupEntity\":null,\"options\":null,\"optionsSource\":null,\"defaultValue\":null,\"notBefore\":null,\"maxLength\":null}],\"effectLines\":[\"Moves the request from Needs triage to In review\",\"The item closes once the request has left Needs triage\"],\"excludes\":[],\"composer\":null,\"prefillTo\":null}],\"nextSteps\":[],\"dismissalReasons\":[],\"ruleDescription\":null,\"unfinished\":null}",
+  "bodyPretty": {
+    "signalId": "c0430000-0000-4000-8000-000000000031",
+    "lane": "Decide",
+    "policyVersionId": "c0430000-0000-4000-8000-000000000e11",
+    "actions": [
+      {
+        "code": "complete-triage",
+        "label": "Complete triage",
+        "workType": null,
+        "recordClass": "Judgement",
+        "isRecommended": true,
+        "parameters": [
+          {
+            "code": "note",
+            "label": "Triage note",
+            "kind": "TextArea",
+            "required": false,
+            "hint": null,
+            "lookupEntity": null,
+            "options": null,
+            "optionsSource": null,
+            "defaultValue": null,
+            "notBefore": null,
+            "maxLength": null
+          }
+        ],
+        "effectLines": [
+          "Moves the request from Needs triage to In review",
+          "The item closes once the request has left Needs triage"
+        ],
+        "excludes": [],
+        "composer": null,
+        "prefillTo": null
+      }
+    ],
+    "nextSteps": [],
+    "dismissalReasons": [],
+    "ruleDescription": null,
+    "unfinished": null
+  }
+}

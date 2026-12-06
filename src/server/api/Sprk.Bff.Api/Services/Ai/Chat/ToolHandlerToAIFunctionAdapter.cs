@@ -381,6 +381,22 @@ public sealed class ToolHandlerToAIFunctionAdapter : AIFunction
         return _handler.ValidateChat(context, _tool);
     }
 
+    /// <summary>
+    /// DI-181 (#3291): the asynchronous sibling of <see cref="ValidateForGate"/> — runs the wrapped handler's
+    /// <see cref="IToolHandler.ValidateChatBeforeConfirmAsync"/> (default: valid, no I/O) with the same per-invocation
+    /// <see cref="ChatInvocationContext"/>. The gate awaits it after the synchronous validation passed, before the confirm dialog.
+    /// </summary>
+    public ValueTask<ToolValidationResult> ValidateForGateAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+    {
+        var context = _contextFactory() with
+        {
+            RequestedToolName = _tool.Name,
+            ToolArgumentsJson = SerializeArgumentsToJson(arguments),
+        };
+
+        return _handler.ValidateChatBeforeConfirmAsync(context, _tool, cancellationToken);
+    }
+
     /// <inheritdoc />
     /// <remarks>
     /// FR-10: this is the natural-language description the LLM consults when deciding

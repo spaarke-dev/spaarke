@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import { PeopleRegular, BuildingRegular } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { getContacts, getOrganizations, ODataContact, ODataOrganization } from '../api/web-api-client';
 import { TruncatedListNotice } from './TruncatedListNotice';
 import { ACCESS_LEVEL_LABELS } from './record/recordAccess';
@@ -42,18 +43,8 @@ const useStyles = makeStyles({
     padding: tokens.spacingVerticalXL,
     gap: tokens.spacingHorizontalS,
   },
-  emptyState: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: tokens.spacingVerticalXL,
-    gap: tokens.spacingVerticalS,
-    color: tokens.colorNeutralForeground3,
-    minHeight: '120px',
-  },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
   emptyIcon: {
-    fontSize: '32px',
     color: tokens.colorNeutralForeground4,
   },
   tableContainer: {
@@ -172,10 +163,11 @@ const ContactsGrid: React.FC<ContactsGridProps> = ({ contacts, loading, error, t
     // An incomplete empty list is not "no contacts": the notice above says it could not be read.
     if (truncated) return null;
     return (
-      <div className={styles.emptyState} role="status" aria-live="polite">
-        <PeopleRegular className={styles.emptyIcon} aria-hidden="true" />
-        <Text size={300}>No contacts are associated with this project.</Text>
-      </div>
+      <EmptyState
+        size="compact"
+        icon={<PeopleRegular className={styles.emptyIcon} />}
+        heading="No contacts are associated with this project."
+      />
     );
   }
 
@@ -296,10 +288,11 @@ const OrganizationsGrid: React.FC<OrganizationsGridProps> = ({ organizations, lo
   if (organizations.length === 0) {
     if (truncated) return null;
     return (
-      <div className={styles.emptyState} role="status" aria-live="polite">
-        <BuildingRegular className={styles.emptyIcon} aria-hidden="true" />
-        <Text size={300}>No organisations are associated with this project.</Text>
-      </div>
+      <EmptyState
+        size="compact"
+        icon={<BuildingRegular className={styles.emptyIcon} />}
+        heading="No organisations are associated with this project."
+      />
     );
   }
 

@@ -75,6 +75,16 @@ public interface IDataverseUserClient
     Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken);
 
     /// <summary>
+    /// <see cref="GetAsync"/> with <c>Prefer: odata.include-annotations="OData.Community.Display.V1.FormattedValue"</c>, so each column
+    /// the caller's read returns also carries its display text as the CALLER sees it (a lookup's related name, an option label). Still the
+    /// caller's own read: Dataverse formats only what it returned to them. Additive default member (spaarke-intake-pipeline-r1 task 025,
+    /// the claimer's name on a Work Item): an implementation that does not send the preference answers the plain read, so a caller of this
+    /// member must treat a missing annotation as "no display text", never as a reason to read it another way.
+    /// </summary>
+    Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        GetAsync(relativePath, cancellationToken);
+
+    /// <summary>
     /// Issues a POST with a JSON body. Used by <c>dataverse.search_data</c> (Dataverse Search
     /// API when <paramref name="absoluteApiPath"/> starts with <c>/api/search/</c>) and by the
     /// task-009 <c>dataverse.create_record</c> handler.

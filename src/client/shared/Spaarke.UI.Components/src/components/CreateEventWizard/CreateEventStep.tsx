@@ -26,7 +26,6 @@
  */
 import * as React from 'react';
 import {
-  Text,
   Input,
   Textarea,
   Dropdown,
@@ -38,6 +37,7 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { PersonRegular } from '@fluentui/react-icons';
+import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { DataverseLookupField } from '../LookupField/DataverseLookupField';
 import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
 import type { ILookupItem } from '../../types/LookupTypes';
@@ -80,14 +80,6 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: tokens.spacingVerticalM,
-  },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
   },
   row: {
     display: 'grid',
@@ -207,12 +199,7 @@ export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
   return (
     <div className={styles.form}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          Event Details
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter the details for the new event.
-        </Text>
+        <WizardStepHeader title="Event Details" subtitle="Enter the details for the new event." />
       </div>
 
       <Field label="Event Name" required>

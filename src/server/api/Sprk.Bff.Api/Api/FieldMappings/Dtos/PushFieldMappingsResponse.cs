@@ -63,7 +63,10 @@ public record PushFieldMappingsResponse
     /// <c>sprk_accesspermission</c>, <c>sprk_accessinheritance</c>, <c>sprk_securitybu</c>, <c>sprk_containerid</c>) is never
     /// applied, on any table: its entry is <see cref="FieldMappingStatus.Skipped"/> and its
     /// <see cref="FieldMappingResultDto.ErrorMessage"/> carries the code <c>field_mapping.push.access_column_not_mapped</c>. A
-    /// preview does not list the column in <see cref="Changes"/>.</remarks>
+    /// preview does not list the column in <see cref="Changes"/>.
+    /// <para>Task 080: a rule onto a record lookup of an email document is skipped for that child only, with
+    /// <see cref="FieldMappingResultDto.RecordId"/> set and the code <c>field_mapping.email_document_link_not_mapped</c>; a
+    /// preview lists these entries here (and not the change), and the column is named once in <see cref="Warnings"/>.</para></remarks>
     public FieldMappingResultDto[] FieldResults { get; init; } = [];
 
     /// <summary>
@@ -91,7 +94,17 @@ public record PushFieldMappingsResponse
     /// Task 040 (FR-23): how many of the profile's rules a push did not apply (Default, Concat, Template, or not set to
     /// Manual Refresh). Skipped and counted, never an error.
     /// </summary>
+    /// <remarks>DI-051 (#3258): a rule whose source column is field-secured (or whose security cannot be told) is not applied
+    /// either, unless the pushed rows are filed under the source by a listed Filing edge (task 065); it is counted here and the
+    /// column it would have filled is named in <see cref="Warnings"/>.</remarks>
     public int? SkippedRuleCount { get; init; }
+
+    /// <summary>
+    /// #2181: the target columns of the Copy rules this push skipped because their Sync Mode is not Manual Refresh (One-time, the
+    /// default of a new rule). Each is counted in <see cref="SkippedRuleCount"/> and named in <see cref="Warnings"/>; this is the
+    /// structured list a client renders with its own text. Empty when no such rule was skipped; a column is listed once.
+    /// </summary>
+    public string[] OneTimeRuleColumns { get; init; } = [];
 
     /// <summary>
     /// Task 040 (FR-34), preview only: the confirmed ids (<c>childIds</c>) the server did not derive as children of the source
@@ -178,6 +191,13 @@ public record FieldMappingResultDto
     /// has one, is in parentheses (task 022c: <c>field_mapping.push.access_column_not_mapped</c>).
     /// </summary>
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// Task 080: the child an entry is about, when the skip is decided per child — a rule onto a record lookup of an email
+    /// document is skipped for that child only (code <c>field_mapping.email_document_link_not_mapped</c>), on the apply and in a
+    /// preview's <see cref="PushFieldMappingsResponse.FieldResults"/>. Null for every other entry. Additive.
+    /// </summary>
+    public Guid? RecordId { get; init; }
 }
 
 /// <summary>

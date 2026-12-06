@@ -288,6 +288,119 @@ public sealed class BudgetInquiryExecutorTests
         result.Succeeded.Should().BeFalse();
     }
 
+    // ---------------------------------------------------------------------------------------------------------------
+    // DI-183 (#3356): the create ends in one of three truthful outcomes.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>Makes the app-only create throw <paramref name="fault"/> after recording the id it was sent with.</summary>
+    private static Func<Guid?> FaultTheCreate(Rig rig, Exception fault, Action? beforeThrow = null)
+    {
+        Guid? attempted = null;
+        rig.AppOnly.Setup(a => a.UpdateRecordFieldsAsync(It.IsAny<string>(), It.IsAny<Guid>(),
+                It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()))
+            .Callback<string, Guid, Dictionary<string, object?>, CancellationToken, Guid?>((_, id, _, _, _) =>
+            {
+                attempted = id;
+                beforeThrow?.Invoke();
+            })
+            .ThrowsAsync(fault);
+        return () => attempted;
+    }
+
+    [Fact]
+    public async Task A_create_that_faults_after_it_may_have_landed_names_the_id_it_was_sent_with_and_sends_nothing_di183()
+    {
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        var attempted = FaultTheCreate(rig, new HttpRequestException("Dataverse answered 500", null, System.Net.HttpStatusCode.InternalServerError));
+
+        var result = await sut.ExecuteAsync(Req(), default);
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.CreateOutcomeUnknown);
+        attempted().Should().NotBeNull();
+        result.ServiceRequestId.Should().Be(attempted(), "the id was chosen before the create was sent, so the row can be named");
+        sender.Sends.Should().Be(0, "no email follows a create whose outcome is not known");
+        rig.Writes.Should().BeEmpty();
+        result.Succeeded.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_create_timeout_while_the_callers_token_is_not_cancelled_is_the_same_unknown_outcome_di183()
+    {
+        // An HttpClient timeout is a TaskCanceledException whose token is not the caller's; the commit route's token never cancels.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        var attempted = FaultTheCreate(rig, new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"));
+
+        var result = await sut.ExecuteAsync(Req(), CancellationToken.None);
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.CreateOutcomeUnknown);
+        result.ServiceRequestId.Should().Be(attempted());
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task The_callers_own_cancellation_during_the_create_still_propagates_di183()
+    {
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        using var cts = new CancellationTokenSource();
+        FaultTheCreate(rig, new OperationCanceledException(cts.Token), beforeThrow: cts.Cancel);
+
+        var act = () => sut.ExecuteAsync(Req(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("only the caller's own cancellation is not an unknown outcome");
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_check_or_owner_decision_that_faults_before_the_create_is_CreateFailed_with_no_row_named_di183()
+    {
+        // The service refuses (Unavailable, nothing written) when the owner decision faults: by its contract no create was sent.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        rig.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer"));
+
+        var result = await sut.ExecuteAsync(Req(), default);
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        result.ServiceRequestId.Should().BeNull("nothing was written, so there is no row to name");
+        rig.AppOnly.Verify(a => a.UpdateRecordFieldsAsync(It.IsAny<string>(), It.IsAny<Guid>(),
+            It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()), Times.Never);
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_create_with_no_request_to_make_it_in_is_CreateFailed_not_an_unknown_outcome_di183()
+    {
+        var sender = new FakeSender();
+        var rig = new Rig();
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), rig.Ownership.Object, sender,
+            new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
+
+        var result = await sut.ExecuteAsync(Req(), default);
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        result.ServiceRequestId.Should().BeNull();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_known_refusal_keeps_its_Refused_outcome_di183()
+    {
+        // A secure matter owner is refused by the service (not a fault): Refused, never CreateFailed or unknown.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender, secure: true);
+
+        var result = await sut.ExecuteAsync(Req(), default);
+
+        result.Outcome.Should().Be(BudgetInquiryOutcome.Refused);
+        result.ServiceRequestId.Should().BeNull();
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
     /// <summary>Captures what the executor logs (level and rendered text).</summary>
     private sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger<BudgetInquiryExecutor>
     {

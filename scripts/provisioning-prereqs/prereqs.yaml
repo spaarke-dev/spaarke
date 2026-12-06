@@ -31,9 +31,11 @@
 # increment `manifest_version` for content changes only.
 
 schema_version: 1
-manifest_version: 16
-last_updated: 2026-11-23
+manifest_version: 17
+last_updated: 2026-12-01
 author_task: customer-provisioning-orchestration-r1 / task 202
+# manifest_version 17 (2026-12-01, eBilling #2232 / #1915): PRQ-S-03 also checks Microsoft.Security - a prod eBilling stamp
+# deploys Microsoft.Security/defenderForStorageSettings (modules/ebilling-file-store.bicep); H1's default list gained it too.
 # manifest_version 16 (2026-11-23, customer-provisioning-orchestration-r1 ISS-030 / #2925): PRQ-C-03 no longer fails an upgrade
 # or resume run. checkNameAvailability / checkDomainAvailability report every existing name unavailable, the stamp's own
 # resources included (ACME 2026-11-20 failed on spaarke-acme-prod-sbus, sprkacmeprodsa, sprk-acme-prod-docintel and
@@ -347,7 +349,7 @@ prereqs:
     scope: once_per_customer
     frequency: once per sub (fresh subs)
     owner: Spaarke platform admin
-    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.EventGrid and Microsoft.Communication are the ACS chat module and Microsoft.SignalRService the SignalR module, both conditional) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
+    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.EventGrid and Microsoft.Communication are the ACS chat module and Microsoft.SignalRService the SignalR module, both conditional; Microsoft.Security is the eBilling file store's Defender for Storage settings on a prod stamp) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
     check_recipe:
       cli: |
         set -o pipefail
@@ -355,7 +357,8 @@ prereqs:
         # Mirrors SubscriptionReadinessOptions.RequiredResourceProviders (H1) minus Microsoft.ManagedServices (Model 2 Lighthouse) - change both together.
         for ns in Microsoft.Web Microsoft.Storage Microsoft.KeyVault Microsoft.CognitiveServices Microsoft.Search \
                   Microsoft.ServiceBus Microsoft.Cache Microsoft.DocumentDB Microsoft.OperationalInsights \
-                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.EventGrid Microsoft.SignalRService Microsoft.Communication; do
+                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.EventGrid Microsoft.SignalRService Microsoft.Communication \
+                  Microsoft.Security; do
           st=$(az provider show --namespace "$ns" --subscription {stampSubscriptionId} --query registrationState -o tsv | tr -d '\r')
           if [ "$st" != "Registered" ]; then echo "NOT_REGISTERED: $ns='${st:-<none>}'"; failed=1; fi
         done
@@ -804,7 +807,7 @@ prereqs:
     related_findings: [F1, F4, L-o1-model-status-lexicon]
 
   - id: PRQ-C-03
-    name: Global resource-name availability (SB namespace, Cog Svc subdomain, Storage account)
+    name: Global resource-name availability (SB namespace, Cog Svc subdomains, Storage accounts)
     scope: once_per_customer
     frequency: per run (Step 2 preflight)
     owner: Spaarke platform admin
@@ -814,12 +817,16 @@ prereqs:
         set -o pipefail
         tok=$(az account get-access-token --resource https://management.azure.com/ --query accessToken -o tsv | tr -d '\r') || exit 1
         [ -n "$tok" ] || { echo "no ARM access token - az login first"; exit 1; }
-        # Names mirror infrastructure/bicep/customer.bicep (serviceBusName, storageAccountName, openAi/docIntelligence/contentSafety names).
+        # Names mirror infrastructure/bicep/customer.bicep (serviceBusName, storageAccountName, ebillingStorageAccountName,
+        # openAi/docIntelligence/contentSafety/contentUnderstanding names). The eBilling names (the `bill` storage account and the
+        # `cu` subdomain) are deployed only when intake ebillingEnabled is true; this recipe cannot see intake, so it checks them
+        # always - they are deterministic, and a stamp that later turns eBilling on needs them free.
         # The stamp's own resource group is customer.bicep's resourceGroupName (rg-spaarke-{customerId}-{env}) - the same group H2a
         # (ArmResourceNameAvailabilityProbe) reads. Each Cognitive Services account is named exactly its customSubDomainName.
         rg="rg-spaarke-{customerId}-{stampEnvironment}"
         sb="spaarke-{customerId}-{stampEnvironment}-sbus"
         sa=$(printf 'sprk%s%ssa' '{customerId}' '{stampEnvironment}' | tr 'A-Z' 'a-z' | cut -c1-24)
+        bill=$(printf 'sprk%s%sbill' '{customerId}' '{stampEnvironment}' | tr 'A-Z' 'a-z' | cut -c1-24)
         # checkNameAvailability / checkDomainAvailability report EVERY existing name as unavailable, including the stamp's own
         # resources, so on an upgrade run an unavailable name is read at its expected resource ID in the stamp's resource group
         # (T186 L23, same rule as H2a): 200 = ours (pass), 404 = another tenant holds the name (collision), anything else fails.
@@ -845,14 +852,16 @@ prereqs:
         }
         failed=0
         post "Service Bus namespace $sb" "https://management.azure.com/subscriptions/{stampSubscriptionId}/providers/Microsoft.ServiceBus/checkNameAvailability?api-version=2022-10-01-preview" "{\"name\":\"$sb\",\"type\":\"Microsoft.ServiceBus/namespaces\"}" nameAvailable "Microsoft.ServiceBus/namespaces/$sb" 2022-10-01-preview || failed=1
-        post "Storage account $sa" "https://management.azure.com/subscriptions/{stampSubscriptionId}/providers/Microsoft.Storage/checkNameAvailability?api-version=2023-01-01" "{\"name\":\"$sa\",\"type\":\"Microsoft.Storage/storageAccounts\"}" nameAvailable "Microsoft.Storage/storageAccounts/$sa" 2023-01-01 || failed=1
-        for kind in openai docintel contentsafety; do
+        for acct in "$sa" "$bill"; do
+          post "Storage account $acct" "https://management.azure.com/subscriptions/{stampSubscriptionId}/providers/Microsoft.Storage/checkNameAvailability?api-version=2023-01-01" "{\"name\":\"$acct\",\"type\":\"Microsoft.Storage/storageAccounts\"}" nameAvailable "Microsoft.Storage/storageAccounts/$acct" 2023-01-01 || failed=1
+        done
+        for kind in openai docintel contentsafety cu; do
           n="sprk-{customerId}-{stampEnvironment}-$kind"
           post "Cognitive Services subdomain $n" "https://management.azure.com/subscriptions/{stampSubscriptionId}/providers/Microsoft.CognitiveServices/checkDomainAvailability?api-version=2023-05-01" "{\"subdomainName\":\"$n\",\"type\":\"Microsoft.CognitiveServices/accounts\"}" isSubdomainAvailable "Microsoft.CognitiveServices/accounts/$n" 2024-10-01 || failed=1
         done
         [ "$failed" = 0 ] || exit 1
         echo ok
-      expect: "`ok` - the stamp's Service Bus namespace, storage account and the three Cognitive Services subdomains (openai, docintel, contentsafety) are each either available or already this stamp's own resource. A name Azure reports unavailable is read at its expected ID in `rg-spaarke-{customerId}-{stampEnvironment}`: HTTP 200 prints `OWNED <label>` and passes (safe on an upgrade or resume run); HTTP 404 prints `UNAVAILABLE <label>: <Azure's reason>` (another tenant holds the name) and the recipe exits 1; any other status prints it and exits 1"
+      expect: "`ok` - the stamp's Service Bus namespace, its two storage accounts (the main `sa` one and the eBilling file store's `bill` one) and the four Cognitive Services subdomains (openai, docintel, contentsafety, cu - the eBilling Content Understanding account) are each either available or already this stamp's own resource. A name Azure reports unavailable is read at its expected ID in `rg-spaarke-{customerId}-{stampEnvironment}`: HTTP 200 prints `OWNED <label>` and passes (safe on an upgrade or resume run); HTTP 404 prints `UNAVAILABLE <label>: <Azure's reason>` (another tenant holds the name) and the recipe exits 1; any other status prints it and exits 1"
     remediation: "Adjust resource base name in bicepparam. Reserved suffixes to avoid: `-sb` (Service Bus namespace). A name that is unavailable and absent from the stamp's resource group is held elsewhere (another tenant, or a soft-deleted Cognitive Services account - purge it with `az cognitiveservices account purge`)."
     related_findings: [F10]
 

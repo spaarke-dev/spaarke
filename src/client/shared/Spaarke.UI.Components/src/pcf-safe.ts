@@ -60,6 +60,9 @@ export type {
   PositionedNode,
   PositionedEdge,
 } from './hooks/useForceSimulation';
+// Live PCF theme (FR-16): useState/useEffect only — React 16-safe (ADR-022).
+export { usePcfTheme } from './hooks/usePcfTheme';
+export type { UsePcfThemeResult } from './hooks/usePcfTheme';
 // Note: useSseStream is React 18+ only (uses SprkChat internals) — NOT pcf-safe
 
 // ─── Services (no React dependency) ────────────────────────────────────────

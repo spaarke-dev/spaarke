@@ -199,6 +199,7 @@ npm run build
 | CreateEventWizard | `dist/index.html` → `sprk_createeventwizard` | `Deploy-WizardCodePages.ps1` |
 | CreateTodoWizard | `dist/index.html` → `sprk_createtodowizard` | `Deploy-WizardCodePages.ps1` |
 | CreateWorkAssignmentWizard | `dist/index.html` → `sprk_createworkassignmentwizard` | `Deploy-WizardCodePages.ps1` |
+| RecordDecisions | `dist/index.html` → `sprk_recorddecisions` (dialog over a model-driven form, launched by `sprk_recorddecisions_launcher.js`) | `Deploy-WizardCodePages.ps1` |
 | SummarizeFilesWizard | `dist/index.html` → `sprk_summarizefileswizard` | `Deploy-WizardCodePages.ps1` |
 | FindSimilarCodePage | `dist/index.html` → `sprk_findsimilar` | `Deploy-WizardCodePages.ps1` |
 | DocumentUploadWizard | `dist/index.html` → `sprk_documentuploadwizard` | `Deploy-WizardCodePages.ps1` |

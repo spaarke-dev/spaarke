@@ -56,6 +56,11 @@ export interface SearchResultsGridProps {
   isLoadingMore: boolean;
   /** Whether more results are available. */
   hasMore: boolean;
+  /**
+   * True when loading stopped after several pages in a row brought nothing the user can open, while the search may
+   * have more (#3422). The grid says the list is incomplete instead of presenting it as all there is.
+   */
+  searchStoppedEarly?: boolean;
   /** Active search domain tab (used for empty-state messaging). */
   activeDomain: SearchDomain;
   /** Column definitions from useSearchViewDefinitions (IDatasetColumn shape). */
@@ -107,10 +112,11 @@ function renderByDataType(value: unknown, dataType: string): string {
     case 'Currency': {
       const num = typeof value === 'number' ? value : Number(value);
       if (isNaN(num)) return String(value);
+      // A search result carries no ISO currency code, so the amount is the plain number (locale grouping, two decimals)
+      // with no symbol: never a guessed currency (#3046; the shared DataGrid's rule for a row with no code).
       return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
         minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
       }).format(num);
     }
     case 'StringArray': {
@@ -207,6 +213,7 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
   isLoading,
   isLoadingMore,
   hasMore,
+  searchStoppedEarly = false,
   activeDomain,
   columns,
   onLoadMore,
@@ -342,9 +349,13 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
       <div className={styles.root}>
         <div className={styles.emptyState}>
           <Text size={400} weight="semibold">
-            No results found
+            {searchStoppedEarly ? 'No results you can open yet' : 'No results found'}
           </Text>
-          <Text size={200}>Try adjusting your search query or filters for {activeDomain}</Text>
+          <Text size={200}>
+            {searchStoppedEarly
+              ? `None of the results searched so far are ones you can open. Refine your search query or filters for ${activeDomain}.`
+              : `Try adjusting your search query or filters for ${activeDomain}`}
+          </Text>
         </div>
       </div>
     );
@@ -414,6 +425,13 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
         {isLoadingMore && (
           <div className={styles.loadMoreContainer}>
             <Spinner size="small" label="Loading more results..." />
+          </div>
+        )}
+
+        {/* #3422: loading stopped while the search may have more */}
+        {searchStoppedEarly && !isLoadingMore && (
+          <div className={styles.loadMoreContainer}>
+            <Text size={200}>More results may exist. Refine your search query or filters to see them.</Text>
           </div>
         )}
 

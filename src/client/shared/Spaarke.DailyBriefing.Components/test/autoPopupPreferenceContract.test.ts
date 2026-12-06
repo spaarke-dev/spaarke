@@ -4,7 +4,7 @@
  * Background:
  *   The standalone LegalWorkspace `useDailyDigestAutoPopup` hook
  *   (`src/solutions/LegalWorkspace/src/hooks/useDailyDigestAutoPopup.ts`)
- *   reads the SAME `sprk_userpreference` row that the in-widget
+ *   reads the SAME `sprk_userpreferences` row that the in-widget
  *   `PreferencesDropdown` writes via `saveDigestPreferences`. The hook
  *   intentionally inlines its own copy of the preference type ID rather than
  *   depending on `@spaarke/daily-briefing-components` directly (LegalWorkspace
@@ -36,7 +36,7 @@ import {
   type RetrieveMultipleResult,
   type WebApiEntity,
 } from '../src/types/notifications';
-import { fetchDigestPreferences } from '../src/services/preferencesService';
+import { fetchDigestPreferences, saveDigestPreferences } from '../src/services/preferencesService';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -94,10 +94,10 @@ describe('autoPopup preference — schema contract (FR-17d)', () => {
         autoPopup: true,
       };
       const entity: WebApiEntity = {
-        sprk_userpreferenceid: 'rec-1',
+        sprk_userpreferencesid: 'rec-1',
         sprk_preferencetype: PREFERENCE_TYPE_DAILY_DIGEST,
         sprk_preferencevalue: JSON.stringify(stored),
-        _sprk_user_value: USER_ID,
+        _sprk_userid_value: USER_ID,
         createdon: '2026-06-26T00:00:00Z',
         modifiedon: '2026-06-26T00:00:00Z',
       };
@@ -120,10 +120,10 @@ describe('autoPopup preference — schema contract (FR-17d)', () => {
         autoPopup: false,
       };
       const entity: WebApiEntity = {
-        sprk_userpreferenceid: 'rec-2',
+        sprk_userpreferencesid: 'rec-2',
         sprk_preferencetype: PREFERENCE_TYPE_DAILY_DIGEST,
         sprk_preferencevalue: JSON.stringify(stored),
-        _sprk_user_value: USER_ID,
+        _sprk_userid_value: USER_ID,
         createdon: '2026-06-26T00:00:00Z',
         modifiedon: '2026-06-26T00:00:00Z',
       };
@@ -159,10 +159,10 @@ describe('autoPopup preference — schema contract (FR-17d)', () => {
     it('returns autoPopup=true (default) when raw value is empty / malformed', async () => {
       const webApi = makeWebApi();
       const entity: WebApiEntity = {
-        sprk_userpreferenceid: 'rec-3',
+        sprk_userpreferencesid: 'rec-3',
         sprk_preferencetype: PREFERENCE_TYPE_DAILY_DIGEST,
         sprk_preferencevalue: '{ malformed json',
-        _sprk_user_value: USER_ID,
+        _sprk_userid_value: USER_ID,
       };
       (webApi.retrieveMultipleRecords as jest.Mock).mockResolvedValue({
         entities: [entity],
@@ -175,5 +175,38 @@ describe('autoPopup preference — schema contract (FR-17d)', () => {
         expect(result.data.preferences.autoPopup).toBe(true);
       }
     });
+  });
+});
+
+describe('sprk_userpreferences table names (as on dev and in SpaarkeMaster/Entities/sprk_UserPreferences)', () => {
+  it('fetchDigestPreferences queries sprk_userpreferences by _sprk_userid_value and reads sprk_userpreferencesid', async () => {
+    const webApi = makeWebApi();
+    (webApi.retrieveMultipleRecords as jest.Mock).mockResolvedValue({
+      entities: [{ sprk_userpreferencesid: 'rec-9', sprk_preferencevalue: '{}' }],
+    } as RetrieveMultipleResult);
+
+    const result = await fetchDigestPreferences(webApi, USER_ID);
+
+    const [entity, query] = (webApi.retrieveMultipleRecords as jest.Mock).mock.calls[0];
+    expect(entity).toBe('sprk_userpreferences');
+    expect(query).toContain(`_sprk_userid_value eq ${USER_ID}`);
+    expect(query).toMatch(/\$select=sprk_userpreferencesid,/);
+    expect(result.success && result.data.recordId).toBe('rec-9');
+  });
+
+  it('saveDigestPreferences updates sprk_userpreferences, or creates one bound through sprk_UserId', async () => {
+    const webApi = makeWebApi();
+    (webApi.updateRecord as jest.Mock).mockResolvedValue({ id: 'rec-1' });
+    (webApi.createRecord as jest.Mock).mockResolvedValue({ id: 'rec-new' });
+    (webApi.retrieveMultipleRecords as jest.Mock).mockResolvedValue({ entities: [] } as RetrieveMultipleResult);
+
+    await saveDigestPreferences(webApi, USER_ID, DEFAULT_DAILY_DIGEST_PREFERENCES, 'rec-1');
+    expect(webApi.updateRecord).toHaveBeenCalledWith('sprk_userpreferences', 'rec-1', expect.any(Object));
+
+    await saveDigestPreferences(webApi, USER_ID, DEFAULT_DAILY_DIGEST_PREFERENCES);
+    expect(webApi.createRecord).toHaveBeenCalledWith(
+      'sprk_userpreferences',
+      expect.objectContaining({ 'sprk_UserId@odata.bind': `/systemusers(${USER_ID})` })
+    );
   });
 });

@@ -75,8 +75,8 @@ public class FeatureRolePrivilegeGuardTests
     private const string Bff = "src/server/api/Sprk.Bff.Api/";
     private const string ChildCreate = Bff + "Api/ChildRecordEndpoints.cs:70-85,279-286; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90";
 
-    /// <summary>The typed event route's regarding check: AppendTo (event.attach_regarding) on the record the body names, which is one
-    /// of the eight regarding types.</summary>
+    /// <summary>The typed event route's regarding check: Read and AppendTo (event.attach_regarding; Read since #3181, because the create
+    /// copies the record's name and number) on the record the body names, which is one of the eight regarding types.</summary>
     private const string EventRegarding = Bff + "Api/Events/EventEndpoints.cs:131,378-405; src/server/shared/Spaarke.Dataverse/Models.cs:1439-1449; "
         + "src/server/shared/Spaarke.Core/Auth/OperationAccessPolicy.cs:255";
 
@@ -84,6 +84,13 @@ public class FeatureRolePrivilegeGuardTests
     [
         "prvAppendTosprk_Project", "prvAppendTosprk_Matter", "prvAppendTosprk_Invoice", "prvAppendTosprk_analysis", "prvAppendToAccount",
         "prvAppendToContact", "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_Budget",
+    ];
+
+    /// <summary>The Read half of the same check (#3181, owner D-3181), on the same eight tables.</summary>
+    private static readonly string[] EventRegardingRead =
+    [
+        "prvReadsprk_Project", "prvReadsprk_Matter", "prvReadsprk_Invoice", "prvReadsprk_analysis", "prvReadAccount",
+        "prvReadContact", "prvReadsprk_WorkAssignment", "prvReadsprk_Budget",
     ];
 
     /// <summary>The playbook Read (RetrievePrincipalAccess on the row, unless public) and the scope Reads (a Record-path Read on each
@@ -126,6 +133,18 @@ public class FeatureRolePrivilegeGuardTests
         "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_Event", "prvAppendTosprk_Budget", "prvAppendTosprk_ReportCard",
         "prvAppendTosprk_analysis", "prvAppendTosprk_Organization", "prvAppendToAccount", "prvAppendToContact",
     ];
+
+    /// <summary>Read on every regarding table a communication task can be filed under (the twelve of
+    /// <see cref="CommunicationRegardingAppendTo"/>): the create-task routes ask Read with AppendTo (#3317).</summary>
+    private static readonly string[] CommunicationRegardingRead =
+    [
+        "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_Invoice", "prvReadsprk_ServiceRequest",
+        "prvReadsprk_WorkAssignment", "prvReadsprk_Event", "prvReadsprk_Budget", "prvReadsprk_ReportCard",
+        "prvReadsprk_analysis", "prvReadsprk_Organization", "prvReadAccount", "prvReadContact",
+    ];
+
+    private const string CommCreateTaskRegarding = Bff + "Api/Filters/CommunicationRecordAuthorizationFilter.cs:720-733; "
+        + Bff + "Services/Ai/Nodes/ActionCore/TaskActionCore.cs:225,397-410";
 
     private const string CommSendRegarding = Bff + "Api/Filters/CommunicationRecordAuthorizationFilter.cs:650-706,779-787; "
         + Bff + "Services/Communication/Engine/RegardingFieldMap.cs:14-27; " + Bff + "Services/Communication/RegardingNameFields.cs:70-85";
@@ -263,6 +282,9 @@ public class FeatureRolePrivilegeGuardTests
         // Office add-in path posts it, so both role sets the doc names are held to every type.
         .. For("Event (typed route)", [Core], "Deep", EventRegarding, EventRegardingAppendTo),
         .. For("Event (typed route, Office Add In User)", [Basic, Office], "Deep", EventRegarding, EventRegardingAppendTo),
+        // Read on the regarding record (#3181, owner D-3181): the create copies its name and number, so the check asks Read as well.
+        .. For("Event (typed route, regarding Read)", [Core], "Deep", EventRegarding, EventRegardingRead),
+        .. For("Event (typed route, Office Add In User, regarding Read)", [Basic, Office], "Deep", EventRegarding, EventRegardingRead),
 
         // Office add-in: save (POST /api/office/save) asks AppendTo on the target record; the document is created by the service.
         .. For("Office save", [Core], "Deep", Bff + "Api/Office/OfficeEndpoints.cs:185-194; " + Bff + "Api/Filters/EntityAccessFilter.cs:94,115-155,273-282",
@@ -351,6 +373,13 @@ public class FeatureRolePrivilegeGuardTests
         .. For("Communication re-file (Basic User)", [Basic], "Deep", CommRefileOwn, "prvWritesprk_Communication", "prvReadsprk_Communication"),
         .. For("Communication re-file (Basic User)", [Basic], "Deep", CommRefileRegarding, CommunicationRegardingAppendTo),
         .. For("Communication re-file (Basic User)", [Basic], "Deep", CommRefileAppend, "prvAppendsprk_Communication"),
+
+        // Communication create-task (POST /api/communications/{id}/create-task and .../proposals/{reviewLogId}/create-task/apply):
+        // the filter asks Read AND AppendTo on the regarding record as the caller (#3317, the owner's D-3181 rule: the create copies
+        // the record's name onto the task app-only), then Create on sprk_event. Regarding records are team-owned (I-6): Deep.
+        .. For("Communication create-task", [Core], "Deep", CommCreateTaskRegarding, CommunicationRegardingRead),
+        .. For("Communication create-task", [Core], "Deep", CommCreateTaskRegarding, CommunicationRegardingAppendTo),
+        .. For("Communication create-task", [Core], "Basic", Bff + "Api/Filters/CommunicationRecordAuthorizationFilter.cs:732", "prvCreatesprk_Event"),
 
         // Summarize Files, an unfiled document (POST /api/v1/documents, unified-access-control-r2 PR #2577): the endpoint asks Create on
         // sprk_document as the caller before the app-only write. The new row is owned by the caller's business-unit team, and Core User
@@ -648,6 +677,30 @@ public class FeatureRolePrivilegeGuardTests
         // on a Spaarke table: Basic User is read-only there (BasicUserIsReadOnlyOnSpaarkeTables), so there is no rule here for it.
         new("Invoice line (sprk_billingevent) create: none, by design (BFF-written, ebilling D-18)",
             ["prvCreatesprk_BillingEvent"], [], "projects/ebilling-r1/notes/decisions-log.md:24"),
+        // #3245 (owner 2026-11-26): the BFF sets a record's owner as the app (D-11), so a person role's own Assign has no product use;
+        // its only effect is a hand reassignment off the team owner, which the reconciler reports but does not move back. The kept
+        // Assign grants are AI Analysis Admin (admin-trusted, UAC rounds 124/127), Core User on sprk_Event (the rule below) and the
+        // Ontology Administrator's Signal Assign (ontology D-160, kept by the owner); the writer's are not person-role grants.
+        new("Assign on Spaarke tables: no person role reassigns these records by hand; the BFF sets owners as the app (#3245, owner 2026-11-26)",
+            [
+                "prvAssignsprk_Agreement", "prvAssignsprk_analysis", "prvAssignsprk_billingexport", "prvAssignsprk_Budget",
+                "prvAssignsprk_Communication", "prvAssignsprk_CommunicationAccount", "prvAssignsprk_CommunicationAttachment",
+                "prvAssignsprk_CommunicationChannelRef", "prvAssignsprk_CommunicationParticipant", "prvAssignsprk_CommunicationThread",
+                "prvAssignsprk_Document", "prvAssignsprk_externalidentifier", "prvAssignsprk_Invoice", "prvAssignsprk_invoiceapproval",
+                "prvAssignsprk_invoicesubmission", "prvAssignsprk_KPIAssessment", "prvAssignsprk_Matter", "prvAssignsprk_Memo",
+                "prvAssignsprk_NavItem", "prvAssignsprk_notificationoutbox", "prvAssignsprk_Project", "prvAssignsprk_Report",
+                "prvAssignsprk_ServiceRequest", "prvAssignsprk_Todo", "prvAssignsprk_WorkAssignment",
+                "prvAssignsprk_AttachmentArtifact", "prvAssignsprk_EmailArtifact", "prvAssignsprk_ProcessingJob",
+                "prvAssignsprk_analysischatmessage", "prvAssignsprk_analysisemailmetadata", "prvAssignsprk_analysisworkingversion",
+            ],
+            [AiAdmin],
+            "projects/unified-access-control-r2/notes/assign-privilege-audit-2026-11-26.md"),
+        // The one person-role Assign with a product use: naming someone else as a communication task's owner asks the caller's
+        // Assign on sprk_event (CommunicationRecordAuthorizationFilter.AuthorizeTaskCreateAsync). Core User carries it.
+        new("Assign on sprk_event: Core User only, for the communication create-task routes (#3245, owner 2026-11-26)",
+            ["prvAssignsprk_Event"], [Core],
+            "src/server/api/Sprk.Bff.Api/Api/Filters/CommunicationRecordAuthorizationFilter.cs:721; "
+            + "projects/unified-access-control-r2/notes/assign-privilege-audit-2026-11-26.md"),
     ];
 
     /// <summary>A rule that the named roles hold <paramref name="Privileges"/> at no more than <paramref name="MaxDepth"/> (a ceiling;
@@ -2061,10 +2114,12 @@ public class FeatureRolePrivilegeGuardTests
     {
         var removals = LoadRemovals(RuledChangesPath);
         var changes = LoadRuledChanges(RuledChangesPath);
-        // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables) and the 5 of ISS028 (correction rows: native write hardening)
-        Assert.Equal(86, removals.Count);
+        // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
+        // hardening) and the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26)
+        Assert.Equal(124, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
+        Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2203,9 +2258,12 @@ public class FeatureRolePrivilegeGuardTests
 
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
-    /// None now: ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list.</summary>
+    /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. None now.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
-        new Dictionary<string, Version>(StringComparer.Ordinal);
+        new Dictionary<string, Version>(StringComparer.Ordinal)
+        {
+        };
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
     /// rule as <see cref="PendingNextReleaseRemovalGaps"/> for the config's <c>changes</c>: the published files are not edited, so the next
@@ -2376,7 +2434,8 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        Assert.Empty(PendingNextReleaseRemovalGaps); // ISS028 left the list when 1.3.2.0 carried it
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. None pending now.
+        Assert.Equal(Array.Empty<string>(), PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
         var removals = allRemovals.Where(r => !PendingNextReleaseRemovalGaps.ContainsKey(r.Gap)).ToList();
@@ -2431,7 +2490,7 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (no gap is pending now)
+        // must-not-fire: the real files and list (no gap is pending; 1.3.4.0 carries ASSIGN-3245)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
         // The controls below replay ISS028's history, so they keep firing while no gap is pending: raised against 1.3.1.0, before

@@ -79,6 +79,8 @@ export interface SearchFilterPaneProps {
   isLoadingSearchIndexes: boolean;
   /** Called when the user selects a different Search Index row. */
   onSelectSearchIndex: (row: AiSearchIndexRow) => void;
+  /** Label of the searched kind of record when no index of it is in the list (#3195). */
+  unindexedDomainLabel?: string;
   /** Current filter state */
   filters: SearchFilters;
   /** Callback when any filter value changes */
@@ -123,8 +125,8 @@ const useStyles = makeStyles({
     height: '100%',
     borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundColor: tokens.colorNeutralBackground2,
-    overflowY: 'auto',
-    overflowX: 'hidden',
+    // The fields scroll inside `body`; the pane itself does not, so the action row stays in view.
+    overflow: 'hidden',
     transitionProperty: 'width, min-width, padding',
     transitionDuration: TRANSITION_DURATION,
     transitionTimingFunction: 'ease-in-out',
@@ -207,11 +209,22 @@ const useStyles = makeStyles({
     width: '100%',
     minWidth: 0,
   },
+  /** The fields between the title and the action row: the only part of the pane that scrolls. */
+  body: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    overflowX: 'hidden',
+  },
+  /** Search + Cancel, pinned below the scrolling fields so they show whatever the pane's height. */
   actionRow: {
     display: 'flex',
+    flexShrink: 0,
     justifyContent: 'flex-end',
     columnGap: tokens.spacingHorizontalS,
-    marginTop: tokens.spacingVerticalM,
+    paddingTop: tokens.spacingVerticalM,
+    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
   },
 });
 
@@ -225,6 +238,7 @@ export const SearchFilterPane: React.FC<SearchFilterPaneProps> = ({
   selectedSearchIndexId,
   isLoadingSearchIndexes,
   onSelectSearchIndex,
+  unindexedDomainLabel,
   filters,
   onFiltersChange,
   onSearch,
@@ -349,150 +363,155 @@ export const SearchFilterPane: React.FC<SearchFilterPaneProps> = ({
         />
       </div>
 
-      {/* Search Index dropdown (replaces the prior 4-domain ToggleButton grid) */}
-      <div className={styles.searchIndexSection}>
-        <SearchIndexSelector
-          indexes={searchIndexes}
-          selectedIndexId={selectedSearchIndexId}
-          isLoading={isLoadingSearchIndexes}
-          onSelectIndex={onSelectSearchIndex}
-        />
-      </div>
-
-      {/* Dotted divider between search index and saved searches */}
-      <div className={styles.separator} />
-
-      {/* Saved Searches */}
-      <div className={styles.savedSearchSection}>
-        <SavedSearchSelector
-          savedSearches={savedSearches}
-          currentSearchName={currentSearchName}
-          onSelectSavedSearch={onSelectSavedSearch}
-          isLoading={isSavedSearchesLoading}
-        />
-      </div>
-
-      {/* AI Search query textarea — with info popover */}
-      <div className={styles.querySection}>
-        <div className={styles.labelRow}>
-          <Label className={styles.fieldLabel}>AI Search</Label>
-          <InfoPopover ariaLabel="About AI search">
-            Describe what you&apos;re looking for in natural language. The semantic search engine interprets meaning,
-            not just keywords. Press <strong>Ctrl+Enter</strong> to search.
-          </InfoPopover>
-        </div>
-        <Textarea
-          className={styles.queryTextarea}
-          placeholder="Describe what you're looking for..."
-          value={query}
-          onChange={(_ev, data) => onQueryChange(data.value)}
-          onKeyDown={handleQueryKeyDown}
-          resize="vertical"
-          rows={6}
-          aria-label="AI search query"
-        />
-      </div>
-
-      {/* Dashed separator between query and filters */}
-      <div className={styles.separator} />
-
-      {/* Document Type Filter (Documents domain only) */}
-      {showDocumentTypeFilter && (
-        <div className={styles.filterSection}>
-          <FilterDropdown
-            label="Document Type"
-            options={filterOptions.documentTypes}
-            selectedValues={filters.documentTypes}
-            onChange={handleDocumentTypesChange}
+      {/* The fields scroll here; the action row below stays pinned. */}
+      <div className={styles.body}>
+        {/* Search Index dropdown (replaces the prior 4-domain ToggleButton grid) */}
+        <div className={styles.searchIndexSection}>
+          <SearchIndexSelector
+            indexes={searchIndexes}
+            selectedIndexId={selectedSearchIndexId}
+            isLoading={isLoadingSearchIndexes}
+            onSelectIndex={onSelectSearchIndex}
+            unindexedDomainLabel={unindexedDomainLabel}
           />
         </div>
-      )}
 
-      {/* File Type Filter (Documents domain only) */}
-      {showFileTypeFilter && (
-        <div className={styles.filterSection}>
-          <FilterDropdown
-            label="File Type"
-            options={filterOptions.fileTypes}
-            selectedValues={filters.fileTypes}
-            onChange={handleFileTypesChange}
+        {/* Dotted divider between search index and saved searches */}
+        <div className={styles.separator} />
+
+        {/* Saved Searches */}
+        <div className={styles.savedSearchSection}>
+          <SavedSearchSelector
+            savedSearches={savedSearches}
+            currentSearchName={currentSearchName}
+            onSelectSavedSearch={onSelectSavedSearch}
+            isLoading={isSavedSearchesLoading}
           />
         </div>
-      )}
 
-      {/* Matter Type Filter (Documents + Matters domains) */}
-      {showMatterTypeFilter && (
-        <div className={styles.filterSection}>
-          <FilterDropdown
-            label="Matter Type"
-            options={filterOptions.matterTypes}
-            selectedValues={filters.matterTypes}
-            onChange={handleMatterTypesChange}
-          />
-        </div>
-      )}
-
-      {/* Dotted divider between type filters and date range */}
-      <div className={styles.separator} />
-
-      {/* Date Range Filter (all domains) */}
-      <div className={styles.filterSection}>
-        <DateRangeFilter value={filters.dateRange} onChange={handleDateRangeChange} />
-      </div>
-
-      {/* Dotted divider between filters and the relocated threshold/mode */}
-      <div className={styles.separator} />
-
-      {/* Relevance Threshold (moved IN from the top-right overlay) */}
-      <div className={styles.filterSection}>
-        <div className={styles.sliderRow}>
+        {/* AI Search query textarea — with info popover */}
+        <div className={styles.querySection}>
           <div className={styles.labelRow}>
-            <Label className={styles.fieldLabel}>Relevance Threshold</Label>
-            <InfoPopover ariaLabel="About relevance threshold">
-              Hide results scoring below this percentage. Higher values keep only the most relevant results. Default
-              50%.
+            <Label className={styles.fieldLabel}>AI Search</Label>
+            <InfoPopover ariaLabel="About AI search">
+              Describe what you&apos;re looking for in natural language. The semantic search engine interprets meaning,
+              not just keywords. Press <strong>Ctrl+Enter</strong> to search.
             </InfoPopover>
           </div>
-          <Text className={styles.sliderValue}>{filters.threshold}%</Text>
+          <Textarea
+            className={styles.queryTextarea}
+            placeholder="Describe what you're looking for..."
+            value={query}
+            onChange={(_ev, data) => onQueryChange(data.value)}
+            onKeyDown={handleQueryKeyDown}
+            resize="vertical"
+            rows={6}
+            aria-label="AI search query"
+          />
         </div>
-        <Slider
-          min={0}
-          max={100}
-          value={filters.threshold}
-          onChange={handleThresholdChange}
-          aria-label="Relevance threshold"
-        />
+
+        {/* Dashed separator between query and filters */}
+        <div className={styles.separator} />
+
+        {/* Document Type Filter (Documents domain only) */}
+        {showDocumentTypeFilter && (
+          <div className={styles.filterSection}>
+            <FilterDropdown
+              label="Document Type"
+              options={filterOptions.documentTypes}
+              selectedValues={filters.documentTypes}
+              onChange={handleDocumentTypesChange}
+            />
+          </div>
+        )}
+
+        {/* File Type Filter (Documents domain only) */}
+        {showFileTypeFilter && (
+          <div className={styles.filterSection}>
+            <FilterDropdown
+              label="File Type"
+              options={filterOptions.fileTypes}
+              selectedValues={filters.fileTypes}
+              onChange={handleFileTypesChange}
+            />
+          </div>
+        )}
+
+        {/* Matter Type Filter (Documents + Matters domains) */}
+        {showMatterTypeFilter && (
+          <div className={styles.filterSection}>
+            <FilterDropdown
+              label="Matter Type"
+              options={filterOptions.matterTypes}
+              selectedValues={filters.matterTypes}
+              onChange={handleMatterTypesChange}
+            />
+          </div>
+        )}
+
+        {/* Dotted divider between type filters and date range */}
+        <div className={styles.separator} />
+
+        {/* Date Range Filter (all domains) */}
+        <div className={styles.filterSection}>
+          <DateRangeFilter value={filters.dateRange} onChange={handleDateRangeChange} />
+        </div>
+
+        {/* Dotted divider between filters and the relocated threshold/mode */}
+        <div className={styles.separator} />
+
+        {/* Relevance Threshold (moved IN from the top-right overlay) */}
+        <div className={styles.filterSection}>
+          <div className={styles.sliderRow}>
+            <div className={styles.labelRow}>
+              <Label className={styles.fieldLabel}>Relevance Threshold</Label>
+              <InfoPopover ariaLabel="About relevance threshold">
+                Hide results scoring below this percentage. Higher values keep only the most relevant results. Default
+                50%.
+              </InfoPopover>
+            </div>
+            <Text className={styles.sliderValue}>{filters.threshold}%</Text>
+          </div>
+          <Slider
+            min={0}
+            max={100}
+            value={filters.threshold}
+            onChange={handleThresholdChange}
+            aria-label="Relevance threshold"
+          />
+        </div>
+
+        {/* Search Mode (moved IN from the top-right overlay) */}
+        <div className={styles.filterSection}>
+          <div className={styles.labelRow}>
+            <Label className={styles.fieldLabel}>Search Mode</Label>
+            <InfoPopover ariaLabel="About search mode">
+              <strong>Hybrid (RRF):</strong> Combines meaning and keyword for the best overall results.
+              <br />
+              <strong>Vector Only:</strong> Pure meaning-based search — good for abstract queries.
+              <br />
+              <strong>Keyword Only:</strong> Traditional exact-word matching — good for specific terms or clause
+              numbers.
+            </InfoPopover>
+          </div>
+          <Dropdown
+            className={styles.dropdown}
+            size="small"
+            value={searchModeLabel}
+            selectedOptions={[filters.searchMode]}
+            onOptionSelect={handleSearchModeChange}
+            aria-label="Search mode"
+          >
+            {SEARCH_MODE_OPTIONS.map(opt => (
+              <Option key={opt.value} value={opt.value}>
+                {opt.label}
+              </Option>
+            ))}
+          </Dropdown>
+        </div>
       </div>
 
-      {/* Search Mode (moved IN from the top-right overlay) */}
-      <div className={styles.filterSection}>
-        <div className={styles.labelRow}>
-          <Label className={styles.fieldLabel}>Search Mode</Label>
-          <InfoPopover ariaLabel="About search mode">
-            <strong>Hybrid (RRF):</strong> Combines meaning and keyword for the best overall results.
-            <br />
-            <strong>Vector Only:</strong> Pure meaning-based search — good for abstract queries.
-            <br />
-            <strong>Keyword Only:</strong> Traditional exact-word matching — good for specific terms or clause numbers.
-          </InfoPopover>
-        </div>
-        <Dropdown
-          className={styles.dropdown}
-          size="small"
-          value={searchModeLabel}
-          selectedOptions={[filters.searchMode]}
-          onOptionSelect={handleSearchModeChange}
-          aria-label="Search mode"
-        >
-          {SEARCH_MODE_OPTIONS.map(opt => (
-            <Option key={opt.value} value={opt.value}>
-              {opt.label}
-            </Option>
-          ))}
-        </Dropdown>
-      </div>
-
-      {/* Action row — Spaarke standard pattern. */}
+      {/* Action row — Spaarke standard pattern, pinned below the scrolling fields. */}
       <div className={styles.actionRow}>
         <Button appearance="primary" size="small" onClick={handleSearch} disabled={isLoading}>
           Search

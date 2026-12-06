@@ -54,7 +54,7 @@ const row = (n: number, name: string, extra: Partial<Row> = {}): Row => ({
 const NAME_COL = 'A very long engagement letter name that cannot fit in its column at the modal width.pdf';
 
 /** The list answers `body` for the documents route; any other path fails the test loudly. */
-function listReturns(body: { value: Row[]; canCreate?: boolean; truncated?: boolean }): void {
+function listReturns(body: { value: Row[]; canCreate?: boolean; canDelete?: boolean; truncated?: boolean }): void {
   bffApiCall.mockImplementation(async (path: string) => {
     if (path.endsWith('/documents')) return body;
     throw new Error(`unexpected path ${path}`);
@@ -155,7 +155,8 @@ describe('column sizing and truncation (replaces the D-12 width classes)', () =>
     canDownload = true
   ): Promise<HTMLElement> {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => containerWidth });
-    // A writer (canCreate: true), so a caller's Delete is on offer: it is the third action button.
+    // A writer (canCreate: true) the delete route admits (canDelete: true), so a caller's Delete is on offer: it is the third
+    // action button.
     listReturns({
       value: [
         row(1, NAME_COL, {
@@ -165,6 +166,7 @@ describe('column sizing and truncation (replaces the D-12 width classes)', () =>
         }),
       ],
       canCreate: true,
+      canDelete: true,
     });
     renderLibrary({ caller, canUpload: true, canDownload });
     const body = await documentRow(NAME_COL);
@@ -475,7 +477,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
       const mine = await documentRow('Mine.pdf');
       expect(screen.queryByRole('button', { name: /Upload Document/ })).toBeNull();
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
       expect(rowAction(mine, 'Download')).toBeTruthy();
       expect(rowAction(mine, 'Version history')).toBeTruthy();
     },
@@ -483,9 +485,9 @@ describe('row actions follow the caller (hide, never disable)', () => {
   );
 
   it(
-    'must-not-fire pair: a caller who may create (canCreate: true) sees Delete on the row they created, and only that row',
+    'must-not-fire pair: a caller who may create (canCreate: true) and delete (canDelete: true) sees Delete on the row they created, and only that row',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ caller: asContact });
 
       const mine = await documentRow('Mine.pdf');
@@ -500,7 +502,11 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'a caller who may create but is not the creator of the row (a document someone else created) sees no Delete on it',
     async () => {
-      listReturns({ value: [row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE })], canCreate: true });
+      listReturns({
+        value: [row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE })],
+        canCreate: true,
+        canDelete: true,
+      });
       renderLibrary({ caller: asContact });
 
       const theirs = await documentRow('Theirs.pdf');
@@ -514,12 +520,12 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'no caller identity: no Delete on any row, whatever the list says',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ canUpload: true, caller: null });
 
       const mine = await documentRow('Mine.pdf');
       expect(rowAction(mine, 'Delete')).toBeNull();
-      expect(screen.queryAllByRole('button', { name: 'Delete' })).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: /^Delete(\s|$)/ })).toHaveLength(0);
     },
     SLOW
   );
@@ -527,7 +533,7 @@ describe('row actions follow the caller (hide, never disable)', () => {
   it(
     'a writer sees Delete only on the rows they created, and a file-less row has neither Download nor Version history',
     async () => {
-      listReturns({ value: docs(), canCreate: true });
+      listReturns({ value: docs(), canCreate: true, canDelete: true });
       renderLibrary({ canUpload: true, caller: asContact });
 
       const mine = await documentRow('Mine.pdf');
@@ -545,7 +551,9 @@ describe('row actions follow the caller (hide, never disable)', () => {
       expect(
         screen
           .queryAllByRole('button')
-          .filter(b => b.hasAttribute('disabled') && /Download|Version|Delete/.test(b.getAttribute('aria-label') ?? ''))
+          .filter(
+            b => b.hasAttribute('disabled') && /Download|[Vv]ersion|Delete/.test(b.getAttribute('aria-label') ?? '')
+          )
       ).toHaveLength(0);
     },
     SLOW
@@ -630,6 +638,38 @@ describe('an upload re-reads the list through the grid', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }, LOAD));
       await new Promise(resolve => setTimeout(resolve, 300));
       expect(listCalls()).toHaveLength(1);
+    },
+    SLOW
+  );
+});
+
+describe('row actions name their document (D-26, #2961)', () => {
+  it(
+    'each row action is named for its row: Download X, View version history for X, Delete X; the tooltip stays short',
+    async () => {
+      listReturns({
+        value: [
+          row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME }),
+          row(2, 'Other.pdf', { _sprk_createdbycontact_value: ME }),
+        ],
+        canCreate: true,
+        canDelete: true,
+      });
+      renderLibrary({ caller: asContact });
+
+      const mine = await documentRow('Mine.pdf');
+      const other = await documentRow('Other.pdf');
+      expect(within(mine).getByRole('button', { name: 'Download Mine.pdf' })).toBeTruthy();
+      expect(within(mine).getByRole('button', { name: 'View version history for Mine.pdf' })).toBeTruthy();
+      expect(within(mine).getByRole('button', { name: 'Delete Mine.pdf' })).toBeTruthy();
+      expect(within(other).getByRole('button', { name: 'Download Other.pdf' })).toBeTruthy();
+
+      // No two action buttons on the page share an accessible name.
+      const names = Array.from(document.querySelectorAll('[data-testid="datagrid-row-actions"] button')).map(b =>
+        b.getAttribute('aria-label')
+      );
+      expect(names.length).toBeGreaterThanOrEqual(6);
+      expect(new Set(names).size).toBe(names.length);
     },
     SLOW
   );

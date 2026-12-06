@@ -6,6 +6,7 @@
  */
 import * as React from 'react';
 import type { RecordSectionContext, RecordSectionId } from '../recordTemplate.types';
+import { ContactsSection } from './ContactsSection';
 import { DocumentsSection } from './DocumentsSection';
 import { FilesSection } from './FilesSection';
 import { InformationSection } from './InformationSection';
@@ -24,6 +25,7 @@ export const RECORD_SECTIONS: Readonly<Record<RecordSectionId, React.FC<RecordSe
   messages: MessagesSection,
   tasksEvents: TasksEventsSection,
   outcome: OutcomeSection,
+  contacts: ContactsSection,
 };
 
 /** Renders one section of the shown record (the modal's default `renderSection`). */

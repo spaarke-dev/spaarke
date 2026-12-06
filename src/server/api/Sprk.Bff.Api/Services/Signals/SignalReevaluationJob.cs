@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Telemetry;
 
@@ -41,6 +43,13 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// Signal and decides no episode or closure. <i>Extension</i> — the job reuses the ADR-036 seam, the validator gate, the writer
 /// and uac-r2's resolver rather than adding a scheduler or an ownership path. <i>Cost of doing nothing</i> — no Signal is ever
 /// raised, a cleared condition is never closed, and a resolved Signal can never return (FR-11, FR-15, D-13).</para>
+/// <para><b>Finance roll-up (task 232, D-230, #1767).</b> A base-derived Threshold (spend, budget or utilization of a matter or project,
+/// <see cref="SignalEvaluation.DerivedThresholdField"/>) is judged from the invoice and budget rows, while the form shows the stored roll-up
+/// columns. After this pass CREATES such a Signal (a first raise or a re-raise), it recalculates that one subject's stored roll-up through
+/// ebilling-r1's <see cref="FinanceRollupService"/> (reused, not forked; it writes with the BFF application identity, as on its own routes,
+/// and skips a write whose values are unchanged). Nothing else triggers it: an open Signal the pass leaves as it is, a closed one, a
+/// dedupe-race reconcile, a skip and every other rule write nothing to the subject (D-61). A recalculation fault is logged and never undoes
+/// or fails the Signal.</para>
 /// </remarks>
 public sealed class SignalReevaluationJob : IScheduledJob
 {
@@ -68,6 +77,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     private readonly DecisionRecordWriter _records;
     private readonly IGenericEntityService _entities;
     private readonly IDistributedCache _cache;
+    private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<SignalReevaluationJob> _logger;
 
@@ -79,6 +89,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         DecisionRecordWriter records,
         IGenericEntityService entities,
         IDistributedCache cache,
+        IServiceScopeFactory scopes,
         TimeProvider timeProvider,
         ILogger<SignalReevaluationJob> logger)
     {
@@ -89,6 +100,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _scopes = scopes ?? throw new ArgumentNullException(nameof(scopes));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -124,6 +136,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
+            // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last (the host passes its limit in the context, so the job
+            // stays host-neutral, A1 rule 7): the Console must not read a retried attempt as the outcome.
+            await RecordLastRunAsync(
+                success: false, retrying: context.Attempt < context.MaxAttempts, cancellationToken).ConfigureAwait(false);
             _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
                 "Signal re-evaluation could not read the enabled policies; nothing was evaluated this attempt (attempt={Attempt}).",
                 context.Attempt);
@@ -159,6 +175,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        await RecordLastRunAsync(success, retrying: false, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
             Success: success,
@@ -197,7 +215,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         var counts = new RunCounts();
         await EvaluatePolicyAsync(ToPolicyRow(row), counts, cancellationToken).ConfigureAwait(false);
-        return new PolicyReevaluationResult(counts.IsSuccess, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary());
+        // ISS-064: for ONE policy, "could not be evaluated here" is not a success the caller can rely on (the nightly run's tolerance of it
+        // is about the OTHER policies), so a publish that re-evaluates its own policy reports it failed.
+        return new PolicyReevaluationResult(counts.IsSuccess && counts.Unevaluable == 0, counts.SupersededClosed, counts.Written + counts.Reraised, counts.FailureSummary(), counts.Unevaluable);
     }
 
     /// <summary>The one subject a matter scope is allowed on (task 102b, D-165).</summary>
@@ -295,7 +315,33 @@ public sealed class SignalReevaluationJob : IScheduledJob
             if (lane == SignalWriter.LaneDo) counts.DoLanePolicies++;
             else counts.DecideLanePolicies++;
 
-            var evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            SignalEvaluation evaluation;
+            try
+            {
+                evaluation = await _evaluator.EvaluateAsync(spec, confinedTo?.Id, ct).ConfigureAwait(false);
+            }
+            catch (SignalPolicyUnevaluableException unevaluable)
+            {
+                // ISS-064: the policy's subject or related table, or a column its rule names, is not in THIS environment's schema (the
+                // stamp's solution is older or narrower than the policy), so it cannot be evaluated here. The evaluator throws this only
+                // from its rule reads (the subject query, the witness queries) and only for a fault naming a table or column in the
+                // rule's own read set; a fault about anything else (a catalog display column, the due-date column, a finance read, the
+                // owner derivation) is an ordinary exception and still fails the run (the catch below).
+                var missing = unevaluable.Reason;
+                counts.PoliciesEvaluated--;
+                if (lane == SignalWriter.LaneDo) counts.DoLanePolicies--;
+                else counts.DecideLanePolicies--;
+                if (counts.UnevaluablePolicies.TryAdd(policy.Code, missing))
+                {
+                    _logger.LogWarning(OntologyWriterEvents.PolicyUnevaluableInEnvironment,
+                        "Policy {PolicyCode} cannot be evaluated in this environment (a table or column it names is not in the Dataverse " +
+                        "schema); it was skipped, nothing was changed for it, and the run is not failed for it. Reason: {Reason}",
+                        policy.Code, missing);
+                }
+
+                return;
+            }
+
             if (!evaluation.PolicyValid)
             {
                 // Logged and metered by the validator gate (50301). Nothing is closed on an unknown truth value.
@@ -438,7 +484,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     "resolution time is unknown), so they stay un-raised.", policy.Code, plan.NoDatedEvidence);
             }
 
-            var closedNow = await ApplyAsync(policy, spec, plan, counts, ct).ConfigureAwait(false);
+            var closedNow = await ApplyAsync(policy, spec, plan, counts, ct, RollupSubjectOf(evaluation)).ConfigureAwait(false);
             // Last, so its conditional writes never invalidate the version this pass's own closes and reconciles were planned on.
             await RedactStoredEvidenceAsync(policy.Code, outOfScope.Count == 0 ? existing : existing.Concat(outOfScope).ToList(), counts, ct)
                 .ConfigureAwait(false);
@@ -691,9 +737,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
+    /// <param name="rollupSubject">Task 232: <c>sprk_matter</c> or <c>sprk_project</c> when the policy is a base-derived finance Threshold
+    /// (<see cref="RollupSubjectOf"/>): each subject a create here raises gets its stored roll-up recalculated. Null for every other policy.</param>
     /// <returns>Task 153: every Signal this pass closed as ConditionCleared, with the time it was closed.</returns>
     private async Task<IReadOnlyDictionary<Guid, DateTime>> ApplyAsync(
-        PolicyRow policy, SignalEvaluationPolicy spec, EpisodePlan plan, RunCounts counts, CancellationToken ct)
+        PolicyRow policy, SignalEvaluationPolicy spec, EpisodePlan plan, RunCounts counts, CancellationToken ct, string? rollupSubject = null)
     {
         // Task 145 (D-123, #1747 finding e): a Signal never carries the subject or sender of a witness in another (or an undetermined)
         // secure family. Every write below can create a row (a reconcile creates when its row is gone), so both take the filtered lines.
@@ -704,6 +752,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         // Ids of the Signals this pass actually closed. A re-file's new episode is created only when its predecessor closed.
         var closedIds = new HashSet<Guid>();
+        // Task 232: the subjects a create below raised a finance Threshold Signal for (each recalculated once, after the creates).
+        var raised = new HashSet<Guid>();
         var closedAt = new Dictionary<Guid, DateTime>();
         foreach (var signal in plan.Closes)
         {
@@ -804,10 +854,60 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 else if (!result.Created) counts.Updated++;
                 else if (create.Episode > 1) counts.Reraised++;
                 else counts.Written++;
+                // Task 232 (D-230): only a Signal this create raised. A dedupe-race reconcile (Created false) met a row another pass
+                // raised, and that pass recalculated.
+                if (result.Created && rollupSubject is not null) raised.Add(create.Hit.SubjectId);
             }).ConfigureAwait(false);
         }
 
+        if (rollupSubject is not null)
+        {
+            await RecalculateFinanceRollupsAsync(policy, rollupSubject, raised, ct).ConfigureAwait(false);
+        }
+
         return closedAt;
+    }
+
+    /// <summary>Task 232 (D-230): the subject table whose stored roll-up a raise of this evaluation's Signals recalculates: the matter or
+    /// project of a base-derived Threshold (spend, budget or utilization), else null.</summary>
+    internal static string? RollupSubjectOf(SignalEvaluation evaluation) =>
+        evaluation.DerivedThresholdField is not null
+        && evaluation.SubjectEntity is FinanceBaseValues.MatterEntity or FinanceBaseValues.ProjectEntity
+            ? evaluation.SubjectEntity
+            : null;
+
+    /// <summary>
+    /// Task 232 (D-230, #1767, #1663): recalculates the stored roll-up of each matter or project this pass raised a finance Threshold
+    /// Signal for, one record at a time, through ebilling-r1's <see cref="FinanceRollupService"/> (scoped, so resolved per pass). It is
+    /// targeted (only <paramref name="subjectIds"/>, never the policy's other subjects; D-61) and the service writes nothing when the
+    /// stored values already agree. A fault is logged as a Warning and goes no further: the Signal stays raised and the run's outcome
+    /// is unchanged (the form keeps its previous figures until the next recalculation). The caller's cancellation propagates.
+    /// </summary>
+    private async Task RecalculateFinanceRollupsAsync(PolicyRow policy, string subjectEntity, IReadOnlyCollection<Guid> subjectIds, CancellationToken ct)
+    {
+        if (subjectIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        foreach (var subjectId in subjectIds)
+        {
+            try
+            {
+                var rollup = scope.ServiceProvider.GetRequiredService<FinanceRollupService>();
+                _ = subjectEntity == FinanceBaseValues.MatterEntity
+                    ? await rollup.RecalculateMatterAsync(subjectId, ct).ConfigureAwait(false)
+                    : await rollup.RecalculateProjectAsync(subjectId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Policy {PolicyCode}: a Signal was raised on {SubjectEntity} {SubjectId}, but its stored finance roll-up could not be " +
+                    "recalculated ({ExceptionType}); the Signal stands and the form keeps its previous figures until the next recalculation.",
+                    policy.Code, subjectEntity, subjectId, ex.GetType().Name);
+            }
+        }
     }
 
     /// <summary>Task 153: how long after its close a Do-lane ConditionCleared Signal whose record could not be written or linked is still
@@ -923,6 +1023,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
             }
         }
 
+        // Task 233 (D-232, #3275): each record's privilege flag, derived from its Signal's subject and stored evidence communications through
+        // the one shared rule (WorkItemPrivilege, D-212), read app-only in ONE batched read per policy pass, failing closed.
+        var privilegeFlagged = await ClosurePrivilegeFlagsAsync(policy, candidates.Select(c => c.Signal).ToList(), ct).ConfigureAwait(false);
+
         var coreTables = new Dictionary<Guid, string?>();
         foreach (var (signal, closedOn, prior) in candidates)
         {
@@ -962,7 +1066,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     new DecisionRecordRef(signal.SubjectEntity, signal.SubjectId), core, closedOn,
                     signal.LineageRow?.GetAttributeValue<DateTime?>("createdon"),
                     AssigneeSystemUserId: assignee,
-                    PrivilegeFlagged: signal.LineageRow?.GetAttributeValue<bool?>("sprk_privilegeflagged") ?? false), ct).ConfigureAwait(false);
+                    PrivilegeFlagged: privilegeFlagged is null || privilegeFlagged.Contains(signal.Id)), ct).ConfigureAwait(false);
                 if (!result.AlreadyRecorded) recorded++;
 
                 switch (await _writer.LinkConditionClearedRecordAsync(
@@ -1024,6 +1128,45 @@ public sealed class SignalReevaluationJob : IScheduledJob
         _logger.LogInformation(
             "Policy {PolicyCode}: {Recorded} condition-cleared closure(s) recorded, {Skipped} skipped (cannot be recorded), {Failed} not recorded this pass (of {Candidates}).",
             policy.Code, recorded, skipped, failed, candidates.Count);
+    }
+
+    /// <summary>
+    /// Ontology task 233 (D-232, #3275, DI-177): which of these closures' Decision Records are privilege-flagged. The rule the commit route
+    /// uses (D-212, task 225): a closed Signal's subject, when it is a communication, and every communication its stored
+    /// <c>sprk_evidencerefs</c> names (<see cref="WorkItemPrivilege.SourcesOf"/>), judged by
+    /// <see cref="WorkItemPrivilege.FlaggedAppOnlyAsync{TKey}"/> with the job's application identity (the nightly has no caller). Never
+    /// <c>sprk_signal.sprk_privilegeflagged</c> (DI-64: nothing writes it). One batched read per policy pass (none when no closure names a
+    /// communication). Fails closed: a Signal whose evidence was not read is undetermined, and a fault returns null (every record flagged).
+    /// Record accuracy only (ADR-015): nothing branches on it, and the closure is never held back by it. Read app-only, the flag reflects the
+    /// application's view of every evidence communication: false tells a reader of the record that its communications are not classified
+    /// privileged. The communication ids are already in the Signal's stored evidence refs.
+    /// </summary>
+    private async Task<IReadOnlySet<Guid>?> ClosurePrivilegeFlagsAsync(PolicyRow policy, IReadOnlyList<ExistingSignal> signals, CancellationToken ct)
+    {
+        if (signals.Count == 0)
+        {
+            return new HashSet<Guid>();
+        }
+
+        var sources = signals
+            .DistinctBy(s => s.Id)
+            .ToDictionary(s => s.Id, s => s.LineageRow is { } row
+                ? WorkItemPrivilege.SourcesOf(s.SubjectEntity, s.SubjectId, row.GetAttributeValue<string>(SignalSuppressionService.EvidenceColumn))
+                : WorkItemPrivilegeSources.Unknown);
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var privilege = scope.ServiceProvider.GetRequiredService<WorkItemPrivilege>();
+            return await privilege.FlaggedAppOnlyAsync(_entities, sources, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // FlaggedAppOnlyAsync answers its own read faults; this is the defensive net (fail closed, D-212).
+            _logger.LogWarning(
+                "Policy {PolicyCode}: the privilege flag of {Count} condition-cleared closure record(s) could not be derived ({ExceptionType}); each is flagged.",
+                policy.Code, signals.Count, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>
@@ -1231,17 +1374,17 @@ public sealed class SignalReevaluationJob : IScheduledJob
     {
         var duration = _timeProvider.GetElapsedTime(started);
         var now = _timeProvider.GetUtcNow();
-        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction());
+        OntologyWriterTelemetry.RecordEvaluatorRun(success, now, counts.ByAction(), counts.Unevaluable);
         // THE HEARTBEAT (ADR-036 A1 rule 5) and the run-level last-evaluated (D-61): every attempt.
         _logger.Log(success ? LogLevel.Information : LogLevel.Warning, OntologyWriterEvents.EvaluatorHeartbeat,
             "[SIGNAL-EVALUATOR] heartbeat outcome={Outcome} lastEvaluated={LastEvaluated:o} policies={Policies} hits={Hits} " +
             "written={Written} reraised={Reraised} updated={Updated} closed={Closed} supersededClosed={SupersededClosed} policyRetiredClosed={PolicyRetiredClosed} reassigned={Reassigned} refused={Refused} " +
             "unchanged={Unchanged} suppressed={Suppressed} quietWindow={QuietWindow} dateUnchanged={DateUnchanged} awaitingEvidence={AwaitingEvidence} noDatedEvidence={NoDatedEvidence} clearedMarked={ClearedMarked} missingInputs={MissingInputs} " +
-            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} attempt={Attempt} durationMs={DurationMs} " +
+            "invalidPolicies={InvalidPolicies} policyFailures={PolicyFailures} unevaluable={Unevaluable} attempt={Attempt} durationMs={DurationMs} " +
             "trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             success ? "succeeded" : "failed", now, counts.PoliciesEvaluated, counts.Hits, counts.Written, counts.Reraised,
             counts.Updated, counts.Closed, counts.SupersededClosed, counts.RetiredClosed, counts.Reassigned, counts.Refused, counts.Unchanged, counts.Suppressed,
-            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, context.Attempt,
+            counts.QuietWindow, counts.DateUnchanged, counts.AwaitingEvidence, counts.NoDatedEvidence, counts.ClearedMarked, counts.MissingInputs, counts.InvalidPolicies, counts.PolicyFailures, counts.Unevaluable, context.Attempt,
             (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
         return duration;
     }
@@ -1260,6 +1403,26 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
+    /// <summary>
+    /// The Console's on-demand check (<see cref="WorklistRefresh"/>) waits for this: the finish of every full run, any trigger, in the
+    /// distributed cache, because the run history store is per instance and the poll may land on another one. Written last (after the
+    /// last success), so a poll that sees it also sees the new last-evaluated time. A failed attempt that throws is recorded too, with
+    /// <paramref name="retrying"/> true when the host will retry it (the check then still reads running, not failed; the retry's finish
+    /// overwrites it); a store fault only leaves the check waiting until its window ends.
+    /// </summary>
+    private async Task RecordLastRunAsync(bool success, bool retrying, CancellationToken ct)
+    {
+        try
+        {
+            await WorklistRefresh.WriteLastRunAsync(_cache, new WorklistRefresh.LastRun(_timeProvider.GetUtcNow(), success, retrying), ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Signal re-evaluation finished (success={Success}) but its finish could not be stored for the Worklist refresh.", success);
+        }
+    }
+
     // ── Event triggers (task 032) ─────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The one subject an event trigger evaluates (task 032).</summary>
@@ -1269,13 +1432,17 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// Task 032 (D-12, D-48): the event-triggered pass. Evaluates every enabled <b>Decide-lane</b> policy about
     /// <paramref name="subjectEntity"/> for the ONE subject, through <see cref="EvaluatePolicyAsync"/> - the SAME evaluation,
     /// episode planner and writer path as the nightly pass (a second path is how the two come to disagree). Do-lane policies
-    /// are not evaluated here (nightly only, cadence from <c>sprk_lane</c>). A policy limited to a matter (task 102b) is evaluated only
+    /// are not evaluated here (nightly only, cadence from <c>sprk_lane</c>) unless <paramref name="includeDoLane"/> (task 228). A policy limited to a matter (task 102b) is evaluated only
     /// when the trigger's subject is that matter (otherwise it is not applicable); a tenant-scoped or mis-scoped policy is skipped with
     /// the nightly Warning and does not fail the trigger. A Signal already Resolved is never closed again (FR-16), so a
     /// revision recorded through a decision leaves its Acted Signal Acted.
+    /// <para>Task 228 (#1991): <paramref name="includeDoLane"/> also evaluates the Do-lane policies about the subject (the inquiry
+    /// disposition trigger, whose subject is the To Do it just completed), through the same path: a Do-lane Signal closed as
+    /// ConditionCleared gets D-145b's one Routine closure record, exactly as on the nightly run.</para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The enabled policies could not be read; the caller must retry.</exception>
-    internal async Task<SubjectEvaluationResult> EvaluateSubjectAsync(string subjectEntity, Guid subjectId, CancellationToken ct)
+    internal async Task<SubjectEvaluationResult> EvaluateSubjectAsync(
+        string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subjectEntity);
         if (subjectId == Guid.Empty) throw new ArgumentException("A subject id is required.", nameof(subjectId));
@@ -1297,7 +1464,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
 
         var scope = new SubjectScope(subjectEntity, subjectId);
-        foreach (var policy in policies.Where(p => p.Lane == SignalWriter.LaneDecide))
+        foreach (var policy in policies.Where(p => p.Lane == SignalWriter.LaneDecide || (includeDoLane && p.Lane == SignalWriter.LaneDo)))
         {
             ct.ThrowIfCancellationRequested();
             await EvaluatePolicyAsync(policy, counts, ct, scope).ConfigureAwait(false);
@@ -1519,9 +1686,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 "sprk_dedupekey", "sprk_signalstatus", "sprk_resolutiontype", "sprk_resolvedon",
                 "sprk_suppresseduntil", "sprk_duedate", "sprk_corerecordtype", "sprk_corerecordid", "ownerid", "versionnumber",
                 "sprk_policyversion", "sprk_lastevaluated", "sprk_decisionrecord",
-                // Task 153: when the Signal was raised (the attribution window) and its privilege flag (copied to its closure record).
-                "createdon", "sprk_privilegeflagged",
-                // Task 145 (review F1): the stored evidence, for the redaction pass (RedactStoredEvidenceAsync).
+                // Task 153: when the Signal was raised (the attribution window). Task 233 (D-232): sprk_privilegeflagged is not read (DI-64:
+                // nothing writes it); the closure record's flag is derived from the stored evidence below (ClosurePrivilegeFlagsAsync).
+                "createdon",
+                // Task 145 (review F1): the stored evidence, for the redaction pass (RedactStoredEvidenceAsync) and (task 233) the closure
+                // record's privilege flag.
                 SignalSuppressionService.EvidenceColumn,
             }.Concat(SignalSuppressionService.SignalLineageColumns).Distinct(StringComparer.Ordinal).ToArray()),
             PageInfo = new PagingInfo { Count = SignalEvaluator.PageSize, PageNumber = 1 },
@@ -1617,6 +1786,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
         public int PoliciesEvaluated, DecideLanePolicies, DoLanePolicies, InvalidPolicies, PolicyFailures, ScopedNotEvaluated;
         public int Hits, Written, Reraised, Updated, Closed, Reassigned, Refused, ChangedSinceRead;
 
+        /// <summary>ISS-064: policies whose subject table or a named column is not in this environment's schema (policy code to the
+        /// Dataverse fault's capped message). Not a failure: they are excluded from <see cref="IsSuccess"/> and kept visible in the
+        /// log (50319), the result JSON and <c>ontology.evaluator.policies_unevaluable</c>.</summary>
+        public Dictionary<string, string> UnevaluablePolicies { get; } = new(StringComparer.Ordinal);
+
+        public int Unevaluable => UnevaluablePolicies.Count;
+
         /// <summary>K1: the part of <see cref="Refused"/> that is a Dataverse privilege refusal (deterministic, so not retried by a trigger).</summary>
         public int AccessDenied;
         public int SupersededClosed, RetiredClosed;
@@ -1679,7 +1855,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
         public string FailureSummary() =>
             $"refused={Refused}, invalidPolicies={InvalidPolicies}, policyFailures={PolicyFailures}, unparseableKeys={UnparseableKeys}, " +
-            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}";
+            $"anomalies={Anomalies}, scopedNotEvaluated={ScopedNotEvaluated}, partitionSkippedPolicies={PartitionSkips.Count}, unevaluable={Unevaluable}";
 
         public IReadOnlyDictionary<string, long> ByAction() => new Dictionary<string, long>(StringComparer.Ordinal)
         {
@@ -1699,6 +1875,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
             doLanePolicies = DoLanePolicies,
             invalidPolicies = InvalidPolicies,
             policyFailures = PolicyFailures,
+            unevaluable = Unevaluable,
+            unevaluablePolicies = UnevaluablePolicies
+                .OrderBy(u => u.Key, StringComparer.Ordinal)
+                .Select(u => new { policyCode = u.Key, reason = u.Value })
+                .ToArray(),
             scopedNotEvaluated = ScopedNotEvaluated,
             hits = Hits,
             written = Written,
@@ -1742,7 +1923,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
 /// Callers MUST check it: the publish is not "done" while Signals are unreconciled.</param>
 /// <param name="SupersededClosed">Open Signals of older versions closed Superseded.</param>
 /// <param name="Raised">New Signals raised (first episodes and re-raised episodes, including those citing the new version).</param>
-public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary);
+/// <param name="Unevaluable">ISS-064: 1 when the policy's subject or related table, or a column its rule names, is not in this
+/// environment's schema (also makes <paramref name="Success"/> false: nothing was evaluated); no retry fixes it.</param>
+public sealed record PolicyReevaluationResult(bool Success, int SupersededClosed, int Raised, string FailureSummary, int Unevaluable = 0);
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's
 /// secure-family partition, set by <see cref="SignalSuppressionService.ReconcileAsync"/> for every Signal of a record that carries a live

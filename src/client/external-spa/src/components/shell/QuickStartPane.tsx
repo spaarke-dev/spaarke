@@ -29,6 +29,7 @@ import {
   AppsListRegular,
   type FluentIcon,
 } from '@fluentui/react-icons';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 // SHARED library — the canonical Quick Start / action-card primitives (§11).
 import { SectionPanel } from '@spaarke/ui-components/components/WorkspaceShell/SectionPanel';
 import { ActionCardRow } from '@spaarke/ui-components/components/WorkspaceShell/ActionCardRow';
@@ -40,6 +41,7 @@ import { FormModal } from '@spaarke/ui-components/components/SprkModal';
 import type { MeEntitlementsResponse } from '../../api/me-client';
 import { INTAKE_REQUEST_TYPE } from '../../api/intake-client';
 import { getIntakeWizard, isIntakeTypeAvailable } from '../../intake/intakeRegistry';
+import { PHONE_MEDIA } from '../phoneLayout';
 
 const useStyles = makeStyles({
   root: {
@@ -52,11 +54,16 @@ const useStyles = makeStyles({
   grid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+    [PHONE_MEDIA]: { gridTemplateColumns: 'minmax(0, 1fr)' },
     gap: tokens.spacingHorizontalM,
   },
   cell: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
   caption: { color: tokens.colorNeutralForeground3, textAlign: 'center' },
   badgeRow: { display: 'flex', justifyContent: 'center' },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
+  // The empty state spans the whole services grid, not one auto-fill cell.
+  emptyRow: { gridColumn: '1 / -1' },
 });
 
 interface QuickStartActionDef {
@@ -222,7 +229,12 @@ export const QuickStartPane: React.FC<QuickStartPaneProps> = ({ me, onOpenWidget
             </div>
           ))}
           {entitledActions.length === 0 && (
-            <Text className={s.caption}>More services arrive in an upcoming release.</Text>
+            <EmptyState
+              size="compact"
+              className={s.emptyRow}
+              icon={<AppsListRegular className={s.emptyIcon} />}
+              heading="More services arrive in an upcoming release."
+            />
           )}
         </div>
       </FormModal>

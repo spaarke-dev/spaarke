@@ -7,8 +7,8 @@
  * ```ts
  * const useStyles = makeStyles({ row2: { ...regardingRowStyles.row2 }, fieldLabel: { ...regardingRowStyles.fieldLabel } });
  * ```
- * The label / value text deliberately mirrors the OOB form (Segoe UI 12px #616161 / 14px #242424) — a documented
- * exception to ADR-021 tokens (SRFR-039 Path A). Everything else uses tokens. Pure objects: no React, PCF-safe.
+ * The label / value text mirrors the OOB form's font (Segoe UI 12px / 14px); its colours are tokens so they follow the
+ * theme in light and dark. Pure objects: no React, PCF-safe.
  */
 import { tokens } from '@fluentui/react-components';
 
@@ -38,23 +38,23 @@ export const regardingRowStyles = {
     gap: tokens.spacingVerticalXXS,
     minWidth: 0,
   },
-  /** OOB-parity field label: 12px / 400 / #616161 / Segoe UI. */
+  /** OOB-parity field label: 12px / 400 / secondary text / Segoe UI. */
   fieldLabel: {
     fontFamily: OOB_FONT_FAMILY,
     fontSize: '12px',
     fontWeight: 400,
-    color: '#616161',
+    color: tokens.colorNeutralForeground3,
     lineHeight: '16px',
   },
   recordNumber: {
     fontWeight: tokens.fontWeightSemibold,
   },
-  /** Record-name value: plain text (not a Link), 14px / 400 / #242424, ellipsis on overflow. */
+  /** Record-name value: plain text (not a Link), 14px / 400 / primary text, ellipsis on overflow. */
   recordName: {
     fontFamily: OOB_FONT_FAMILY,
     fontSize: '14px',
     fontWeight: 400,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',

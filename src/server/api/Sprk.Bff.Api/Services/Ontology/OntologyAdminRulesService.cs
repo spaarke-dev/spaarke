@@ -112,6 +112,8 @@ public sealed class OntologyAdminRulesService
         [100000003] = "Finish or reschedule",
         [100000004] = "Coming due",
         [100000005] = "Chase a response",
+        // spaarke-intake-pipeline-r1 task 019: pinned to the solution source and to SignalReadService.WorkTypeKeys by tests.
+        [100000006] = "Review intake requests",
     };
 
     private readonly IDataverseUserClient _user;

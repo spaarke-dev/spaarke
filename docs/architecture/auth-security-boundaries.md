@@ -150,7 +150,7 @@ Dataverse Application User permissions apply
 
 ### BFF JWT Validation (Boundary 3)
 
-The BFF uses `Microsoft.Identity.Web`'s `AddMicrosoftIdentityWebApi` to bind validation to the `AzureAd` configuration section. A `PostConfigure<JwtBearerOptions>` hook appends the M365 Copilot audience (when configured) and logs auth failures with token claims for diagnostics.
+The BFF uses `Microsoft.Identity.Web`'s `AddMicrosoftIdentityWebApi` to bind validation to the `AzureAd` configuration section. A `PostConfigure<JwtBearerOptions>` hook logs auth failures for diagnostics (once per options instance).
 
 **Location**: `src/server/api/Sprk.Bff.Api/Infrastructure/DI/AuthorizationModule.cs`
 
@@ -158,21 +158,13 @@ The BFF uses `Microsoft.Identity.Web`'s `AddMicrosoftIdentityWebApi` to bind val
 // AuthorizationModule.cs — AddMicrosoftIdentityWebApi
 services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddMicrosoftIdentityWebApi(configuration.GetSection("AzureAd"));
-
-// PostConfigure appends additional valid audiences (e.g., Copilot) without
-// overwriting what AddMicrosoftIdentityWebApi already configured.
-services.PostConfigure<JwtBearerOptions>(
-    JwtBearerDefaults.AuthenticationScheme,
-    options =>
-    {
-        var copilotAudience = configuration["AgentToken:CopilotAudience"];
-        // ... merges copilotAudience into options.TokenValidationParameters.ValidAudiences
-    });
 ```
 
 Issuer/authority, signature validation, lifetime, and the primary audience are all derived from the `AzureAd` section (`TenantId`, `ClientId`, `Audience`) by Microsoft.Identity.Web.
 
-A second `PostConfigure` (external-access-r3 task 077, ADR-028 A9) adds the BFF app's audience in both forms, derived from a GUID `AzureAd:ClientId`: the bare app id (v2 access tokens, `requestedAccessTokenVersion` = 2) and `api://{appId}` (v1). Like the Copilot merge (which is applied once per options instance, so a second host or an instance rebuilt after a configuration reload also gets the Copilot audience), it runs on every options instance. Its `OnTokenValidated` refuses a token whose `aud` is the bare app id but which carries neither `azpacr` nor `appidacr`. That is an ID token issued to a client signing in as the BFF app, not an access token. Issuer, keys and lifetime are unchanged. The App Service settings `AzureAd__ValidAudiences__*` are not read by any code.
+The default scheme does not accept any other audience. The merge of `AgentToken:CopilotAudience` (the retired M365 Copilot agent) was removed on 2026-12-01 (spaarkeai-mcp-bff-api-r2); the setting is ignored if still present. The Spaarke MCP connector presents the BFF's own audience and is held to ADR-028 A10 (`Api/Mcp/McpToolAuthorization.cs`).
+
+A second `PostConfigure` (external-access-r3 task 077, ADR-028 A9) adds the BFF app's audience in both forms, derived from a GUID `AzureAd:ClientId`: the bare app id (v2 access tokens, `requestedAccessTokenVersion` = 2) and `api://{appId}` (v1). It runs on every options instance, so a second host or an instance rebuilt after a configuration reload gets it too. Its `OnTokenValidated` refuses a token whose `aud` is the bare app id but which carries neither `azpacr` nor `appidacr`. That is an ID token issued to a client signing in as the BFF app, not an access token. Issuer, keys and lifetime are unchanged. The App Service settings `AzureAd__ValidAudiences__*` are not read by any code.
 
 ---
 

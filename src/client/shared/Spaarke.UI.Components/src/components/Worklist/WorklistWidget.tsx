@@ -10,8 +10,9 @@
  * Slots the host fills (this library has no Dataverse or Xrm dependency, ADR-012):
  *  - `aggregateRow` - the email reconciliation row (task 054's card). Top of the Do lane, outside both lanes' counts, hidden
  *    while a Do filter is on.
- *  - `narrative` - the Briefing narrative. Hidden while ANY filter is on; framed as written by the Assistant, not choosing or
- *    ordering the list (W-10). What it may say (never an item that is not on the list) is the narrative's own contract (task 062).
+ *  - `narrative` - the Briefing narrative. Shown whatever count filter is on (W-10 as amended by the owner 2026-11-30, ISS-013: it
+ *    describes the whole list, so it stays accurate, and a filter makes no new `narrate` call); framed as written by the Assistant, not
+ *    choosing or ordering the list. What it may say (never an item that is not on the list) is the narrative's own contract (task 062).
  *  - `lookup` - the wizard's search for Person / Lookup fields.
  *
  * The inquiry-outcome To Do (D-111, task 155): opening a Do row whose subject is a To Do first asks the BFF whether that To Do records
@@ -21,6 +22,14 @@
  * Billing items (D-207, task 175): a Work Item with `invoiceReview` is decided only in the Invoice Review page, so activating one
  * calls the host's `openInvoiceReview` (a dialog on its invoice, focused on its line) INSTEAD of the wizard, and the lanes are read
  * again when that dialog closes. The wizard's browse set leaves billing items out, so "next" never reaches one.
+ * Task 195: when the host also supplies `invoiceReviewClientUrl`, the page opens in-app on the shared modal shell instead
+ * (`InvoiceReviewModal`: ADR-050's launch rule) with "N of M" browse over the billing items of that list, and `openInvoiceReview`
+ * stays the fallback for a host that cannot supply the URL.
+ *
+ * Check for new items (`WorklistRefreshBar`, `useWorklistRefresh`): when the service has the refresh route (`createWorklistService`
+ * does), a row above the lanes shows when items were last checked and asks the BFF to run the nightly Signal re-evaluation now. The
+ * run is the tenant's, as the evaluator (never the user); the server's cooldown answers a click during a run or within 5 minutes of
+ * one. The lanes are read again when the run ends. Every host that builds its service with `createWorklistService` gets it; no slot.
  *
  * Task: spaarke-ontology-platform-r1, task 059 (task 175 added the billing items). Fluent v9 tokens only (ADR-021). No React 18-only API (shared with PCF hosts).
  */
@@ -47,11 +56,18 @@ import type {
   DecisionOpenLookup,
   DecisionOpenRecord,
 } from '../DecisionWizard/decisionWizardTypes';
+import { getEffectiveDarkMode } from '../../utils/themeStorage';
 import type { LaneFilterKey } from './laneCountFilters';
+import { buildInvoiceBrowseSet } from './invoiceReviewBrowse';
+import type { InvoiceBrowseSet } from './invoiceReviewBrowse';
+import { InvoiceReviewModal } from './InvoiceReviewModal';
 import { INVOICE_REVIEW_FAILED } from './openInvoiceReview';
 import { hasInvoiceReview } from './types';
-import type { InvoiceReviewTarget, OpenItemEvent, WorklistLane } from './types';
+import type { InvoiceReviewTarget, OpenItemEvent, WorklistItem, WorklistLane } from './types';
+import { WorklistClaim } from './WorklistClaim';
 import { useWorklistData } from './useWorklistData';
+import { useWorklistRefresh } from './useWorklistRefresh';
+import { WorklistRefreshBar } from './WorklistRefreshBar';
 import { useWorklistNarrative } from './useWorklistNarrative';
 import { WorklistDisclosures } from './WorklistDisclosures';
 import type { DisclosureSetName } from './WorklistDisclosures';
@@ -60,6 +76,7 @@ import { InquiryDispositionPicker } from './InquiryDispositionPicker';
 import {
   INQUIRY_LOOKUP_FAILED,
   OUTCOME_RECORDED_TODO_DONE,
+  OUTCOME_RECORDED_TODO_DONE_NIGHTLY,
   OUTCOME_RECORDED_TODO_OPEN,
   inquiryTodoIdOf,
 } from './inquiryDisposition';
@@ -90,10 +107,17 @@ export interface WorklistWidgetProps {
    * and never opens the wizard.
    */
   openInvoiceReview?: (target: InvoiceReviewTarget) => Promise<unknown>;
+  /**
+   * The org's client URL (`Xrm.Utility.getGlobalContext().getClientUrl()`, read by the HOST: this widget has no Xrm, ADR-012). When
+   * supplied, activating a billing item opens Invoice Review IN-APP on the shared modal shell (`InvoiceReviewModal`, task 195, ADR-050),
+   * with "N of M" previous / next browse over the billing items of the list it was activated from, and the lanes are read again when
+   * it closes. Absent (or empty), the `openInvoiceReview` path above runs unchanged.
+   */
+  invoiceReviewClientUrl?: string;
   /** The email aggregate row (task 054's card), placed at the top of the Do lane. */
   aggregateRow?: React.ReactNode;
   /**
-   * The Briefing narrative, shown above the lanes while no filter is on. When a host passes none, the widget asks `service.narrate`
+   * The Briefing narrative, shown above the lanes whatever count filter is on. When a host passes none, the widget asks `service.narrate`
    * for the Assistant's summary of the list's counts (task 062) and shows that instead. A host-supplied narrative wins.
    */
   narrative?: React.ReactNode;
@@ -152,6 +176,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   openRecord,
   launchWizard = launchDecisionWizard,
   openInvoiceReview,
+  invoiceReviewClientUrl,
   aggregateRow,
   narrative,
   today: todayProp,
@@ -159,11 +184,39 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
 }) => {
   const styles = useStyles();
   const { sets, latest, ensure, retry, reload } = useWorklistData(service);
+  // "Check for new items": the nightly Signal re-evaluation run on demand (server-side cooldown); the lists are read again when it ends.
+  const refresh = useWorklistRefresh(service, reload);
+
+  // The row's claim (task 025), drawn from the item's own `claim` member: a Claim button, "Claimed by you" or "Claimed by {name}" under
+  // the row, and the lanes are read again after a claim succeeds. A row without `claim` renders exactly as before.
+  const claimItem = service.claim ? (id: string) => service.claim!(id) : undefined;
+  const renderItemAction = React.useCallback(
+    (item: WorklistItem): React.ReactNode =>
+      item.claim ? (
+        <WorklistClaim signalId={item.signalId} claim={item.claim} onClaim={claimItem} onDone={reload} />
+      ) : null,
+    // `service` is the dependency: `claimItem` is derived from it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [service, reload]
+  );
 
   // Component state only: nothing here is stored, so a reload opens with every filter off.
   const [filters, setFilters] = React.useState<Record<WorklistLane, LaneFilterKey>>({ Decide: 'all', Do: 'all' });
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [picker, setPicker] = React.useState<PickerState | null>(null);
+  // The in-app Invoice Review modal (task 195): its browse set, taken when it opens and never changed while it is open, so a lane
+  // reload under it cannot reshuffle "N of M".
+  // `theme` is what THIS frame (the Console) resolved when it opened, handed to the page so a dark Console never gets a light page (the
+  // page is two frames below the model-driven app, out of reach of the navbar check that only walks one parent frame).
+  // It stays mounted after it closes (#2658: a Fluent Dialog unmounted or re-keyed while open leaves the page aria-hidden until
+  // reload). It closes with `open: false` and is NEVER re-keyed: the next opening is the same modal opened again, which starts on its
+  // new start index itself (InvoiceReviewModal). Re-keying it on each opening unmounted the closed dialog while its focus trap could
+  // still be closing, and the new dialog's surface came up `aria-hidden` (#1906: seen on CI as a reopened dialog no role query finds).
+  const [reviewModal, setReviewModal] = React.useState<{
+    browse: InvoiceBrowseSet;
+    theme: 'dark' | 'light';
+    open: boolean;
+  } | null>(null);
   // Every open takes the next sequence number; a lookup that returns after a later open is stale and is dropped, so a slow lookup can
   // never put a picker on top of the wizard (or the picker of another To Do) the person opened since. `pendingTodoId` is the To Do whose
   // lookup is the latest in flight (a second click on it is ignored). An object, not a `let`: set across an await, which control-flow
@@ -176,9 +229,9 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       state.mounted = false;
     };
   }, []);
-  // To Dos whose outcome was recorded in this widget instance, with the notice each one was told. The server completes the To Do but leaves its Signal open until the
-  // nightly job, so the row stays; opening it again would show a picker or wizard for finished work. Stopgap: #1991 (DI-101) closes
-  // the Signal in the same call, after which the row leaves the list on the reload and this set and its notice go.
+  // To Dos whose outcome was recorded in this widget instance, with the notice each one was told. The server completes the To Do and
+  // queues a re-evaluation that closes its Signal within seconds (#1991, DI-101); the reload right after the record can beat that job
+  // (and when the queue refused it, the row stays until the nightly check), so opening it again would show a picker or wizard for finished work.
   const recordedTodos = React.useRef(new Map<string, Notice>());
 
   // "Today" moves forward each time the lanes are read again.
@@ -192,10 +245,10 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
     Do: buildLaneView(lanesData?.Do ?? [], 'Do', filters.Do),
   };
 
-  const anyFilter = LANES.some(l => views[l].filterKey !== 'all');
-  // The Assistant's own narrative (task 062): counts of the list as read, never an item. Asked for only when the host gave none and
-  // no filter is on (W-10: hidden under any filter), so a filter does not call the model. A hook, so it runs before the early returns.
-  const assistantNarrative = useWorklistNarrative(service, lanesData, today, narrative === undefined && !anyFilter);
+  // The Assistant's own narrative (task 062): counts of the list as read, never an item. Asked for only when the host gave none. It
+  // describes the WHOLE list, so a count filter neither hides it nor calls the model again (its request is keyed on the lanes alone;
+  // W-10 as amended, ISS-013). A hook, so it runs before the early returns.
+  const assistantNarrative = useWorklistNarrative(service, lanesData, today, narrative === undefined);
 
   // A filter whose cards emptied (the list changed under it) falls back to All, so it cannot come back unannounced.
   React.useEffect(() => {
@@ -256,6 +309,10 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           onRecorded: () => {
             outcome.recorded = true;
           },
+          // Task 025: a claim made in the wizard changes the row's claim: read the lanes again on close as well.
+          onClaimChanged: () => {
+            outcome.recorded = true;
+          },
         });
         if (!result.opened && result.reason === 'no-host') {
           if (opens.current.mounted) {
@@ -265,7 +322,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       } catch {
         if (opens.current.mounted) setNotice({ text: 'The decision wizard could not be opened.', intent: 'warning' });
       }
-      // What was recorded has left the lanes: read them again once the wizard is closed.
+      // What was recorded has left the lanes, or a claim changed a row: read them again once the wizard is closed.
       if (outcome.recorded && opens.current.mounted) reload();
     },
     [launchWizard, loaderFor, lookup, openLookup, openRecord, reload]
@@ -275,11 +332,28 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
   // it closes. The promise settling is the only signal (no postMessage); a rejection reads again too, since the dialog may have done
   // work before it failed. Never reaches the wizard.
   const openReview = React.useCallback(
-    async (review: InvoiceReviewTarget) => {
+    async (review: InvoiceReviewTarget, browse?: InvoiceBrowseSet) => {
       const state = opens.current;
       state.seq += 1; // supersedes any inquiry lookup still in flight
       state.pendingTodoId = null;
       setNotice(null);
+      // Task 195: with the org client URL the page opens in-app on the shared modal shell, with browse over `browse` (the billing
+      // items of the list it was activated from). Without it, the navigateTo path below runs as before.
+      if (invoiceReviewClientUrl) {
+        // The shared resolver, run in this (the Console's) frame: stored preference, URL flag, then the navbar of the frame above.
+        // An opening while the modal is already open keeps it as it is: re-keying an open modal is the #2658 leak, and the modal
+        // covers the lanes, so this is not reachable from them.
+        setReviewModal(prev =>
+          prev?.open
+            ? prev
+            : {
+                browse: browse ?? buildInvoiceBrowseSet([review], review),
+                theme: getEffectiveDarkMode() ? 'dark' : 'light',
+                open: true,
+              }
+        );
+        return;
+      }
       if (!openInvoiceReview) {
         setNotice({ text: INVOICE_REVIEW_FAILED, intent: 'warning' });
         return;
@@ -291,8 +365,14 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       }
       if (state.mounted) reload();
     },
-    [openInvoiceReview, reload]
+    [openInvoiceReview, invoiceReviewClientUrl, reload]
   );
+
+  // The in-app Invoice Review modal closed: read the lanes again, exactly as when the navigateTo promise settles.
+  const closeReviewModal = React.useCallback(() => {
+    setReviewModal(prev => (prev ? { ...prev, open: false } : prev));
+    if (opens.current.mounted) reload();
+  }, [reload]);
 
   // A Do row whose subject is a To Do may be an inquiry-outcome To Do (D-111): ask the BFF first. Only the lanes can hold one (a closed
   // copy has nothing left to record). 404 / not an inquiry opens the wizard as for any row; a failed lookup opens nothing, because
@@ -302,7 +382,15 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
       const state = opens.current;
       const opened = findItem(sourceSet, rawEvent.itemId);
       if (opened?.item.invoiceReview && hasInvoiceReview(opened.item)) {
-        await openReview(opened.item.invoiceReview);
+        // The browse set (task 195): the billing items of the list this was activated from, in the order shown.
+        const browse = buildInvoiceBrowseSet(
+          rawEvent.visibleList.map(id => {
+            const other = findItem(sourceSet, id);
+            return other && hasInvoiceReview(other.item) ? other.item.invoiceReview : null;
+          }),
+          opened.item.invoiceReview
+        );
+        await openReview(opened.item.invoiceReview, browse);
         return;
       }
       // The wizard never browses to a billing item (D-207): its set is the visible list without them.
@@ -435,13 +523,19 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           </MessageBarActions>
         </MessageBar>
       )}
+      {refresh.available && <WorklistRefreshBar refresh={refresh} now={today} />}
+      {refresh.notice && (
+        <MessageBar intent={refresh.notice.intent} data-testid="worklist-refresh-notice">
+          <MessageBarBody>{refresh.notice.text}</MessageBarBody>
+        </MessageBar>
+      )}
       {notice && (
         <MessageBar intent={notice.intent} data-testid="worklist-notice">
           <MessageBarBody>{notice.text}</MessageBarBody>
         </MessageBar>
       )}
 
-      {shownNarrative && !anyFilter && (
+      {shownNarrative && (
         <section className={styles.narrative} aria-label="Briefing" data-testid="worklist-narrative">
           {shownNarrative}
           <span className={styles.narrativeTag}>
@@ -462,6 +556,7 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           onOpenItem={event => void openWizard(event, 'lanes')}
           onStart={() => startLane(lane)}
           aggregateRow={lane === 'Do' ? aggregateRow : undefined}
+          renderItemAction={renderItemAction}
         />
       ))}
 
@@ -471,9 +566,12 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
           subjectName={picker.subjectName}
           service={service}
           onRecorded={result => {
-            const told: Notice = result.todoCompleted
-              ? { text: OUTCOME_RECORDED_TODO_DONE, intent: 'info' }
-              : { text: OUTCOME_RECORDED_TODO_OPEN, intent: 'warning' };
+            // The notice says only what the server did: "leaves shortly" when the re-evaluation was queued, else the nightly wait.
+            const told: Notice = !result.todoCompleted
+              ? { text: OUTCOME_RECORDED_TODO_OPEN, intent: 'warning' }
+              : result.signalRefreshQueued
+                ? { text: OUTCOME_RECORDED_TODO_DONE, intent: 'info' }
+                : { text: OUTCOME_RECORDED_TODO_DONE_NIGHTLY, intent: 'info' };
             recordedTodos.current.set(picker.todoId, told);
             setPicker(null);
             setNotice(told);
@@ -489,6 +587,17 @@ export const WorklistWidget: React.FC<WorklistWidgetProps> = ({
             setPicker(null);
             void launchFor(event, 'lanes');
           }}
+        />
+      )}
+
+      {reviewModal && invoiceReviewClientUrl && (
+        <InvoiceReviewModal
+          open={reviewModal.open}
+          onClose={closeReviewModal}
+          clientUrl={invoiceReviewClientUrl}
+          targets={reviewModal.browse.targets}
+          startIndex={reviewModal.browse.startIndex}
+          theme={reviewModal.theme}
         />
       )}
 

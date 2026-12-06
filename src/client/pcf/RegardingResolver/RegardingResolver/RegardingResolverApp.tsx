@@ -322,8 +322,8 @@ const BUILD_DATE = '2026-10-05';
 // ---------------------------------------------------------------------------
 // Styles
 //
-// Note (v1.3.3): The `title` style intentionally uses hardcoded values
-// (Segoe UI stack, 14px, weight 600 (semi-bold), #242424, padding 4px 0px)
+// Note (v1.3.3): The `title` style intentionally uses hardcoded typography
+// (Segoe UI stack, 14px, weight 600 (semi-bold), padding 4px 0px; colour is a token)
 // to match the Dataverse OOB section-header EXACTLY, as observed via owner
 // DevTools inspection of the OOB "TRACKING" section header:
 //   .pa-nn { padding: 4px 0px; }
@@ -337,7 +337,7 @@ const BUILD_DATE = '2026-10-05';
 // SRFR-039 for Row 2 field labels).
 //
 // Note (v1.3.4 SRFR-039): The `fieldLabel` style uses hardcoded OOB field-
-// label values (12px, weight 400, color #616161, Segoe UI stack). This is
+// label typography (12px, weight 400, Segoe UI stack; colour is a token). This is
 // the Path A extension covering Row 2 top-aligned labels. `row2Grid` uses
 // CSS grid `1fr 2fr` for the 1/3 : 2/3 Number/Name proportional layout.
 //
@@ -382,7 +382,7 @@ const useStyles = makeStyles({
       '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
     fontSize: '14px',
     fontWeight: 600,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     padding: '2px 0px 4px',
     letterSpacing: 0,
     textTransform: 'uppercase',

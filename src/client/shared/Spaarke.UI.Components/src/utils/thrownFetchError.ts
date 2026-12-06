@@ -55,7 +55,11 @@ export function problemOf(err: unknown): IThrownProblemDetails | null {
   return typeof problem === 'object' && problem !== null ? (problem as IThrownProblemDetails) : null;
 }
 
-/** True for `AuthError` (the exhausted-401 / no-token path) or an `ApiError` with status 401. */
+/**
+ * True for `AuthError` (the exhausted-401 / no-token path) or an `ApiError` with status 401 — but not
+ * for the `not_initialized` `AuthError` (called before `initAuth()`; a page defect, not a sign-in), #3491.
+ */
 export function isAuthFailure(err: unknown): boolean {
+  if (hasName(err, 'AuthError') && (err as { code?: unknown }).code === 'not_initialized') return false;
   return hasName(err, 'AuthError') || isApiError(err, 401);
 }

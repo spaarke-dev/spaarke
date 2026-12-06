@@ -48,13 +48,29 @@ export type { ISendFailureDescription } from './describeSendFailure';
 export {
   createXrmEmailComposeHandlers,
   resolveCurrentUserEmail,
+  resolveRecipientPicks,
   EMAIL_RECORD_LOOKUP_CATALOG,
 } from './createXrmEmailComposeHandlers';
-export type { XrmEmailComposeHandlers } from './createXrmEmailComposeHandlers';
+export type { XrmEmailComposeHandlers, IRecipientPick, RetrieveRecipientRecord } from './createXrmEmailComposeHandlers';
 // The whole Xrm-backed host wiring for an Email surface mount (adapters + compose handlers + From + org URL), so
 // the widget, the LegalWorkspace section and the code page cannot drift (#2973).
 export { useXrmEmailHostProps } from './useXrmEmailHostProps';
 export type { XrmEmailHostProps, UseXrmEmailHostPropsOptions } from './useXrmEmailHostProps';
+
+// MCP-backed host (spaarkeai-mcp-bff-api-r2 task 011): the sibling of the Xrm host for a Copilot widget. The host injects
+// a tool-call transport (McpToolCaller) instead of Xrm. The engine gained three optional props it sets (showBcc,
+// showInternalOnly, associationsRemovable), all defaulting to the existing behaviour.
+export type { McpToolCaller, McpToolCallResult } from './mcpToolCaller';
+export { createMcpEmailComposeHandlers, newIdempotencyKey, McpHostRefusal } from './createMcpEmailComposeHandlers';
+export type {
+  McpEmailComposeHandlers,
+  McpEmailRegardingMatter,
+  McpMatterDocument,
+  McpDocumentListOutcome,
+  CreateMcpEmailComposeHandlersOptions,
+} from './createMcpEmailComposeHandlers';
+export { useMcpEmailHostProps } from './useMcpEmailHostProps';
+export type { McpEmailHostProps, UseMcpEmailHostPropsOptions } from './useMcpEmailHostProps';
 
 // Pattern B launcher — opens the standalone Email code page (`sprk_emailpage`)
 // as a centered modal dialog for a specific `sprk_communication` record.
@@ -149,6 +165,8 @@ export type {
   IEmailAiDraftResult,
   IWizardContext,
   IRecipient,
+  IRecipientLookupResult,
+  IRecipientLookupSkip,
   ValidationErrorCode,
   IValidationError,
   IValidationResult,

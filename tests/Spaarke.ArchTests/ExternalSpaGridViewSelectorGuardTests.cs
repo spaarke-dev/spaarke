@@ -2997,7 +2997,7 @@ public class ExternalSpaGridViewSelectorGuardTests
         { "picked-view-honoured", "const pickedViewId = externalHost ? undefined : activeSavedQueryId;", "const pickedViewId = activeSavedQueryId;" },
         { "hook-not-called", "const externalHost = useDataGridExternalHost();", "const externalHost = false;" },
         { "raw-prop-read-again", "    externalViews,\n    className,\n  } = props;", "    externalViews,\n    className,\n  } = props;\n  const rawPicker = props.showViewSelector;" },
-        { "third-picker", "            ) : (\n              <span aria-hidden=\"true\" />", "            ) : (\n              <ViewSelector views={[]} activeViewId=\"\" onViewChange={() => undefined} />" },
+        { "third-picker", "              ) : (\n                <span aria-hidden=\"true\" />", "              ) : (\n                <ViewSelector views={[]} activeViewId=\"\" onViewChange={() => undefined} />" },
         { "third-list-call", "const entityName =", "void dataverseClient.retrieveSavedQueriesForEntity('x');\n        const entityName =" },
         { "second-resolve-source-call", "const entityName =", "void resolveSource(dataverseClient, configRecord, undefined);\n        const entityName =" },
         { "resolve-source-always-internal", "undefined, externalHost ? 'external' : 'internal');", "undefined, 'internal');" },

@@ -7,20 +7,18 @@
  *
  * ebilling-r1 task 051 (FR-18, FR-45), SPA-r4 task 010: "Submit invoice" is a command in the grid's own toolbar (the
  * shared grid's generic `hostCommands` slot), not a separate button above it. It is passed only when the server's own
- * answer says the caller can submit: `firms` on GET /api/v1/external/me is sent only when eBilling is on, and lists the
- * caller's own firms: none for a licensed systemuser (refused on the external submission routes; it submits from the
- * internal workspace), while a contact on either plane gets the firms its organization memberships confer. Absent, null
- * or empty: no command. On the workforce plane there is no command either, whatever `firms` says (SPA-r4 task 040: a
- * workforce contact with record grants sees this tab, but whether it may submit is ebilling's open question;
- * `callerMaySubmitInvoices` in `record/recordAccess.ts`). The gate is a convenience only; the server refuses a
- * submission with no firm (EB-D-223). That is one cheap /me read on mount, never a list read. Navigation comes from the
+ * answer says the caller can submit somewhere: at least one GET /api/v1/external/me entry says `canSubmitInvoice: true`
+ * (issues 3576 and 3159; `callerMaySubmitInvoices` in `record/recordAccess.ts`). The BFF sends the flag only with eBilling on and
+ * computes it with the submit route's own checks: its Workforce-role ceiling, then not a systemuser (it submits from the
+ * internal workspace), Read and Create on the record, and at least one firm. So a workforce contact whose role may submit
+ * gets the command, on either plane. False, null or absent everywhere: no command. The gate is a convenience only; the
+ * server re-checks every submission. That is one cheap /me read on mount, never a list read. Navigation comes from the
  * `onNavigate` prop the router-owning host hands the body (App.tsx -> WorkspaceHomePage), so this file imports no
  * router API (the arch guard refuses router-named imports outside App.tsx); without the prop (a test, a surface with no
  * router) the command is simply not offered. The grid binding below is exactly as SPA-r3 left it.
  */
 import * as React from 'react';
 import { AddRegular } from '@fluentui/react-icons';
-import { activePlaneOrNull } from '../auth/backend-selection';
 import { callerMaySubmitInvoices } from '../components/record/recordAccess';
 import { REVIEW_DETAIL_COLUMN, reviewDetailCellText } from '../components/record/reviewDetail';
 import { useCallerContext } from '../hooks/useCallerContext';
@@ -52,9 +50,8 @@ export const InvoicesWidgetBody: WidgetBodyComponent = props => {
   // Read only when there is somewhere to navigate. A failed read leaves the context null: no command (the safe default;
   // the submission page itself still works from a direct link and the server decides).
   const me = useCallerContext(onNavigate !== undefined);
-  // `firms` is set only when eBilling is on (FR-45) and the caller has none to submit for if empty (a systemuser gets []
-  // and is refused on these routes; a deactivated contact gets []). Never on the workforce plane (task 040).
-  const canSubmit = onNavigate !== undefined && callerMaySubmitInvoices(me, activePlaneOrNull());
+  // The BFF's own answer (`canSubmitInvoice` on any /me entry, sent only when eBilling is on, FR-45); unknown is no.
+  const canSubmit = onNavigate !== undefined && callerMaySubmitInvoices(me);
 
   const hostCommands = React.useMemo<GridHostCommands>(
     () =>

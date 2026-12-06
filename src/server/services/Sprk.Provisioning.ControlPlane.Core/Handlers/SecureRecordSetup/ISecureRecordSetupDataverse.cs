@@ -26,10 +26,25 @@ public sealed record SecureSetupBusinessUnit(Guid Id, string Name, Guid? ParentI
 public sealed record SecureSetupTeam(Guid Id, string Name, Guid BusinessUnitId, bool IsDefault);
 
 /// <summary>
+/// #2429 (H7c): a team with its <c>teamtype</c> (0 Owner, 1 Access, 2 Security group, 3 Office group; -1 when the row
+/// carries none, so it never reads as an Owner team).
+/// </summary>
+public sealed record SecureSetupTypedTeam(Guid Id, string Name, Guid BusinessUnitId, bool IsDefault, int TeamType);
+
+/// <summary>
 /// A security role. <paramref name="ParentRootRoleId"/> ≠ <paramref name="Id"/> means a replica of an ancestor unit's role.
 /// <paramref name="RoleTemplateId"/> is the platform role template the role was made from (null for a custom role).
 /// </summary>
 public sealed record SecureSetupRole(Guid Id, string Name, Guid BusinessUnitId, Guid? ParentRootRoleId, Guid? RoleTemplateId);
+
+/// <summary>#2429 (H7c): a role (the root role or one of its copies) with its <c>isinherited</c> (0 = Team privileges only; null when the row carries none).</summary>
+public sealed record SecureSetupRoleInheritance(Guid RoleId, Guid BusinessUnitId, int? IsInherited);
+
+/// <summary>#2429 (H7c): a systemuser holding a role directly, with the business unit it is homed in (null when the row carries none).</summary>
+public sealed record SecureSetupRoleHolder(Guid UserId, Guid? HomeBusinessUnitId);
+
+/// <summary>#2429 (H7c): the organization row and its <c>orgdborgsettings</c> XML (null when the row carries none).</summary>
+public sealed record SecureSetupOrganizationSettings(Guid OrganizationId, string Name, string? OrgDbOrgSettings);
 
 /// <summary>A privilege from entity metadata.</summary>
 public sealed record SecureSetupPrivilege(Guid Id, string Name);
@@ -183,6 +198,39 @@ public interface ISecureRecordSetupDataverse
     /// <summary>S13: up to <paramref name="top"/> rows whose column is NULL.</summary>
     Task<IReadOnlyList<Guid>> ListRowsWithNullColumnAsync(SecureRecordSetupTarget target, SecureSetupTableIdentity table, string attributeLogicalName, int top, CancellationToken cancellationToken);
 
+    /// <summary>#2429 (H7c): every team with this name, in every unit and of every type (default teams included), every page.</summary>
+    Task<IReadOnlyList<SecureSetupTypedTeam>> FindTeamsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): every business unit (the script reads the whole tree once), every page.</summary>
+    Task<IReadOnlyList<SecureSetupBusinessUnit>> ListBusinessUnitsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): every business unit Dataverse's own <c>name eq</c> filter matches (case- and accent-insensitive), every page.</summary>
+    Task<IReadOnlyList<SecureSetupBusinessUnit>> FindAllBusinessUnitsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): the teams holding the role, each with the business unit it is in, every page.</summary>
+    Task<IReadOnlyList<SecureSetupTeam>> ListRoleTeamsAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// #2429 (H7c): the root role <paramref name="rootRoleId"/> and every copy of it (<c>_parentrootroleid_value</c>), each with
+    /// its business unit and <c>isinherited</c>, every page.
+    /// </summary>
+    Task<IReadOnlyList<SecureSetupRoleInheritance>> ListRoleInheritanceAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): the users holding the role directly, each with the business unit it is homed in, every page.</summary>
+    Task<IReadOnlyList<SecureSetupRoleHolder>> ListRoleUserHomesAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): the names of every privilege a systemuser holds through its roles and teams (<c>RetrieveUserPrivileges</c>).</summary>
+    Task<IReadOnlyList<string>> GetUserPrivilegeNamesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): the organization row's id, name and <c>orgdborgsettings</c> (exactly one row, or a fault).</summary>
+    Task<SecureSetupOrganizationSettings> ReadOrganizationSettingsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// #2429 (H7c): every role whose parent root role is <paramref name="rootRoleId"/> — the copies Dataverse makes of a
+    /// root role in every child unit (the root role itself included when Dataverse reports it as its own root), every page.
+    /// </summary>
+    Task<IReadOnlyList<SecureSetupRole>> ListRoleCopiesAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken);
+
     // ---------------- writes ----------------
 
     /// <summary>S1: creates a business unit under <paramref name="parentId"/>; returns its id.</summary>
@@ -193,6 +241,24 @@ public interface ISecureRecordSetupDataverse
 
     /// <summary>S4: creates a role IN the unit (setup guide §5.2); returns its id.</summary>
     Task<Guid> CreateRoleAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// #2429 (H7c): creates a role IN the unit with <c>isinherited</c> set on the create (the directly assigned role is created
+    /// with 0, Team privileges only); returns its id.
+    /// </summary>
+    Task<Guid> CreateRoleWithIsInheritedAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, int isInherited, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): sets the role's <c>isinherited</c> (<c>If-Match: *</c>, never an upsert). Copies follow the root role.</summary>
+    Task SetRoleIsInheritedAsync(SecureRecordSetupTarget target, Guid roleId, int isInherited, CancellationToken cancellationToken);
+
+    /// <summary>#2429 (H7c): <c>AddPrivilegesRole</c> at <paramref name="depth"/> (<c>Basic</c>, <c>Local</c>, <c>Deep</c>).</summary>
+    Task AddPrivilegesAsync(SecureRecordSetupTarget target, Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, string depth, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// #2429 (H7c): an ORG-WIDE write, <c>PATCH organizations(id)</c> with <c>orgdborgsettings</c> (<c>If-Match: *</c>). The
+    /// caller builds the document from a read made immediately before and checks a read-back.
+    /// </summary>
+    Task WriteOrgDbOrgSettingsAsync(SecureRecordSetupTarget target, Guid organizationId, string orgDbOrgSettings, CancellationToken cancellationToken);
 
     /// <summary>S5: <c>AddPrivilegesRole</c> at <c>Basic</c> depth.</summary>
     Task AddBasicPrivilegesAsync(SecureRecordSetupTarget target, Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, CancellationToken cancellationToken);
@@ -217,4 +283,10 @@ public interface ISecureRecordSetupDataverse
 
     /// <summary>S13: sets the row's column to false (<c>If-Match: *</c> — never an upsert).</summary>
     Task SetColumnFalseAsync(SecureRecordSetupTarget target, SecureSetupTableIdentity table, Guid rowId, string attributeLogicalName, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// #2429 (H7c): <c>RemoveMembersTeam</c>. Called only on a team the same run created (a member it has then was added by
+    /// the create itself, never by a person — scripts/Set-CustomerOwnerTeams.ps1).
+    /// </summary>
+    Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken);
 }

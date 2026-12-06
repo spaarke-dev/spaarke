@@ -96,6 +96,23 @@ public interface IToolHandler
             $"Handler '{HandlerId}' does not support chat invocation. Override SupportedInvocationContexts and ValidateChat/ExecuteChatAsync to opt in.");
 
     /// <summary>
+    /// Asynchronous pre-confirm validation for a chat call that needs a READ to prove it is doomed (DI-181 / #3291). The
+    /// Confirmation Gate awaits it after <see cref="ValidateChat"/> passed and BEFORE the confirm dialog is emitted; a failed result
+    /// renders the same honest refusal a failed <see cref="ValidateChat"/> gets, with no dialog.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ValidateChat"/> stays synchronous and does no I/O for every handler. The default returns valid without any I/O,
+    /// so a handler that does not override this member is unchanged. An override may refuse only on a DEFINITE answer: a read fault,
+    /// an unavailable check or a timeout must return valid (the gate also treats a thrown exception as valid), so the dialog is
+    /// shown and the handler's post-confirm check, which fails closed, decides. Reads run as the caller; nothing is written.
+    /// </remarks>
+    ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+        ChatInvocationContext context,
+        AnalysisTool tool,
+        CancellationToken cancellationToken) =>
+        ValueTask.FromResult(ToolValidationResult.Success());
+
+    /// <summary>
     /// Executes the tool analysis from the chat-driven path asynchronously.
     /// Default implementation throws — handlers that support chat override.
     /// </summary>

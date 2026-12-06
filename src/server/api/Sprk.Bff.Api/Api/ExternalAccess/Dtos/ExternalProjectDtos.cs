@@ -40,6 +40,18 @@ public sealed class ExternalCollectionResponse<T>
     public bool? CanCreate { get; init; }
 
     /// <summary>
+    /// The event lists of a project, matter or work assignment only (R4 review F1, FR-06/07): whether the event delete route
+    /// (<c>DELETE /events/{id}</c>) would admit this caller at the list level: the workforce ceiling that route declares and,
+    /// for a caller whose access Dataverse decides, the <c>sprk_event</c> Delete privilege (the document list's
+    /// <c>canDelete</c> rule). The per-row halves (the creator stamp, Read on the row's other parents, the privilege's depth
+    /// against the row's owner) stay with the client and the route, which decides every delete. An unanswered Dataverse
+    /// question is <c>false</c>. Omitted (<c>null</c>) on every other list: a client reads it strictly (absent = hidden).
+    /// </summary>
+    [JsonPropertyName("canDelete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanDelete { get; init; }
+
+    /// <summary>
     /// The event lists of a project, matter or work assignment only (spaarke-SPA-external-access-platform-r4 task 008 review
     /// round 1, FR-07): whether the create route would admit an event with <c>eventType: "task"</c> here. It is
     /// <see cref="CanCreate"/> AND, for a caller whose access Dataverse decides, AppendTo on the Task row of
@@ -153,6 +165,16 @@ public sealed class ExternalDocumentListResponse
     /// </summary>
     [JsonPropertyName("canCreate")]
     public bool CanCreate { get; init; }
+
+    /// <summary>
+    /// <c>true</c> when the document delete route would admit this caller at the list level: Read on this parent and the
+    /// workforce ceiling that route declares (spaarke-SPA-external-access-platform-r4 D-27). A UI hint only: the per-row
+    /// halves are the creator stamp (the client shows Delete only on the caller's own rows) and, for a caller whose access
+    /// Dataverse decides, each row's own <c>canDelete</c> (#3433); the delete route still decides every delete. Always
+    /// written; an unanswered question is <c>false</c>.
+    /// </summary>
+    [JsonPropertyName("canDelete")]
+    public bool CanDelete { get; init; }
 }
 
 // ---------------------------------------------------------------------------
@@ -198,6 +220,19 @@ public sealed class ExternalDocumentDto
     /// </summary>
     [JsonPropertyName("hasFile")]
     public bool HasFile { get; init; }
+
+    /// <summary>
+    /// #3433: the per-row half of the document list's <c>canDelete</c>, for a caller whose access Dataverse decides only:
+    /// <c>true</c> when the list-level <c>canDelete</c> holds, the caller created the row, and Dataverse grants the caller Delete
+    /// on THIS row (the delete route's own step 2b, <c>RowDeleteDecisionAsync</c>; the privilege's depth against the row's owner
+    /// is per row). Every other row of that caller is <c>false</c>, and so is an unanswered question. Above the row limit
+    /// (<c>RowDeleteAffordanceRowLimit</c> rows the caller created) those rows are not asked and the field is omitted: the client
+    /// falls back to the list-level answer and the creator stamp, and the delete route decides. Omitted for every other caller (a contact's per-row rule is the creator stamp, which the client reads) and on
+    /// every other route. A UI hint only: the delete route still decides every delete.
+    /// </summary>
+    [JsonPropertyName("canDelete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanDelete { get; set; }
 
     /// <summary>
     /// ebilling-r1 task 130-0 fix round 1: the invoices this row links to (<c>InvoiceLinks</c>), so the route can hide a row whose
@@ -568,6 +603,19 @@ public sealed class ExternalEventDto
     [JsonPropertyName("canReassign")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanReassign { get; set; }
+
+    /// <summary>R4 review F1: whether <c>DELETE /events/{id}</c> would admit this caller (the lists' <c>canDelete</c> rule: the
+    /// delete ceiling and, for a Dataverse-decided caller, the <c>sprk_event</c> Delete privilege; Read on every parent is what
+    /// <c>GET /events/{id}</c> just proved; the client also reads the creator stamp from the stamps below) and, since #3433,
+    /// for that caller Dataverse's Delete on THIS row (the delete route's own step 2b, <c>RowDeleteDecisionAsync</c>). Set by
+    /// <c>GET /events/{id}</c> for every caller, <c>false</c> without asking anything for an event the caller did not create (#3433);
+    /// on the events lists' rows only for a Dataverse-decided caller (the list-level answer, the creator stamp and the row's
+    /// Delete; a row the caller did not create is <c>false</c>; above the row limit the rows the caller created carry none, and
+    /// the client falls back to the list-level answer and the stamp); omitted elsewhere. An unanswered Dataverse question is
+    /// <c>false</c>.</summary>
+    [JsonPropertyName("canDelete")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanDelete { get; set; }
 
     /// <summary>The record the event is regarding (kind, id, name). Set by <c>GET /events/{id}</c> only.</summary>
     [JsonPropertyName("regarding")]

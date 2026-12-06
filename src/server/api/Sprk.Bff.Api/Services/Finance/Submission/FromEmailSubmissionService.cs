@@ -273,7 +273,8 @@ internal sealed class FromEmailSubmissionService
         {
             ContentType = SaveContentType.Email,
             TargetEntity = new SaveEntityReference { EntityType = input.SaveEntityType, EntityId = input.CoreRecord.RecordId },
-            Email = input.Email with { SelectedAttachmentFileNames = new List<string>() },
+            // Task 145: no SelectedAttachments either, so the empty name list stays the selection: none.
+            Email = input.Email with { SelectedAttachmentFileNames = new List<string>(), SelectedAttachments = null },
             IdempotencyKey = null,
         };
 

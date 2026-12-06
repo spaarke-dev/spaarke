@@ -49,6 +49,12 @@ export interface DecisionWizardHostProps {
   confirmGuardMs?: number;
   /** Optional seam: Escape closes the wizard (through the discard check). Absent or false: it never does. */
   closeOnEscape?: boolean;
+  /**
+   * Optional seam (task 025, ontology-r1 F1): this host has no claim route (the Copilot widget's fetch maps none), so the service gets no
+   * `claim` and a plan's claim prerequisite says to claim the item in Spaarke, with no Claim button; Next stays held until the plan says
+   * the caller holds the claim. Absent or false: the wizard claims through the BFF (the Console, the Record Decisions dialog).
+   */
+  claimElsewhere?: boolean;
 }
 
 interface ActiveLaunch {
@@ -74,6 +80,7 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
   defaultMaximized,
   confirmGuardMs,
   closeOnEscape,
+  claimElsewhere,
 }) => {
   const [active, setActive] = React.useState<ActiveLaunch | null>(null);
   const activeRef = React.useRef<ActiveLaunch | null>(null);
@@ -113,10 +120,10 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
     current?.settle({ opened: true });
   }, []);
 
-  const service = React.useMemo(
-    () => createDecisionWizardService({ fetch: authenticatedFetch as ResponseFetchFn, baseUrl: bffBaseUrl }),
-    [authenticatedFetch, bffBaseUrl]
-  );
+  const service = React.useMemo(() => {
+    const full = createDecisionWizardService({ fetch: authenticatedFetch as ResponseFetchFn, baseUrl: bffBaseUrl });
+    return claimElsewhere ? { ...full, claim: undefined } : full;
+  }, [authenticatedFetch, bffBaseUrl, claimElsewhere]);
 
   if (!active) return null;
   const { request } = active;
@@ -133,6 +140,7 @@ export const DecisionWizardHost: React.FC<DecisionWizardHostProps> = ({
       openRecord={request.openRecord ?? openRecord}
       onClose={close}
       onRecorded={event => request.onRecorded?.({ signalId: event.signalId, alsoResolved: event.alsoResolved })}
+      onClaimChanged={event => request.onClaimChanged?.(event)}
       uiScale={uiScale}
       collectBecause={collectBecause}
       evidenceLinks={evidenceLinks}

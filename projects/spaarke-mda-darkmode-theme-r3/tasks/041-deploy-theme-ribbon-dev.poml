@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Import the Theme switch ribbon on dev and re-export RibbonDiffs</title>
+    <phase>4 Theme switch reach</phase>
+    <gate>blocked: needs 040, 022</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment of an existing script (phase 4, integration/deployment) with explicit constraints; source changes are re-exported XML only</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment steps through a written script and existing gates; no design judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Main session only: every dev write needs the owner's go in the session, and the entity-ribbon import is sequenced by the uac-r2 ribbon gate</parallel-reason>
+    <deps>040, 022</deps>
+    <tags>deploy, ribbon, dataverse</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy task 040's Theme switch ribbon to dev (`spaarkedev1`): upload the updated `sprk_ThemeMenu.js`, run `Set-ThemeSwitchRibbon.ps1 -Apply` through the uac-r2 ribbon gate, run `-Verify`, then re-export `src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml` so source matches dev. Each dev write waits for the owner's go in the session.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with Dataverse solution import/export, PAC CLI and the Spaarke ribbon gates.</role>
+  <goal>Dev shows one Light/Dark switch on the HomepageGrid and main Form of every table and none on subgrids; `-Verify` exits 0; the SpaarkeMaster RibbonDiff exports in source hold no `sprk.ThemeMenu.*` node; the run is recorded in `notes/deploy-041-theme-ribbon.md`.</goal>
+
+  <context>
+    <background>FR-18 and NFR-07. Task 040 wrote the definition and script but made no dev write. Task 022 made `sprk_ThemeMenu.js` the parity-tested copy of `applyMdaTheme` (Light/Dark only, persist before reload). uac-r2 owns entity-ribbon merge tooling and dev ribbon sequencing (project CLAUDE.md §4): two interleaved entity-ribbon imports lose one run's change.</background>
+    <relevant-files>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1 (task 040)</file>
+      <file role="canonical-reference">infrastructure/dataverse/ribbon/ThemeSwitch/README.md (task 040)</file>
+      <file role="canonical-reference">scripts/Deploy-ThemeMenuJs.ps1 (uploads and publishes sprk_ThemeMenu.js)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_ThemeMenu.js</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml (re-exported from dev; never hand-edited)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js (copy kept equal to the uploaded source)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Theme switch definition, Set-ThemeSwitchRibbon.ps1, fixtures</dependency>
+      <dependency task="022" status="pending">sprk_ThemeMenu.js as the MDA-only URL-flag routine with Light/Dark only</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="NFR-07">Applies to every dev write in this task (web resource upload, ribbon import, publish): each needs the owner's explicit go in the session immediately before it, each time. A go for one write does not cover the next.</constraint>
+    <constraint source="project">Applies to the ribbon import: it goes through the uac-r2 ribbon gate; it never runs while Set-AccessRibbon.ps1, Set-CreatePrivilegeRibbon.ps1 or scripts/Deploy-SecureChildNewCommands.ps1 is importing into the same tables.</constraint>
+    <constraint source="project">Applies to removal of live ribbon actions: only through Set-ThemeSwitchRibbon.ps1's merge-from-live; never delete a live ribbon node by hand or through SpaarkeCore (project CLAUDE.md §5).</constraint>
+    <constraint source="project">Applies to environments: dev (`spaarkedev1`) only. No test or production write.</constraint>
+    <constraint source="project">Applies to the deploy note and any issue/PR text: state rules and results, no person names, no description of weaknesses (public repo).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/ribbon-edit/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>infrastructure/dataverse/ribbon/README.md</file>
+      <file>infrastructure/dataverse/ribbon/CreatePrivilegeRibbons/README.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/CLAUDE.md (§4 coordination, §5 environment and live actions)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-18, NFR-07)</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="Gated live ribbon write" location="infrastructure/dataverse/ribbon/CreatePrivilegeRibbons/Set-CreatePrivilegeRibbon.ps1">Dry run first, -Apply records before.json, -Verify with -BeforeList proves no command was lost.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 040 and 022 are `✅ [done]` in TASK-INDEX.md; read `ThemeSwitch/README.md`.</step>
+    <step order="2">Read-only: run `Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` (dry run). Save its output to `notes/deploy-041-theme-ribbon.md`. If it FAILS, stop and fix in source (reopen 040) before any write.</step>
+    <step order="3">Ask the owner for the go to upload `sprk_ThemeMenu.js`. Only after a yes: run `scripts/Deploy-ThemeMenuJs.ps1 -DataverseUrl https://spaarkedev1.crm.dynamics.com`; record the result.</step>
+    <step order="4">Ask the uac-r2 ribbon gate for the import slot (no concurrent entity-ribbon import). Record the confirmation in the deploy note.</step>
+    <step order="5">Ask the owner for the go for the ribbon import. Only after a yes: run `Set-ThemeSwitchRibbon.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Apply`. Keep the WorkDir path (before.json) in the note.</step>
+    <step order="6">Read-only: run `-Verify -BeforeList {WorkDir}/before.json`. It must exit 0. Record the output.</step>
+    <step order="7">Read-only: export the SpaarkeMaster solution (ribbon-edit skill export procedure, unmanaged, to a temp dir), unpack, and copy ONLY `Entities/*/RibbonDiff.xml` over `src/dataverse/solutions/SpaarkeMaster/Entities/`; copy the uploaded `sprk_ThemeMenu.js` to `src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js`. Review the diff: only theme nodes may change.</step>
+    <step order="8">Browser spot check (read-only): Matter view and form show one switch; a Matter subgrid on another form shows none. Record it in the note.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="10">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before EACH dev write (the sprk_ThemeMenu.js upload, the ribbon import and its publish), STOP and ask the owner for the go in the session. No go, no write.</trigger>
+    <trigger>If the uac-r2 gate reports another entity-ribbon import in flight or pending, STOP and wait; do not interleave.</trigger>
+    <trigger>If -Apply refuses (stale export) or -Verify reports a lost non-theme command, STOP and escalate (root CLAUDE.md §6) with the output; do not re-run with edits made on the fly.</trigger>
+    <trigger>If the re-exported RibbonDiff diff shows changes to non-theme nodes, STOP and escalate before committing the export.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Run the ribbon script and the web resource deploy script</tool>
+    <tool name="pac">Solution export and unpack (read-only)</tool>
+    <tool name="browser">Read-only spot check of one view, one form, one subgrid</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Entities/*/RibbonDiff.xml</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The deploy note records, for each of the two dev writes, the owner's go given in the session before it ran.</criterion>
+    <criterion testable="true">`Set-ThemeSwitchRibbon.ps1 -Verify -BeforeList` exits 0 on dev: no per-entity `sprk.ThemeMenu.*` row, no SubGrid theme location, no table with two switches, and every command in before.json still present.</criterion>
+    <criterion testable="true">On dev, the switch appears on the view and the main form of `sprk_matter`, `sprk_document`, `sprk_budget`, `sprk_organization` and `contact` (from -Verify output or the browser check).</criterion>
+    <criterion testable="true">Negative: no subgrid shows the switch, and the global `sprk.Global.ThemeMenu.*` action is gone from the live ApplicationRibbon.</criterion>
+    <criterion testable="true">`git grep -l "sprk.ThemeMenu." src/dataverse/solutions/SpaarkeMaster/Entities` returns nothing after the re-export, and the re-export diff touches only theme nodes.</criterion>
+    <criterion testable="true">`src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js` equals `src/client/webresources/js/sprk_ThemeMenu.js`.</criterion>
+    <criterion testable="true">Negative: no write was made to any environment other than dev, and no write ran without its recorded go.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-18 acceptance and NFR-07. Success Criterion 1's -Verify part is checked here; the full browser pass is task 046. The `sprk_eventtodo` table still on dev belongs to smart-todo-r3: report it in the note, do not delete it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

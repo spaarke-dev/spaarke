@@ -18,6 +18,12 @@ public interface IFieldMappingDataverseService
         bool activeOnly = true,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// The named columns of one row (an empty dictionary when the row does not exist). Values: a string, a bool, null, a whole
+    /// JSON number as a <see cref="long"/> (a choice, a whole number, or a money/decimal value without a fraction) and any other
+    /// number as a <see cref="double"/>. A consumer reads a number in BOTH shapes (DI-189; ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     Task<Dictionary<string, object?>> RetrieveRecordFieldsAsync(
         string entityLogicalName,
         Guid recordId,

@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{fac66699-a7cd-4f87-aa06-7a2efa1b8b06}</WebResourceId>
+  <Name>sprk_authredirect.html</Name>
+  <DisplayName>Spaarke sign-in (redirect)</DisplayName>
+  <WebResourceType>1</WebResourceType>
+  <IntroducedVersion>1.0</IntroducedVersion>
+  <IsEnabledForMobileClient>0</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_authredirecthtmlFAC66699-A7CD-4F87-AA06-7A2EFA1B8B06</FileName>
+</WebResource>

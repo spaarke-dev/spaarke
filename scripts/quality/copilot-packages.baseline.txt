@@ -1,0 +1,8 @@
+# Known Copilot package findings (path|rule). New findings fail; delete a line when fixed.
+# Guard: scripts/quality/check-copilot-packages.py. Rules: .claude/constraints/copilot-tenant.md.
+#
+# specialist-legal-agents-r1 Phase 0 G8 controls (on work/specialist-legal-agents-r1, not yet on master). Named
+# before R3 was approved on 2026-11-30, and removed from the tenant the same day (register X10, X12). Kept as
+# test evidence, so baselined rather than renamed.
+projects/specialist-legal-agents-r1/phase0/g8/control-learn-org/manifest.json|test-name
+projects/specialist-legal-agents-r1/phase0/g8/control-learn-sideload/manifest.json|test-name

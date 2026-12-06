@@ -39,6 +39,7 @@ import {
   type XrmEmailHostProps,
   getXrm,
   ensureNavigatorSidePane,
+  ThemeToggle,
 } from '@spaarke/ui-components';
 import { resolveRuntimeConfig, getAuthProvider, getTelemetryConnectionString } from '@spaarke/auth';
 import {
@@ -73,6 +74,25 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: tokens.spacingHorizontalXXL,
     boxSizing: 'border-box',
+  },
+  // FR-19 (spaarke-mda-darkmode-theme-r3): full page only. A slim right-aligned strip holds the Light/Dark toggle.
+  page: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+  },
+  themeBar: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingInline: tokens.spacingHorizontalS,
+    paddingBlock: tokens.spacingVerticalXXS,
+  },
+  pageContent: {
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'hidden',
   },
 });
 
@@ -229,6 +249,7 @@ const EmailComposeStandalone: React.FC<EmailComposeStandaloneProps> = ({
 EmailComposeStandalone.displayName = 'EmailComposeStandalone';
 
 function Root() {
+  const s = useStyles();
   const [theme, setTheme] = React.useState(resolveCodePageTheme);
   const [bffBaseUrl, setBffBaseUrl] = React.useState<string | null>(null);
   const [bootstrapError, setBootstrapError] = React.useState<unknown>(null);
@@ -292,6 +313,11 @@ function Root() {
 
   const handleRetry = React.useCallback(() => setAttempt(n => n + 1), []);
 
+  // FR-19: the Light/Dark toggle shows at full page only. The sitemap entry carries no launch data, so there is
+  // no compose request and no record to open. A compose window or a record launch (the Navigator, a form tab)
+  // hides it.
+  const isFullPage = !launch.compose && !launch.initialSelectedId;
+
   let body: React.ReactNode;
   if (bootstrapError) {
     body = <EmailPageAuthError onRetry={handleRetry} />;
@@ -321,7 +347,18 @@ function Root() {
 
   return (
     <FluentProvider theme={theme} style={{ height: '100%' }}>
-      <AppErrorBoundary surfaceName="Email">{body}</AppErrorBoundary>
+      <AppErrorBoundary surfaceName="Email">
+        {isFullPage ? (
+          <div className={s.page}>
+            <div className={s.themeBar}>
+              <ThemeToggle />
+            </div>
+            <div className={s.pageContent}>{body}</div>
+          </div>
+        ) : (
+          body
+        )}
+      </AppErrorBoundary>
     </FluentProvider>
   );
 }

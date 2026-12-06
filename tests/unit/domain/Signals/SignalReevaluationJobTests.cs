@@ -379,6 +379,66 @@ public partial class SignalReevaluationJobTests
         (await h.Cache.GetStringAsync(SignalReevaluationJob.LastSuccessCacheKey)).Should().Be(RunAt.ToString("o"));
     }
 
+    private static async Task<WorklistRefresh.LastRun> ReadLastRunAsync(Harness h)
+    {
+        var raw = await h.Cache.GetStringAsync(WorklistRefresh.LastRunCacheKey);
+        raw.Should().NotBeNull("every finished run leaves its finish for the Worklist refresh");
+        return System.Text.Json.JsonSerializer.Deserialize<WorklistRefresh.LastRun>(raw!, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+    }
+
+    [Fact]
+    public async Task Run_SuccessfulRun_RecordsItsFinishAsSuccess_NotRetrying()
+    {
+        var h = new Harness().WithPathBPolicy();
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeTrue();
+        last.Retrying.Should().BeFalse();
+        last.FinishedOn.Should().Be(RunAt);
+    }
+
+    [Fact]
+    public async Task Run_UnsuccessfulRun_RecordsItsFinishAsFailed_NotRetrying()
+    {
+        var h = new Harness(writerClientId: "").WithPathBPolicy().WithMatterHit(MatterId);
+
+        (await h.RunAsync(attempt: 1, maxAttempts: 3)).Success.Should().BeFalse();
+
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeFalse();
+        last.Retrying.Should().BeFalse("a run that returns failed is final: the host retries only a run that throws");
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task Run_PolicyReadThrows_RecordsFailed_RetryingUntilTheLastAttempt(int attempt, bool retrying)
+    {
+        var h = new Harness().WithPathBPolicy();
+        h.Sysadmin.CorruptShortName(PolicyCode);
+
+        var act = () => h.RunAsync(attempt, maxAttempts: 3);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*could not read the enabled policies*");
+        var last = await ReadLastRunAsync(h);
+        last.Success.Should().BeFalse();
+        last.Retrying.Should().Be(retrying, "attempt {0} of 3", attempt);
+    }
+
+    [Fact]
+    public async Task Run_PolicyReadThrows_WithNoAttemptLimitInTheContext_TreatsTheAttemptAsTheLast()
+    {
+        var h = new Harness().WithPathBPolicy();
+        h.Sysadmin.CorruptShortName(PolicyCode);
+
+        await ((Func<Task>)(() => h.RunAsync(1))).Should().ThrowAsync<InvalidOperationException>();
+
+        (await ReadLastRunAsync(h)).Retrying.Should().BeFalse("a context without a limit (MaxAttempts defaults to 1): the attempt is final");
+    }
+
     [Fact]
     public async Task Run_PathBHit_WritesOneWitnessLinePerExistsClause_AndNoWitnessValueInTheSentence()
     {
@@ -2674,6 +2734,15 @@ public partial class SignalReevaluationJobTests
         /// <summary>Task 153: the real Decision Record writer, over the same two seams (its creates land in <see cref="WriterOrg.DecisionRecordRows"/>).</summary>
         public DecisionRecordWriter Records { get; }
 
+        /// <summary>Task 232: the scopes the job and the writer resolve their scoped services from.</summary>
+        public IServiceScopeFactory Scopes { get; }
+
+        /// <summary>Task 232: ebilling-r1's <see cref="FinanceRollupService"/> at its virtual seam, recording each recalculation the job asks
+        /// for (built on first use).</summary>
+        public RollupRecorder Rollup => _rollup ??= new RollupRecorder();
+
+        private RollupRecorder? _rollup;
+
         public Harness(DateTimeOffset? runAt = null, string? writerClientId = null, IDistributedCache? cache = null)
         {
             Cache = cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
@@ -2701,7 +2770,12 @@ public partial class SignalReevaluationJobTests
             services.AddScoped(sp => new Sprk.Bff.Api.Services.Access.SecureChildReconciler(
                 Sysadmin, Ownership, sp.GetRequiredService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>(), ReownApi,
                 configuration, NullLogger<Sprk.Bff.Api.Services.Access.SecureChildReconciler>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing));
+            // Task 232: the job resolves ebilling-r1's scoped FinanceRollupService per pass; here its virtual seam (Rollup).
+            services.AddScoped<FinanceRollupService>(_ => Rollup);
+            // Task 233 (D-232): the job resolves the shared privilege rule per pass for its condition-cleared records (app-only read).
+            services.AddScoped(_ => new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance));
             var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+            Scopes = scopes;
             Writer = new SignalWriter(writerClient, Sysadmin,
                 new Ownership.CoreAncestorResolver(Sysadmin, StampColumnProbe, NullLogger<Ownership.CoreAncestorResolver>.Instance),
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
@@ -2716,13 +2790,13 @@ public partial class SignalReevaluationJobTests
                 Sysadmin,
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
                 Clock, Logger<DecisionRecordWriter>(), new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
-            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, Clock, Logger<SignalReevaluationJob>());
+            Job = new SignalReevaluationJob(Evaluator, Writer, Suppression, Closure, Records, Sysadmin, Cache, scopes, Clock, Logger<SignalReevaluationJob>());
             Sysadmin.Stub(new Entity("sprk_matter", MatterId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
             Sysadmin.Stub(new Entity("sprk_project", ProjectId) { ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId) });
         }
 
-        public Task<JobRunResult> RunAsync() =>
-            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>()), default);
+        public Task<JobRunResult> RunAsync(int attempt = 1, int maxAttempts = 1) =>
+            Job.ExecuteAsync(new JobRunContext(Guid.NewGuid(), "corr-031", JobRunTrigger.Scheduled, new Dictionary<string, object>(), attempt, maxAttempts), default);
 
         public SignalEvaluationPolicy PathBPolicy() =>
             new(PolicyId, PolicyCode, SignalWriter.LaneDecide, VersionId, Existence.ToString(), PathBBody, PathBTemplate);
@@ -2883,6 +2957,13 @@ public partial class SignalReevaluationJobTests
             _listener.Start();
         }
 
+        /// <summary>ISS-064: the total of a counter with no dimension.</summary>
+        public long Counter(string name)
+        {
+            lock (_measurements)
+                return _measurements.Where(m => m.Name == name).Sum(m => m.Value);
+        }
+
         public long Counter(string name, string tag, string value)
         {
             lock (_measurements)
@@ -2948,6 +3029,9 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>Task 153: the attribution reads the Decision Record writer made (the subject read with its <c>changedby</c> link).</summary>
         public int ChangedByReads { get; private set; }
+
+        /// <summary>Task 233: each app-only privilege read of <c>sprk_communication</c> (the condition-cleared record's flag).</summary>
+        public List<QueryExpression> PrivilegeReads { get; } = new();
 
         /// <summary>Task 153: an enabled, interactive person (access mode Read-Write, no application id).</summary>
         public Guid Person(Guid id)
@@ -3046,6 +3130,10 @@ public partial class SignalReevaluationJobTests
 
             return this;
         }
+
+        /// <summary>The enabled-policies read throws (outside the paged read, which answers a fault as an incomplete read): the row's short name
+        /// is the wrong type, so mapping it to a policy row throws a cast fault.</summary>
+        public void CorruptShortName(string code) => _policies.Single(p => p.GetAttributeValue<string>("sprk_policycode") == code)["sprk_shortname"] = 5;
 
         /// <summary>Task 145 F1: the policy is switched Off (sprk_enabled = No) after its Signals were raised.</summary>
         public void SwitchOff(string code) => _policies.Single(p => p.GetAttributeValue<string>("sprk_policycode") == code)["sprk_enabled"] = false;
@@ -3185,6 +3273,9 @@ public partial class SignalReevaluationJobTests
 
         /// <summary>#1661 round 2: a read that faults (a Dataverse timeout), chosen per query.</summary>
         public Func<QueryExpression, Exception?>? FaultOn { get; set; }
+
+        /// <summary>ISS-064: an exception to throw for a FetchXML read of the named subject table (the evaluator's own read).</summary>
+        public Func<string, Exception?>? FetchFaultOn { get; set; }
 
         /// <summary>Task 102b fix round 4 (K c): a smaller page than the query asks for, so a test can reach a second page or the per-run
         /// bound without seeding thousands of rows. Null: the query's own <c>PageInfo.Count</c>.</summary>
@@ -3419,6 +3510,15 @@ public partial class SignalReevaluationJobTests
                                           && Value("sprk_projectid") is Guid projectId && _rows.TryGetValue(("sprk_project", projectId), out var project):
                     result.Entities.Add(project);
                     break;
+                // Task 233 (D-232): the condition-cleared record's privilege read, app-only: the id and classification of the communications
+                // the closed Signals name, by an In list. A communication not stubbed is absent, as in Dataverse.
+                case "sprk_communication" when query.ColumnSet.Columns.Contains("sprk_privilegeclassification"):
+                    PrivilegeReads.Add(query);
+                    var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "sprk_communicationid" && c.Operator == ConditionOperator.In)
+                        .Values.OfType<Guid>().ToHashSet();
+                    foreach (var communication in _rows.Where(r => r.Key.Entity == "sprk_communication" && asked.Contains(r.Key.Id)))
+                        result.Entities.Add(Project(query, communication.Value));
+                    break;
                 case "sprk_communication" when query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_communicationid") is { } byId:
                     if (FailWitnessReads) throw new InvalidOperationException("Simulated failure reading a witness row.");
                     foreach (var witness in WitnessRows["sprk_communication"].Where(w => byId.Values.Contains(w.Id))) result.Entities.Add(witness);
@@ -3618,6 +3718,7 @@ public partial class SignalReevaluationJobTests
         {
             var entity = XElement.Parse(fetch.Query).Element("entity")!;
             var name = entity.Attribute("name")!.Value;
+            if (FetchFaultOn?.Invoke(name) is { } fetchFault) throw fetchFault;
             if (name is "sprk_invoice" or "sprk_budget") return Task.FromResult(Aggregate(name, entity, fetch.Query));
             Fetches.Add(fetch.Query);
             var result = new EntityCollection();

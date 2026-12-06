@@ -56,7 +56,7 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
 import { renderRecordSection } from '../src/components/record/sections';
 import type { RecordSectionContext } from '../src/components/record/recordTemplate.types';
-import { restoreFocusTo, currentFocusTarget, type CreateActionOffer } from '../src/components/createAction';
+import type { CreateActionOffer } from '../src/components/createAction';
 import { installLayout, uninstallLayout } from './jsdomLayout';
 import { documentRow, rowAction } from './documentsGridHarness';
 
@@ -647,77 +647,63 @@ describe('New message: Esc and the thread read', () => {
   );
 });
 
-describe('focus return when the control that opened a dialog is gone', () => {
-  it('goes to the dialog that control sat in; to the control itself while it is still there', async () => {
-    render(
-      <div>
-        <div role="dialog" aria-label="Record" data-testid="record">
-          <button>Open</button>
-        </div>
-        <button>Elsewhere</button>
-      </div>
+describe('Delete request from the phone "More actions" menu (D-50)', () => {
+  /** `useIsPhoneWidth` reads the phone query through `window.matchMedia`; jsdom has none, so it answers `phone`. */
+  function stubPhoneViewport(): void {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query === '(max-width: 480px)',
+        media: query,
+        onchange: null,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        dispatchEvent: () => false,
+      }))
     );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
+  }
 
-    // Still on screen: the control itself.
-    open.focus();
-    const target = currentFocusTarget();
-    expect(target?.dialog).toBe(record);
-    screen.getByRole('button', { name: 'Elsewhere' }).focus();
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(open));
-
-    // Gone (withdrawn offer): the record dialog, so the next Esc still reaches it.
-    open.focus();
-    const detached = currentFocusTarget();
-    open.remove();
-    expect(document.activeElement).toBe(document.body);
-    restoreFocusTo(detached);
-    await waitFor(() => expect(document.activeElement).toBe(record));
-
-    // Neither on screen: nothing to focus, nothing thrown.
-    record.remove();
-    expect(() => restoreFocusTo(detached)).not.toThrow();
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it('goes to the dialog when the control is still there as the child closes but is removed right after (fix round 1 F)', async () => {
-    render(
-      <div role="dialog" aria-label="Record" data-testid="record">
-        <button>Open</button>
-        <button>Other</button>
-      </div>
-    );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
-    open.focus();
-    const target = currentFocusTarget();
-    within(record).getByRole('button', { name: 'Other' }).focus();
+  it(
+    'Cancel returns focus to "More actions" inside the record (not the page body); Esc then closes the record',
+    async () => {
+      stubPhoneViewport();
+      installNet({ documents: [], messages: [] });
+      const onClose = vi.fn();
+      const parent = await openRecord(onClose);
+      const bar = within(parent).getByTestId('record-command-bar');
+      // At phone width Delete request is in the overflow, not inline.
+      expect(within(bar).queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(within(bar).queryByTestId('record-action-delete')).toBeNull();
+      const more = within(bar).getByRole('button', { name: 'More actions' });
+      more.focus();
+      fireEvent.click(more);
 
-    // The control gets focus back (it is still connected when the deferred move runs) ...
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(open));
-    // ... and is then removed (the withdrawn toolbar action's render lands later): focus must not fall to the page body.
-    open.remove();
-    await waitFor(() => expect(document.activeElement).toBe(record));
-  });
+      const item = await screen.findByRole('menuitem', { name: 'Delete request' });
+      // The menu is portalled outside the record dialog: the case that lost focus.
+      expect(parent.contains(item)).toBe(false);
+      item.focus();
+      fireEvent.click(item);
 
-  it('goes to the dialog when the control cannot take focus any more (disabled)', async () => {
-    render(
-      <div role="dialog" aria-label="Record" data-testid="record">
-        <button>Open</button>
-      </div>
-    );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
-    open.focus();
-    const target = currentFocusTarget();
-    open.blur();
-    open.setAttribute('disabled', '');
+      const child = await screen.findByRole('alertdialog', { name: 'Delete service request' });
+      await settle(350);
+      fireEvent.click(within(child).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete service request' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(more));
+      expect(parent.contains(document.activeElement)).toBe(true);
+      expectRecordOpen(parent, onClose);
+      expect(callsOf('DELETE', /./)).toHaveLength(0);
 
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(record));
-  });
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    },
+    SLOW
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -732,8 +718,18 @@ describe('Delete request: a ConfirmModal inside the record modal', () => {
       const onClose = vi.fn();
       const parent = await openRecord(onClose);
       // Not a create action: it stays in the record header (task 009).
-      expectActionIn(parent, await within(parent).findByRole('button', { name: 'Delete request' }), 'record');
-      const { button, child } = await openChild('Delete request', 'Delete service request');
+      // The record header is the labelled bar: the button is named by its visible text (`Delete`); its tooltip is the longer
+      // "Delete request" (a description, shown on hover).
+      const recordBar = within(parent).getByTestId('record-command-bar');
+      expectActionIn(parent, await within(recordBar).findByRole('button', { name: 'Delete' }), 'record');
+      const { button, child } = await openChild(
+        () => within(recordBar).findByRole('button', { name: 'Delete' }),
+        'Delete service request'
+      );
+      expect(button.getAttribute('data-testid')).toBe('record-action-delete');
+      expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+        'Delete request'
+      );
 
       expectCancelLeft(child, 'Delete');
       expect(await tabWrapsInside(child)).toBe(true);
@@ -773,7 +769,7 @@ describe('Version history: a SprkModal inside the record modal', () => {
       });
       const onClose = vi.fn();
       await openRecord(onClose);
-      // The row action of the Documents grid (task 023c): the button is named by its label, inside the document's row.
+      // The row action of the Documents grid (task 023c): the button is named for its document ("View version history for Mine.pdf"), inside the document's row.
       const row = await documentRow('Mine.pdf');
       const { child } = await openChild(
         async () => rowAction(row, 'Version history') as HTMLElement,

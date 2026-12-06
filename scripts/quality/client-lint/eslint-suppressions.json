@@ -273,7 +273,7 @@
       "count": 1
     },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/useEmailWorkspaceRecord.ts": {
@@ -340,7 +340,7 @@
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 12
+      "count": 9
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/widgets/CommunicationsWorkspaceWidget/useCommunicationArrivals.ts": {
@@ -744,14 +744,11 @@
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/CommandBar.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
-    },
-    "no-restricted-syntax": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/commandBar/defaults.ts": {
     "no-restricted-syntax": {
-      "count": 3
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/configResolution.ts": {
@@ -812,10 +809,10 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/createXrmEmailComposeHandlers.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 18
+      "count": 16
     },
     "no-restricted-syntax": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/openEmailCompose.ts": {
@@ -913,7 +910,7 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/RecordNavigationModalShell/RecordNavigationModalShell.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/RichTextEditor/hooks/useDocumentStreamConsumer.ts": {
@@ -1117,19 +1114,6 @@
       "count": 2
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/services/FieldMappingHandler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 5
-    },
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.UI.Components/src/services/FieldMappingService.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/services/FieldSecurityService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -1273,11 +1257,6 @@
       "count": 1
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/utils/adapters/bffDataServiceAdapter.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/utils/adapters/xrmNavigationServiceAdapter.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
@@ -1319,10 +1298,10 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 2
     },
     "no-restricted-syntax": {
-      "count": 6
+      "count": 5
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/xrmUserId.ts": {
@@ -1380,11 +1359,6 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/LegalWorkspace/src/components/FilePreview/filePreviewService.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
@@ -1400,7 +1374,7 @@
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 11
+      "count": 10
     }
   },
   "src/solutions/LegalWorkspace/src/components/WorkspaceLoadingStates.tsx": {

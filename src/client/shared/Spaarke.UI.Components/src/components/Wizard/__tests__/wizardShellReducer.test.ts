@@ -166,3 +166,29 @@ describe('wizardShellReducer — dynamic steps and reset (DI-155)', () => {
     expect(s.currentStepIndex).toBe(1);
   });
 });
+
+describe('settledSkipped (a replay of a step decided as skipped, DI-186)', () => {
+  const steps = [cfg('a'), { ...cfg('b'), settledSkipped: true }, cfg('c'), cfg('d')];
+
+  it('opening on a later step shows the flagged step skipped, not completed', () => {
+    expect(statuses(buildInitialShellState(steps, 'd'))).toEqual(['completed', 'skipped', 'completed', 'active']);
+  });
+
+  it('visiting the flagged step and leaving it keeps it skipped', () => {
+    let s = buildInitialShellState(steps, 'd');
+    s = wizardShellReducer(s, { type: 'GO_TO_STEP', stepIndex: 1 });
+    expect(statuses(s)[1]).toBe('active');
+    s = wizardShellReducer(s, { type: 'NEXT_STEP' });
+    expect(statuses(s)).toEqual(['completed', 'skipped', 'active', 'pending']);
+  });
+
+  it('survives RESET, and must-not-fire: a step without the flag is completed as before', () => {
+    const s = wizardShellReducer(buildInitialShellState(steps), { type: 'RESET', steps, initialStepId: 'c' });
+    expect(statuses(s)).toEqual(['completed', 'skipped', 'active', 'pending']);
+    expect(statuses(buildInitialShellState([cfg('a'), cfg('b'), cfg('c')], 'c'))).toEqual([
+      'completed',
+      'completed',
+      'active',
+    ]);
+  });
+});

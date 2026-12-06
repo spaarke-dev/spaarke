@@ -42,6 +42,11 @@ export interface IWizardShellStep {
   label: string;
   /** Current visual status of this step. */
   status: WizardStepStatus;
+  /**
+   * Set from {@link IWizardStepConfig.settledSkipped}: the step was settled as skipped before the wizard opened, so it shows
+   * `'skipped'` whenever it is not the active step (visiting it and leaving does not tick it).
+   */
+  settledSkipped?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +155,13 @@ export interface IWizardStepConfig {
    * that the user selected but may decide to skip during execution.
    */
   isSkippable?: boolean;
+  /**
+   * Opt-in, additive. For a step that was already decided as skipped before the wizard opened (a replay of a recorded
+   * decision): when the shell opens on, or is reset to, a later step, this step shows the skipped mark (dashed ring) instead of
+   * a tick, and keeps it when the user visits the step and leaves. Absent: a step before the opening step is 'completed', as
+   * before. The reducer applies it whether or not `showSkippedSteps` is set (that opt-in only governs what the Skip button marks).
+   */
+  settledSkipped?: boolean;
   /**
    * Optional extra actions rendered in the footer alongside the standard
    * Back/Next/Finish buttons. Use this for step-specific buttons like
@@ -444,4 +456,13 @@ export interface IWizardShellProps {
    * Absent (the default): nothing changes, and `steps` / `initialStepId` keep being captured once on mount.
    */
   resetKey?: string | number;
+  /**
+   * Opt-in, additive. A success screen the host shows and takes away itself, for a wizard whose save does not end in
+   * `onFinish`'s return value (the decision wizard records through `resetKey`, which clears the shell's own success
+   * screen). While it is set, it is shown exactly like the one `onFinish` returns: it replaces the step content, and its
+   * `actions` are the whole footer. Set back to null or undefined, the steps and the footer are shown again where they were.
+   *
+   * Absent (the default): only the success screen `onFinish` returns is ever shown, as before.
+   */
+  successScreen?: IWizardSuccessConfig | null;
 }

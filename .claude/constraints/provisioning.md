@@ -175,7 +175,8 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
 - **The environment must be named for the customer**: domain `spaarke-{customerId}` or `spaarke-{customerId}-{environmentName}` — `DataverseEnvironmentUrlRule`, applied at POST /api/runs and again by H5. It is the guard against adopting another customer's environment (all Model 1 environments share Spaarke's tenant). Reject, never repair.
 - **H1 refuses a subscription that is not the customer's alone**: outside the run's tenant, or holding another `rg-spaarke-{otherId}-*` group (`SubscriptionDedication`) — before it writes anything.
 - **H5 adopts, never creates**: URL rule → `GET /WhoAmI` as the L2 Worker identity (401/403 → Resumable `worker-not-app-user`; the operator adds that identity as a System Administrator application user, PRQ-C-09).
-- **DAG**: H10 ← H3, H5 and H6 ← H10 — H6/H7/H7b sign in as the BFF app registration, an application user only once H10 has registered it. H11 ← H10, H7. H7b ← H6; H9 ← H3, H4b, H6, H7b; H13 ← H14, H7b (T256).
+- **DAG**: H10 ← H3, H5 and H6 ← H10 — H6/H7/H7b sign in as the BFF app registration, an application user only once H10 has registered it. H11 ← H10, H7. H12b ← H11, H7c (direct, #2429 review: a run in flight across the H7c deploy). H7b ← H6; H7c ← H7b; H9 ← H3, H4b, H6, H7b, H7c; H13 ← H14, H7b, H7c (T256; H7c #2429).
+- **H12b `search-index-catalog` needs the BFF allow-list union first (#3515).** Stamps run the PUBLISHED BFF artifact (`latest.json`), not master. Before a Worker with this scope runs against a stamp, that stamp's BFF must allow the settings list plus the active `sprk_aisearchindex` rows; an older BFF treats the rows alone as the allow-list, and the seeded rows would narrow it to the files and records indexes. Enforced by: prose — the BFF artifact manifest carries no capability marker the Worker could check before seeding.
 - **The L2 identity holds Owner on each customer subscription** (owner decision 2026-10-06 — customer.bicep writes role assignments): granted by the operator with `infrastructure/bicep/modules/controlplane-subscription-rbac.bicep` at that subscription (PRQ-S-04). It is never deployed on the platform subscription, and L2 never grants itself access to a subscription.
 
 ## Model 1 users — B2B guests, environment security group, pay-as-you-go (BINDING — owner D2 + 2026-10-07; T232)
@@ -203,9 +204,13 @@ Full mechanic: `.claude/patterns/provisioning/run-context-contract.md`; evidence
   (exact https origins, same on every stamp). Never add a customer's Dataverse origin (`CorsModule` admits
   `*.dynamics.com` / `*.powerapps.com` by suffix), never a wildcard, never a `*.azurestaticapps.net` host.
 - **H3 sets exactly** the customer BFF registration's `spa.redirectUris` (the customer's Dataverse origin from intake
-  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`) and `api.preAuthorizedApplications` (Worker setting
+  `dataverseEnvUrl`, via `DataverseEnvironmentUrlRule`, plus its two sign-in redirect pages under `/WebResources/`, #3691) and `api.preAuthorizedApplications` (Worker setting
   `EntraAppRegOptions__PreAuthorizedClientAppIds__N` on `user_impersonation`). It PATCHes only that registration — never a
   shared client app. A shared client's own sign-in redirects live on that client app, once, never per customer.
+- **Demo-only pre-authorization:** H3 adds `EntraAppRegOptions__DemoPreAuthorizedClientAppIds__N` (the "Spaarke Operator
+  Tools (Demo)" client) ONLY when the run's registry row is Environment Type = Demo (1) and active, for the same customer.
+  Never put that client in `preAuthorizedClientAppIds` (it would reach every stamp), and never mark a production or
+  customer stamp's row Demo to get it. The client stays secret-free and assignment-required.
 - **`EntraAppRegOptions__SpaarkeTenantId`** (Worker Bicep, the deployment's tenant) is the FIC issuer for Model 1; without
   it every Model 1 run fails at H3.
 - **H3 keeps two federated credentials on every Spaarke-tenant customer BFF registration (ISS-015):** `spaarke-uami-trust`

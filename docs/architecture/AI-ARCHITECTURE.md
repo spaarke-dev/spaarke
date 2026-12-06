@@ -395,7 +395,6 @@ Facade registrations live in `Infrastructure/DI/AnalysisServicesModule.cs`; ever
 | `Api/Ai/ChatEndpoints.cs` | Chat API surface (raw AI exposure to clients) |
 | `Api/Ai/PlaybookEndpoints.cs` | Playbook CRUD API — 10 handlers that wrap `IPlaybookService` 1:1; facade-wrapping would duplicate the surface |
 | `Api/Ai/AiPlaybookBuilderEndpoints.cs` | AI-internal builder for constructing playbooks |
-| `Api/Agent/AgentEndpoints.cs` | M365 Copilot agent gateway (playbook-discovery pattern) |
 | `Api/Filters/PlaybookAuthorizationFilter.cs` | ADR-008 authorization filter using `IPlaybookService.GetPlaybookAsync(Guid)` for ownership checks |
 
 ### AI-Coupled Handler Relocation (FR-E3)
@@ -407,6 +406,8 @@ Facade registrations live in `Infrastructure/DI/AnalysisServicesModule.cs`; ever
 - `EmailAnalysisJobHandler`
 - `ProfileSummaryJobHandler`
 - `EmbeddingMigrationService`
+
+`EmailAnalysisJobHandler` and `ProfileSummaryJobHandler` were later deleted (2026-11-25, spaarke-intake-pipeline-r1 task 005): nothing enqueued their job types. Email documents are profiled by `AppOnlyDocumentAnalysisJobHandler`, enqueued at the archival sites.
 
 Handlers with mixed AI + Dataverse coupling stay in `Services/Jobs/Handlers/` per the G1 reconciliation (AI-coupled = references `Sprk.Bff.Api.Services.Ai.*` AND does NOT require `Spaarke.Dataverse` / `Microsoft.Xrm.Sdk`).
 

@@ -49,6 +49,7 @@ import {
   XrmDataverseClient,
   getXrm,
   ensureNavigatorSidePane,
+  ThemeToggle,
   CreateRecordChooserModal,
   type ChooserFileArgs,
 } from '@spaarke/ui-components';
@@ -79,6 +80,25 @@ const useStyles = makeStyles({
     gap: tokens.spacingVerticalM,
     padding: tokens.spacingHorizontalXXL,
     boxSizing: 'border-box',
+  },
+  // FR-19 (spaarke-mda-darkmode-theme-r3): a slim right-aligned strip holds the Light/Dark toggle.
+  page: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+  },
+  themeBar: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingInline: tokens.spacingHorizontalS,
+    paddingBlock: tokens.spacingVerticalXXS,
+  },
+  pageContent: {
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'hidden',
   },
 });
 
@@ -178,6 +198,7 @@ const ReconciliationAuthError: React.FC<{ onRetry: () => void }> = ({ onRetry })
 ReconciliationAuthError.displayName = 'ReconciliationAuthError';
 
 function Root() {
+  const s = useStyles();
   const [theme, setTheme] = React.useState(resolveCodePageTheme);
   const [ready, setReady] = React.useState(false);
   const [bootstrapError, setBootstrapError] = React.useState<unknown>(null);
@@ -344,9 +365,18 @@ function Root() {
     );
   }
 
+  // FR-19: this page runs full page only. Its sitemap entry (sprk_communicationreconciliation) is the sole launch
+  // path: the Console widget mounts the shared workspace itself, and no navigateTo caller opens this web resource.
   return (
     <FluentProvider theme={theme} style={{ height: '100%' }}>
-      <AppErrorBoundary surfaceName="Reconciliation">{body}</AppErrorBoundary>
+      <AppErrorBoundary surfaceName="Reconciliation">
+        <div className={s.page}>
+          <div className={s.themeBar}>
+            <ThemeToggle />
+          </div>
+          <div className={s.pageContent}>{body}</div>
+        </div>
+      </AppErrorBoundary>
     </FluentProvider>
   );
 }

@@ -29,7 +29,7 @@ public static class JobProcessingModule
         var documentIntelligenceEnabled = configuration.GetValue<bool>("DocumentIntelligence:Enabled");
 
         // Unconditional handlers (no AI dependencies)
-        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Handlers.DocumentProcessingJobHandler>();
+        // (DocumentProcessing, EmailAnalysis and ProfileSummary handlers were deleted: no producer, intake-pipeline-r1 task 005.)
         // Task 156: re-stamps ONE child the storage resolver refused as container_ancestor_stale (ADR-052: queue →
         // ADR-004 IJobHandler). Its dependency, CoreAncestorRestamper, is registered unconditionally beside
         // CoreAncestorResolver (MetadataServiceExtensions.AddCoreAncestorResolver).
@@ -43,7 +43,6 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Handlers.AssignedAccessCreateGrantJobHandler>();
         // AI-coupled handlers relocated to Services/Ai/Jobs/ per task 051 (FR-E3); JobType strings unchanged
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.AppOnlyDocumentAnalysisJobHandler>();
-        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.EmailAnalysisJobHandler>();
 
         // Insights Engine Phase 1 — D-P8 SPE-upload consumer (task 050).
         // Zone B IJobHandler per SPEC §3.5 (Services/Jobs/Insights/) — injects
@@ -53,13 +52,83 @@ public static class JobProcessingModule
         // queued from UploadFinalizationWorker.QueueNextStageAsync.
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Insights.InsightsIngestJobHandler>();
 
+        // Intake pipeline (spaarke-intake-pipeline-r1 task 012, FR-08): the harness registry, built from every
+        // registered IIntakeHarness (one AddScoped<IIntakeHarness, …> line each). Scoped because IConsumerRoutingService
+        // (RoutingModule, unconditional) and the harnesses are scoped. Unconditional: it has no AI dependency of its own.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IntakeHarnessRegistry>();
+        // Task 015 (FR-09): the NDA harness, key "nda" (Binding row from task 012).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IIntakeHarness, Sprk.Bff.Api.Services.Intake.Harnesses.Nda.NdaIntakeHarness>();
+
+        // Intake run orchestrator (task 013, FR-07). ADR-052 placement: queue → ADR-004 IJobHandler in the BFF, with the run
+        // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
+        // approval, is a persisted status). Unconditional: IAgreementAi resolves to its Null peer when the AI gate is off
+        // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
+        // Door returns plug in as IIntakeDoorReturn (Front Door 021b below; Console 022, email 043, Copilot 044 to come).
+        // Task 021c-5: bound with a validator (MaxSubjectsPerRun 1..3: above 3 the engine dispatch id cannot name the subject) checked at
+        // start; a later invalid reload fails the reads of the options, which the review-path routes answer with their own 503.
+        services.AddOptions<IntakePipelineOptions>()
+            .Bind(configuration.GetSection(IntakePipelineOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<IntakePipelineOptions>, IntakePipelineOptionsValidator>();
+        // Task 020 (FR-12): the requester status email. Called only by IntakeRunStore (the one owner of the request stage). Off until
+        // IntakePipeline:StatusEmails:Enabled is true (ADR-032); it sends through CommunicationService, shared mailbox, app-only.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeStatusNotifier>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStore>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeContentTextReader>();
+        // Task 021c-4: the one intake document classifier (the run's Classify stage and the external classify route), with its Redis
+        // cache through ITenantCache. Unconditional like its callers: IAgreementAi resolves to its Null peer when the AI gate is off.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeSubjectClassifier>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();
+        // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
+        // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
+        // Task 024: the run-status read of a request (the internal and external status routes, and the MCP status tool, task 044).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRunStatusService>();
+        // Tasks 021a and 021c-5 (FR-13): the Front Door door, called by the submit route (POST /servicerequests/{id}/submit) after its
+        // gates. Unconditional (the route maps unconditionally; its dependencies are); off by IntakePipeline:Doors:FrontDoor (ADR-032).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.FrontDoorIntake>();
+        // Task 021b (FR-13 b/c): the Front Door door's Return (channel Front Door): release the approved ReturnRoles outputs through
+        // CoreAncestorResolver's Return release (uac-r2 reviews it), then the one return message. Unconditional, like the orchestrator
+        // that resolves it; a run reaches Return only after approval.
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.FrontDoorReturn>();
+
+        // Task 022 (FR-14): the Console door. The run start is shared with the Front Door (IntakeRunStarter; it takes the plain ILogger, so a
+        // factory), the submit service is the internal door's one writer of request, document and run (also for tasks 041 and 044), and the
+        // Console's Return releases the outputs through the same code as the Front Door's (IntakeDoorReturnBase) with no message. All
+        // unconditional (the route maps unconditionally); the door ships off: IntakePipeline:Doors:Console (ADR-032).
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Intake.IntakeRunStarter(
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Intake.IntakeRunStore>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Intake.IntakeRunStarter>>()));
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.ConsoleReturn>();
+
+        // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
+        // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging
+        // gateway is built on first use and the dispatcher holds the run when no staging endpoint is configured.
+        //  - the dispatcher is called by a harness's Build step (task 015);
+        //  - the timeout handler is the BFF's own scheduled message on the jobs queue (an IJobHandler);
+        //  - the completion handler is registered CONCRETE ONLY, run solely by IntakeEngineCompletionProcessor, so a completion
+        //    arriving on sdap-jobs finds no handler (the engine identity holds Sender on the completion queue only).
+        services.AddSingleton<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineStaging>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineDispatcher>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineTimeoutJobHandler>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionJobHandler>();
+
+        // The completion consumer is the ONE hosted service this adds, and only on a stamp that deploys the engine: no queue name,
+        // no processor (ADR-032 conditional registration; the engine's queues exist only where it is deployed).
+        if (!string.IsNullOrWhiteSpace(configuration["ServiceBus:IntakeEngineCompletionQueueName"]))
+        {
+            services.AddHostedService<Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineCompletionProcessor>();
+        }
+
         // AI-dependent handlers (require IFileIndexingService and/or IOpenAiClient)
         // Mixed handlers (RagIndexing references Dataverse) stay in Services/Jobs/Handlers/;
-        // pure-AI handlers (ProfileSummary, BulkRagIndexing) relocated per task 051 (FR-E3)
+        // pure-AI handler (BulkRagIndexing) relocated per task 051 (FR-E3)
         if (documentIntelligenceEnabled)
         {
             services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler>();
-            services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.ProfileSummaryJobHandler>();
             services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.BulkRagIndexingJobHandler>();
         }
 
@@ -107,10 +176,16 @@ public static class JobProcessingModule
             configuration.GetSection(Sprk.Bff.Api.Services.Jobs.ScheduledRagIndexingOptions.SectionName));
         services.AddHostedService<Sprk.Bff.Api.Services.Jobs.ScheduledRagIndexingService>();
 
-        // RecordSyncJob — incremental Dataverse to AI Search record sync (AIPU2-041)
-        services.Configure<Sprk.Bff.Api.Services.Jobs.RecordSyncOptions>(
-            configuration.GetSection(Sprk.Bff.Api.Services.Jobs.RecordSyncOptions.SectionName));
-        services.AddHostedService<Sprk.Bff.Api.Services.Jobs.RecordSyncJob>();
+        // RecordSyncJob — Dataverse to records-index sync (AIPU2-041). GitHub #3321: an ADR-036 scheduled job (ADR-052: the hand-rolled
+        // timer migrated when its behaviour changed), so one instance runs each tick under the host's lease. Enabled and
+        // IntervalMinutes are read at startup; the admin job endpoints enable or disable it at run time.
+        var recordSync = configuration.GetSection(Sprk.Bff.Api.Services.Jobs.RecordSyncOptions.SectionName);
+        services.Configure<Sprk.Bff.Api.Services.Jobs.RecordSyncOptions>(recordSync);
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(services, TimeProvider.System);
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Jobs.RecordSyncJob>(
+            services,
+            Sprk.Bff.Api.Services.Jobs.RecordSyncJob.CronFor(recordSync.GetValue("IntervalMinutes", 30)),
+            enabled: recordSync.GetValue("Enabled", false));
 
         services.Configure<ReindexingOptions>(
             configuration.GetSection(ReindexingOptions.SectionName));

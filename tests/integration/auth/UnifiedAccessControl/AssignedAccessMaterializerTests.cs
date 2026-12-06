@@ -610,6 +610,58 @@ public class AssignedAccessMaterializerTests
         _h.TotalWrites.Should().Be(0, "an unreadable flag set is no write this pass (ADR-003)");
     }
 
+    /// <summary>
+    /// #3391: flags that come back absent or unreadable WITHOUT an exception end the pass FlagsUnreadable with no write (as
+    /// before) — and now one warning names the type, the root and that it was the record's OWN flags. Never an error line:
+    /// nothing threw.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnFlagsAbsentOrUnreadable_WithoutAThrow_WriteNothing_AndOneWarningNamesTheRoot(bool absent)
+    {
+        var log = CaptureLog();
+        var contact = _h.Contact();
+        _h.Store.Assign(Matter, _matter, Attorney1, contact);
+        if (absent)
+            _h.Participations.Absent[_matter] = true;
+        else
+            _h.Participations.Flags[_matter] = RootRecordFlags.Unreadable;
+
+        var outcome = await Sync();
+
+        outcome.Status.Should().Be(AssignedAccessStatus.FlagsUnreadable);
+        _h.TotalWrites.Should().Be(0, "fail closed (ADR-003)");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("[ASSIGNED-ACCESS]"))
+            .Which.Message.Should().Contain(MatterTable).And.Contain(_matter.ToString())
+            .And.Contain("the record's own flags").And.EndWith("nothing was written.");
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    /// <summary>
+    /// #3391: the record's own flags read, but the secure-parent fold could not be read (the filing walk faulted, so the
+    /// folded flags are unreadable). The same no-write outcome, and the warning says it was only the fold.
+    /// </summary>
+    [Fact]
+    public async Task AnUnreadableSecureParentFold_WithReadableOwnFlags_WritesNothing_AndTheWarningNamesTheFold()
+    {
+        var project = Guid.NewGuid();
+        _h.Store.Root(ExternalGrantRootType.Project, project);
+        var contact = _h.Contact();
+        _h.Store.Assign(ExternalGrantRootType.Project, project, Attorney1, contact);
+        var filingFaults = new Moq.Mock<IGenericEntityService>(Moq.MockBehavior.Strict); // every filing read throws
+        _h.Participations = new GrantPolicyTestDoubles.FlagStubParticipationService(RootRecordFlags.None, filingFaults.Object);
+        var log = CaptureLog();
+
+        var outcome = await _h.SyncAsync(ExternalGrantRootType.Project, project, revokeOnChange: true, AssignedAccessTrigger.Sync);
+
+        outcome.Status.Should().Be(AssignedAccessStatus.FlagsUnreadable);
+        _h.TotalWrites.Should().Be(0, "fail closed (ADR-003)");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("[ASSIGNED-ACCESS]"))
+            .Which.Message.Should().Contain("sprk_project").And.Contain(project.ToString())
+            .And.Contain("the folded effective flags (the secure-parent fold").And.EndWith("nothing was written.");
+    }
+
     [Fact]
     public async Task ALinkedInternalAssigneeWalledOffASecureRecord_GetsNoShare_AndIsNotEvenSuggested()
     {

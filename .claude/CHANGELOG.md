@@ -7,6 +7,60 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-03 — Code page `index.html` scrollbars: hidden until hover, theme-aware
+
+ADR-051 A1 follow-up, approved by the owner (2026-12-03).
+
+- **`.claude/patterns/ui/thin-scrollbar.md`** (Non-React section): the code page `index.html` form. The page scrolls in the `FluentProvider` div (`#root > div`), where the Fluent tokens resolve, and uses `var()` tokens with light-theme fallbacks. The `*` form is for a whole-page global (LegalWorkspace).
+
+###### 2026-12-03 — SPA deploys only from a deploy tag; PR file lists are paginated (FAILURE-MODES G-28, G-29)
+
+`spaarke-SPA-external-access-platform-r4` lessons L-6 and L-8, promoted on the owner's direction (2026-12-03).
+
+- **`.claude/FAILURE-MODES.md`**: G-28 (a dispatched deploy builds its ref at run time, not the approved commit) and G-29 (`gh pr view|list --json files` stops at 100 files per PR, silently).
+- **`.github/workflows/deploy-external-spa.yml`**: new step "Check the deploy ref" runs `scripts/quality/Assert-SpaDeployRef.ps1`, which fails a run not dispatched from `external-spa-<env>-[rollback-]<sha>` on the commit it builds. Controls: `tests/scripts/Assert-SpaDeployRef.Tests.ps1`, added to CI `agent-guard-tests` (`ci-standalone-checks.yml`).
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-gh-pr-files.py` on Bash and PowerShell. It denies `gh pr view|list` with `files` in `--json` and names `gh api --paginate repos/{owner}/{repo}/pulls/<n>/files`. It fails open. Controls: `scripts/quality/tests/test_guard_gh_pr_files.py`.
+- **Skills** `conflict-check`, `project-pipeline`, `worktree-setup`, `code-review` and `SKILL-INTERACTION-GUIDE.md`: the per-PR file lists now use the paginated call.
+- **Docs**: `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md` (deploy step 3) and `docs/procedures/ci-cd-workflow.md` (`deploy-external-spa.yml`).
+
+###### 2026-11-30 — Copilot registration rules R1–R8 become binding (dev tenant)
+
+`copilot-platform-coordination` (Issue #3006). The owner approved the rules on 2026-11-30 for the dev tenant only, not customer tenants.
+
+- **`.claude/constraints/copilot-tenant.md`** (new; INDEX row): the eight rules and what enforces each one.
+- **Root `CLAUDE.md` §17**: one trigger row ("Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant"). +226 bytes, +1 line (22,741 → 22,967 bytes; 219 → 220 lines). That is over the 200-line budget; the owner OK'd it on 2026-11-30 ("Yes, OK it").
+- **`.claude/settings.json`**: PreToolUse hook `scripts/quality/guard-tenant-admin-browse.py` on `mcp__.*(navigate|preview_start)`. It asks the human before a browser tool opens a tenant admin portal (R6). It never denies, and it fails open.
+- **Guard** `scripts/quality/check-copilot-packages.py` (CI Tier 2, ratcheted). It checks R4 (app id in the tenant register), R1/R2 (no package connector to a Spaarke MCP URL) and R3 (naming, test markers). The controls are in `scripts/quality/tests/`.
+
+###### 2026-11-30 — The canonical scrollbar is hidden until hover (ADR-051 Amendment A1)
+
+- **`.claude/adr/ADR-051-infinite-scroll-lists.md`** + **`INDEX.md`**: A1 makes `thinScrollbarStyle` / `thinScrollbarDescendantStyle` (`@spaarke/ui-components` `theme/scrollbar.ts`) hidden until hover or focus-within, solution-wide, lists included; mirrors (Office add-ins, `SpeAdminApp`) change in the same PR; removing a scrollbar entirely needs a stated reason.
+- **`.claude/patterns/ui/thin-scrollbar.md`**: the look, keyboard and mirror rules; raw-CSS snippet updated; browser note corrected — Chromium 121+ uses the standard `scrollbar-*` properties and ignores `::-webkit-scrollbar*` once they are set. Same rule in `src/client/shared/CLAUDE.md` "Scrollable Lists" and `docs/standards/UI-SCROLLBARS.md`.
+
+###### 2026-11-30 — Idle Claude sessions are listed with the memory they hold (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py`**: each scan totals the memory every open session holds (its `claude.exe` and every process whose nearest session it is; a nested session counts for itself). The report shows the total and lists sessions idle 4 h or longer by the app's session title (the last `custom-title` record in the transcript's tail, else the folder) with idle time and memory. The SessionStart banner lists them too, even with nothing flagged, leaving out the session it is shown in (from the hook's `session_id` on stdin). Listing only: sessions are never flagged or stopped.
+- **`.claude/FAILURE-MODES.md`**: G-26 rule bullet for idle sessions.
+
+###### 2026-11-29 — Stopped test hosts are released (FAILURE-MODES G-27)
+
+- **`.claude/FAILURE-MODES.md`**: G-27. It covers the four things that kept every stopped `WebApplicationFactory` host in memory, and how to find a new one. The test-side releases are in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs`; `TestHostReleaseTests` enforces it.
+- **Office save fixture**: `OfficeVersionSaveTestWebAppFactory`'s Service Bus stub uses the host that sends, not the outer factory's `Services` (G-27 rule added); `OfficeVersionSaveFactoryTests` enforces it.
+
+###### 2026-11-29 — Runaway-process notifications that Windows drops are reported (FAILURE-MODES G-26)
+
+- **`scripts/quality/runaway-processes.py` `notify`**: reads the Windows notification switches (system-wide, and Windows PowerShell's) on every run. While either is off it holds the notification (not marked sent, so it goes out once allowed) and records why; the SessionStart banner then says notifications cannot reach the user, even with nothing flagged. Before, Windows accepted and silently dropped the notification and the tree counted as notified.
+- **Notifications now go out as their own app, "Spaarke runaway processes"** (app ID `Spaarke.RunawayProcesses`), not under Windows PowerShell's borrowed ID, which did not appear in Settings > System > Notifications on this Windows build. `Register-RunawayScan.ps1` installs the Start-menu shortcut that carries the app ID (Windows shows a desktop program's notifications only for such an ID) and `-Unregister` removes it; a missing shortcut counts as blocked and the banner says so. Opening the shortcut shows the current report.
+- **`.claude/FAILURE-MODES.md`**: G-26 "Enforced by" updated.
+
+###### 2026-11-26 — Runaway-process scanner and SessionStart banner (FAILURE-MODES G-26)
+
+- **New `scripts/quality/runaway-processes.py`**: lists processes that Claude Code sessions left running, with the owning session (from the `claude.exe --resume=<id>` ancestor, or a session path on a child's command line) or, for orphans, the session or worktree their command lines point to; verdicts safe-to-stop / likely-leaked / check / busy (protected) / idle-leftover. A live session's processes are at most `check`. `kill <pid>` rescans, stops only a still-stoppable tree by explicit PIDs (`check`/`busy` need `--force`), and never stops a Claude session; nothing is stopped automatically. Controls: `scripts/quality/tests/test_runaway_processes.py`.
+- **`.claude/settings.json`**: `SessionStart` (`startup|resume`) also runs `runaway-processes.py banner` (cached report, background refresh after 10 minutes).
+- **New `scripts/quality/Register-RunawayScan.ps1`**: registers (or `-Unregister`s) a per-user scheduled task that runs `runaway-processes.py notify` every 15 minutes under `pythonw`, from the main checkout; it shows one Windows notification per new spinning tree and never stops anything.
+- **`.claude/FAILURE-MODES.md`**: G-26.
+- **Root `CLAUDE.md` §16**: one sentence added to the existing `startup|resume` bullet. **Budget:** 219 lines (unchanged), 22,232 → 22,522 bytes (**+290 bytes**, LF), under the 30 KB ceiling.
+
 ###### 2026-11-25 — ADR-004 A2: queue consumers outside the BFF
 
 The `spaarke-intake-pipeline-r1` design review found that ADR-004's "MUST implement handlers as `IJobHandler`" could not be met by any Service Bus consumer outside the BFF. A1 made every queue consumer ADR-004 work, but `IJobHandler`/`JobContract`/`JobOutcome` live only in `Sprk.Bff.Api`, which ADR-052 forbids non-BFF hosts to reference.

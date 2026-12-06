@@ -17,7 +17,8 @@
 
 import * as React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { FluentProvider, tokens, webLightTheme } from '@fluentui/react-components';
+import { regardingRowStyles } from '@spaarke/ui-components/dist/theme/regardingRowStyles';
 
 // -----------------------------------------------------------------------------
 // Mock the shared library so we control the catalog + resolver writes + the
@@ -2332,7 +2333,7 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
       expect(nameLabel).toHaveTextContent('Regarding Name');
     });
 
-    test('Labels use OOB-parity styling (12px, weight 400, color #616161)', () => {
+    test('Labels use OOB-parity styling (12px, weight 400, secondary-text token colour)', () => {
       const { context } = buildContext({
         regardingRecordNumberField: 'MTR-2025-0142',
         regardingRecordNameField: 'Smith v. Jones',
@@ -2350,8 +2351,9 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
       const computed = window.getComputedStyle(numberLabel);
       expect(computed.fontSize).toBe('12px');
       expect(computed.fontWeight).toBe('400');
-      // color may serialize as rgb(97, 97, 97) in jsdom.
-      expect(['#616161', 'rgb(97, 97, 97)']).toContain(computed.color);
+      // Colour is the theme-aware token, not the old hex (spaarke-mda-darkmode-theme-r3 task 013).
+      // jsdom cannot resolve a CSS variable, so assert the shared style the label uses.
+      expect(regardingRowStyles.fieldLabel.color).toBe(tokens.colorNeutralForeground3);
     });
   });
 

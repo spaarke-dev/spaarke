@@ -47,6 +47,7 @@ public sealed class ReferenceRowIdLiteralGuardTests
 
     private const string BaselineFile = "tests/Spaarke.ArchTests/ReferenceRowIdLiteral.baseline.txt";
     private const string SeedDirectory = "scripts/seed-data/reference";
+    private const string SystemLayoutsFile = "scripts/system-layouts.json";
     private const string SolutionDirectory = "src/dataverse/solutions";
 
     /// <summary>
@@ -234,6 +235,19 @@ public sealed class ReferenceRowIdLiteralGuardTests
             }
         }
 
+        // ISS-045: system workspace layouts that declare a fixed "id" in scripts/system-layouts.json are created with that
+        // primary key by the H12b workspace-layout seeder, so every stamp has them.
+        using (var layouts = JsonDocument.Parse(File.ReadAllText(Abs(SystemLayoutsFile))))
+        {
+            foreach (var layout in layouts.RootElement.GetProperty("layouts").EnumerateArray())
+            {
+                if (layout.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+                {
+                    ids.Add(id.GetString()!.ToLowerInvariant());
+                }
+            }
+        }
+
         return ids;
     }
 
@@ -273,7 +287,9 @@ public sealed class ReferenceRowIdLiteralGuardTests
         Assert.True(files.Count > 300, $"Only {files.Count} product source files were scanned; the guard would be vacuous.");
 
         var hits = FindHits(files.Select(f => (f, File.ReadAllText(Abs(f)))));
-        Assert.Contains(hits, h => h.Path.EndsWith("PortfolioService.cs", StringComparison.Ordinal) && seedIds.Contains(h.Id));
+        // The shared Task event-type id (EventTypeRef.TaskId) is a seed key: proves seed matching runs on real hits (#2809 moved the
+        // former PortfolioService copy here).
+        Assert.Contains(hits, h => h.Path.EndsWith("Spaarke.Dataverse/Models.cs", StringComparison.Ordinal) && seedIds.Contains(h.Id));
 
         var solutionIds = LoadSolutionComponentIds();
         Assert.Contains("eaf22dcb-9aff-f011-8406-7c1e525abd8b", solutionIds); // an Event main form: proves the solution scan is not vacuous

@@ -1,0 +1,71 @@
+namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
+
+/// <summary>
+/// Public facade for app-only agreement AI: classify a document and write an NDA edit plan, from a background job,
+/// outside any chat session (spaarke-intake-pipeline-r1 task 004, FR-02). The intake orchestrator's NDA harness is the
+/// consumer; nothing else in CRUD code may reach <c>IActionResolver</c> / <c>IActionRunner</c> for these Actions (ADR-013).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Same shape as <see cref="IInvoiceAi"/>: each method resolves its Action through its <see cref="ConsumerTypes"/> key,
+/// runs it with the request as the <c>## Input</c> operand and parses the structured output. The Console's
+/// <c>agreement-review</c> Action is not involved and its closed output contract is untouched: the edit plan comes from
+/// the separate <see cref="ConsumerTypes.AgreementEditPlan"/> Action.
+/// </para>
+/// <para>
+/// Both methods fail closed with <see cref="AgreementAiException"/>; the AI kill switch surfaces as
+/// <see cref="Sprk.Bff.Api.Configuration.FeatureDisabledException"/> (<see cref="NullAgreementAi"/>, ADR-032 P3). They are
+/// separate calls on purpose: the orchestrator records the classification on the run and a resumed run never repeats it.
+/// </para>
+/// </remarks>
+public interface IAgreementAi
+{
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementClassify"/> over the document. The live <c>sprk_agreementtype</c> registry is
+    /// injected into the prompt as the closed set of keys, and a candidate outside it is refused.
+    /// </summary>
+    /// <exception cref="AgreementAiException">Binding missing, completion failed, or the output does not meet its contract.</exception>
+    Task<AgreementClassifyResult> ClassifyAsync(
+        AgreementClassifyRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The active <c>sprk_agreementtype</c> registry rows: the same rows <see cref="ClassifyAsync"/> injects as its closed key set
+    /// (spaarke-intake-pipeline-r1 task 021c-4). A caller reads a type's label and per-type threshold here, and can tell when the
+    /// classifier's key set changed. No Action runs.
+    /// </summary>
+    /// <exception cref="AgreementAiException">The registry could not be read (<see cref="AgreementAiException.CompletionFailed"/>).</exception>
+    Task<IReadOnlyList<AgreementTypeInfo>> GetAgreementTypesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementEditPlan"/> over the NDA and returns a complete edit plan. The model writes only
+    /// topic-keyed edits; this method fills <c>author</c>, <c>date</c>, <c>review_basis</c>, <c>provenance</c>, the bookmarks and
+    /// the summary numbering, then validates the whole plan against <c>edit-plan.schema.json</c> and the pinned standard's topic
+    /// ids. The caller decides, from <see cref="ClassifyAsync"/>, whether the document is an NDA at all.
+    /// </summary>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, the output does not meet its contract, or the plan is refused
+    /// (<see cref="AgreementAiException.PlanInvalid"/>). No partial plan is ever returned.
+    /// </exception>
+    Task<AgreementEditPlan> BuildEditPlanAsync(
+        AgreementEditPlanRequest request,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementEditReplan"/> ONCE over the edits that were refused (by the BFF anchor pre-check in
+    /// <see cref="BuildEditPlanAsync"/>, or by the redline engine) and returns at most one replacement per refused edit, on the same topic and
+    /// in the same plan edit shape. The model sees the closed <c>para_key</c> list, the kept edits and the refused edit with its reason code;
+    /// every replacement then goes through the SAME exact-match pre-check as a first-pass edit (against the clause as the kept edits leave it) and
+    /// is appended to the kept plan only if it fits. A replacement that does not fit is reported as still refused with its code. The facade
+    /// never asks twice and never repairs: the caller decides what a still-refused edit becomes (spaarke-intake-pipeline-r1 task 015b, FR-09f).
+    /// With nothing to rewrite no Action runs.
+    /// </summary>
+    /// <exception cref="ArgumentException">The segmentation or the kept plan is malformed, or two refused edits share an index (a caller bug).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, the output does not meet its contract, or the merged plan is refused
+    /// (<see cref="AgreementAiException.PlanInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementReplanResult> ReplanRefusedEditsAsync(
+        AgreementReplanRequest request,
+        CancellationToken cancellationToken = default);
+}

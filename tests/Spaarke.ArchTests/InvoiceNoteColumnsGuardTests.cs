@@ -53,14 +53,9 @@ public class InvoiceNoteColumnsGuardTests
     /// <summary>Columns a deploy script adds and the solution source does not carry yet: column, then the script and the reason.</summary>
     internal static readonly IReadOnlyDictionary<string, string> PendingSchema = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        [DecisionNote] =
-            "scripts/ebilling/Deploy-EbillingDecisionNoteColumns.ps1 (task 095f-2s, EB-D-240): sprk_invoice.sprk_decisionnote, the internal decision "
-            + "note. NOT yet applied anywhere. Run -Apply (with the owner's go) and -Verify on each environment before a BFF build that names it is "
-            + "deployed there; the SpaarkeMaster sync (a deploy task) then carries it.",
-        [CorrectionNote] =
-            "scripts/ebilling/Deploy-EbillingDecisionNoteColumns.ps1 (task 095f-2s, EB-D-242): sprk_invoicecorrection.sprk_note, the note a correction "
-            + "carries. NOT yet applied anywhere. Run -Apply (with the owner's go) and -Verify on each environment before a BFF build that names it is "
-            + "deployed there; the SpaarkeMaster sync (a deploy task) then carries it.",
+        // Empty since ISS-018 (2026-12-01): the SpaarkeMaster source carries sprk_invoice.sprk_decisionnote and sprk_invoicecorrection.sprk_note in
+        // Entity.xml (copied from a dev export), so SpaarkeMaster 1.3.4.0 and later bring both columns. A new note column a deploy script adds
+        // before the next sync gets an entry here again.
     };
 
     private static readonly Regex[] ColumnPatterns = EntityFolderOf.Keys
@@ -187,7 +182,8 @@ public class InvoiceNoteColumnsGuardTests
     [Fact(DisplayName = "095f-2s: each pending entry names its deploy script, that script exists, and none claims the column is deployed")]
     public void PendingSchema_EachEntryNamesAnExistingScript_AndClaimsNoDeployment()
     {
-        Assert.Equal(EntityFolderOf.Keys.OrderBy(c => c, StringComparer.Ordinal), PendingSchema.Keys.OrderBy(c => c, StringComparer.Ordinal));
+        // Every pending entry is a known note column (PendingSchema is empty since ISS-018, so this and the loop check nothing until a new entry).
+        Assert.All(PendingSchema.Keys, c => Assert.Contains(c, EntityFolderOf.Keys));
         foreach (var (column, reason) in PendingSchema)
         {
             var script = reason.Split(' ')[0];
@@ -310,8 +306,13 @@ public class InvoiceNoteColumnsGuardTests
         Assert.Equal(["Services/Finance/Y.cs: sprk_note"], Violations([writeNote], carried, empty));
         Assert.Equal(["Services/Finance/X.cs: sprk_decisionnote", "Services/Finance/Y.cs: sprk_note"], Violations([selectDecisionNote, writeNote], carried, empty));
 
-        // Must not fire: with both on the pending list, or once the entity source carries the column.
-        Assert.Empty(Violations([selectDecisionNote, writeNote], carried, PendingSchema));
+        // Must not fire: with both on a pending list, or once the entity source carries the column.
+        var pending = new Dictionary<string, string>
+        {
+            [DecisionNote] = "scripts/ebilling/Deploy-EbillingDecisionNoteColumns.ps1 (control)",
+            [CorrectionNote] = "scripts/ebilling/Deploy-EbillingDecisionNoteColumns.ps1 (control)",
+        };
+        Assert.Empty(Violations([selectDecisionNote, writeNote], carried, pending));
         var nowCarried = new Dictionary<string, IReadOnlySet<string>>
         {
             [DecisionNote] = new HashSet<string> { DecisionNote },
@@ -323,11 +324,12 @@ public class InvoiceNoteColumnsGuardTests
         Assert.Empty(NamedColumns("sprk_notes, sprk_notebook, new_sprk_note, sprk_correctionnote, sprk_decisionnotes, sprk_reason"));
 
         // The real tree: the BFF names sprk_invoice.sprk_decisionnote (095f-2a's lifecycle write) and sprk_invoicecorrection.sprk_note (095f-2d2's
-        // correction row write); the real pending list covers both, so neither is a violation.
+        // correction row write); the real solution source carries both (ISS-018), so neither is a violation with an empty pending list.
+        Assert.Empty(PendingSchema);
         Assert.Empty(Violations(BffSources(), SourceAttributesByColumn(), PendingSchema));
 
         // The ratchet: an entry the source carries is stale.
-        Assert.Equal([DecisionNote], Stale(PendingSchema, new Dictionary<string, IReadOnlySet<string>>
+        Assert.Equal([DecisionNote], Stale(pending, new Dictionary<string, IReadOnlySet<string>>
         {
             [DecisionNote] = new HashSet<string> { DecisionNote },
             [CorrectionNote] = new HashSet<string>(),

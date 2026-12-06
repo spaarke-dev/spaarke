@@ -14,7 +14,7 @@
  * child dialog, `SubmitInvoiceAction`), so focus stays trapped in the child while it is open and Escape closes the child,
  * not the record behind it. Sections reach it through `childRecord.ts` (`useChildRecordOpener`), never by import.
  *
- * FOCUS AND REFRESH. `useChildDialog` remembers the control that opened it and returns focus to it on close. The close also
+ * FOCUS AND REFRESH. The child's SprkModal returns focus to the control that opened it on close (#2707). The close also
  * asks the activating section to re-read when the opener named one (an invoice child may have changed something: a
  * message; its Files are read-only), which draws the section's rows anew, so `refocusChildRecordRow` puts focus on the same row once it is back. A
  * document child names none (it cannot change the list), so the parent's grid keeps its sort.
@@ -39,7 +39,15 @@ export interface ChildRecordModalProps extends ChildRecordSource {
   onClose: () => void;
 }
 
-export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({ open, entity, recordId, onClose, seed, read }) => {
+export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({
+  open,
+  entity,
+  recordId,
+  onClose,
+  seed,
+  read,
+  linkable,
+}) => {
   const config = getRecordTemplate(entity);
   if (!config) return null;
   return (
@@ -53,6 +61,7 @@ export const ChildRecordModal: React.FC<ChildRecordModalProps> = ({ open, entity
       onIndexChange={noopIndexChange}
       seed={seed}
       readRecord={read}
+      linkable={linkable}
     />
   );
 };
@@ -91,6 +100,7 @@ export function useChildRecordHost(refreshSection: (section: RecordSectionId) =>
         section,
         seed: source?.seed,
         read: source?.read,
+        linkable: source?.linkable,
         seq: (prev?.seq ?? 0) + 1,
       }));
       show();
@@ -116,6 +126,7 @@ export function useChildRecordHost(refreshSection: (section: RecordSectionId) =>
       onClose={close}
       seed={target.seed}
       read={target.read}
+      linkable={target.linkable}
     />
   ) : null;
   return { open, modal };

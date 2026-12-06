@@ -1,7 +1,7 @@
 # Project Plan: Spaarke in Microsoft Copilot and Cowork — MCP Server in the BFF (r1)
 
-> **Last Updated**: 2026-11-06
-> **Status**: Ready for Tasks
+> **Last Updated**: 2026-12-01
+> **Status**: Complete (2026-12-01). Every task done or cancelled; graduation results and the two unmet criteria are in README.md "Graduation Criteria".
 > **Spec**: [spec.md](spec.md) · **Design**: [design.md](design.md) · **Operating manual**: [CLAUDE.md](CLAUDE.md)
 
 ---
@@ -173,9 +173,9 @@ Wrap-up (090)                              — test-diet, lessons learned
 2. Prove a stateless MCP endpoint and widget rendering per route (T0, T1, T2, T13), and record entry-point behaviour (E1–E5).
 
 **Deliverables:**
-- [ ] 001 Spike server on `spike/spaarkeai-mcp-phase0` (cut from master, own worktree, not merged): minimal stateless MCP endpoint, one echo tool, a test widget resource; measures T0, T13 (two routes), bundle size and init time at 1/3/6 MB
-- [ ] 002 A10 connector client registration (dev, "Spaarke Copilot Connector – dev"), Teams Developer Portal OAuth, connector creation — **owner runs admin steps**; client-secret writes need human confirmation (root CLAUDE.md §9). Covers T5
-- [ ] 003 Run and record T0–T14 and E1–E5 in `notes/phase0-results.md` with gate decisions (T5 fail → stop + ADR-028 follow-up; T1 → FR-17 yes/no; T13 → route mechanism)
+- [x] 001 Spike server on `spike/spaarkeai-mcp-phase0` (cut from master, own worktree, not merged): minimal stateless MCP endpoint, one echo tool, a test widget resource; measures T0, T13 (two routes), bundle size and init time at 1/3/6 MB
+- [x] 002 A10 connector client registration (dev, "Spaarke Copilot Connector – dev"), Teams Developer Portal OAuth, connector creation — **owner runs admin steps**; client-secret writes need human confirmation (root CLAUDE.md §9). Covers T5
+- [x] 003 Run and record T0–T14 and E1–E5 in `notes/phase0-results.md` with gate decisions (T5 fail → stop + ADR-028 follow-up; T1 → FR-17 yes/no; T13 → route mechanism)
 
 **Critical Tasks:** 002 (T5) MUST precede any decision that depends on connector auth.
 
@@ -193,13 +193,13 @@ Wrap-up (090)                              — test-diet, lessons learned
 3. Add the slim list projection and the workforce lookup search (B-5, B-3).
 
 **Deliverables:**
-- [ ] 011 Contract-test baseline: record current REST responses of signal list, decision plan and decision commit routes (FR-09 guard) before any extraction
-- [ ] ~~012~~ cancelled (option C, 2026-11-07). 010 is now the MCP caller-path verification (Phase B, after 020/021/023/024; FULL rigor, uac-r2 review)
-- [ ] 017 B-2 result mapper: `SignalReadResult` / `DecisionCommitResult` → ProblemDetails or MCP `isError` + `reasonCode`, one vocabulary; every REST reason code has an MCP mapping test incl. `ontology.decision.decided_in_invoice_review`
-- [ ] 013 B-1 capability: Decide-lane list + decision plan (HttpContext-free; plan-read stamp unchanged)
-- [ ] 014 B-1 capability: commit — invariants byte-for-byte and stated in the PR; D-207 order and replay guard unchanged; ontology review (opus)
-- [ ] 015 B-5 `WorklistItemSummary` (keeps `invoiceReview`; adds `PrivilegeFlagged` to the list projection — projection only, read rules unchanged) + paging cursor (FR-05, FR-11)
-- [ ] 016 B-3 `IDecisionLookupSearch` + REST route (FR-07): plan-driven entity and scope, D-18 matter scoping, as the caller, capped, fail closed; never the external-plane policy
+- [x] 011 Contract-test baseline: record current REST responses of signal list, decision plan and decision commit routes (FR-09 guard) before any extraction
+- [x] ~~012~~ cancelled (option C, 2026-11-07). 010 is now the MCP caller-path verification (Phase B, after 020/021/023/024; FULL rigor, uac-r2 review)
+- [x] 017 B-2 result mapper: `SignalReadResult` / `DecisionCommitResult` → ProblemDetails or MCP `isError` + `reasonCode`, one vocabulary; every REST reason code has an MCP mapping test incl. `ontology.decision.decided_in_invoice_review`
+- [x] 013 B-1 capability: Decide-lane list + decision plan (HttpContext-free; plan-read stamp unchanged)
+- [x] 014 B-1 capability: commit — invariants byte-for-byte and stated in the PR; D-207 order and replay guard unchanged; ontology review (opus)
+- [x] 015 B-5 `WorklistItemSummary` (keeps `invoiceReview`; adds `PrivilegeFlagged` to the list projection — projection only, read rules unchanged) + paging cursor (FR-05, FR-11)
+- [x] 016 B-3 `IDecisionLookupSearch` + REST route (FR-07): plan-driven entity and scope, D-18 matter scoping, as the caller, capped, fail closed; never the external-plane policy
 
 **Critical Tasks:** 011 MUST precede 017/013/014. 017 → 013 → 014 serial.
 
@@ -216,12 +216,12 @@ Wrap-up (090)                              — test-diet, lessons learned
 2. Ship the five tools as thin adapters over the capability, with conformance in CI.
 
 **Deliverables:**
-- [ ] 020 MCP module: `ModelContextProtocol.AspNetCore` 2.3.1, `Microsoft.Extensions.AI` 10.3.0 → 10.11.x (AI suite regression, NFR-08), `AddMcpModule` / `MapMcpEndpoints` for `/mcp/{area}`, `Mcp:Enabled` null object → 503, `mcp` rate-limit policy, request-size limit, buffering off; the `MapMcp` scanner vocabulary and its must-fire/must-not-fire control ported from spike commit fdfd7b1d23 into `RouteAuthorizationGuardTests` so `dotnet test tests/Spaarke.ArchTests/` stays green; publish-size delta recorded
-- [ ] 021 A10 auth on `/mcp/*` + B-7 per-tool policies + B-8 ArchTest ledger entries (census, GovernedFile, per-tool policies; the `MapMcp` scanner vocabulary came with 020) and `ReadOnly` annotation check. Auth tag: FULL, two adversarial passes, uac-r2's four checks (opus)
-- [ ] 022 `spaarke_show_decisions` (closed `category` enum incl. `invoiceDecisions`) + FR-04 privilege reduction + FR-14 text path + app-only paging tool (FR-05)
-- [ ] 023 `spaarke_get_decision_plan` (writes the plan-read stamp) + `spaarke_search_decision_lookup` (app-only, readOnly)
-- [ ] 024 `spaarke_complete_decision` (app-only write via `DecisionCommitService`; idempotency on `reviewId`; one MCP billing-refusal test; no second check)
-- [ ] 025 `modelcontextprotocol/conformance` (`--spec-version 2026-07-28`) in CI with a test-token injector + NFR-01/NFR-02 measurements at 200 items
+- [x] 020 MCP module: `ModelContextProtocol.AspNetCore` 2.3.1, `Microsoft.Extensions.AI` 10.3.0 → 10.11.x (AI suite regression, NFR-08), `AddMcpModule` / `MapMcpEndpoints` for `/mcp/{area}`, `Mcp:Enabled` null object → 503, `mcp` rate-limit policy, request-size limit, buffering off; the `MapMcp` scanner vocabulary and its must-fire/must-not-fire control ported from spike commit fdfd7b1d23 into `RouteAuthorizationGuardTests` so `dotnet test tests/Spaarke.ArchTests/` stays green; publish-size delta recorded
+- [x] 021 A10 auth on `/mcp/*` + B-7 per-tool policies + B-8 ArchTest ledger entries (census, GovernedFile, per-tool policies; the `MapMcp` scanner vocabulary came with 020) and `ReadOnly` annotation check. Auth tag: FULL, two adversarial passes, uac-r2's four checks (opus)
+- [x] 022 `spaarke_show_decisions` (closed `category` enum incl. `invoiceDecisions`) + FR-04 privilege reduction + FR-14 text path + app-only paging tool (FR-05)
+- [x] 023 `spaarke_get_decision_plan` (writes the plan-read stamp) + `spaarke_search_decision_lookup` (app-only, readOnly)
+- [x] 024 `spaarke_complete_decision` (app-only write via `DecisionCommitService`; idempotency on `reviewId`; one MCP billing-refusal test; no second check)
+- [x] 025 `modelcontextprotocol/conformance` (`--spec-version 2026-07-28`) in CI with a test-token injector + NFR-01/NFR-02 measurements at 200 items
 
 **Critical Tasks:** 020 BLOCKS 021–025; 021 before any tool is exercised by a live caller.
 
@@ -238,9 +238,9 @@ Wrap-up (090)                              — test-diet, lessons learned
 2. Render the Decide lane and the Decision wizard through MCP fetch shims, with the Console unchanged.
 
 **Deliverables:**
-- [ ] 030 Scaffold `src/client/widgets/spaarke-decisions/` (Vite + `vite-plugin-singlefile`, `@modelcontextprotocol/ext-apps` 2.0.4, MCP fetch shims returning `Response`, host theme), BFF embedded resource + `resources/read` (`text/html;profile=mcp-app`, empty `_meta.ui.csp`), CI build step ahead of BFF publish + bundle-size test (NFR-03)
-- [ ] 031 Decide lane: shared-lib single-lane / paging seams (Console unchanged), category cards, rows grouped by matter, Start review across pages; billing rows link out per `openInvoiceReview.ts` rules with "Finding" wording and no decide action
-- [ ] 032 Decision wizard: all parameter kinds, lookup type-ahead via 023, `because` (FR-15), in-frame dialog → fullscreen master-detail → `openLink` fallbacks; server refusals shown in the wizard
+- [x] 030 Scaffold `src/client/widgets/spaarke-decisions/` (Vite + `vite-plugin-singlefile`, `@modelcontextprotocol/ext-apps` 2.0.4, MCP fetch shims returning `Response`, host theme), BFF embedded resource + `resources/read` (`text/html;profile=mcp-app`, empty `_meta.ui.csp`), CI build step ahead of BFF publish + bundle-size test (NFR-03)
+- [x] 031 Decide lane: shared-lib single-lane / paging seams (Console unchanged), category cards, rows grouped by matter, Start review across pages; billing rows link out per `openInvoiceReview.ts` rules with "Finding" wording and no decide action
+- [x] 032 Decision wizard: all parameter kinds, lookup type-ahead via 023, `because` (FR-15), in-frame dialog → fullscreen master-detail → `openLink` fallbacks; server refusals shown in the wizard
 
 **Critical Tasks:** 030 BLOCKS 031/032; 023 BLOCKS 032's lookup.
 
@@ -257,10 +257,10 @@ Wrap-up (090)                              — test-diet, lessons learned
 2. Prove the full flow live in Cowork and Chat with a non-admin user.
 
 **Deliverables:**
-- [ ] 040 Plugin package (`src/solutions/CopilotPlugins/spaarke/`, app manifest 1.30, `agentConnectors`) + `spaarke-decisions` skill + skill-name build gate `^spaarke(-[a-z0-9]+)+$` (≤ 64 chars)
-- [ ] 041 Dev BFF deploy — **gated**: only after ontology's #2580/#2579 pair has deployed and the owner gives a per-SHA go
-- [ ] 042 Connector + runbooks finalised; live E2E in Cowork and Chat with a licensed non-admin user; 20-prompt routing eval; NFR-01 latency over 50 calls each
-- [ ] 043 FR-17 Spaarke AI agent fallback (DA v1.9 / plugin v2.4 / manifest 1.30, one MCP action, OpenAPI action removed) — **conditional on T1**; cancelled if T1 passes
+- [x] 040 Plugin package (`src/solutions/CopilotPlugins/spaarke/`, app manifest 1.30, `agentConnectors`) + `spaarke-decisions` skill + skill-name build gate `^spaarke(-[a-z0-9]+)+$` (≤ 64 chars)
+- [x] 041 Dev BFF deploy — **gated**: only after ontology's #2580/#2579 pair has deployed and the owner gives a per-SHA go
+- [x] 042 Connector + runbooks finalised; live E2E in Cowork and Chat with a licensed non-admin user; 20-prompt routing eval; NFR-01 latency over 50 calls each
+- [x] ~~043~~ cancelled (T1 passed: the widget renders through the connector in Chat) — FR-17 Spaarke AI agent fallback (DA v1.9 / plugin v2.4 / manifest 1.30, one MCP action, OpenAPI action removed) — **conditional on T1**; cancelled if T1 passes
 
 **Critical Tasks:** 041 gate; owner runs the admin-center steps (Global Admin).
 
@@ -277,9 +277,9 @@ Wrap-up (090)                              — test-diet, lessons learned
 2. Leave an architecture doc, a how-to guide and a connector runbook that name real files.
 
 **Deliverables:**
-- [ ] 050 Root CLAUDE.md §1.1 row "Spaarke for Microsoft 365 Copilot" / core connector "Spaarke MCP" citing `ontology-component-model.md` §1.1 (ontology updates its row first) + `.claude/CHANGELOG.md` entry with byte delta + no net lines in root CLAUDE.md without the owner's explicit OK (already 218 lines) and at most 30 KB + `ai-procedure-maintenance` Checklist F — **main session only**
-- [ ] 051 Rewrite `mcp-tool-handler` (tool naming, real conventions); update `widget-design` (URI, folder, size) and `declarative-agent` (current schemas) — **main session only**
-- [ ] 052 MCP architecture doc (`docs/architecture/`), "how to add a tool" guide and connector runbook (`docs/guides/`); `doc-drift-audit` clean
+- [x] 050 Root CLAUDE.md §1.1 row "Spaarke for Microsoft 365 Copilot" / core connector "Spaarke MCP" citing `ontology-component-model.md` §1.1 (ontology updates its row first) + `.claude/CHANGELOG.md` entry with byte delta + no net lines in root CLAUDE.md without the owner's explicit OK (already 218 lines) and at most 30 KB + `ai-procedure-maintenance` Checklist F — **main session only**
+- [x] 051 Rewrite `mcp-tool-handler` (tool naming, real conventions); update `widget-design` (URI, folder, size) and `declarative-agent` (current schemas) — **main session only**
+- [x] 052 MCP architecture doc (`docs/architecture/`), "how to add a tool" guide and connector runbook (`docs/guides/`); `doc-drift-audit` clean
 
 **Inputs**: naming note §1; implemented code. **Outputs**: updated root CLAUDE.md, skills, docs.
 
@@ -287,7 +287,7 @@ Wrap-up (090)                              — test-diet, lessons learned
 
 ### Wrap-up (090)
 
-- [ ] 090 `/test-diet` project-close reconciliation, lessons learned, `notes/defer-issues.md` reconciled, project CLAUDE.md pruned, durable lessons promoted.
+- [x] 090 `/test-diet` project-close reconciliation, lessons learned, `notes/defer-issues.md` reconciled, project CLAUDE.md pruned, durable lessons promoted.
 
 ---
 
@@ -336,6 +336,8 @@ Wrap-up (090)                              — test-diet, lessons learned
 ## 7. Acceptance Criteria
 
 ### Technical Acceptance
+
+> Result at close (2026-12-01): see README.md "Graduation Criteria" and `notes/live-e2e-results.md` "Close". Not met: NFR-01 live p95 (waived by the owner) and the runbook re-run (#3509).
 
 **Phase 0:**
 - [ ] Every T0–T14 / E1–E5 test has a dated result and decision in `notes/phase0-results.md` (FR-19)

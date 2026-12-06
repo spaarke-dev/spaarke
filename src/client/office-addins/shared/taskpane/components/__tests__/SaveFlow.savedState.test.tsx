@@ -182,7 +182,7 @@ function expectNoPostSaveFooter(): void {
 }
 
 const recordUrl = (id: string, appName = 'sprk_MatterManagement') =>
-  `${ORG}/main.aspx?${appName ? `appname=${appName}&` : ''}etn=sprk_document&id=${id}&pagetype=entityrecord&navbar=off`;
+  `${ORG}/main.aspx?${appName ? `appname=${appName}&` : ''}etn=sprk_document&id=${id}&pagetype=entityrecord`;
 
 describe('SaveFlow — the saved state keeps the form (task 088)', () => {
   it('AC1: after a create filed to a record — the bar names it, with View Document + Copy Link; the Profile has Refresh; there is no footer', async () => {
@@ -302,7 +302,7 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
   // Task 134 (slice A2): the confirmation bar's "Filed to <record>" also opens that RECORD (View Document opens the
   // document). Same launcher, same gate (ORG_URL + a way to open a tab); never rendered dead.
   describe('the filed-to record opens in Spaarke (task 134, slice A2)', () => {
-    const matterUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_matter&id=${MATTER.id}&pagetype=entityrecord&navbar=off`;
+    const matterUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_matter&id=${MATTER.id}&pagetype=entityrecord`;
 
     it('must-fire: after a create filed to a record, "Open in Spaarke" opens that record', async () => {
       fileToMatter();
@@ -311,7 +311,8 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
 
       fireEvent.click(screen.getByTestId('saved-bar-open-filed-record'));
 
-      expect(screen.getByTestId('saved-bar-open-filed-record')).toHaveTextContent('Open in Spaarke');
+      // Task 141: an icon-only button; its accessible name says which record it opens.
+      expect(screen.getByTestId('saved-bar-open-filed-record')).toHaveAccessibleName(/^Open .+ in Spaarke$/);
       expect(openBrowserWindow()).toHaveBeenCalledTimes(1);
       expect(openBrowserWindow()).toHaveBeenCalledWith(matterUrl);
     });
@@ -449,8 +450,8 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
   // Task 134 review F1: Refresh rewrites "Filed to" from the re-read record, so the link beside it must follow.
   describe('Refresh keeps "Open in Spaarke" on the record "Filed to" names (task 134 review F1)', () => {
     const NEW_PROJECT_ID = '4a7b2c9d-1e3f-4a5b-8c6d-7e8f9a0b1c2d';
-    const projectUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_project&id=${NEW_PROJECT_ID}&pagetype=entityrecord&navbar=off`;
-    const matterUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_matter&id=${MATTER.id}&pagetype=entityrecord&navbar=off`;
+    const projectUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_project&id=${NEW_PROJECT_ID}&pagetype=entityrecord`;
+    const matterUrl = `${ORG}/main.aspx?appname=sprk_MatterManagement&etn=sprk_matter&id=${MATTER.id}&pagetype=entityrecord`;
 
     const rerenderWith = (view: ReturnType<typeof renderWord>, identity: DocumentIdentityState, retry: () => void) =>
       view.rerender(
@@ -673,6 +674,29 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
       expect(screen.queryAllByRole('button', { name: 'Copy Link' })).toHaveLength(copyLinkCount);
     }
   );
+
+  it('Task 143 A1: a save already in Spaarke whose job names no document shows the duplicate card with nothing to open', async () => {
+    saveResponses.push(accepted());
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/api/office/save')
+        ? (saveResponses.shift() ?? Promise.reject(new Error('Unexpected save request')))
+        : json(true, 200, {
+            jobId: 'job-1',
+            status: 'Completed',
+            currentPhase: 'DeduplicatedToExisting',
+            completedPhases: [],
+            result: {},
+          })
+    );
+    renderWord();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await screen.findByText('Document Already Saved');
+    expect(screen.getByText('This item is already in Spaarke. Nothing new was saved.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Existing Document' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Save Not Confirmed')).not.toBeInTheDocument();
+  });
 
   it('AC4: the duplicate card hides View Existing Document when the host cannot open a browser window', async () => {
     saveResponses.push(json(true, 200, { duplicate: true, documentId: SAVED_ID, message: 'Already saved.' }));

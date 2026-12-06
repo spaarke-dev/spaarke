@@ -4,6 +4,36 @@ Each entry here has a matching GitHub issue (project rule, `CLAUDE.md` §2 Proce
 **Issue: PENDING** was recorded by a sub-agent that may not file issues; the main session files it and replaces the
 marker with the issue number.
 
+## Owner triage after the archive (2026-12-03)
+
+The owner ruled that every open issue is handed off **to be fixed, not deferred**. Each row has a named owner and a board
+Priority. "Asked" means the receiving session has the hand-off and is waiting for the owner's go in that session; the
+project label moves only when that session confirms. This table overrides the Status lines in the entries below.
+
+| Issue | Entry | Priority | Owner | State (2026-12-03) |
+|---|---|---|---|---|
+| #3159 | D-41 | P1 | spa-r4 (this project) | In progress. Owner decided: a workforce contact may submit invoices. Design (per-record `canInvite` / `canListIssuedGrants` / `canSubmitInvoice` on `/me`, from the routes' own extracted decisions) approved by uac-r2 and ebilling-r1 with conditions (parity tests, omit only on a read fault, one membership read). Both review the PR; the dev BFF deploy goes through uac-r2 |
+| #3576 | D-54 | P1 | spa-r4 | In progress, with #3159 (same `/me` change) |
+| #2693 | D-4 | P2 | spa-r4 | Done: PR #3599 (4c1c814f22). Reaches dev with the next SPA deploy |
+| #2699 | D-5 | P2 | spa-r4 | Done: PR #3603 (ebfa9e58a4) |
+| #3201 | D-42 | P2 | spa-r4 | Done: PR #3621 (a42f174dd6), owner said add the action. Reaches dev with the next SPA deploy |
+| #2964 | D-29 | P3 | spa-r4 | Done: PR #3603 |
+| #2975 | D-30 | P3 | spa-r4 | Done: PR #3605 (15c1044b66). Reaches dev with the next SPA deploy |
+| #3149 | D-38 | P3 | spa-r4 | Waiting on the owner: which of the three live checks to run (each needs a setting change, a test email or contrast mode) |
+| #3331 | D-48 | P3 | spa-r4 | Done: PR #3599 |
+| #2534 | R3 ISS-031 | P2 | spa-r4 | Moved here: auth-system-of-record-r1 has been inactive since 2026-10-10, and the issue names R4 as its fallback |
+| #1840 | R3 ISS-008 | P3 | spa-r4 | Moved here (no active owner); the removal is a live solution change and needs the owner's go |
+| #1737 | R3 DEF-002 | P2 | spa-r4 | Blocked on #1562 (provisioning-r1), which waits on the owner's Model 1 mailbox decision |
+| #2960 | D-25 | P3 | spa-r4 | Owner added it here 2026-12-03. After code-reuse-r1's DataGrid PR |
+| #2707 | D-7 | P2 | spa-r4 | Done: PR #3604 (c4ce28d603). Reaches dev with the next SPA deploy |
+| #2704 | D-8 | P2 | spa-r4 | Done: PR #3604 |
+| #2809 | D-14 | P3 | spaarke-ontology-platform-r1 | Accepted, scheduled 2026-12-03; label moved |
+| #3426 | D-51 | P2 | customer-provisioning-orchestration-r1 | Done there: PR #3598, issue closed. Not live on any stamp until an L2 Worker deploy and run (owner's OK each) |
+| #2823, #3050, #3046, #2961 | D-16, D-36, D-35, D-26 | P2 | code-reuse-r1 (`reuse-governance-tightening-r1`) | Accepted (owner confirmed there), started 2026-12-03; one DataGrid PR in this order |
+| #3129, #3008 | D-37, D-31 | P3 | code-reuse-r1 (`reuse-governance-tightening-r1`) | As above |
+| #2686 | D-1 | P1 | field-mapping-r1 | Accepted (owner's go there), scheduled as field-mapping task 070; uac-r2 reviews before merge |
+| #3433, #3313, #2687, #2688, #2854, #3153, #2270, #3154, #2800, #2278 | D-52, D-46, D-2, D-3, D-19, D-39, R3, D-40, D-13, R3 | P1 (D-52), P2/P3 | unified-access-control-r2 | All accepted (owner: "Take all ten"), labels moved; worked in this order. D-52 started 2026-12-03. D-40 design goes to the owner first (ADR-028 A9). D-13 waits until BFF `bacb39b0a7` is live and retested. #2278 is a dry run, then the owner's go per environment. D-39 will change the SPA's tab gating; uac-r2 sends the shape |
+
 | # | Found | Item | Severity | Issue |
 |---|-------|------|----------|-------|
 | D-1 | 2026-11-11, task 002 review pass 2 (F1, pre-existing) | External event create does not write the ADR-024 resolver fields | Defect (user-visible) | #2686 |
@@ -191,6 +221,8 @@ answered AND `canCreate` is not false. The status toggle is excluded (no server 
 
 **Fix shape.** Add `canUpdate` to the to-do list response (same evaluation as the PATCH: rights + Dataverse confirmation + `UpdateTodo` ceiling; per row if the Ambiguous-root case matters), contract tests list = PATCH, then show the toggle when it is true.
 
+**Status.** Closed as superseded, 2026-11-30: R4 removed To Do from the external SPA (owner 2026-11-12), so no client needs the PATCH right. Route retirement: D-13 #2800.
+
 ## D-11 — Access-level label switch duplicated in five places
 
 **Where.** The access-level → label switch exists in five places in `src/client/external-spa/src`: `pages/ProjectPage.tsx` ~:177, `components/ContactsOrganizations.tsx` ~:74, `components/OutsideCounselDashboard.tsx` ~:293, `components/InviteUserDialog.tsx` ~:79, and task 006's `components/record/recordAccess.ts` (now exported).
@@ -252,6 +284,8 @@ answered AND `canCreate` is not false. The status toggle is excluded (no server 
 **Why deferred.** Found by task 009; outside its scope.
 
 **Fix shape.** Wire each control to its destination (Tasks after task 011) or hide it. Add a test.
+
+**Status.** Fixed 2026-11-30 (R4 closing fixes PR): the dead Mail, Tasks, Notifications and AI Assistant buttons are removed from `ProjectPage.tsx`, and the dead Tasks button from `OutsideCounselDashboard.tsx` (its bell works and stays). Test `tests/HeaderNoDeadButtons.test.tsx`. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (run 46558381852), checked on desktop and at 375px. Issue: https://github.com/spaarke-dev/spaarke/issues/2810 (closed).
 
 ## D-16 — Shared DataGrid: failed command handler and failed bulk delete are silent (#2823)
 
@@ -327,6 +361,8 @@ This under-lists, which fails closed.
 
 **Fix.** The key is `sprk_EventType_Ref@odata.bind`; the three contract pins are corrected; `tests/integration/regression/Issue2892_ExternalEventTypeBindKeyTests.cs` pins the payload key (the internal create's key, `sprk_EventType_Ref`), with a must-not-fire pair for an untyped create.
 
+**Closed 2026-11-30:** fixed in #2894 (`08161cfb0e`), live on dev since BFF `326781c50f`, owner retest passed 2026-11-18.
+
 ## D-22 — Signals assign-task writes the event-type bind key in the wrong case (#2893)
 
 **Status.** Closed, not a defect (2026-11-17, ontology-r1; checked against the source). The Signals executors write through the child-records core, which runs `DataverseWriteItemMapper.MapWebApiPayloadAsync`; it matches each `@odata.bind` key to metadata case-insensitively (~305-333) and sends the metadata navigation name. The external create (D-21) posts directly without that mapper, which is why only it failed.
@@ -347,7 +383,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** Every grid on the FetchXML path (34 consumers) tells a user whose load failed that there are no records, with no retry prompt.
 
-**Fix.** Reuse task 023a's row-error banner for the FetchXML path, with a must-fire / must-not-fire test pair. It was kept out of 023a because it changes visible behaviour for every existing grid. Status: Open.
+**Fix.** Reuse task 023a's row-error banner for the FetchXML path, with a must-fire / must-not-fire test pair. It was kept out of 023a because it changes visible behaviour for every existing grid. Status: Fixed 2026-11-30 (R4 closing fixes PR): a failed FetchXML load shows a fixed sentence with Try again (detail to the console only, review F1) instead of "No records"; a failed next page stops automatic paging until Try again or Refresh. Tests `DataGrid.fetchXmlLoadError.test.tsx`, `DataGrid.fetchXmlPagingError.test.tsx`. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (the failure path is covered by the tests, not forced live). Issue #2939 closed.
 
 ## D-25 — Move the record Invoices section, Events list and invoice Files onto the shared grid seams (#2960)
 
@@ -371,7 +407,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** An offered action answers 403, which breaks the R4 rule that no action the UI offers may answer 403 (FR-07).
 
-**Fix.** The documents list answers a ceiling-aware canDelete beside canCreate; the SPA shows Delete only when it is true. Needs UAC review (uac-r2). Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2962 (board Type=Bug).
+**Fix.** The documents list answers a ceiling-aware canDelete beside canCreate; the SPA shows Delete only when it is true. Needs UAC review (uac-r2). Status: Fixed 2026-11-30 on branch `fix/r4-d27-documents-candelete` (own PR; uac-r2 UAC review and a dev BFF deploy before the SPA): the list answers `canDelete` = Read on the parent + the delete route's workforce ceiling + Dataverse's document Delete privilege for a Dataverse-decided caller (review F4); the SPA shows Delete only when it is true. The delete route still enforces its ceiling (contract test). Merged in #3438 (uac-r2 UAC PASS); BFF live on dev from `78c2de884c` (GATE PASS); SPA deployed to dev 2026-12-01 in `9340a84008`. Dev check: a Collaborate partner sees Delete only on two of six rows of PRJ-000046 (Download and Version history on the rest); a no-delete workforce role is covered by the contract tests (dev has no such account). Per-row remainder: D-52 #3433. Issue: https://github.com/spaarke-dev/spaarke/issues/2962 (closed, board Type=Bug).
 
 ## D-28 — The external record Documents grid configuration is not applied by the release or provisioning path (#2963)
 
@@ -379,7 +415,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** In any environment where the row was not applied by hand (a newly provisioned customer), every record's Documents section shows a load error and no Upload.
 
-**Fix.** Add the apply + -Verify -RequireRow step to Deploy-Release.ps1 next to the worklist one, and to the customer provisioning run. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2963 (board Type=Bug).
+**Fix.** Add the apply + -Verify -RequireRow step to Deploy-Release.ps1 next to the worklist one, and to the customer provisioning run. Status: Fixed 2026-11-30 (R4 closing fixes PR) for the release path: Deploy-Release Phase 2b applies and verifies the Documents row after the worklist row; messages name the failed step (review F2). Provisioning (H12b) does not seed it: D-51 #3426. Merged in #3437 (release script; takes effect at the next release run). Issue: https://github.com/spaarke-dev/spaarke/issues/2963 (closed, board Type=Bug).
 
 ## D-29 — external-spa test suite: eight sign-in and Teams test files time out in a full run (#2964)
 
@@ -412,7 +448,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** It looks broken and wastes height in the record modal.
 
-**Fix.** Don't render the wrapper when it has no content, and add a test that nothing empty is drawn above the header. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/3009 (board Type=Bug).
+**Fix.** Don't render the wrapper when it has no content, and add a test that nothing empty is drawn above the header. Status: Fixed 2026-11-30 (R4 closing fixes PR): the shared DataGrid omits the header card when there is no view selector and no command-bar item (`commandBarHasItems`). Test `DataGrid.emptyHeaderCard.test.tsx`. The live Documents grid now passes Clear all, so the band no longer showed there; the fix covers any host with the bar off. Merged in #3437; deployed to dev 2026-12-01 in SPA `9340a84008` (the record Documents band shows Clear all, nothing empty). Issue: https://github.com/spaarke-dev/spaarke/issues/3009 (closed, board Type=Bug).
 
 ## D-33 — FetchService comment says the client normalizes SDK values; it does not (#3010)
 
@@ -498,3 +534,164 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 **Why it matters.** If workforce contacts should submit, they can't from the SPA until this is decided. If they shouldn't, the server should say so (for example `/me` sends no firms on the workforce plane) and the client rule becomes a backstop.
 
 **Fix.** ebilling-r1 decides, with uac-r2 for the ceiling: either (a) workforce contacts don't submit, and `ExternalUserContextEndpoint` sends no firms on the workforce plane; or (b) they do, and the offer also checks the ceiling's Create on the submission table and AppendTo on documents, after which the SPA's plane rule is removed. Effort: under a day either way, plus reviews. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3159 (board Type=Idea).
+## D-42 — External SPA: the email-missing screen offers no account link for a licensed user without an email claim (#3201)
+
+**What.** A licensed Spaarke user whose home token has no `email` claim (only a username) and whose silent link failed lands on "We could not read your email address", which has no "Link my account" action. The licensedUser hint needs an email, so it is false; the link route itself needs none, so linking would work. This predates task 042: before it, the person reached the same screen after submitting the form. Found by task 042's adversarial review (K1).
+
+**Why it matters.** Such a person waits for their admin to set the Email, though they could link now.
+
+**Fix.** A secondary action on the email-missing screen, "I already have a Spaarke account – link it", running the existing link step (popup only from the click; `/workforce/link` still proves the account). Needs a UX decision, since the person may not know whether they have a Spaarke account. Entry-points: `RegistrationPage.tsx` (`emailMissing` view, `link()`), `WorkforceHomeGate.tsx` (`afterSilentLinkFailure`). Effort: about half a day plus tests. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3201 (board Type=Idea).
+
+## D-43 — External sign-in: Dataverse exceptions in the workforce resolver answer 403; a privilege-refused bind retries forever (#3264)
+
+**What.** Found by task 043's adversarial review (pass 1), outside task 043's scope (the POML limits it to the three binder codes). (1) `WorkforcePrincipalResolver`'s catch arms (~:196-205, :283-293, :383-389, :422-428) answer a thrown Dataverse read with `principal_not_resolved`, which the caller resolver turns into a 403. (2) `ContactIdentityBinder` (~:1769, ~:1834) reports a write refused for a missing privilege (`StoreWriteStatus.Forbidden`) as `contact_bind_failed` / `contact_create_failed`, so since task 043 the caller sees an endless "try again" (it used to be an equally wrong 403); the registration route already answers that case with a non-retryable 500.
+
+**Why it matters.** (1) breaks ADR-028 (an indeterminate result is a retryable 503, never a 403): a workforce caller is told "denied" during a Dataverse blip. (2) makes a misconfigured environment look transient.
+
+**Fix.** (1) map those catch arms to a fault code in `CallerPrincipalResolution.IsBinderFault` (and the SPA's `BINDER_FAULT_CODES` if a new code). (2) DONE in task 043 (UAC review): a sign-in Forbidden bind/create now answers 403 `contact_create_unavailable`. Also: tell an inconsistent-read `lookup_failed` (`DecideIntent`) apart from a fault in the trail. Auth review by uac-r2. Effort: about a day. Status: **Handed off → unified-access-control-r2** (accepted 2026-11-30; uac-r2 will fix it with D-44 and D-47 in its next fix round; label swapped). Issue: https://github.com/spaarke-dev/spaarke/issues/3264 (board Type=Bug).
+
+## D-44 — Workforce principal resolver logs caller identifiers (#3265)
+
+**What.** Existing log lines in `WorkforcePrincipalResolver.cs` (~:200, :288, :307, :386, :406) include the object id and home tenant id. NFR-04 says logs carry no tenant, oid, UPN, email or token. Found by task 043's review; predates R4.
+
+**Why it matters.** Identifiers in log storage are personal data; the external plane's rule is codes only.
+
+**Fix.** Log the deny code and correlation id only (or a hash if support needs to match a caller); check no alert depends on the fields. uac-r2 owns the resolver. Effort: an hour or two. Status: **Handed off → unified-access-control-r2** (accepted 2026-11-30; label swapped). Issue: https://github.com/spaarke-dev/spaarke/issues/3265 (board Type=Bug).
+
+## D-45 — External SPA: seven more test files time out on a cold transform cache (#3309)
+
+**What.** Task 044 fixed the cold-transform timeout (#2275) in `no-mock-identity.test.tsx` with a `beforeAll` module warm-up. In the same full run on a loaded machine, seven other files each failed one or two tests at the 60 s per-test limit, and all passed alone (444/444): `invite-code`, `workforce-auth`, `teams-real-msal`, `DocumentUploadPage.externalUpload`, `teams-home-auth`, `workforce-home-auth`, `InvoiceSubmitPage`. Task 044's POML limits it to the one file.
+
+**Why it matters.** A full `npm test` on a busy machine shows false failures, so a real regression can be dismissed as flaky.
+
+**Fix.** Copy the warm-up into each file, or a suite-level warm-up (owner decision if `vitest.config.ts` changes). Entry-point: `src/client/external-spa/tests/no-mock-identity.test.tsx` (the `beforeAll`). Status: **Superseded → D-29 (#2964)**, which already tracked these files. #3309 closed as a duplicate 2026-11-27, and the task 044 result was added to #2964.
+
+## D-46 — Contact store: a thrown read logs the exception's full text (https://github.com/spaarke-dev/spaarke/issues/3313)
+
+**What.** `DataverseContactIdentityStore.GetAsync` logs the whole exception object (type, message, stack) when a read throws. A transport exception carries no body, but a token-source fault's text is logged as-is, and credential-library messages can name directory or application identifiers. Found by task 045, which removed response bodies from the store's failed-read and failed-write logs.
+
+**Why it matters.** NFR-04: external-plane logs carry no tenant, oid, UPN, email or token. Not yet checked whether such a message can carry a tenant id.
+
+**Fix.** Log the exception type and the fixed label (as `AssignTaskRecipientGate` does), or scrub the message and keep the stack; first check that no alert depends on the text. Effort: one to two hours plus a log-assertion test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3313 (board Type=Idea).
+
+**Added 2026-12-02 (task 090 review).** `ExternalProjectDataEndpoints.cs` ~`:2859`: the event-type AppendTo probe's failure log (R4 task 008) also writes the whole exception. Fix it with the rest of this entry; noted on the issue. Same review (code-review C3): `ExternalDataService.cs` logs the raw Dataverse error body on six failed writes (~`:1083`, `:1556`, `:3484`, `:3908`, `:4138`, `:4394`; mostly pre-R4). Log the status and Dataverse error code only. Also noted on the issue.
+
+## D-47 — Contact identity binder logs the caller's object id (https://github.com/spaarke-dev/spaarke/issues/3315)
+
+**What.** `ContactIdentityBinder.cs` log lines on bind, create, collision and resolve include the caller's oid (~:1751, :1820, :2401, :2509, :2547, :2561). Found by task 045's review; same class as D-44 (#3265, the workforce resolver), whose issue now also lists the resolver's successful-sign-in lines (:433, :484, at Information).
+
+**Why it matters.** NFR-04: external-plane logs carry no tenant, oid, UPN, email or token.
+
+**Fix.** Log the contact id, decision/deny code and correlation id only (or a hash); check no alert depends on the field. uac-r2 owns the binder. Effort: two to three hours plus a log-assertion test. Status: **Handed off → unified-access-control-r2** (accepted 2026-11-30; label swapped). Issue: https://github.com/spaarke-dev/spaarke/issues/3315 (board Type=Bug).
+
+## D-48 — External SPA: local mock mode still redirects to CIAM sign-in when a grid widget loads (https://github.com/spaarke-dev/spaarke/issues/3331)
+
+**What.** With `VITE_DEV_MOCK=true`, a workspace tab with a shared grid widget sends the browser to the real CIAM sign-in. `src/services/gridDataverseClient.ts` (:54, :61) takes its token from `acquireActiveBffToken()`, which ignores `isDevMockEnabled()`; `me-client.ts` (:216) and `bff-client.ts` (:63) honour it. Found by task 048, whose 375px check had to use a throwaway harness.
+
+**Why it matters.** A workspace with a grid widget cannot be used locally in mock mode, so layout and UI checks need a live sign-in or a harness.
+
+**Fix.** In dev-mock mode serve grid reads from mock rows (as `me-client.ts` serves mock personas) or skip the token call. Dev-only; a built bundle has the switch off. Effort: two to three hours plus a test. Status: Open (urgency: someday). Issue: https://github.com/spaarke-dev/spaarke/issues/3331 (board Type=Bug).
+
+## D-49 — External SPA: record-section open buttons under 44px at phone width (https://github.com/spaarke-dev/spaarke/issues/3370)
+
+**What.** On dev at 375px (task 058 E2E, 2026-11-29), the button that opens a child record from a record section is under 44px high: 36px for the invoice row, 40px for the "Open event" title. Task 048's app-wide static rule covers `fui-Button` and table rows; these are custom-styled buttons.
+
+**Why it matters.** FR-32: touch targets of at least 44px on a phone.
+
+**Fix.** Set `min-height: 44px` inside the phone query, in the section styles or in the static rule (`components/phoneLayout.ts`), with a test. Effort: 1–2 hours. Status: Done (2026-11-30). Merged in #3397 (`8f73e70678`) and deployed to dev SPA (run 46445536278). Checked on dev at 375px: invoice row 44px (was 36px), event titles 44–60px (were 40px), no horizontal scroll. The app-wide phone rule now also covers every native button without a `fui-` class (`CUSTOM_BUTTON_SELECTOR`): 44 × 44px. Detail rows align on the first baseline at phone width, and invoice rows centre their content. Tests: `tests/MobileLayout.test.tsx` (rule must-fire; a field link matches; must-not-fire across nine Fluent button kinds). Issue: https://github.com/spaarke-dev/spaarke/issues/3370 (board Type=Bug).
+
+## D-50 — External SPA: focus lost after a dialog opened from More actions closes (https://github.com/spaarke-dev/spaarke/issues/3371)
+
+**What.** At phone width, Change status and Delete open from More actions. After Cancel, focus goes to the page body (seen on dev, task 058 E2E, 2026-11-29). `currentFocusTarget` (`components/createAction.tsx:128-131`) records the menu item, which Fluent portals outside the record dialog, so `closest('[role=dialog]')` is null. On close the item is gone and there is no dialog to fall back to. Desktop (inline toolbar button) is unaffected. Task 048 recorded this path as untested.
+
+**Why it matters.** A keyboard or screen-reader user loses their place in the record. Esc no longer reaches the record, and Tab starts again from the page (FR-03, WCAG 2.4.3).
+
+**Fix.** When the opener sits in a `[role=menu]`, use the menu's trigger (More actions) or its record dialog as the target. Add a must-fire test (phone, Cancel → focus on More actions or the record) and a must-not-fire pair (inline path unchanged). Effort: 1–2 hours. Status: Done (2026-11-30). Merged in #3397 (`8f73e70678`) and deployed to dev SPA (run 46445536278). Checked on dev at 375px: event record → More actions → Change status (Enter) → Cancel leaves focus on More actions inside the event record; Esc then closes only the event record, focus stays in the project record; no console errors. `currentFocusTarget` now returns the open menu button (`aria-haspopup="menu"`, `aria-expanded="true"`, never a submenu item) and its dialog when focus is in a portalled menu. With no such button, it falls back to the topmost open dialog. This also helps the DocumentLibrary row menus on the page. Tests: `tests/RecordTemplateChildDialogs.test.tsx`: a unit must-fire test; a fallback test; a submenu test; two must-not-fire tests; and the phone integration test (Delete request from More actions → Cancel → focus on More actions → Esc closes the record). Issue: https://github.com/spaarke-dev/spaarke/issues/3371 (board Type=Bug).
+
+## D-51 — Customer provisioning does not seed the external record Documents grid configuration (https://github.com/spaarke-dev/spaarke/issues/3426)
+
+**Found.** 2026-11-30, while fixing D-28 (R4 closing fixes).
+
+**What.** L2 provisioning's H12b seeds only the ontology worklist grid row, and H13 checks only that one. D-28 added the external record Documents row (`286be8b4-f96f-4d5a-b1d5-82fd83ca9693`) to `Deploy-Release.ps1` Phase 2b. A stamp provisioned through L2 alone still has no row until a release runs or someone runs the script by hand.
+
+**Why it matters.** On a newly provisioned customer, every external record's Documents section shows a load error and no Upload.
+
+**Entry-points.** `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/` (`DataverseWebApiFixedGridConfigSeeder.cs`, `ExternalRecordDocumentsGridConfiguration.cs`, `AppConfigSeedModule.cs` registration (1d)) and `Handlers/E2EAcceptance/GridConfigurationRowVerifier.cs` (H13 step 7g). Workaround: `scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1`.
+
+**Fix.** A second `IAppConfigSeeder` backed by `config/external-record-documents.gridconfiguration.json`, plus a matching H13 verifier. About a day. Owner: `customer-provisioning-orchestration-r1` (accepted 2026-12-03). Status: Fixed by the #3426 PR (H12b scope `external-record-documents` + H13 step 7g); live on a stamp once the L2 Worker is deployed. Issue: https://github.com/spaarke-dev/spaarke/issues/3426 (board Type=Bug).
+
+## D-52 — External documents: Delete can still be offered to a Dataverse-decided caller whose row Delete is denied (https://github.com/spaarke-dev/spaarke/issues/3433)
+
+**Found.** 2026-11-30, by the D-27 implementer (pre-existing, outside D-27's list-level scope).
+
+**What.** `canDelete` (D-27) answers the delete route's list-level rules (Read on the parent, workforce ceiling). For a caller whose access Dataverse decides, the DELETE route also checks Dataverse Delete on the row (`AuthorizeDeleteOwnAsync`), per row. The list does not answer that result, so the caller can be offered Delete on their own row and then be refused.
+
+**Why it matters.** It breaks FR-07: no action the UI offers may answer 403.
+
+**Fix.** A per-row `canDelete` for Dataverse-decided callers (one probe per page, reusing the route's check), with a UAC review. About a day. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3433 (board Type=Bug).
+
+## D-53 — External project page shows placeholder dashes for Project Type, Matter Type and Practice Area (https://github.com/spaarke-dev/spaarke/issues/3469)
+
+**Found.** 2026-12-01, in the dev check of the SPA deploy of `9340a84008` (pre-existing).
+
+**What.** `src/client/external-spa/src/pages/ProjectPage.tsx` ~:221-229 renders `'—'` for Project Type, Matter Type and Practice Area on every project; nothing reads them. The record modal for the same project shows the real values (PRJ-000046: Litigation, Appellate).
+
+**Why it matters.** Partners still reach the standalone page through emailed `/project/{id}` links, the upload page's back link and the dashboard's project click, and are told a project has no type or practice area when it has one.
+
+**Fix.** Read the three values the record view already shows, or route `/project/{id}` to the record template (R4's single record view) and retire the standalone page. Owner choice. Hours, or about a day for the route change with link tests. Issue: https://github.com/spaarke-dev/spaarke/issues/3469 (board Type=Bug).
+
+**Owner choice (2026-12-01): "the best technical solution for the product, not the quick fix".** `/project/{id}` redirects to `/?record=project:{id}` (other query parameters kept; a non-GUID id shows the 404 view), so a project opens in the record view; `ProjectPage.tsx` and its tests are removed. Regression inventory: the page's Contacts tab was the only place with Invite User and the caller's issued grants with Revoke, so the project record gains a Contacts section with an "Invite user" section action (contact callers with a known Collaborate/Full Access `/me` level only; never internal staff, whom the grant routes refuse). The invite dialog is now a SprkModal child. Also fixed: the record view retries a sign-in fault (FR-28) as the page did; old `/project/{GUID}` Teams sub-page links are restored. Accepted loss: the "Secure Project" badge (every external project is secure; showing it needs a new allow-listed column). Unverified (K): the grant route checks the caller's direct grant on Secure/Limited projects, so a caller whose `/me` level is inherited could still be refused. **Status: Done.** Merged in #3484 (`690006cb04`). Deployed to dev 2026-12-01 on the owner's go: run 46625887389, tag `external-spa-dev-690006cb04`, headSha checked. The build also carried other projects' shared-UI changes (#3461 auto-hide scrollbar; #3466/#3467 upload file types). Dev check, partner session:
+- `/project/{PRJ-000046 id}` opens the record view and leaves `/`;
+- the Contacts section shows the intro line, "Access you granted", contacts and organisations;
+- Invite user opens the SprkModal child, Cancel closes only that child, and focus returns to Invite user (no grant was made);
+- `/project/not-a-guid` shows the 404 view;
+- no console errors.
+
+#3469 closed.
+
+**Wrap-up review (task 090, 2026-12-02).** The K above was the wrong check. The grant route reads the same composed rights `/me` reports. The real gaps were the workforce-role ceiling and organization membership. Fixed in the 090 wrap-up PR: Invite user and the issued-grants list are hidden on the workforce plane, and Invite user is hidden when `/me` `firms` is empty. What remains is D-54.
+
+## D-54 — External SPA: Invite user still offered to a partner with no organization when eBilling is off (https://github.com/spaarke-dev/spaarke/issues/3576)
+
+**Found.** 2026-12-02, by the task 090 adversarial review (auth pass), while fixing its F1.
+
+**What.** The grant route refuses a contact with no active organization (403 `no_organization`, `ContactGrantorAuthorizationFilter.cs` ~:199-206). The 090 fix hides Invite user when `/me` `firms` is an empty array. `firms` is built from the same organization memberships, but `/me` fills it only when eBilling is enabled. When eBilling is off, or the read fails, `firms` is absent, so the SPA cannot tell "no organization" from "unknown" and still offers Invite user.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: **Done** — `/me` per-entry `canInvite` (with `canListIssuedGrants`, `canRevokeIssuedGrants`, `canSubmitInvoice`) shipped in #3630 (merged 608b7b7cb9, 2026-12-04), live on dev BFF and SPA. Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (closed; board Type=Bug).
+
+## D-55 — External SPA: a document filed only on a service request is listed but cannot be opened (https://github.com/spaarke-dev/spaarke/issues/3713)
+
+**Found.** 2026-12-04, by intake-pipeline-r1 on dev (a service request, signed in as its requester); handed to spa-r4 with the owner's go. uac-r2 agreed the approach.
+
+**What.** The request's Documents section lists the document (the list comes from the request's own documents route). Selecting the name opens the document record, which reads itself through the module fetch seam. The documents module reaches a document only through a project, matter or work assignment, so a request-only document is not in the caller's set and the view says "You don't have access to this record". Download and Preview inside the opened document also try only the project, matter and work-assignment routes (`documentParentCandidates`). The failure is closed: nothing is exposed.
+
+**Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
+
+**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: **Done** in code: PR #3720 merged (f610f1e252, 2026-12-05); **live on dev** 2026-12-05: SPA f610f1e252 deployed from tag `external-spa-dev-f610f1e252` on the owner's go (run 47511346728; rollback tag `external-spa-dev-rollback-95d29b8643`). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (closed; board Type=Bug).
+
+## D-56 — External SPA: OutsideCounselDashboard truncated-list test fails intermittently (https://github.com/spaarke-dev/spaarke/issues/3719)
+
+**Found.** 2026-12-05, running the full external-spa suite for #3713. Pre-existing on master (reproduced with master's SPA source).
+
+**What.**
+- `tests/OutsideCounselDashboard.truncated.test.tsx` "a COMPLETE empty list keeps its empty states and shows no notice" sometimes waits out its timeout for the empty-state text. It passes 5/5 alone (`-t "COMPLETE empty"`) but fails about 1 run in 3 with the whole file, which points to state leaking between cases (the file has no `afterEach(cleanup)` and resets only two mocks).
+- A second case ("a cut-short document list ... N+") failed every run (`getByText` right after the heading). It is fixed in the #3713 PR (`findByText`, as d6dc437943 did for the sibling case), plus load-tolerant waits.
+
+**Why it matters.** A red external-spa suite hides real regressions.
+
+**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
+## D-57 — External SPA: the Documents tab leaves out documents on the caller's service requests (https://github.com/spaarke-dev/spaarke/issues/3734)
+
+**Found.** 2026-12-05, by the owner on dev while retesting #3713 (a requester's two service requests carry returned documents; the Documents tab shows only two matter documents).
+
+**What.** The workspace Documents tab (`widgets/DocumentsWidget.tsx`, grid 3af4102c) reads the `documents` module, whose scope dimensions are project, matter and work assignment (`ExternalAccessModule.cs` ~:540-573). A document filed on a service request is listed only by that request's own Documents route (`GET /servicerequests/{id}/documents`, `ExternalProjectDataEndpoints.cs` ~:346). Owner: "a user expects to see all Documents from across whatever records they have access to".
+
+**Why it matters.** The tab reads as "all my documents" but silently leaves out the outputs returned on the user's requests.
+
+**Fix.** Needs a uac-r2 ruling first: uac-r2's rule (task 028) is that a service request is not a contact access root, and the #3713 fix deliberately added no service-request dimension to the documents module.
+- A (recommended): the documents module also lists what the caller's own request Documents routes would list (same requester rule and withholding), and those rows open through the request's route (the #3713 opener). BFF + grid column + SPA opener; uac-r2 review and dev BFF deploy. About 1 day.
+- B: SPA only, the tab adds the rows from each of the caller's requests' Documents routes. No access change; one call per request. About half a day.
+
+Status: Open (urgency: now), waiting on the owner's choice and uac-r2's ruling. Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug).

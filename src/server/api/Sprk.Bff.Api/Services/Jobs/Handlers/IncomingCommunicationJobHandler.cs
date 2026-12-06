@@ -193,10 +193,13 @@ public class IncomingCommunicationJobHandler : IJobHandler
             return;
         }
 
+        // The identifiers and the instruction come first: appnotification.body holds 500 characters and
+        // NotificationService shortens a longer body, so the variable-length hold message goes last.
         var body =
-            $"An inbound email was not filed and is held unprocessed in the ingestion queue's dead-letter. {hold.Message}\n"
+            $"An inbound email was not filed and is held in the ingestion queue's dead-letter.\n"
             + $"Refusal: {hold.RefusalCode}\nJob: {job.JobId}\nCorrelation: {job.CorrelationId}\n"
-            + "Resolve the record's ownership (for a secure record: complete its provisioning), then resubmit the message.";
+            + "Resolve the record's ownership (for a secure record: complete its provisioning), then resubmit the message.\n"
+            + hold.Message;
         foreach (var userId in recipients.Where(id => id != Guid.Empty).Distinct())
         {
             try
@@ -206,7 +209,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                     title: "Inbound email held: record owner unresolved",
                     body: body,
                     category: "error",
-                    priority: 200000002, // Critical
+                    priority: Sprk.Bff.Api.Services.AppNotificationOptions.Priority.High, // the highest appnotification priority (there is no Critical)
                     cancellationToken: ct);
             }
             catch (Exception ex)

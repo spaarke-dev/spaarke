@@ -123,12 +123,54 @@ public sealed class WorklistItemSummaryTests
     public void ClippedText_EndsInAnEllipsis_AndShortTextIsUnchanged()
     {
         var summary = WorklistItemSummary.From(FullRow(), FullCore(), false);
-        summary.Title.Should().EndWith("…").And.HaveLength(WorklistItemSummary.TitleBytes - 5, "an ellipsis escapes to six bytes");
+        summary.RuleShortName.Should().EndWith("…").And.HaveLength(WorklistItemSummary.RuleShortNameBytes - 5, "an ellipsis escapes to six bytes");
+        summary.SubjectName.Should().EndWith("…").And.HaveLength(WorklistItemSummary.SubjectNameBytes - 5);
 
         var short1 = FullRow() with { Title = "Fee change", SubjectName = "RE: revised fees", RuleShortName = "Budget gap" };
         var kept = WorklistItemSummary.From(short1, FullCore(), false);
-        (kept.Title, kept.SubjectName, kept.RuleShortName).Should().Be(("Fee change", "RE: revised fees", "Budget gap"));
-        WorklistItemSummary.From(FullRow() with { Title = null }, FullCore(), false).Title.Should().BeNull();
+        (kept.SubjectName, kept.RuleShortName).Should().Be(("RE: revised fees", "Budget gap"));
+        WorklistItemSummary.From(FullRow() with { Title = null, RuleShortName = null }, FullCore(), false).Title.Should().BeNull();
+    }
+
+    [Fact]
+    public void AnOrdinaryRuleName_ReachesTheRowWhole_BecauseItIsTheRowsFirstLine()
+    {
+        // Task 090 review F1: the finding (ruleShortName) is the widget row's first line (D-227). At 18 bytes it was cut to "Matter has n…".
+        var row = FullRow() with { RuleShortName = "Submission invoice number mismatch", SubjectName = "Invoice INV-123456.7 from Morrison" };
+
+        var summary = WorklistItemSummary.From(row, FullCore(), false);
+
+        summary.RuleShortName.Should().Be("Submission invoice number mismatch");
+        summary.SubjectName.Should().Be("Invoice INV-123456.7 from Morrison");
+    }
+
+    [Fact]
+    public void TheTitle_IsWrittenOnlyAsTheFallback_ForAMissingRuleNameOrSubject_WithThatMembersBudget()
+    {
+        // Every reader uses the title only when the rule name (first line) or the subject (second line) is missing.
+        WorklistItemSummary.From(FullRow(), FullCore(), false).Title.Should().BeNull("both lines have their own text");
+
+        var noRule = WorklistItemSummary.From(FullRow() with { RuleShortName = "  " }, FullCore(), false);
+        noRule.Title.Should().EndWith("…").And.HaveLength(WorklistItemSummary.RuleShortNameBytes - 5, "it stands in for the rule name");
+
+        var noSubject = WorklistItemSummary.From(FullRow() with { SubjectName = null }, FullCore(), false);
+        noSubject.Title.Should().EndWith("…").And.HaveLength(WorklistItemSummary.SubjectNameBytes - 5, "it stands in for the subject");
+
+        WorklistItemSummary.From(FullRow() with { Title = "Fee change", RuleShortName = null }, FullCore(), false).Title.Should().Be("Fee change");
+    }
+
+    [Theory]
+    [MemberData(nameof(Fillers))]
+    public void ARowWithTheTitleAsAFallback_IsStillAtMost600Bytes(string filler)
+    {
+        foreach (var row in new[] { FullRow(filler) with { RuleShortName = null }, FullRow(filler) with { SubjectName = null } })
+        {
+            var summary = WorklistItemSummary.From(row, FullCore(filler), privilegeFlagged: true);
+            foreach (var options in HostOptions)
+            {
+                JsonBytes(summary, options).Should().BeLessThanOrEqualTo(WorklistItemSummary.MaxJsonBytes);
+            }
+        }
     }
 
     [Fact]

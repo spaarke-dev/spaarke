@@ -53,6 +53,7 @@ import {
 
 import { ModalWindowControls } from '../ModalWindowControls';
 import { SprkModal } from '../SprkModal/SprkModal';
+import { thinScrollbarDescendantStyle, thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalNav } from '../SprkModal/SprkModal.types';
 import { WizardStepper } from './WizardStepper';
 import { WizardSuccessScreen } from './WizardSuccessScreen';
@@ -81,6 +82,7 @@ const useStyles = makeStyles({
     height: '100%',
     overflow: 'hidden',
     backgroundColor: tokens.colorNeutralBackground1,
+    ...thinScrollbarDescendantStyle,
   },
   // Custom title bar (embedded mode only — in modal mode SprkModal owns the header).
   titleBar: {
@@ -135,6 +137,7 @@ const useStyles = makeStyles({
     paddingBottom: tokens.spacingVerticalL,
     paddingLeft: tokens.spacingHorizontalXL,
     paddingRight: tokens.spacingHorizontalXL,
+    ...thinScrollbarStyle,
   },
   // Added only with `resetKey` (task 165): the content area is a programmatic focus target, not a tab stop, so no ring.
   contentFocusTarget: { outlineStyle: 'none' },
@@ -194,6 +197,8 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
     showSkippedSteps = false,
     // ontology task 165 — additive, opt-in: a changed value starts the wizard over without unmounting the dialog
     resetKey,
+    // additive, opt-in: a success screen the host shows and takes away (the decision wizard's "Decision recorded")
+    successScreen,
   } = props;
 
   const styles = useStyles();
@@ -247,6 +252,8 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
   );
   const [finishError, setFinishError] = React.useState<string | null>(null);
   const [successConfig, setSuccessConfig] = React.useState<IWizardSuccessConfig | null>(null);
+  // The success screen on show: the host's (`successScreen`) while it sets one, else the one `onFinish` returned.
+  const shownSuccess = successScreen ?? successConfig;
 
   // ── Imperative handle ──────────────────────────────────────────────────
   React.useImperativeHandle(
@@ -502,7 +509,7 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
           )}
 
           {/* Success screen replaces step content */}
-          {successConfig ? <WizardSuccessScreen config={successConfig} /> : currentConfig?.renderContent(handle)}
+          {shownSuccess ? <WizardSuccessScreen config={shownSuccess} /> : currentConfig?.renderContent(handle)}
         </React.Fragment>
       </div>
     </div>
@@ -566,7 +573,7 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
   // Not applied on the success screen, whose footer is the success config's own actions.
   let footerStart: React.ReactNode = standardFooterStart;
   let footerEnd: React.ReactNode = standardFooterEnd;
-  if (footerOverride && !successConfig) {
+  if (footerOverride && !shownSuccess) {
     const context: IWizardFooterContext = {
       currentStepId: currentStepDef?.id,
       isFirstStep,
@@ -606,9 +613,9 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
         {renderMainArea(styles.mainArea)}
 
         {/* Footer — success screen shows its actions right-aligned; steps show the standard split. */}
-        {successConfig ? (
+        {shownSuccess ? (
           <div className={mergeClasses(styles.footer, styles.footerEnd)}>
-            <div className={styles.footerSlot}>{successConfig.actions}</div>
+            <div className={styles.footerSlot}>{shownSuccess.actions}</div>
           </div>
         ) : (
           <div className={mergeClasses(styles.footer, styles.footerBetween)}>
@@ -635,8 +642,8 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
       yieldToSidePane={yieldToSidePane}
       nav={guardedNav}
       padded={false}
-      footerStart={successConfig ? undefined : footerStart}
-      footer={successConfig ? successConfig.actions : footerEnd}
+      footerStart={shownSuccess ? undefined : footerStart}
+      footer={shownSuccess ? shownSuccess.actions : footerEnd}
     >
       {renderMainArea(mergeClasses(styles.mainArea, styles.mainAreaFill))}
     </SprkModal>

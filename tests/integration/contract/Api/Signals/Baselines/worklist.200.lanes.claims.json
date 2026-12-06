@@ -1,0 +1,167 @@
+{
+  "case": "worklist.200.lanes.claims",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": "{\"set\":\"lanes\",\"lanes\":[{\"lane\":\"Decide\",\"groups\":[{\"core\":{\"recordType\":\"sprk_servicerequest\",\"recordId\":\"<guid-1>\",\"typeLabel\":\"Service Request\",\"name\":null,\"number\":null},\"notFiled\":false,\"items\":[{\"signalId\":\"<guid-2>\",\"lane\":\"Decide\",\"status\":\"Open\",\"title\":\"Unclaimed request\",\"subjectName\":null,\"ruleShortName\":\"Intake approval\",\"workType\":\"askOutsideCounsel\",\"pastDueWording\":\"overdue\",\"raisedOn\":\"2026-11-01T09:00:00+00:00\",\"dueDate\":null,\"evidenceRefs\":null,\"policyVersionId\":\"<guid-3>\",\"resolvedOn\":null,\"resolutionType\":null,\"suppressedUntil\":null,\"sentence\":null,\"subjectRecordType\":null,\"subjectRecordId\":null,\"decision\":null,\"invoiceReview\":null,\"claim\":{\"state\":\"unclaimed\",\"canClaim\":true}}]},{\"core\":{\"recordType\":\"sprk_servicerequest\",\"recordId\":\"<guid-4>\",\"typeLabel\":\"Service Request\",\"name\":null,\"number\":null},\"notFiled\":false,\"items\":[{\"signalId\":\"<guid-5>\",\"lane\":\"Decide\",\"status\":\"Open\",\"title\":\"My request\",\"subjectName\":null,\"ruleShortName\":\"Intake approval\",\"workType\":\"askOutsideCounsel\",\"pastDueWording\":\"overdue\",\"raisedOn\":\"2026-11-02T09:00:00+00:00\",\"dueDate\":null,\"evidenceRefs\":null,\"policyVersionId\":\"<guid-6>\",\"resolvedOn\":null,\"resolutionType\":null,\"suppressedUntil\":null,\"sentence\":null,\"subjectRecordType\":null,\"subjectRecordId\":null,\"decision\":null,\"invoiceReview\":null,\"claim\":{\"state\":\"mine\"}}]},{\"core\":{\"recordType\":\"sprk_servicerequest\",\"recordId\":\"<guid-7>\",\"typeLabel\":\"Service Request\",\"name\":null,\"number\":null},\"notFiled\":false,\"items\":[{\"signalId\":\"<guid-8>\",\"lane\":\"Decide\",\"status\":\"Open\",\"title\":\"Their request\",\"subjectName\":null,\"ruleShortName\":\"Intake approval\",\"workType\":\"askOutsideCounsel\",\"pastDueWording\":\"overdue\",\"raisedOn\":\"2026-11-03T09:00:00+00:00\",\"dueDate\":null,\"evidenceRefs\":null,\"policyVersionId\":\"<guid-9>\",\"resolvedOn\":null,\"resolutionType\":null,\"suppressedUntil\":null,\"sentence\":null,\"subjectRecordType\":null,\"subjectRecordId\":null,\"decision\":null,\"invoiceReview\":null,\"claim\":{\"state\":\"other\",\"claimedByName\":\"Team Member B\"}}]},{\"core\":{\"recordType\":\"sprk_matter\",\"recordId\":\"<guid-10>\",\"typeLabel\":\"Matter\",\"name\":\"Acme v Widget\",\"number\":\"MAT-0042\"},\"notFiled\":false,\"items\":[{\"signalId\":\"<guid-11>\",\"lane\":\"Decide\",\"status\":\"Open\",\"title\":\"Fee change without a budget revision\",\"subjectName\":null,\"ruleShortName\":\"Budget gap\",\"workType\":\"askOutsideCounsel\",\"pastDueWording\":\"overdue\",\"raisedOn\":\"2026-11-04T09:00:00+00:00\",\"dueDate\":null,\"evidenceRefs\":null,\"policyVersionId\":\"<guid-12>\",\"resolvedOn\":null,\"resolutionType\":null,\"suppressedUntil\":null,\"sentence\":null,\"subjectRecordType\":null,\"subjectRecordId\":null,\"decision\":null,\"invoiceReview\":null}]}]},{\"lane\":\"Do\",\"groups\":[]}]}",
+  "bodyPretty": {
+    "set": "lanes",
+    "lanes": [
+      {
+        "lane": "Decide",
+        "groups": [
+          {
+            "core": {
+              "recordType": "sprk_servicerequest",
+              "recordId": "<guid-1>",
+              "typeLabel": "Service Request",
+              "name": null,
+              "number": null
+            },
+            "notFiled": false,
+            "items": [
+              {
+                "signalId": "<guid-2>",
+                "lane": "Decide",
+                "status": "Open",
+                "title": "Unclaimed request",
+                "subjectName": null,
+                "ruleShortName": "Intake approval",
+                "workType": "askOutsideCounsel",
+                "pastDueWording": "overdue",
+                "raisedOn": "2026-11-01T09:00:00+00:00",
+                "dueDate": null,
+                "evidenceRefs": null,
+                "policyVersionId": "<guid-3>",
+                "resolvedOn": null,
+                "resolutionType": null,
+                "suppressedUntil": null,
+                "sentence": null,
+                "subjectRecordType": null,
+                "subjectRecordId": null,
+                "decision": null,
+                "invoiceReview": null,
+                "claim": {
+                  "state": "unclaimed",
+                  "canClaim": true
+                }
+              }
+            ]
+          },
+          {
+            "core": {
+              "recordType": "sprk_servicerequest",
+              "recordId": "<guid-4>",
+              "typeLabel": "Service Request",
+              "name": null,
+              "number": null
+            },
+            "notFiled": false,
+            "items": [
+              {
+                "signalId": "<guid-5>",
+                "lane": "Decide",
+                "status": "Open",
+                "title": "My request",
+                "subjectName": null,
+                "ruleShortName": "Intake approval",
+                "workType": "askOutsideCounsel",
+                "pastDueWording": "overdue",
+                "raisedOn": "2026-11-02T09:00:00+00:00",
+                "dueDate": null,
+                "evidenceRefs": null,
+                "policyVersionId": "<guid-6>",
+                "resolvedOn": null,
+                "resolutionType": null,
+                "suppressedUntil": null,
+                "sentence": null,
+                "subjectRecordType": null,
+                "subjectRecordId": null,
+                "decision": null,
+                "invoiceReview": null,
+                "claim": {
+                  "state": "mine"
+                }
+              }
+            ]
+          },
+          {
+            "core": {
+              "recordType": "sprk_servicerequest",
+              "recordId": "<guid-7>",
+              "typeLabel": "Service Request",
+              "name": null,
+              "number": null
+            },
+            "notFiled": false,
+            "items": [
+              {
+                "signalId": "<guid-8>",
+                "lane": "Decide",
+                "status": "Open",
+                "title": "Their request",
+                "subjectName": null,
+                "ruleShortName": "Intake approval",
+                "workType": "askOutsideCounsel",
+                "pastDueWording": "overdue",
+                "raisedOn": "2026-11-03T09:00:00+00:00",
+                "dueDate": null,
+                "evidenceRefs": null,
+                "policyVersionId": "<guid-9>",
+                "resolvedOn": null,
+                "resolutionType": null,
+                "suppressedUntil": null,
+                "sentence": null,
+                "subjectRecordType": null,
+                "subjectRecordId": null,
+                "decision": null,
+                "invoiceReview": null,
+                "claim": {
+                  "state": "other",
+                  "claimedByName": "Team Member B"
+                }
+              }
+            ]
+          },
+          {
+            "core": {
+              "recordType": "sprk_matter",
+              "recordId": "<guid-10>",
+              "typeLabel": "Matter",
+              "name": "Acme v Widget",
+              "number": "MAT-0042"
+            },
+            "notFiled": false,
+            "items": [
+              {
+                "signalId": "<guid-11>",
+                "lane": "Decide",
+                "status": "Open",
+                "title": "Fee change without a budget revision",
+                "subjectName": null,
+                "ruleShortName": "Budget gap",
+                "workType": "askOutsideCounsel",
+                "pastDueWording": "overdue",
+                "raisedOn": "2026-11-04T09:00:00+00:00",
+                "dueDate": null,
+                "evidenceRefs": null,
+                "policyVersionId": "<guid-12>",
+                "resolvedOn": null,
+                "resolutionType": null,
+                "suppressedUntil": null,
+                "sentence": null,
+                "subjectRecordType": null,
+                "subjectRecordId": null,
+                "decision": null,
+                "invoiceReview": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "lane": "Do",
+        "groups": []
+      }
+    ]
+  }
+}
