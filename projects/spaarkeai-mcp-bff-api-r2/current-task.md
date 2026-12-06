@@ -11,7 +11,7 @@
    - 043 E2E checklist (`notes/e2e-dev.md`, not yet written);
    - 041 run D (`notes/routing-eval-D.md`, 59 prompts) → score it.
 2. **019 runbook E1**, the owner's tenant step (delete both "Spaarke AI" Registry rows): not confirmed (decisions.md #5).
-3. **#3716:** warm met; the first start after idle is ~6.6 s (two samples). Break it down once #3752 is understood. #3714, #3303, #3218, #3226 closed 2026-12-06.
+3. **#3716:** warm met; the first start after idle is ~6.6 s (two samples). Breaking it down needs unsampled telemetry (#2158, owner decision A16). #3752 closed as a duplicate of #2158; #3801 filed. #3714, #3303, #3218, #3226 closed 2026-12-06.
 4. Report T1 to consolidation-r1 when dev deploys from master without the spike branch (dev still carries the spike).
 5. 090 wrap-up after 041 and 043.
 

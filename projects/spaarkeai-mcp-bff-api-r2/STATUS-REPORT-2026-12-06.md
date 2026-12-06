@@ -55,9 +55,9 @@ Out of scope by design:
 
 | Issue | Item | Disposition |
 |---|---|---|
-| #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Warm 2.9 s (met). First-start cost: break it down once #3752 is understood |
+| #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Warm 2.9 s (met). First-start breakdown needs unsampled telemetry (A16) |
 | #3714 | search vs the 5 s bound | Closed 2026-12-06 (1.2–4.9 s, two samples) |
-| #3752 | some MCP tool calls leave no App Insights telemetry | Investigate now |
+| #3752 | some MCP tool calls leave no App Insights telemetry | Closed 2026-12-06 as a duplicate of #2158: the default sampler (5 traces/s); not r2 code. Background load filed as #3801 |
 | #3615 | a failed run gives no failure category | Fix now (r2 code) |
 | #3178 | runs left "Running" after a restart or a failed final write | Fix now: read-time staleness, no worker (ADR-052) |
 | #3179 | retention for the run tables | Owner decision on the period. The mechanism is a Dataverse bulk-delete job (dev change, owner go) |
@@ -89,7 +89,8 @@ Out of scope by design:
 | A6 | #3716 and #3714: second warm sample on dev; close if under 5 s | mcp-r2 | Done 2026-12-06: #3714 closed (1.2–4.9 s); #3716 narrowed to the first start after idle (~6.6 s; warm 2.9 s) |
 | A7 | Close resolved issues #3303, #3218, #3226 with evidence | mcp-r2 | Done 2026-12-06 (all three closed) |
 | A8 | #3615 failure category + #3178 stale-run status: one PR | mcp-r2 | In progress |
-| A9 | #3752 telemetry gap: root cause, then fix or file | mcp-r2 | In progress |
+| A9 | #3752 telemetry gap: root cause, then fix or file | mcp-r2 | Done 2026-12-06: root cause posted on #2158 (the shared telemetry sampler); #3801 filed |
+| A16 | Decide dev telemetry sampling (#2158): app settings `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` (no code; about 5–6× more dependency ingestion until #3801 is fixed). This unblocks the #3716 first-start breakdown | Owner | Open |
 | A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | In progress |
 | A11 | #3179: decide the retention period for run records (proposal: 90 days), then the owner's go for the dev bulk-delete job | Owner | Open |
 | A12 | The stray-process prevention proposal (watchdog + Bash pre-check) | Owner | Open |
