@@ -4452,8 +4452,11 @@ public static class ExternalProjectDataEndpoints
     /// nothing deleted.</para>
     /// <para><b>3. Option A.</b> If ANY row is related (every 1:N relationship from <c>sprk_servicerequest</c>:
     /// documents, messages, threads, events, to-dos, memos, analyses, signals - active or not), nothing is deleted and the
-    /// answer is 409 <c>has_related_records</c>: all eight relationships are <c>RemoveLink</c>, so a delete would orphan
-    /// staff records. The relationship probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
+    /// answer is 409 <c>has_related_records</c>: the nine listed relationships (<c>ExternalDataService.ServiceRequestRelations</c>)
+    /// are <c>RemoveLink</c>, so a delete would orphan staff records. The processing-job link (an intake run,
+    /// <c>sprk_processingjob.sprk_servicerequest</c>) is <c>RemoveLink</c> too but is not probed: a run is processing history,
+    /// not a filed child, so the delete goes ahead and the run is kept, unlinked (owner decision 2026-12-05). The relationship
+    /// probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
     /// <para><b>4. Recall.</b> The 409 tells the user to ask legal to recall it. That request is a plain message posted on
     /// the request's own thread, <c>POST /api/v1/external/servicerequests/{id}/messages</c> (task 034, requester only, no
     /// email) - no endpoint or column of its own.</para>

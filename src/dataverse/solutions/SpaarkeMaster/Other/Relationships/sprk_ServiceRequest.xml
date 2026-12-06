@@ -253,7 +253,7 @@
     <ReferencingEntityName>sprk_ProcessingJob</ReferencingEntityName>
     <ReferencedEntityName>sprk_ServiceRequest</ReferencedEntityName>
     <CascadeAssign>NoCascade</CascadeAssign>
-    <CascadeDelete>Restrict</CascadeDelete>
+    <CascadeDelete>RemoveLink</CascadeDelete>
     <CascadeArchive>RemoveLink</CascadeArchive>
     <CascadeReparent>NoCascade</CascadeReparent>
     <CascadeShare>NoCascade</CascadeShare>
