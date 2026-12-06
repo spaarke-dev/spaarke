@@ -12,7 +12,7 @@
 | PR #3830 `work/bff-request-first-sampler` (`C:/wt2158`) | #2158/#3801 sampler B | 3 commits through 157fd888b8 (review: safe to ship; startup log, own-source rate, log test fixed). 28 Issue2158 tests; ArchTests 3031. +2.8 KB vs 6fe1bc196d. CI running. | Merge when green (owner); deploy via uac-r2; then remove the dev `OTEL_TRACES_SAMPLER*` settings (BEFORE/AFTER notices) |
 
 Publish-size baselines (same widget dists): f17c580edf zip 45,743,114; 6fe1bc196d zip 45,751,338 (`C:/wtr2base`, now detached at 6fe1bc196d). Script: scratchpad `measure-publish.ps1`.
-Filed today, not in any PR: #3824 (4 ActivitySources never registered: Communication, Document, chat tools, JobStatus).
+Also open: PR #3840 `work/bff-log-volume-defaults` (`C:/wtlog`, 4f51afdeef): Azure.Identity/Azure.Core/HttpClient/IdentityModel default to Warning (lowest-precedence config). Dev workspace daily cap 4 GB set 21:20Z. Filed today: #3824 (4 ActivitySources never registered), #3833 (Bicep daily cap, provisioning-r1). Owner question: remove dev `Logging__LogLevel__Default=Debug` + `Microsoft.AspNetCore=Debug` (restart).
 
 ## Done today (2026-12-06)
 - Status report and action list; #3714, #3303, #3218, #3226 closed; #3752 closed as a duplicate of #2158 (root cause: the default 5 traces/s sampler); #3801 filed. Source of #3801: uac-r2's 2–5 min safety-net jobs (~19 parentless root traces/s); #3801 retitled.
