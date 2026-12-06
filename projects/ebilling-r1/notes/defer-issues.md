@@ -3143,3 +3143,23 @@ Options (owner's choice): (a) let the user close the wizard once the submission 
 **Estimated effort**: 2-3 days. **Blockers**: none. **Related**: DEF-074 #3367.
 
 ---
+
+### ISS-063 — Finance summary reads spend snapshots that nothing writes
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-06 |
+| **Source** | ebilling-r1 task 197 scoping (retiring the SpendSnapshotGeneration job, #2641) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3832 |
+
+**Description**: `FinanceSummaryService` builds a matter's summary from the latest `sprk_spendsnapshot` ToDate row. With none, it returns "no financial data" and skips the signals and recent-invoices reads. Nothing writes snapshots: no code enqueues the job, and task 197 retires it. Dev has 2 rows (2026-10-03). Failure mode: for almost every matter, the summary route, the Copilot tool `spaarke_get_matter_finance` and the matter summary workflow report no financial data even when approved invoices exist. Where an old row exists, they show figures from before the approve-record rule (165b-4).
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` (`ReadFinanceDataAsync`, `QueryLatestToDateSnapshotAsync`); callers `Api/Finance/FinanceEndpoints.cs:596`, `Api/Mcp/LegalOperations/Finance/GetMatterFinanceTool.cs`, `Services/Ai/Workflows/MatterSummaryWorkflow.cs`.
+
+**Suggested fix**: read the summary from the shared counted reader or from the matter rollup fields (`FinanceRollupService`), not from snapshots; ontology-r1 reviews the spend semantics (D-103, EB-D-208).
+
+**Estimated effort**: half a day to a day with tests. **Blockers**: none. **Related**: #2641, task 197.
+
+---
