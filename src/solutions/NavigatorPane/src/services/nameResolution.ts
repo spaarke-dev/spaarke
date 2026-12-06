@@ -18,10 +18,9 @@
  * breaking. Host-context `Xrm.WebApi` only (project constraint; no BFF).
  *
  * Mirrors the metadata+retrieve pattern already used privately by
- * `navigatorCaptureService.resolveDisplayName` and
- * `bookmarkService.resolveRecordDisplayName`; consolidated here as the shared
- * source both the load-time enrichment and the pin-create path reuse
- * (CLAUDE.md §11).
+ * `navigatorCaptureService.resolveDisplayName` (which `bookmarkService` now calls
+ * directly); consolidated here as the shared source both the load-time
+ * enrichment and the pin-create path reuse (CLAUDE.md §11).
  */
 
 import type { XrmContext, XrmUtility } from '@spaarke/ui-components';
@@ -29,7 +28,7 @@ import { cleanGuid, getXrm } from '@spaarke/ui-components';
 
 // `xrmContext.ts`'s `XrmUtility` (task 010) does not declare `getEntityMetadata`
 // — narrowed locally + cast at the boundary, mirroring the identical pattern in
-// navigatorCaptureService.ts / bookmarkService.ts (ADR-022 "keep the shared
+// navigatorCaptureService.ts (ADR-022 "keep the shared
 // surface slim").
 interface XrmUtilityWithEntityMetadata {
   getEntityMetadata?: (

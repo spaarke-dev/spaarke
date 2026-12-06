@@ -5,8 +5,9 @@
  *   - `pinCurrentPage` bookmarks the current page with NO typing — reads
  *     `getPageContext()` and writes `sprk_source=Captured`.
  *   - `pinCurrentPage` on a non-resolvable page (dashboard/custom, or an
- *     entitylist page with no `viewId`) throws {@link BookmarkError} and
- *     creates NO row.
+ *     entitylist page with no `viewId`) falls back to a WebLink row (UAT fix
+ *     #3); the page-context derivation itself is tested with
+ *     `navigatorCaptureService.deriveCapturedPage` in the shared lib.
  *   - `addBookmark` with an MDA record URL writes a labeled record target,
  *     `sprk_source=Manual`.
  *   - `addBookmark` with an MDA entitylist/view URL writes a `viewid` target.
@@ -302,49 +303,12 @@ describe('bookmarkService', () => {
       expect(result.created).toBe(true);
     });
 
-    it('pinCurrentPage_OnCustomCodePage_NoPageContextName_FallsBackToCleanedDocumentTitle', async () => {
-      const fakeXrm = installMockXrm({ pageContext: { pageType: 'custom' } });
-      document.title = 'SpaarkeAi - Microsoft Dynamics 365';
-
-      await pinCurrentPage(OWNER_ID);
-
-      expect(fakeXrm.WebApi.createRecord).toHaveBeenCalledWith(
-        NAVITEM_ENTITY,
-        expect.objectContaining({ sprk_pagetype: NavItemPageType.WebLink, sprk_displayname: 'SpaarkeAi' })
-      );
-    });
-
-    it('pinCurrentPage_OnDashboardPage_NoTitleAvailable_FallsBackToUrlHostname', async () => {
-      const fakeXrm = installMockXrm({ pageContext: { pageType: 'dashboard' } });
-      document.title = '';
-
-      const result = await pinCurrentPage(OWNER_ID);
-
-      expect(fakeXrm.WebApi.createRecord).toHaveBeenCalledWith(
-        NAVITEM_ENTITY,
-        expect.objectContaining({
-          sprk_source: NavItemSource.Captured,
-          sprk_targetlogicalname: null,
-          sprk_targetid: null,
-          sprk_pagetype: NavItemPageType.WebLink,
-          sprk_displayname: 'localhost',
-        })
-      );
-      expect(result.created).toBe(true);
-    });
+    // The name-derivation order (page name -> cleaned document.title -> hostname) and the
+    // entitylist-without-viewId / unsaved-record fallbacks are covered with the shared
+    // derivation: navigatorCaptureService.deriveCapturedPage.test.ts (#3101).
 
     it('pinCurrentPage_EntityListWithoutViewId_CreatesWeblinkFallbackRatherThanThrowing', async () => {
       const fakeXrm = installMockXrm({ pageContext: { pageType: 'entitylist', entityName: 'sprk_matter' } });
-
-      await expect(pinCurrentPage(OWNER_ID)).resolves.toMatchObject({ created: true });
-      expect(fakeXrm.WebApi.createRecord).toHaveBeenCalledWith(
-        NAVITEM_ENTITY,
-        expect.objectContaining({ sprk_pagetype: NavItemPageType.WebLink })
-      );
-    });
-
-    it('pinCurrentPage_EntityRecordWithoutId_CreatesWeblinkFallbackRatherThanThrowing', async () => {
-      const fakeXrm = installMockXrm({ pageContext: { pageType: 'entityrecord', entityName: 'sprk_matter' } });
 
       await expect(pinCurrentPage(OWNER_ID)).resolves.toMatchObject({ created: true });
       expect(fakeXrm.WebApi.createRecord).toHaveBeenCalledWith(
