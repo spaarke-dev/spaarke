@@ -1597,6 +1597,7 @@ section.
 | **Filed** | 2026-12-05 |
 | **Source** | Parity audit 2026-12-05 (`notes/parity-audit-2026-12-05/`, groups G1 + G2; reports A row 4, D rows 1–5) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3753 |
+| **PR** | https://github.com/spaarke-dev/spaarke/pull/3776 |
 
 **Description**
 
@@ -1676,6 +1677,7 @@ Dev carries components in side solutions or the default solution that are not in
 | **Filed** | 2026-12-05 |
 | **Source** | Parity audit 2026-12-05 (group G4; report B rows 1–22) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3755 |
+| **PR** | part A https://github.com/spaarke-dev/spaarke/pull/3765, part B https://github.com/spaarke-dev/spaarke/pull/3768 |
 
 **Description**
 
@@ -1848,6 +1850,36 @@ Reproduce on dev; bind through the shipped relationship; add a test.
 **Estimated effort**: hours
 **Blockers**: none
 **Related**: #3753
+
+---
+
+### ISS-076 — An intake run whose service request is deleted stays in progress forever
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-05 |
+| **Source** | ISS-069 follow-up: owner decision 2026-12-05 that a service request with an intake run may be deleted (RemoveLink) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3775 |
+
+**Description**
+
+With `sprk_servicerequest_processingjob_servicerequest` at RemoveLink (#3776), deleting a request whose run is still in progress leaves the run linked to nothing. The run job handler then drops the job as poisoned, but the run keeps its in-progress status; nothing marks it failed or cancelled.
+
+**Failure:** the orphaned run shows as in progress forever in the intake admin views and in counts of active runs.
+
+**Entry-points**
+
+- BFF intake run job handler (poisoned-job path ~:142), `IntakeRunStore`
+
+**Suggested fix**
+
+On a null request link, mark the run cancelled ("service request deleted") before dropping the job; add a test.
+
+**Estimated effort**: hours
+**Blockers**: #3776 merges first
+**Related**: #3753, #3776
 
 ---
 
