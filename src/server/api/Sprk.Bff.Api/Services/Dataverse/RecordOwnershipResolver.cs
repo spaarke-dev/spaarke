@@ -5449,13 +5449,15 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// more, one not under the root, the configured customer unit, a default team that is not one or holds a role): true
     /// when the creator is in ANY of them — which one isolates external users is undecided, so the shared-unit owner is never
     /// chosen (fail closed). A read fault propagates as the caller's retryable 5xx (nothing is created), never as "not in
-    /// the unit", which would give the record to the shared unit.
+    /// the unit", which would give the record to the shared unit. <c>Candidates</c> is every unit of that name, so the caller
+    /// can refuse a configured customer unit that is one of them.
     /// </remarks>
-    private async Task<bool> IsInExternalCollaboratorsUnitAsync(Guid businessUnitId, CancellationToken ct)
+    private async Task<(bool InUnit, IReadOnlyList<Guid> Candidates)> IsInExternalCollaboratorsUnitAsync(
+        Guid businessUnitId, CancellationToken ct)
     {
         var unit = await Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement
             .ResolveUnitAsync(_dataverse, _configuration, ct).ConfigureAwait(false);
-        return unit.Candidates.Contains(businessUnitId);
+        return (unit.Candidates.Contains(businessUnitId), unit.Candidates);
     }
 
     private async Task<RecordOwnerResolution> ResolveFromUserAsync(
@@ -5509,7 +5511,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // unset: refused, never the external unit's team. A flagged user NOT yet in that unit (191e's placement is off until
         // 191i) keeps today's rule — their own unit owns it — so this ships safely before the customer unit is configured.
         if (users.Entities[0].GetAttributeValue<bool?>(IsExternalUserColumn) == true
-            && await IsInExternalCollaboratorsUnitAsync(businessUnitId.Value, ct).ConfigureAwait(false))
+            && await IsInExternalCollaboratorsUnitAsync(businessUnitId.Value, ct).ConfigureAwait(false) is { InUnit: true } external)
         {
             var configured = _configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey];
             if (!ExternalAccessOptionsValidator.IsCustomerBusinessUnitConfigured(configured))
@@ -5524,7 +5526,21 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                     "the acting user is flagged external and no customer business unit is configured to own their records");
             }
 
-            businessUnitId = Guid.Parse(configured!.Trim());
+            var customerBusinessUnitId = Guid.Parse(configured!.Trim());
+
+            // Defence in depth; fail closed: the configured customer unit is itself a unit of the External Collaborators name.
+            if (external.Candidates.Contains(customerBusinessUnitId))
+            {
+                _logger.LogError(
+                    "Cannot resolve an owning team: the acting user ({UserKeyColumn}={UserKey}) is flagged external and {Key} "
+                    + "names a business unit that carries the External Collaborators name. Refusing.",
+                    userKeyColumn, userKey, ExternalAccessOptionsValidator.CustomerBusinessUnitKey);
+                return RecordOwnerResolution.Refused(
+                    RecordOwnerRefusal.ActingUserUnresolved,
+                    "the acting user is flagged external and the configured customer business unit is not usable as their records' owner");
+            }
+
+            businessUnitId = customerBusinessUnitId;
         }
 
         // As for a parent read: "no such user" / "no business unit" is an answer (refuse); a Dataverse

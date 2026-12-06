@@ -25,9 +25,9 @@ namespace Spaarke.ArchTests;
 /// navigation inside <c>any(…)</c>, and the method may hold no write shape. A new occurrence, a write shape there, or the
 /// method's removal fails (the stale-entry check). Two further PINNED read-only lookups (<see cref="LookupPins"/>): the one
 /// method in <c>RecordOwnershipResolver</c> and the one in <c>ExternalTeamShareSynchronizer</c> that name
-/// <c>ExternalCollaboratorPlacement</c> exactly once, as the target of <c>.ResolveUnitAsync(…)</c> (a business-unit lookup by
-/// name, no role association), and hold no write shape; any other occurrence there, a different member, a write shape or the
-/// method's removal fails.</para>
+/// <c>ExternalCollaboratorPlacement</c> exactly once, as the target of <c>.ResolveUnitAsync(…)</c> (a read of the business unit by
+/// name, its default team and that team's roles; no association written), and hold no write shape; any other occurrence there,
+/// a different member, a write shape or the method's removal fails.</para>
 /// <para><b>Part 2.</b> <c>DecisionAccessWindow.Open(</c> is called from <c>Services/Signals/DecisionCommitService.cs</c> and
 /// nowhere else (the window is one commit's; a second opener could keep answers across work the design did not audit).</para>
 /// <para><b>Limits.</b> A name match, not a type-resolved one: a role edit through a type whose name carries none of the banned
@@ -74,9 +74,13 @@ public class DecisionAccessWindowGuardTests
     /// <summary>The read-only unit lookups pinned (BFF-root relative file, method): each names <c>ExternalCollaboratorPlacement</c> once, as <c>.ResolveUnitAsync(…)</c>.</summary>
     private static readonly IReadOnlyDictionary<string, string> LookupPins = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        // Reads business units only (ResolveUnitAsync); uac-r2 approved 2026-11-26.
+        // Reads only (ResolveUnitAsync): business units, the unit's default team and that team's roles (team, teamroles); writes
+        // nothing. uac-r2 approved the business-unit read 2026-11-26; the team and teamroles reads were added by 191e on
+        // 2026-12-06 (defence in depth; fail closed) and need the same approval.
         ["Services/Dataverse/RecordOwnershipResolver.cs"] = "IsInExternalCollaboratorsUnitAsync",
-        // Reads business units only (ResolveUnitAsync); uac-r2 approved 2026-11-26.
+        // Reads only (ResolveUnitAsync): business units, the unit's default team and that team's roles (team, teamroles); writes
+        // nothing. uac-r2 approved the business-unit read 2026-11-26; the team and teamroles reads were added by 191e on
+        // 2026-12-06 (defence in depth; fail closed) and need the same approval.
         ["Services/Access/ExternalTeamShareSynchronizer.cs"] = "ResolveExternalTeamAsync",
     };
 

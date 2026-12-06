@@ -234,6 +234,7 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
         // ── Every read first. Any failure throws before anything is written. ──
         var unit = await ExternalCollaboratorPlacement.ResolveUnitAsync(dataverse, _configuration, ct).ConfigureAwait(false);
         report.Unit = Describe(unit.State);
+        report.UnitReason = unit.Reason;
         var role = unit.State == UnitState.Found
             ? await ExternalCollaboratorPlacement.ResolveRoleAsync(dataverse, unit.UnitId!.Value, ct).ConfigureAwait(false)
             : new RoleResolution(UnitState.Missing, null);
@@ -344,11 +345,11 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
                 report.Status = StatusBlocked;
                 _logger.LogCritical(
                     "{Prefix} ALERT {Count} flagged user(s) cannot be placed: unit '{UnitName}' is {Unit} and role '{RoleName}' " +
-                    "is {Role} (exactly one of each is required; task 191d's script creates them). Nothing was written. " +
+                    "is {Role} (exactly one of each is required; {Remedy}). Nothing was written. " +
                     "systemuserIds={Ids} correlationId={CorrelationId}",
                     LogPrefix, waiting.Count, ExternalCollaboratorPlacement.BusinessUnitName, report.Unit,
-                    ExternalCollaboratorPlacement.RoleName, report.Role, string.Join(",", waiting.Take(MaxListedIds)),
-                    context.CorrelationId);
+                    ExternalCollaboratorPlacement.RoleName, report.Role, Remedy(unit, role),
+                    string.Join(",", waiting.Take(MaxListedIds)), context.CorrelationId);
             }
 
             return;
@@ -478,12 +479,22 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
         _ => "ambiguous",
     };
 
+    /// <summary>What to do about an unresolved unit or role, for the alert. Only a missing unit or role is task 191d's script.</summary>
+    private static string Remedy(UnitResolution unit, RoleResolution role) => (unit.State, role.State) switch
+    {
+        (UnitState.Missing, _) => "task 191d's script creates them",
+        (UnitState.Ambiguous, _) => unit.Reason ?? "the unit is ambiguous",
+        (_, UnitState.Missing) => "task 191d's script creates the role",
+        _ => $"keep exactly one '{ExternalCollaboratorPlacement.RoleName}' in the unit",
+    };
+
     /// <summary>What one run read, decided and did.</summary>
     private sealed class RunReport(string mode)
     {
         public string Status { get; set; } = StatusOk;
         public string Mode { get; } = mode;
         public string Unit { get; set; } = "not-read";
+        public string? UnitReason { get; set; }
         public string Role { get; set; } = "not-read";
         public int Flagged { get; set; }
         public int AlreadyPlaced { get; set; }
@@ -508,7 +519,8 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
 
         public string ErrorMessage() => Status switch
         {
-            StatusBlocked => $"{Unplaceable.Count} flagged user(s) cannot be placed: unit {Unit}, role {Role}.",
+            StatusBlocked => $"{Unplaceable.Count} flagged user(s) cannot be placed: unit {Unit}, role {Role}." +
+                (UnitReason is null ? string.Empty : $" {UnitReason}"),
             StatusError => "The directory could not be read; nobody was moved.",
             _ => $"{Failed.Count} placement(s) failed, {Unverified.Count} user(s) could not be re-read and {OtherRoles.Count} placed user(s) hold another direct role; retried next tick.",
         };
@@ -518,6 +530,7 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
             status = Status,
             mode = Mode,
             unit = Unit,
+            unitReason = UnitReason,
             role = Role,
             flagged = Flagged,
             alreadyPlaced = AlreadyPlaced,

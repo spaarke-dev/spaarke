@@ -421,7 +421,8 @@ public class FlaggedUserPlacementJobTests
         result.Success.Should().BeFalse();
         _directory.Writes.Should().BeEmpty();
         _log.Entries.Where(e => e.Level == LogLevel.Critical).Should().ContainSingle()
-            .Which.Message.Should().Contain("cannot be placed").And.Contain(user.ToString());
+            .Which.Message.Should().Contain("cannot be placed").And.Contain(user.ToString())
+            .And.Contain("task 191d's script creates them");
     }
 
     [Fact]
@@ -576,6 +577,53 @@ public class FlaggedUserPlacementJobTests
         unit.State.Should().Be(UnitState.Found);
         unit.UnitId.Should().Be(ExternalBu);
         unit.Reason.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WritesOn_WhenTheUnitIsAmbiguous_TheAlertAndTheResultCarryTheReason()
+    {
+        _directory.AddDefaultTeamRole(ExternalBu, ExternalRole);
+        _directory.User(CustomerBu, flag: true);
+
+        var result = await RunAsync(writes: true);
+
+        Json(result).GetProperty("unitReason").GetString().Should().Contain(ExternalRole.ToString());
+        result.ErrorMessage.Should().Contain(ExternalRole.ToString());
+        var alert = _log.Entries.Where(e => e.Level == LogLevel.Critical).Should().ContainSingle().Which.Message;
+        alert.Should().Contain(ExternalRole.ToString()).And.NotContain("task 191d's script creates them");
+    }
+
+    [Theory]
+    [InlineData(nameof(UnitAmbiguity.NameCollision))]
+    [InlineData(nameof(UnitAmbiguity.CustomerUnit))]
+    [InlineData(nameof(UnitAmbiguity.DefaultTeamCount))]
+    [InlineData(nameof(UnitAmbiguity.DefaultTeamRole))]
+    public async Task ResolveUnit_NamesTheKind_AndTheOneCandidateOnlyWhenThereIsOne(string kind)
+    {
+        Guid? customer = null;
+        switch (Enum.Parse<UnitAmbiguity>(kind))
+        {
+            case UnitAmbiguity.NameCollision:
+                _directory.BusinessUnit(Guid.NewGuid(), ExternalCollaboratorPlacement.BusinessUnitName, RootBu);
+                break;
+            case UnitAmbiguity.CustomerUnit:
+                customer = ExternalBu;
+                break;
+            case UnitAmbiguity.DefaultTeamCount:
+                _directory.RemoveDefaultTeams(ExternalBu);
+                break;
+            default:
+                _directory.AddDefaultTeamRole(ExternalBu, ExternalRole);
+                break;
+        }
+
+        var unit = await ResolveUnitAsync(customer);
+
+        unit.State.Should().Be(UnitState.Ambiguous);
+        unit.UnitId.Should().BeNull("an ambiguous unit is never Found");
+        unit.Ambiguity.Should().Be(Enum.Parse<UnitAmbiguity>(kind));
+        unit.CandidateUnitId.Should().Be(kind == nameof(UnitAmbiguity.NameCollision) ? null : ExternalBu);
+        unit.DefaultTeamId.HasValue.Should().Be(kind == nameof(UnitAmbiguity.DefaultTeamRole));
     }
 
     [Fact]

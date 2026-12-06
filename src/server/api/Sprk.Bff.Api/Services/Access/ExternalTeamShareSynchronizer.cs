@@ -713,6 +713,9 @@ public sealed class ExternalTeamShareSynchronizer
         }
         private Guid? _secureTeam;
         private Guid? _externalTeam;
+
+        /// <summary>Set when the External Collaborators unit is ambiguous in a way that allows revokes only: no grant or re-own is planned.</summary>
+        private string? _revokesOnly;
         private Guid? _directTeam;
         private bool _directUnknown;
         private int _externalTeamOwned;
@@ -736,6 +739,9 @@ public sealed class ExternalTeamShareSynchronizer
             if (external.Refusal is { } externalRefusal)
                 return externalRefusal;
             _externalTeam = external.TeamId;
+            _revokesOnly = external.RevokesOnly;
+            if (_revokesOnly is not null)
+                Log.LogError("{Tag} revokes only this pass ({Trigger}): {Reason}.", LogTag, trigger, _revokesOnly);
 
             var identity = owner.DirectTeamIdentity is { } seam
                 ? await seam(ct).ConfigureAwait(false)
@@ -833,8 +839,8 @@ public sealed class ExternalTeamShareSynchronizer
                 {
                     plan.TeamHave = held.Where(p => p.Principal == DataversePrincipalRef.Team(team)).Select(p => p.AccessRightsMask)
                         .DefaultIfEmpty(0).Max();
-                    plan.TeamWant = shareableRow ? rights!.Value.AccessRightsMask : 0;
-                    plan.TeamRightsCsv = shareableRow ? rights!.Value.AccessRightsCsv : null;
+                    plan.TeamWant = shareableRow && _revokesOnly is null ? rights!.Value.AccessRightsMask : 0;
+                    plan.TeamRightsCsv = shareableRow && _revokesOnly is null ? rights!.Value.AccessRightsCsv : null;
                 }
 
                 // Flagged users' per-user shares on a child the predicate does not show (roots are I-14's; Secure-team-owned rows
@@ -873,10 +879,14 @@ public sealed class ExternalTeamShareSynchronizer
                     }
                 }
 
-                if (flags is not null && fact.OwningUser is { } ownerUser && flags.TryGetValue(ownerUser, out var ownerFlagged) && ownerFlagged)
-                    plan.ReownFrom = ownerUser;
-                else if (flags is null && fact.OwningUser is not null)
-                    Carry(row);
+                // Revokes only (defence in depth; fail closed): no re-own is planned this pass.
+                if (_revokesOnly is null)
+                {
+                    if (flags is not null && fact.OwningUser is { } ownerUser && flags.TryGetValue(ownerUser, out var ownerFlagged) && ownerFlagged)
+                        plan.ReownFrom = ownerUser;
+                    else if (flags is null && fact.OwningUser is not null)
+                        Carry(row);
+                }
 
                 if (plan.HasShareWrite || plan.ReownFrom is not null)
                     plans.Add(plan);
@@ -1305,9 +1315,15 @@ public sealed class ExternalTeamShareSynchronizer
                     string.Join(",", carried.Take(50).Select(c => $"{c.Table}:{c.Id:D}")));
             }
 
+            var details = new List<string>();
+            if (_revokesOnly is not null)
+                details.Add($"revokes only, no grant or re-own: {_revokesOnly}");
+            if (carried.Count > 0)
+                details.Add($"{carried.Count} row(s) carried");
+
             return new ExternalTeamShareResult(
-                carried.Count > 0 ? ExternalTeamShareStatus.Incomplete : ExternalTeamShareStatus.Completed,
-                carried.Count > 0 ? $"{carried.Count} row(s) carried" : null)
+                details.Count > 0 ? ExternalTeamShareStatus.Incomplete : ExternalTeamShareStatus.Completed,
+                details.Count > 0 ? string.Join("; ", details) : null)
             {
                 WritesEnabled = writes,
                 ReownWritesEnabled = reownWrites,
@@ -1333,31 +1349,32 @@ public sealed class ExternalTeamShareSynchronizer
             : SecureDesignationRemoval.EntitySetFor(table);
 
     /// <summary>
-    /// The External Collaborators unit's DEFAULT team. The unit is found by the ONE lookup every reader uses (uac-r2 task 197b):
-    /// task 191e's <see cref="Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync"/> (its compiled
-    /// name, exactly one unit, a direct child of the root, not the configured customer unit, its one default owner team holding
-    /// no role), then its default team (TOP 2). No unit: <c>(null, null)</c> (no team share in this environment yet; flagged-user
-    /// revokes still run). Any unit the lookup answers as ambiguous, or a unit with no or two default teams: a refusal. A
-    /// Dataverse fault (the root unit not identifiable included) propagates.
+    /// The External Collaborators unit's DEFAULT team. The unit and its one default owner team are found by the ONE lookup every
+    /// reader uses (uac-r2 task 197b): task 191e's
+    /// <see cref="Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync"/>. No unit:
+    /// <c>(null, null, null)</c> (no team share in this environment yet; flagged-user revokes still run). Found: its default team.
+    /// Ambiguous (defence in depth; fail closed): two or more units of the name, one not under the root, or the configured
+    /// customer unit is a refusal; a unit whose default owner team is not exactly one, or holds a role, is revokes only
+    /// (<c>RevokesOnly</c> carries the reason), with the default team when exactly one was read. A Dataverse fault (the root
+    /// unit not identifiable included) propagates.
     /// </summary>
-    internal async Task<(Guid? TeamId, string? Refusal)> ResolveExternalTeamAsync(CancellationToken ct)
+    internal async Task<(Guid? TeamId, string? Refusal, string? RevokesOnly)> ResolveExternalTeamAsync(CancellationToken ct)
     {
         var unit = await Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync(_dataverse, _configuration, ct)
             .ConfigureAwait(false);
         if (unit.State == Sprk.Bff.Api.Services.ExternalAccess.UnitState.Missing)
-            return (null, null);
-        if (unit.State != Sprk.Bff.Api.Services.ExternalAccess.UnitState.Found
-            || unit.UnitId is not { } unitId || unitId == Guid.Empty)
+            return (null, null, null);
+        if (unit.State == Sprk.Bff.Api.Services.ExternalAccess.UnitState.Found)
         {
-            return (null, $"the External Collaborators business unit is ambiguous ({unit.Reason})");
+            return unit.DefaultTeamId is { } team && team != Guid.Empty
+                ? (team, null, null)
+                : (null, "the External Collaborators business unit's default team was not identified", null);
         }
 
-        var teamQuery = new QueryExpression("team") { ColumnSet = new ColumnSet("teamid"), TopCount = 2, NoLock = true };
-        teamQuery.Criteria.AddCondition("businessunitid", ConditionOperator.Equal, unitId);
-        teamQuery.Criteria.AddCondition("isdefault", ConditionOperator.Equal, true);
-        var teams = (await _dataverse.RetrieveMultipleAsync(teamQuery, ct).ConfigureAwait(false)).Entities;
-        return teams.Count == 1 && teams[0].Id != Guid.Empty
-            ? (teams[0].Id, null)
-            : (null, $"the External Collaborators business unit has {teams.Count} default team(s); exactly one is required");
+        var reason = $"the External Collaborators business unit is ambiguous ({unit.Reason})";
+        return unit.Ambiguity is Sprk.Bff.Api.Services.ExternalAccess.UnitAmbiguity.DefaultTeamCount
+            or Sprk.Bff.Api.Services.ExternalAccess.UnitAmbiguity.DefaultTeamRole
+            ? (unit.DefaultTeamId, null, reason)
+            : (null, reason, null);
     }
 }

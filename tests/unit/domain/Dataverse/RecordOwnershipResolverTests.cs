@@ -408,6 +408,21 @@ public class RecordOwnershipResolverTests
     }
 
     [Fact]
+    public async Task ResolveOwner_WhenTheConfiguredCustomerUnitIsTheExternalUnit_Refuses()
+    {
+        // Must fire (191e; defence in depth; fail closed): the configured customer unit carries the External Collaborators name.
+        var directory = Directory().WithExternalFlag(CallerUserId, flagged: true).WithUserInExternalCollaborators(CallerUserId);
+        directory.CustomerBusinessUnitSetting = FakeDirectory.ExternalCollaboratorsBu.ToString();
+
+        var resolution = await Build(directory).ResolveOwnerAsync(
+            new RecordOwnershipContext { CallerSystemUserId = CallerUserId }, CancellationToken.None);
+
+        resolution.IsRefused.Should().BeTrue();
+        resolution.RefusalCode.Should().Be(RecordOwnerRefusal.ActingUserUnresolved);
+        resolution.OwningTeamId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ResolveOwner_WhenTheExternalUnitsDefaultTeamHoldsARole_StillUsesTheCustomerRule()
     {
         // 191e (defence in depth; fail closed): the unit lookup answers this unit as ambiguous; a flagged creator in it still
