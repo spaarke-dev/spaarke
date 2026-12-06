@@ -23,8 +23,11 @@ vi.mock('../src/api/web-api-client', async () => {
   };
 });
 
-vi.mock('../src/hooks/useExternalContext', () => ({
-  useExternalContext: () => ({
+// ONE stable context object, as the real hook returns (its `context` is React state). The page's fetch effects depend on
+// `[context]`, so a mock that built a fresh object per render re-ran them on every render (5 fetches instead of 1),
+// cancelling the load in flight (D-56, #3719).
+const { externalContext } = vi.hoisted(() => ({
+  externalContext: {
     context: {
       contactId: 'c-hdr',
       email: 'partner@firm.example',
@@ -32,13 +35,18 @@ vi.mock('../src/hooks/useExternalContext', () => ({
     },
     isLoading: false,
     error: null,
-    refresh: vi.fn(),
-  }),
+    refresh: () => undefined,
+  },
+}));
+
+vi.mock('../src/hooks/useExternalContext', () => ({
+  useExternalContext: () => externalContext,
 }));
 
 vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
 import { OutsideCounselDashboard } from '../src/pages/OutsideCounselDashboard';
+import { getDocuments, getEvents } from '../src/api/web-api-client';
 
 afterEach(cleanup);
 
@@ -55,5 +63,10 @@ describe('OutsideCounselDashboard header', () => {
     expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
     // Must-not-fire: the bell opens a popover of the user's notifications, so it stays.
     expect(screen.getByRole('button', { name: /Notifications/ })).toBeTruthy();
+    // One load per list, once the page has settled: a re-render loop that re-ran the fetch effects (see `externalContext`
+    // above) shows up here.
+    await screen.findByText(/No documents found across your projects/, undefined, { timeout: 12000 });
+    expect(getDocuments).toHaveBeenCalledTimes(1);
+    expect(getEvents).toHaveBeenCalledTimes(1);
   });
 });
