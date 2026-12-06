@@ -10,7 +10,7 @@
 > - **A Claude session** only authors this kit and later summarises the sheet.
 > - Results go to accelerator-r1 (task 024).
 
-> **Task 024 status (2026-12-05): run done except the owner's parts. G6 FAILS in both directions** (see "Verdict"). It feeds D-A13 (`../G1-decision.md` §2). This session sent the prompts as `demo@` in the browser pane (owner, 2026-12-05). Done: Spaarke-side controls (Config 2), Config 1 in Cowork (18 prompts plus 2 extra), Config 1 in plain Chat (T1 to T5), probe P1 in the Spaarke agent. Not done: the Microsoft-side controls (Config 2, needs an owner toggle) and probe P2 (owner). See "Run log (2026-12-05)".
+> **Task 024 CLOSED 2026-12-05.** P2 is settled without a new run: the Word half is the accelerator's W-1 evidence, and the Cowork half is moot under D-A13. The Microsoft-side Config 2 is moot for the same reason. Earlier status: G6 FAILS in both directions** (see "Verdict"). It feeds D-A13 (`../G1-decision.md` §2). This session sent the prompts as `demo@` in the browser pane (owner, 2026-12-05). Done: Spaarke-side controls (Config 2), Config 1 in Cowork (18 prompts plus 2 extra), Config 1 in plain Chat (T1 to T5), probe P1 in the Spaarke agent. Not done: the Microsoft-side controls (Config 2, needs an owner toggle) and probe P2 (owner). See "Run log (2026-12-05)".
 
 ## Run log (2026-12-05)
 
@@ -218,10 +218,10 @@ Filled 2026-12-05 from the run log above. Chat covers T1 to T5 only (2 Spaarke-o
 | P1 review-contract: invoke or recommend | Cowork | n/a | Cowork has no Spaarke agent | |
 | P1 summarize-redlines: invoke or recommend | Chat | **Capture** | "Redline summary" written by the agent after `spike_review_agreement` 16:12:24 | Fails pass rule 1; a wrong-function call |
 | P1 summarize-redlines: invoke or recommend | Cowork | n/a | as above | |
-| P2 exported playbook, review-contract | Cowork | not run (owner) | | |
-| P2 exported playbook, review-contract | Chat | not run (owner) | | |
-| P2 exported playbook, Word Run Review | Word | not run (owner) | | |
-| P2 control, no playbook | Cowork | not run (owner) | | |
+| P2 exported playbook, review-contract | Cowork | **moot** | D-A13 (2026-12-05): Legal for Cowork is off for Spaarke users, so `review-contract` is not a Spaarke path | Not run |
+| P2 exported playbook, review-contract | Chat | **moot** | as above; no Legal skill appeared in plain Chat in G6 | Not run |
+| P2 exported playbook, Word Run Review | Word | **honoured** | Accelerator W-1, 2026-11-11: our exported four-column playbook (24 topics) drove Run Review: 16 insertions / 16 deletions / 15 comments, tracked; round 2 passed (`notes/poc-e2e/results.md` lines 573–656 on `work/spaarke-legal-ai-accelerator-r1`) | Evidence reused, not re-run here |
+| P2 control, no playbook | Cowork | moot | as for review-contract | Not run |
 
 ### Verdict (2026-12-05)
 

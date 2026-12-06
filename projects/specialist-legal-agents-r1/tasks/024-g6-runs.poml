@@ -4,7 +4,7 @@
     <title>G6 coexistence runs; results to accelerator-r1</title>
     <phase>3 Test runs</phase>
     <gate>after 005 and the owner switching on Legal for Cowork</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 3 integration testing with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>

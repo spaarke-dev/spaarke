@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| **Phase** | Phase 0 in execution. 001–015, 020–023, 026 ✅; 024, 025, 030 🔄; 031, 090 🔲 |
+| **Phase** | Phase 0 in execution. 001–015, 020–024, 026 ✅; 025, 030 🔄; 031, 090 🔲 |
 | **Dev BFF** | Spike live on dev by owner decision: `4890f7f3fb` since 2026-12-05T22:01Z (spike `82100e5dfb` + master `582fa06fa7`; spike tools kept; uac-r2 30-minute gate PASSED (0 5xx, 0 exceptions); rollback `82100e5dfb`). G5 and G6 ran on `82100e5dfb`. Any dev deploy from master removes the spike tools: merge master into `spike/specialist-agents-phase0`, check the patch-id, send uac-r2 the tip; the owner gives the per-SHA go in uac-r2's session |
 | **Uncommitted** | none after the 2026-12-05 commit |
 | **In flight** | Nothing running. Owner steps: 024 probe P2 (or waive) and optional Microsoft-side Config 2; 025 patent package upload; D-A13 decision |
@@ -23,7 +23,7 @@
 ## Next action (exact)
 
 1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
-2. **Task 024 🔄: G6 run 2026-12-05, FAILS both directions** (`phase0/g6/README.md` "Verdict"; sent to accelerator-r1). Left: probe P2 (owner authors and exports a test playbook, runs Word Run Review) or the owner waives it; Microsoft-side Config 2 optional (owner toggles g1c2 and the Spaarke MCP off). X6 left a draft in demo@'s Outlook Drafts (deleting needs the owner's go). D-A13 recommendation in `phase0/G1-decision.md` §2 with Phase 1 inputs 16–18.
+2. **Task 024 ✅ closed 2026-12-05.** G6 fails both directions, which led to D-A13 (Legal for Cowork off). P2 is settled by accelerator W-1 for Word, and the Cowork half is moot. X6 left a draft in demo@'s Outlook Drafts; deleting it needs the owner's go.
 3. **Task 025** waits on the owner's upload of `phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip` (admin center › Agents › Tools › Registry; never Cowork first; R4 row PAT-cw already PLANNED). Then SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md`).
 4. **Task 030** stays 🔄 until 025 is folded in. **D-A13 DECIDED 2026-12-05:** Legal for Cowork off for Spaarke users, Word legal plugin kept (`notes/legal-for-cowork-off-protocol.md`; design.md §12; Phase 1 rows 23–28). Tracking issue #3737; 8 live sessions notified (accelerator-r1, accelerator-claude-r2, provisioning-r1, consolidation, mcp-r2, intake-r1, word-add-in-r1, mcp-r1); #438, #945 and #1211 commented. Open: D-A14 (Word redlining in our add-in); the owner decides the sales story for ms-legal-enablement-program and the website setup series.
 5. **Task 031**: remove the test agents and the `spike_*` tools; report removals to consolidation.
