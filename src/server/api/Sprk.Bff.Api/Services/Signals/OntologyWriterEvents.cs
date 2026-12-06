@@ -32,8 +32,9 @@ public static class OntologyWriterEvents
     /// <c>template_token_outside_read_set</c>, <c>template_malformed</c> and <c>internal_error</c> (task 022
     /// rework round 1 review finding #7; <c>rule_body_too_large</c> added in round 2). Structured properties: <c>policyVersionId</c>, <c>policyCode</c> and
     /// <c>reason</c> and (ISS-064) <c>detail</c>, the compiler's or validator's refusal message capped at 300 characters
-    /// — it may quote a value from the rule body (a column, table or limit the rule names), never the message template and never
-    /// record data (owner decision 2026-12-05 on #3698, option a; #3689).
+    /// — it may quote a value from the rule body (a column, table, limit or threshold the rule names), never the message
+    /// template's text (a template-token refusal names only the fields the template reads), and never record data (owner
+    /// decision 2026-12-05 on #3698, option a; #3689).
     /// </summary>
     public static readonly EventId PolicyVersionInvalid = new(50301, nameof(PolicyVersionInvalid));
 
