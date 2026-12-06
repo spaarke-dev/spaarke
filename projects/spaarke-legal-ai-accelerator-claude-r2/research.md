@@ -420,6 +420,11 @@ and processes aligned. What changes in the single-sourced items:
 r2 adopts this: the v1 kit seeds from v1.3 (and the side baselines if the kit is side-aware), never from v1.2. Nothing
 in r2 depends on v1.2's wording or the old 3-year baseline (r2 is pre-design; checked 2026-12-06).
 
+**Shared-change notice process (consolidation session, 2026-12-06; `coordination/README.md`, PR #3834):**
+- The shipped NDA standard is declared once, in `src/accelerators/practices/nda/accelerator.yaml`. The v1 kit's build
+  **reads the standard from that declaration, never from a file name**, so a version bump needs no r2 change.
+- Before r2 changes any shared item (the five D7 items), it sends a shared-change notice under that process.
+
 **Park or fold, answered (2026-12-04, "Keep it separate"; owner in the specialist-legal-agents-r1 session, recorded in
 its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate project**, not folded into
 accelerator-r1. v1 stays inside the D7 standalone edition with the five single-sourced items and no output
