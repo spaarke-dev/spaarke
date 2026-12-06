@@ -4,14 +4,15 @@
 > **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A16).
 
-## In flight (three fix branches, nothing pushed yet)
+## In flight
 | Branch / worktree | Fixes | State | Next |
 |---|---|---|---|
-| `work/spaarkeai-mcp-bff-api-r2-runstatus` (`C:/wt3615`) | #3615 failure category, #3178 stale Running → timed_out, widget `timed_out` | 3 commits (06507fb7f4, cdc585b01f, bfaf8823ac). Review: F1 (a lost Binding run reads running forever) and F2 (category map). The fix implementer is running (sonnet). Publish +4 KB vs master (with the same widget dists). | When fixes land: rerun the targeted tests, push, open the PR (Placement Justification, publish size, K1 known limit: a REST node >60 min on another instance reads timed_out) |
-| `work/spaarkeai-mcp-bff-api-r2-briefing-prefs` (`C:/wt3232`) | #3232 saved Daily Digest preferences | 2 commits (47a1337e66 BFF, d015d14410 widget Refresh sends `{}`). Review: no fix-now. **Uncommitted:** `DailyDigestPreferenceReader.cs` own 3 s read budget (`OutcomeReadTimedOut`) and the exception type in the failure log (review K2). Needs a test: a stalled read → defaults (use the `_factory.PreferenceReadFault` style; maybe add a delay fault). Publish +5 KB. | Add the test, build, run the `Issue3232|GetBriefingTool|DailyBriefing` filter, commit, push, PR |
-| `work/bff-request-first-sampler` (`C:/wt2158`) | #2158/#3801 sampler B | f9037e523c committed (19 tests; 7 fail without it). Agent resumed to narrow the background rule: roots that are Server/Consumer or have a `Sprk.`/`Spaarke.` source are kept at RequestRatio; other parentless spans go to BackgroundRatio. | Then: one adversarial review, publish size, PR. After it is live on dev, remove the dev `OTEL_TRACES_SAMPLER*` settings |
+| PR #3825 `work/spaarkeai-mcp-bff-api-r2-runstatus` (`C:/wt3615`) | #3615 failure category, #3178 stale Running → timed_out (playbook and Binding runs), widget `timed_out` | 4 commits through 3eb729da68 (review F1/F2/K4 fixed). +4.1 KB vs f17c580edf. CI running. | Merge when green (owner); then A13 deploy |
+| PR #3817 `work/spaarkeai-mcp-bff-api-r2-briefing-prefs` (`C:/wt3232`) | #3232 saved Daily Digest preferences | 3 commits through aa1486eb5d. +4.6 KB. CI mostly green, advisory still running at last look. | Merge when green (owner); then A13 deploy |
+| `work/bff-request-first-sampler` (`C:/wt2158`), not pushed | #2158/#3801 sampler B | f9037e523c + b36a30e172 (Server/Consumer and `Sprk.*`/`Spaarke.*` roots at RequestRatio via `RequestFirstOwnSourceProcessor`; others at BackgroundRatio). 25/25 Issue2158 tests; ArchTests 3031. +2.8 KB vs master 6fe1bc196d. One adversarial review (opus) running. | Fix any fix-now findings, push, PR. After it is live on dev, remove the dev `OTEL_TRACES_SAMPLER*` settings (BEFORE/AFTER notices) |
 
-Baseline for publish size: `C:/wtr2base` (detached at f17c580edf, widget dists copied in): zip 45,743,114. The script is in the scratchpad `measure-publish.ps1`.
+Publish-size baselines (same widget dists): f17c580edf zip 45,743,114; 6fe1bc196d zip 45,751,338 (`C:/wtr2base`, now detached at 6fe1bc196d). Script: scratchpad `measure-publish.ps1`.
+Filed today, not in any PR: #3824 (4 ActivitySources never registered: Communication, Document, chat tools, JobStatus).
 
 ## Done today (2026-12-06)
 - Status report and action list; #3714, #3303, #3218, #3226 closed; #3752 closed as a duplicate of #2158 (root cause: the default 5 traces/s sampler); #3801 filed. Source of #3801: uac-r2's 2–5 min safety-net jobs (~19 parentless root traces/s); #3801 retitled.
