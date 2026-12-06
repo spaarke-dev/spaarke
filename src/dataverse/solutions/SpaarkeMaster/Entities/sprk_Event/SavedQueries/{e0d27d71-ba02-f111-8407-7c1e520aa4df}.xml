@@ -153,12 +153,7 @@
               <value uiname="Task" uitype="sprk_eventtype_ref">{124f5fc9-98ff-f011-8406-7c1e525abd8b}</value>
               <value uiname="Reminder" uitype="sprk_eventtype_ref">{da6bc005-99ff-f011-8406-7c1e525abd8b}</value>
             </condition>
-            <condition attribute="statuscode" operator="in">
-              <value>1</value>
-              <value>659490001</value>
-              <value>659490006</value>
-              <value>659490007</value>
-            </condition>
+            <condition attribute="statuscode" operator="eq" value="659490001" />
           </filter>
         </entity>
       </fetch>

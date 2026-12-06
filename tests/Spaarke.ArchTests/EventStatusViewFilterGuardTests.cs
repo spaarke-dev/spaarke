@@ -5,8 +5,8 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// #1709 (D-28): <c>statuscode</c> is the authoritative status of a <c>sprk_event</c>; <c>sprk_eventstatus</c> is deprecated and is
 /// null or stale on most rows. No Dataverse view, chart definition or grid-configuration seed in the repo may filter on it, or
-/// show it as the status column: those lists then miss open tasks. Open work is
-/// <c>statuscode in (Draft 1, Open 659490001, On Hold 659490006, Reassigned 659490007)</c> (<c>EventStatusCode.IsOpenWork</c>).
+/// show it as the status column: those lists then miss open tasks. The "open" views keep their old meaning (Open only):
+/// <c>statuscode eq 659490001</c>. Widening them to <c>EventStatusCode.IsOpenWork</c> is a separate product decision.
 /// </summary>
 /// <remarks>
 /// <para>Scope: every savedquery XML under <c>src/dataverse/solutions/**/SavedQueries</c>, every JSON under
@@ -47,7 +47,7 @@ public class EventStatusViewFilterGuardTests
 
         Assert.True(offenders.Count == 0,
             "D-28 / #1709: these views, chart definitions or grid-config seeds still use sprk_eventstatus; use statuscode " +
-            "(open work = statuscode in 1, 659490001, 659490006, 659490007):\n" + string.Join("\n", offenders));
+            "(the open views use statuscode eq 659490001):\n" + string.Join("\n", offenders));
     }
 
     [Theory]
@@ -57,7 +57,7 @@ public class EventStatusViewFilterGuardTests
     [InlineData("{\"sprk_fetchxmlquery\":\"<condition attribute=\\\"sprk_eventstatus\\\" operator=\\\"eq\\\" value=\\\"1\\\" />\"}", true)]
     [InlineData("\"allowlist\":[\"SPRK_EVENTSTATUS\"]", true)]
     // Must not fire: the corrected text, and other status-like columns.
-    [InlineData("<condition attribute=\"statuscode\" operator=\"in\"><value>1</value><value>659490001</value></condition>", false)]
+    [InlineData("<condition attribute=\"statuscode\" operator=\"eq\" value=\"659490001\" />", false)]
     [InlineData("<cell name=\"statuscode\" width=\"111\" />", false)]
     [InlineData("<condition attribute=\"sprk_status\" operator=\"eq\" value=\"1\" />", false)]
     public void TheMatcher_FiresOnTheDeprecatedColumn_AndOnlyOnIt(string content, bool expected) =>
