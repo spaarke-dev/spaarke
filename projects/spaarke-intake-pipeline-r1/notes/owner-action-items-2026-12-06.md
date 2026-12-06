@@ -26,7 +26,7 @@ Work through these in order. Tell the intake session when you finish each one (w
 - [ ] **B2. #3498 (access-control change):** let attorneys open the NDA analysis filed under a service request (internal readers only; requester blocked until return), with uac-r2's access review. Go to build it?
 - [ ] **B3. #3340 (second approval cycle):** 1–2 days; must land before Phase 2 opens any door that can start a second run on one request. Go to start after the current fixes?
 - [ ] **B4. #3341 (claimer column hardening):** needs a Dataverse change on dev (and later each environment). Go, and which of uac-r2's two options (column protection or read-only form control)?
-- [ ] **B5. Merge go** for the fix PR (#3688, #3519, #3449, #3451, ADR-013 facade) when it is ready and reviewed; then the dev BFF deploy goes through uac-r2 on your go there.
+- [ ] **B5. Merge go** for the fix PR (#3688, #3519, #3449, #3451, ADR-013 facade) now PR #3846 (reviewed; uac-r2 access read PASS), once CI is green; then the dev BFF deploy goes through uac-r2 on your go there.
 
 ## C. Open product decisions
 
