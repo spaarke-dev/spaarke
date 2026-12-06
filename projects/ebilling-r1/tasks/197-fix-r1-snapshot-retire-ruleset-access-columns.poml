@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="197" project="ebilling-r1">
+  <metadata>
+    <title>FIX-R1: retire the dormant spend snapshot job; refuse generic writes of the rule set firm-visibility columns</title>
+    <phase>3 R1 fix batch (status report 2026-12-06 section 11, issue triage FIX-R1)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (DI, services, a job handler) and ArchTests; removes surface with several consumers.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Retirement touching 3+ files and consumers (DI, rollup service, three ArchTest registries, unit and integration tests), plus an access-column change in uac-r2's refusal registry (security-class, tenant isolation of clause text).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits Services/Dataverse/ParentLineage.cs (uac-r2's registry) and FinanceModule.cs (BFF DI hot path); one PR to master.</parallel-reason>
+    <deps>165b, 135</deps>
+    <tags>bff-api, backend, di, refactoring, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>From origin/master, in its own worktree and branch (fix/ebilling-fix-r1), make one PR that (A) retires the SpendSnapshotGeneration job type, its handler, SpendSnapshotService and SignalEvaluationService (#2641, which also closes #1923), and (B) adds sprk_ruleset's sprk_visibletofirms, sprk_scope and sprk_firm to InheritedAccessPermission.AccessColumns with a must-fire test (#2274). The PR body also closes #1957, which needs no code change: task 029 (ac920d4184) already hides Activate and Deactivate on sprk_invoice on master.</prompt>
+  <role>SPAARKE BFF developer. Follow ADRs strictly; remove dead surface cleanly without losing a tested behaviour that is still live.</role>
+  <goal>No code can enqueue or handle a SpendSnapshotGeneration job or write sprk_spendsnapshot; every behaviour still live keeps its test; an app-only generic writer naming any of the three rule set columns is refused with sdap.access.access_column_server_only, while every typed BFF writer of those columns still works; build and filtered tests pass; PR open for review by uac-r2 (part B) and ontology-r1 (part A).</goal>
+
+  <context>
+    <background>Triage: projects/ebilling-r1/notes/issue-triage-2026-12-06.md (FIX-R1 rows), approved by the owner 2026-12-06. #2641 / DEF-062: nothing enqueues SpendSnapshotGeneration (verified on master: the only JobTypeName use is the handler and a test), yet its handler, SpendSnapshotService and SignalEvaluationService are registered; if anything enqueued it, it would count spend without the approve-record rule (165b-4, EB-D-208). #2274 / DEF-039: GetFirmClauseAsync now has a consumer (FinanceModule.cs:181), so the three columns that decide which firm sees clause text must be refused to app-only generic writers. Dev holds 2 sprk_spendsnapshot rows (2026-10-03); the table, its role Reads and FinanceSummaryService's reader STAY (see escalation).</background>
+    <relevant-files>
+      <file role="delete">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/SpendSnapshotGenerationJobHandler.cs</file>
+      <file role="delete">src/server/api/Sprk.Bff.Api/Services/Finance/SpendSnapshotService.cs</file>
+      <file role="delete">src/server/api/Sprk.Bff.Api/Services/Finance/SignalEvaluationService.cs (only if, after the handler is gone, nothing but its own tests uses it; SpendSnapshotData stays in FinanceSummaryService)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs (registrations at about :325, :364, :468 and their comments :361, :435, :463-475)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs (move ComputeVelocityPct here from SpendSnapshotService, :352; doc comments :15, :26)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Finance/FinanceRollupEndpoints.cs:30 (doc comment)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs (entries at about :405, :701, :703, :4435)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RecalculateServicesCallerFreeGuardTests.cs (rationale names the handler, :11, :60; keep the guard, restate why without the handler)</file>
+      <file role="modify">any other ArchTest that lists the deleted files (grep the three class names and file names across tests/)</file>
+      <file role="delete">tests/unit/Sprk.Bff.Api.Tests/Services/Finance/SpendSnapshotServiceTests.cs, tests/unit/Sprk.Bff.Api.Tests/Services/Finance/SignalEvaluationServiceTests.cs (with their subjects)</file>
+      <file role="modify">tests/integration/data-mutation/FinanceRollup/SpendSnapshotDeletedMatterTests.cs (it reaches FinanceRollupService's deleted-matter skip through the handler: keep that coverage by driving FinanceRollupService directly, renamed to say so, or delete only if an existing rollup test already proves the skip)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Finance/SpendHeldAndPendingTests.cs:80 (ComputeVelocityPct's new home)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs (InheritedAccessPermission.AccessColumns, about :1280: add sprk_ruleset with the three columns, as constants from RuleSetService where they exist)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/InvoiceMoneyColumnsAppOnlyWriteGuardTests.cs and tests/integration/data-mutation/ChildAccessPermission/AccessTableAppOnlyWriterTests.cs (the existing AccessColumns must-fire style to copy)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004">The SpendSnapshotGeneration job type is removed with its handler; a message of that type still on a queue dead-letters as NoHandler (ServiceBusJobProcessor.cs:228), which is acceptable because nothing enqueues it. Add no compatibility handler.</constraint>
+    <constraint source="ADR-010">Remove each deleted service's DI registration in the same change; register nothing new.</constraint>
+    <constraint source="ADR-002">Part B changes only the refusal registry. Every typed BFF writer of the three columns (RuleSetService, ProcedureService, ProcedureAssignmentService: grep sprk_visibletofirms, sprk_scope, sprk_firm on sprk_ruleset) must keep writing; prove each still does with its existing tests.</constraint>
+    <constraint source="project">Keep the sprk_spendsnapshot table, its role privileges and FinanceSummaryService unchanged in this task. No Dataverse, role or solution change.</constraint>
+    <constraint source="root CLAUDE.md section 10">Measure the BFF publish-size delta against a fresh master build (expected negative) and state it in the PR.</constraint>
+    <constraint source="project">Public repo: the PR, commits and notes describe part B as "rule set firm-visibility columns join the app-only access-column refusal set (#2274)", with no write-up of how a write could change firm visibility.</constraint>
+    <constraint source="project">Tests: never run the whole Sprk.Bff.Api.Tests or ArchTests; filter them, with -- xUnit.MaxParallelThreads=4. Never git stash, never --no-verify, never run python.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/ebilling-r1/notes/issue-triage-2026-12-06.md</file>
+      <file>projects/ebilling-r1/notes/165b-integrity-checks.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Worktree from origin/master (C:\wtfix1, branch fix/ebilling-fix-r1); run /conflict-check (BFF hot path).</step>
+    <step order="2">Part A: grep every reference to SpendSnapshotGenerationJobHandler, SpendSnapshotService, ISpendSnapshotService, SignalEvaluationService, ISignalEvaluationService and "SpendSnapshotGeneration" across src/ and tests/; delete or update each per relevant-files; move ComputeVelocityPct.</step>
+    <step order="3">Part B: add the sprk_ruleset entry; add a must-fire test (an app-only generic write naming each column is refused with sdap.access.access_column_server_only) and must-not-fire tests (another sprk_ruleset column is not refused; a person-identity write is not refused by AccessColumns).</step>
+    <step order="4">Build the BFF; run filtered ArchTests (RecordOwnerAssignmentCensus|RecalculateServicesCallerFree|AccessColumn|AccessTable|RefuseAppOnlyWrite|RuleSet|InvoiceFamilyCoreLookupWriterGuard|FieldMappingSeeder) and filtered unit tests (Finance|RuleSet|Procedure|ParentLineage|InheritedAccess) plus the changed integration test.</step>
+    <step order="5">Seeding proof for part B only: remove one of the three columns from the entry, confirm the must-fire test fails, restore, rerun.</step>
+    <step order="6">Step 9.5 review (one Opus adversarial pass), fix F-class findings, then open the PR to master (merge commit; body closes #2641, #1923, #2274, #1957, and ends with the Claude Code line). Send part A to ontology-r1 and part B to uac-r2 for review.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If SignalEvaluationService or SpendSnapshotService has a live caller other than the handler, STOP and escalate rather than deleting it.</trigger>
+    <trigger>If any typed BFF writer of the three rule set columns goes through RefuseAppOnlyWrite (so part B would refuse the product's own write), STOP and escalate to uac-r2 and the owner.</trigger>
+    <trigger>Out of scope, already reported to the owner: FinanceSummaryService (summary route, Copilot finance tool, matter summary workflow) reads the latest sprk_spendsnapshot, which nothing writes. Do not change it here; if the retirement makes any test of it fail, STOP and escalate.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test with --filter and -- xUnit.MaxParallelThreads=4</tool>
+    <tool name="terminal">git, gh</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">The deletions and modifications listed in relevant-files</output>
+    <output type="test">Part B must-fire and must-not-fire tests next to the existing AccessColumns tests</output>
+    <output type="docs">projects/ebilling-r1/notes/197-fix-r1.md (what was removed, publish-size delta, test runs, review findings)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">grep over src/ and tests/ finds no SpendSnapshotGenerationJobHandler, SpendSnapshotService, ISpendSnapshotService or "SpendSnapshotGeneration" (SignalEvaluationService likewise, unless the first escalation fired).</criterion>
+    <criterion testable="true">FinanceRollupService's deleted-matter skip and velocity computation are still covered by a passing test.</criterion>
+    <criterion testable="true">An app-only generic write naming sprk_visibletofirms, sprk_scope or sprk_firm on sprk_ruleset is refused (must-fire, seeded once); another sprk_ruleset column and a person-identity write are not refused by this entry (must-not-fire).</criterion>
+    <criterion testable="true">The existing tests of RuleSetService, ProcedureService and ProcedureAssignmentService writers of those columns pass unchanged.</criterion>
+    <criterion testable="true">The BFF builds with no new warning; the filtered ArchTests and unit tests in step 4 pass; the publish-size delta is stated.</criterion>
+    <criterion testable="true">Negative: no Dataverse, role, solution or FinanceSummaryService change is in the diff.</criterion>
+    <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>No dev deploy in this task: the change reaches dev with uac-r2's next BFF candidate (owner's go there). Master merge is the owner's go.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

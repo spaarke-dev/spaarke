@@ -276,6 +276,7 @@ To begin: `work on task 001`. Wave W0-1 (001, 002, 003) and W2-1 (040, 041) have
 | 194 | ✅ [done 2026-11-23: merged 96bcf65dbb; dev -Apply + -Verify PASS; ISS-045 #2997] | Take the retired extraction fields off the invoice main and quick-create forms; drop PB-013 from the seed and verify script | FULL | sonnet / high | none | 050b |
 | 195 | ✅ [done on work 2026-11-26: merged into work 652ca7c632 (fa956e7c76 + fix round 787c3a4a98, e04958d9ee); 1 Opus review pass, 5 findings fixed, scoped re-check clean; shell focus bug filed ISS-055 #3262. Reaches master with the next PR; dev needs a Console deploy and an Invoice Review page deploy (checklist AA)] | Invoice Review opens in-app on the shared modal shell (SprkModal, ADR-050) with "N of M" browse; compact one-row count cards | FULL | sonnet / high | none | 175, 095d |
 | 196 | 🔲 [open] | Procedure management page (code page like Rule Review): create and edit Procedures, versions, document upload, start drafting, publish, dates, retire; then the Procedure forms go read-only (EB-D-272) | FULL | opus / high | none | 081, 085, 116, 121 |
+| 197 | 🔲 [open] | FIX-R1: retire the dormant spend snapshot job (#2641, #1923); rule set firm-visibility columns join the app-only access-column refusal set (#2274); PR also closes #1957 (already fixed by 029) | FULL | opus / high | none | 165b, 135 |
 
 ## Parallel Execution Plan
 
