@@ -13,7 +13,7 @@
           <cell name="sprk_eventname" width="150" />
           <cell name="sprk_eventtype_ref" width="104" />
           <cell name="sprk_description" width="106" />
-          <cell name="sprk_eventstatus" width="111" />
+          <cell name="statuscode" width="111" />
           <cell name="sprk_duedate" width="100" />
           <cell name="sprk_completeddate" width="132" />
           <cell name="createdon" width="125" />
@@ -142,7 +142,7 @@
           <attribute name="sprk_eventtype_ref" />
           <attribute name="ownerid" />
           <attribute name="sprk_description" />
-          <attribute name="sprk_eventstatus" />
+          <attribute name="statuscode" />
           <attribute name="sprk_regardingrecordtype" />
           <attribute name="sprk_duedate" />
           <attribute name="sprk_completeddate" />
@@ -153,7 +153,12 @@
               <value uiname="Task" uitype="sprk_eventtype_ref">{124f5fc9-98ff-f011-8406-7c1e525abd8b}</value>
               <value uiname="Reminder" uitype="sprk_eventtype_ref">{da6bc005-99ff-f011-8406-7c1e525abd8b}</value>
             </condition>
-            <condition attribute="sprk_eventstatus" operator="eq" value="1" />
+            <condition attribute="statuscode" operator="in">
+              <value>1</value>
+              <value>659490001</value>
+              <value>659490006</value>
+              <value>659490007</value>
+            </condition>
           </filter>
         </entity>
       </fetch>
