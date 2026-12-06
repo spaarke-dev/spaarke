@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spaarke.com/schemas/accelerators/markup-changes/0.1.json",
+  "title": "Spaarke markup change list",
+  "description": "Output of core/engines/markup_reader.py: every tracked change and reviewer comment in one marked-up agreement (.docx tracked changes, or [-deleted-] / [+inserted+] text markup), with anchors. Deterministic; no rating. Offsets count Unicode code points in the paragraph texts listed under `paragraphs`.",
+  "type": "object",
+  "required": ["schema_version", "reader_version", "source", "paragraphs", "changes", "comments", "warnings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "0.1.0" },
+    "reader_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "source": {
+      "type": "object",
+      "required": ["format", "sha256", "bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "format": { "enum": ["docx", "text-markup"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Hash of the input file's bytes." },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "paragraphs": {
+      "description": "Every paragraph a change or comment touches, in document order.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["index", "clause", "original", "accepted"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "$ref": "#/$defs/paragraph" },
+          "clause": { "$ref": "#/$defs/clause" },
+          "original": {
+            "type": "string",
+            "description": "The paragraph with every change rejected (the text before markup)."
+          },
+          "accepted": { "type": "string", "description": "The paragraph with every change accepted." }
+        }
+      }
+    },
+    "changes": {
+      "description": "In document order of `anchor`. A change never spans paragraphs: a deletion across two paragraphs is two changes.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "format_only",
+          "anchor",
+          "to",
+          "topics",
+          "old_text",
+          "new_text",
+          "author",
+          "date",
+          "formatting",
+          "comments"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^c[1-9][0-9]*$",
+            "description": "c1, c2, ... in document order; the same input gives the same ids."
+          },
+          "kind": { "enum": ["insert", "delete", "replace", "move", "format"] },
+          "format_only": { "type": "boolean", "description": "True only for kind format, so a summary can drop it." },
+          "anchor": {
+            "$ref": "#/$defs/anchor",
+            "description": "Where the change is; for a move, where the text came from."
+          },
+          "to": {
+            "description": "A move's destination; null for other kinds.",
+            "oneOf": [{ "$ref": "#/$defs/anchor" }, { "type": "null" }]
+          },
+          "topics": {
+            "description": "The catalogue topics the caller mapped to the anchor's clause (--clause-topics); empty when none.",
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z]+\\.[a-z0-9-]+$" },
+            "uniqueItems": true
+          },
+          "old_text": {
+            "type": ["string", "null"],
+            "description": "Removed text (delete, replace, move); the span's text for format; null for insert."
+          },
+          "new_text": {
+            "type": ["string", "null"],
+            "description": "Added text (insert, replace, move); the span's text for format; null for delete."
+          },
+          "author": { "type": ["string", "null"], "description": "From the revision; always null for text markup." },
+          "date": {
+            "type": ["string", "null"],
+            "description": "As the revision states it (ISO 8601); always null for text markup."
+          },
+          "formatting": {
+            "description": "Kind format: the run or paragraph properties (WordprocessingML element names) added, removed or changed. Null for other kinds.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["added", "removed", "changed"],
+                "additionalProperties": false,
+                "properties": {
+                  "added": { "type": "array", "items": { "type": "string" } },
+                  "removed": { "type": "array", "items": { "type": "string" } },
+                  "changed": { "type": "array", "items": { "type": "string" } }
+                }
+              },
+              { "type": "null" }
+            ]
+          },
+          "comments": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/comment_id" },
+            "description": "Comments whose range overlaps the change."
+          }
+        }
+      }
+    },
+    "comments": {
+      "description": "Every reviewer comment in the body, in document order. Always empty for text markup.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "author", "date", "text", "anchor", "quoted", "changes"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/comment_id" },
+          "author": { "type": ["string", "null"] },
+          "date": { "type": ["string", "null"] },
+          "text": { "type": "string" },
+          "anchor": {
+            "type": "object",
+            "required": ["paragraph", "clause", "end_paragraph", "original", "accepted"],
+            "additionalProperties": false,
+            "description": "Start offsets are in `paragraph`, end offsets in `end_paragraph`.",
+            "properties": {
+              "paragraph": { "$ref": "#/$defs/paragraph" },
+              "clause": { "$ref": "#/$defs/clause" },
+              "end_paragraph": { "$ref": "#/$defs/paragraph" },
+              "original": { "$ref": "#/$defs/span" },
+              "accepted": { "$ref": "#/$defs/span" }
+            }
+          },
+          "quoted": {
+            "type": "string",
+            "description": "The commented text as it reads before the changes (deleted text included)."
+          },
+          "changes": { "type": "array", "items": { "type": "string", "pattern": "^c[1-9][0-9]*$" } }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": ["revisions-outside-body", "unpaired-move", "inserted-then-deleted", "comment-not-anchored"]
+          },
+          "paragraph": { "$ref": "#/$defs/paragraph" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "paragraph": {
+      "type": "integer",
+      "minimum": 0,
+      "description": ".docx: the index of the w:p in body order, the same as segment_clauses.py `index`. Text markup: the index among non-empty blocks separated by blank lines, HTML comments left out."
+    },
+    "clause": {
+      "type": ["string", "null"],
+      "description": "The segment_clauses.py section number of the paragraph, or of the nearest numbered paragraph before it; null before the first."
+    },
+    "span": {
+      "type": "object",
+      "required": ["start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "required": ["paragraph", "clause", "original", "accepted"],
+      "additionalProperties": false,
+      "description": "`original` is the span in the paragraph's original text (empty for an insert), `accepted` the span in its accepted text (empty for a delete).",
+      "properties": {
+        "paragraph": { "$ref": "#/$defs/paragraph" },
+        "clause": { "$ref": "#/$defs/clause" },
+        "original": { "$ref": "#/$defs/span" },
+        "accepted": { "$ref": "#/$defs/span" }
+      }
+    },
+    "comment_id": { "type": "string", "pattern": "^k[1-9][0-9]*$" }
+  }
+}

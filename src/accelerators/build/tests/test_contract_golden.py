@@ -302,5 +302,70 @@ class SpecCheckControls(unittest.TestCase):
             bcc.section_events(spec, s["num"])
 
 
+class MarkupReaderGoldenTests(unittest.TestCase):
+    """core/engines/markup_reader.py reads each golden redline and text markup back to the spec's markup."""
+
+    setUp = GoldenCorpusTests.setUp
+
+    @staticmethod
+    def expected(spec, docx):
+        markup = spec["markup"]
+        bodies = {s["num"]: s["body"] for s in spec["sections"]}
+        rows = []
+        for c in markup["changes"]:
+            if c["kind"] == "format" and not docx:
+                continue  # text markup has no formatting form
+            old = new = to = None
+            if c["kind"] == "insert":
+                new = c["new"]
+            elif c["kind"] in ("delete", "format"):
+                old = c["text"]
+                new = c["text"] if c["kind"] == "format" else None
+            elif c["kind"] == "replace":
+                old, new = c["text"], c["new"]
+            else:
+                old, new, to = " " + c["text"], bcc.moved_text(bodies[c["to_section"]], c), c["to_section"]
+            rows.append((c["kind"], c["section"], to, old, new, c.get("comment") if docx else None))
+        return sorted(rows, key=str)
+
+    @staticmethod
+    def got(out):
+        notes = {k["id"]: k["text"] for k in out["comments"]}
+        rows = []
+        for c in out["changes"]:
+            texts = [notes[k] for k in c["comments"]]
+            rows.append((c["kind"], c["anchor"]["clause"], (c["to"] or {}).get("clause"), c["old_text"],
+                         c["new_text"], texts[0] if texts else None))
+        return sorted(rows, key=str)
+
+    def test_reader_recovers_the_spec_markup(self):
+        sys.path.insert(0, os.path.join(ROOT, "core", "engines"))
+        import markup_reader
+        for practice, path, spec in specs():
+            corpus = os.path.join(os.path.dirname(path), "corpus")
+            red = os.path.join(corpus, f"{spec['id']}-redline.docx")
+            with self.subTest(spec=spec["id"], source="docx"):
+                out = markup_reader.read(red)
+                self.assertEqual(self.got(out), self.expected(spec, True))
+                self.assertEqual(out["warnings"], [])
+                m = spec["markup"]
+                self.assertEqual({(c["author"], c["date"]) for c in out["changes"]}, {(m["author"], m["date"])})
+                standalone = sorted((k["anchor"]["clause"], k["quoted"], k["text"]) for k in out["comments"]
+                                    if not k["changes"])
+                self.assertEqual(standalone, sorted((k["section"], k["at"], k["text"]) for k in m.get("comments", [])))
+                rejected, accepted = paragraph_texts(red, "reject"), paragraph_texts(red, "accept")
+                for p in out["paragraphs"]:
+                    self.assertEqual((p["original"], p["accepted"]), (rejected[p["index"]], accepted[p["index"]]))
+            with self.subTest(spec=spec["id"], source="text-markup"):
+                md = markup_reader.read(os.path.join(corpus, f"{spec['id']}-text-markup.md"))
+                self.assertEqual(self.got(md), self.expected(spec, False))
+                self.assertEqual((md["comments"], md["warnings"]), ([], []))
+                docx_paras = {(c["kind"], c["anchor"]["paragraph"]) for c in out["changes"] if c["kind"] != "format"}
+                self.assertEqual({(c["kind"], c["anchor"]["paragraph"]) for c in md["changes"]}, docx_paras)
+            with self.subTest(spec=spec["id"], source="clean"):
+                clean = markup_reader.read(os.path.join(corpus, f"{spec['id']}-clean.docx"))
+                self.assertEqual((clean["changes"], clean["comments"]), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()
