@@ -886,6 +886,20 @@ Describe 'command-bar move (a CustomAction changes group on the SAME bar and get
         { Assert-CommandBarRow (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup) 'sprk_matter' } | Should -Not -Throw
     }
 
+    It 'refuses any row on a New button or Push Updates node: only the native-create merge writes those (one writer, 2026-12-06)' {
+        $rows = @(
+            (New-MoveRow 'sprk.NativeCreate.sprk_matter.Form.New' 'Form' $script:SaveGroup)
+            [pscustomobject] @{ kind = 'set'; bar = 'Form'; row = 'fx-set-push'; control = 'sprk.matter.fieldmapping.push.Button'; attributes = [pscustomobject] @{ LabelText = 'x' }; ownedBy = 'x' }
+            [pscustomobject] @{ kind = 'hide'; bar = 'Form'; row = 'fx-hide-new'; location = 'sprk.NativeCreate.sprk_matter.Form.New' }
+        )
+        foreach ($row in $rows) { { Assert-CommandBarRow $row 'sprk_matter' } | Should -Throw '*only NativeCreateRibbons/Merge-NativeCreateRibbon.ps1 writes*' -Because $row.row }
+    }
+
+    It 'still accepts a row next to them: the platform New on a table, and a Spaarke button whose id only mentions push' {
+        { Assert-CommandBarRow ([pscustomobject] @{ kind = 'hide'; bar = 'Form'; row = 'fx-hide-oob'; location = 'Mscrm.Form.sprk_matter.Deactivate' }) 'sprk_matter' } | Should -Not -Throw
+        { Assert-CommandBarRow (New-MoveRow 'sprk.Wizard.Matter.FindSimilar.Button' 'Form' $script:SaveGroup) 'sprk_matter' } | Should -Not -Throw
+    }
+
     It 'the schema refuses a move row with no sequence, a non-numeric one, and a location that is not a bar''s Controls._children' -ForEach @(
         @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","ownedBy":"x"}' }
         @{ Row = '{"kind":"move","bar":"Form","row":"r","control":"sprk.A.Button","location":"Mscrm.Form.sprk_matter.MainTab.Save.Controls._children","sequence":"first","ownedBy":"x"}' }

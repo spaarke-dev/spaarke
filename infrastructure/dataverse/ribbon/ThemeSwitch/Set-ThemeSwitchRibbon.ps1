@@ -183,8 +183,16 @@ function Assert-CommandBarRow($Change, [string] $Table = '') {
         if (@($Change.customActions | Where-Object { $_ }).Count -eq 0) { throw "${where}: an add row must list at least one CustomAction id." }
         if (@($Change.customActions | Where-Object { Test-ThemeId $_ }).Count -gt 0) { throw "${where}: an add row never adds a Theme switch node; the merge owns those." }
     }
+    # One writer per node (agreed with field-mapping-r1, 2026-12-06): the New buttons (sprk.NativeCreate.*) and Push Updates
+    # (sprk.<table>.fieldmapping.*) are written only by NativeCreateRibbons/Merge-NativeCreateRibbon.ps1 from
+    # native-create-surfaces.json; a row here would be undone by its next import. A New-button position goes there instead.
+    foreach ($id in @(@(Get-ChangeTargets $Change) + @($Change.location)) | Where-Object { $_ }) {
+        if ("$id".StartsWith('sprk.NativeCreate.', [StringComparison]::Ordinal) -or "$id" -cmatch '^sprk\.[a-z0-9_]+\.fieldmapping\.') {
+            throw "${where}: '$id' is a New button or Push Updates node, which only NativeCreateRibbons/Merge-NativeCreateRibbon.ps1 writes (native-create-surfaces.json); change it there, not in the command-bar standard."
+        }
+    }
     $targets = @(Get-ChangeTargets $Change)
-    $needsOwner = if ($Change.kind -eq 'hide') { "$($Change.location)".StartsWith('sprk.', [StringComparison]::Ordinal) }
+    $needsOwner =if ($Change.kind -eq 'hide') { "$($Change.location)".StartsWith('sprk.', [StringComparison]::Ordinal) }
     else { @($targets | Where-Object { -not (Test-OwnId $_) }).Count -gt 0 }
     if ($needsOwner -and -not $Change.ownedBy) {
         throw "${where}: kind '$($Change.kind)' on $($targets -join ', ') touches a control this script does not own, so the row must name ownedBy (the project or family that owns it)."
