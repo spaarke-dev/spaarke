@@ -101,8 +101,8 @@ public class RecordOwnerAssignmentCensusTests
     //   3. Never add a Waived entry to make a build green. A row that carries a secure record's content or names its
     //      participants is a child and is routed, not waived (task 146 constraint).
     //   4. KNOWN LIMITS (b2-r1, verifier b2 items 5 and 6) — shapes neither census sees. In src/server today (Grep,
-    //      2026-10-02) none of them creates a listed child table or writes an owner, except SpendSnapshotService's keyed
-    //      UpsertRequest, which is listed in UnscannedWriters (the other KeyAttributeCollection uses are keyed READS or a
+    //      2026-10-02) none of them creates a listed child table or writes an owner (the keyed UpsertRequest of the spend snapshot
+    //      writer was retired in ebilling-r1 task 197; the other KeyAttributeCollection uses are keyed READS or a
     //      non-child junction). A writer that needs one must list itself in UnscannedWriters (which must call the
     //      resolver) or extend the scanner with a negative control, never rely on the gap:
     //        - creates: a table name that is neither a literal nor a const (a variable / a computed entity set), a keyed
@@ -260,9 +260,6 @@ public class RecordOwnerAssignmentCensusTests
             + "(D-87). Its owner is ResolveOwnerAsync ForParents over the one core record it is filed against (secure-if-any) and "
             + "applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses (409) before the PDF is staged (task 092: to "
             + "the Finance file store, no SPE document) or any write."),
-        new CensusEntry("SignalEvaluationService.cs", "sprk_spendsignal", 1, Disposition.Routed,
-            "Spend signals: a deterministic-id PATCH (idempotent upsert) whose field map binds the matter's team, "
-            + "resolved by the caller of UpsertSignalAsync; a refusal skips the evaluation."),
 
         // ── Waived─────────────────────────────────────────────────────────────────────────────────────────────
         new CensusEntry("MessagingIngestor.cs", "sprk_communication", 1, Disposition.Waived,
@@ -402,8 +399,6 @@ public class RecordOwnerAssignmentCensusTests
             "transaction CreateRequest of one sprk_billingevent Fee or Expense line built with a deterministic id (ExtractionProvenance.AddedLineIdFor)",
             "ebilling-r1 task 164: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild), applied with "
             + "RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
-        new UnscannedWriter("SpendSnapshotService.cs", "keyed UpsertRequest (sprk_spendsnapshot)",
-            "Owned by the parent matter/project's team; a refusal skips the snapshot."),
         new UnscannedWriter("ExternalProjectDataEndpoints.cs", "Web API POST to a computed URL (document, event, to-do)",
             "The external routes resolve the root's owner before the create; ExternalDataService refuses an empty team."),
         new UnscannedWriter("ExternalIntakeEndpoints.cs", "Web API POST of a sprk_servicerequest (the Legal Front Door intake)",
@@ -698,12 +693,6 @@ public class RecordOwnerAssignmentCensusTests
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
             "Generated to-dos owned from their source event."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateAsync", 1, OwnerWriteKind.Routed,
-            "Matter spend snapshots — owned by the matter's team."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateForProjectAsync", 1, OwnerWriteKind.Routed,
-            "Project spend snapshots — owned by the project's team."),
-        new OwnerWriteEntry("SignalEvaluationService.cs", "UpsertSignalAsync", 1, OwnerWriteKind.Routed,
-            "Owned by the matter's team."),
         new OwnerWriteEntry("ExternalTeamShareSynchronizer.cs", "ReownAsync", 1, OwnerWriteKind.Routed,
             "uac-r2 task 191c (design v2 §3.8): a row a user flagged sprk_isexternal = true owns is re-owned to the answer of "
             + "its own I-6 question (ForExistingRowAsync over the row, the flagged owner as the acting user), conditional on the "
@@ -2553,7 +2542,7 @@ public class RecordOwnerAssignmentCensusTests
     /// the member itself always did, so any parameter passed — proven by the verifier with
     /// <c>anchor!.RecordId</c> and <c>ParseKey(keyId)</c> in <c>ThreadResolver.FindOrCreateDefaultThreadAsync</c>.
     /// Calls from OTHER files are not followed: a builder whose owner rests on its parameters must be private to the
-    /// file in practice (the one today: <c>SignalEvaluationService.UpsertSignalAsync</c>; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
+    /// file in practice (none today: the spend signal writer's <c>UpsertSignalAsync</c> was retired in ebilling-r1 task 197; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
     /// went with ebilling-r1 050a).
     /// </summary>
     private static IReadOnlySet<string> ParametersFedByResolution(string code, string member)
@@ -4431,8 +4420,6 @@ public class RecordOwnerAssignmentCensusTests
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
-        ["SignalEvaluationService.cs"] = "scheduled spend signals: system work",
-        ["SpendSnapshotService.cs"] = "scheduled spend snapshots: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
         ["AppOnlyAnalysisService.cs"] = "background document profile: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
@@ -4480,7 +4467,6 @@ public class RecordOwnerAssignmentCensusTests
     {
         var stamped = Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.StampedChildTables;
         var created = Census.Where(e => e.Disposition is Disposition.Routed or Disposition.Seam).Select(e => e.Table)
-            .Append("sprk_spendsnapshot") // an unscanned keyed UpsertRequest (SpendSnapshotService) — see UnscannedWriters
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing = MissingCreatorPersonColumn(created, stamped);
         Assert.True(missing.Count == 0,
@@ -5003,7 +4989,7 @@ public class RecordOwnerAssignmentCensusTests
         RegexOptions.Compiled);
 
     /// <summary>True when <paramref name="id"/> is <c>Guid.NewGuid()</c>, or a variable the same member assigns from
-    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key, as SignalEvaluationService's).</summary>
+    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key).</summary>
     private static bool IsFreshId(string code, IReadOnlyList<int> members, int index, string id)
     {
         if (id.StartsWith("Guid.NewGuid", StringComparison.Ordinal))

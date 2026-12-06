@@ -11,8 +11,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// <summary>
 /// Calculates and persists denormalized financial fields on Matter/Project records.
 /// Called by the subgrid parent rollup web resource (sprk_subgrid_parent_rollup.js)
-/// when Invoices or Budgets are added/changed via the form, and by
-/// SpendSnapshotGenerationJobHandler after background invoice processing, and (ontology task 232, D-230) by
+/// when Invoices or Budgets are added/changed via the form, and (ontology task 232, D-230) by
 /// SignalReevaluationJob for the one matter or project it has just raised a spend, budget or utilization Threshold Signal on.
 ///
 /// Follows the same pattern as ScorecardCalculatorService:
@@ -23,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// <remarks>
 /// Concrete (ADR-010) with the two entry points <c>virtual</c> as its substitution seam — the
 /// <c>CallerRecordAccessProbe</c> precedent (task 130: the recalculate routes' post-check 404 and
-/// SpendSnapshotGenerationJobHandler's deleted-matter skip are tested through it).
+/// SignalReevaluationJob's logged roll-up fault are tested through it).
 /// <para>Task 165b-4: counted and pending spend come from the shared readers in <see cref="FinanceBaseValues"/>
 /// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingSpendAsync"/>), the same ones the
 /// Signal evaluator and the finance tool use, so they decide only from server-written sources and cannot disagree. Every read goes through
@@ -349,7 +348,7 @@ public class FinanceRollupService
 
         var remainingBudget = totalBudget - totalSpend;
         var utilization = FinanceBaseValues.UtilizationPercent(totalSpend, totalBudget) ?? 0m;
-        var velocity = SpendSnapshotService.ComputeVelocityPct(currentMonthSpend, priorMonthSpend);
+        var velocity = ComputeVelocityPct(currentMonthSpend, priorMonthSpend);
         var averageInvoice = invoiceCount > 0 ? totalSpend / invoiceCount : 0m;
 
         // Build timeline JSON array
@@ -442,6 +441,19 @@ public class FinanceRollupService
         }
 
         return new SpendFigures(FinanceBaseValues.SumSpend(invoices), currentMonthSpend, priorMonthSpend, invoices.Count, monthlyBuckets);
+    }
+
+    /// <summary>
+    /// Compute MoM velocity: (current - prior) / prior * 100.
+    /// Returns null when prior month has zero spend.
+    /// </summary>
+    /// <remarks>Moved here in ebilling-r1 task 197, when the spend snapshot service that held it was retired; this service is its only caller.</remarks>
+    internal static decimal? ComputeVelocityPct(decimal currentAmount, decimal priorAmount)
+    {
+        if (priorAmount == 0m)
+            return null;
+
+        return (currentAmount - priorAmount) / priorAmount * 100m;
     }
 
     /// <summary>

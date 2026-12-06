@@ -1363,7 +1363,6 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
         ["Sprk.Bff.Api.Services.Finance.InvoiceReviewService::RejectInvoiceAsync"] =
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
-        ["Sprk.Bff.Api.Services.Finance.SignalEvaluationService::UpsertSignalAsync"] = "Writes sprk_spendsignal only (SignalEntity).",
         // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
         // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).

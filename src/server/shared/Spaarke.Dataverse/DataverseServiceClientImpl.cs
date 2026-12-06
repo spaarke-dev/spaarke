@@ -42,7 +42,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
-    /// Used by domain services (e.g., SpendSnapshotService) that need generic entity operations
+    /// Used by domain services (e.g., FetchService) that need generic entity operations
     /// beyond what IDataverseService provides. Triggers the lazy connect on first access.
     /// </summary>
     public ServiceClient OrganizationService => _lazyServiceClient.Value;
