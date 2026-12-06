@@ -1499,8 +1499,8 @@ public class ExternalDocumentNarrowingGuardTests
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
             "version (uac-r2 task 190)",
-        // spaarkeai-word-add-in-r1 task 154 part 2 (uac-r2 gate F1 rule F): the retry marker is set and cleared conditionally.
-        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::SettleMarkerAsync"] =
+        // spaarkeai-word-add-in-r1 task 154 part 2 (uac-r2 gate F1 rule F, F-4): the retry marker is set and cleared conditionally.
+        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::WriteMarkerAsync"] =
             "Writes sprk_communication only, one literal key (PendingMarkerColumn, sprk_documentfilingpending): the marker's JSON " +
             "or DBNull, conditional on the communication's row version; never a document column. The documents themselves are " +
             "written through DocumentRefileCore after RefuseAppOnlyWrite (RefileDocumentAsync).",
