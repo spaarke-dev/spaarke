@@ -93,7 +93,7 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 | SpaarkeMaster 1.3.7.0 (carries 154's marker) | provisioning-r1 | **Release PR opens 2026-12-06.** Then three owner steps: merge, the CI publish to `dataverse-solutions-latest.json`, and the ACME import (it also changes access, so a separate owner decision). Order: publish, then the Worker, then a BFF containing 154 |
 | #3779: release check in `Deploy-ControlPlane.ps1` | provisioning-r1 | Open, not scheduled; the order is held by hand meanwhile |
 | Directory endpoint (240c) + customer selection for the production add-in deploy | provisioning-r1 | **Not built, no date.** Blocked on 240b (live B2B guest token test in Outlook and Word) and the owner's OK for a service in `rg-spaarke-shared-prod` |
-| `GET /api/communications/templates` (task 189) for the Email tab | ontology-r1 | **Never built**; filed as #3806. The owner must decide who builds it (us as the consumer, or an ontology follow-up). AI draft and template render already exist as BFF routes |
+| `GET /api/communications/templates` (task 189) for the Email tab | ontology-r1 | **Owner decided 2026-12-06: ontology-r1 builds #3806**, the route and the add-in wiring (Word Email tab via the shared `EmailComposer` / `SendEmailPane`). They send the route contract before coding. We stay out of `EmailView`, `SendEmailPane`, `paneEmailService`; `App.tsx` changes are announced first |
 | Upload contract (task 123) for Submit Invoice supporting files | ebilling-r1 | **Done**: on master (72c416e948), dev check passed. Wiring is our work (§4.2 item 11). Slice C was our #2927, live since 2026-11-21 |
 | Office create/save paths (W3) for #3135, #1505, #2356 | field-mapping-r1 | **OK given 2026-12-06.** Message them before editing `RecordCreationService*` or the create pipeline |
 | #1034, #1035, #1036, #1089 | Their surface owners | No action from us (tracked there) |
@@ -128,7 +128,6 @@ Once 144 and the owned issues are closed:
 | 6 | Decide #996: should the office-addins typecheck block merges (ruleset change) or keep reporting only? | ISS-004 |
 | 7 | Review the test-diet deletion list (`notes/test-diet-report.md`) and approve or reject it | Task 090 |
 | 8 | Add the production Entra redirect (`brk-…://addins.spaarke.com`) on app `1958aec2` | Production sign-in |
-| 9 | Decide who builds the Email-tab template listing (#3806): this project as the consumer, or an ontology follow-up | Email tab templates (next release) |
 | 12 | Owner steps for SpaarkeMaster 1.3.7.0 (provisioning-r1): merge the release PR, run the CI publish, and decide on the ACME import | 154 + 158 beyond dev |
 | 13 | Provisioning 240b/240c: the B2B guest token live test in Outlook and Word, and the OK for the directory service in shared prod | Production add-in deploy |
 | 10 | Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` | Housekeeping |
