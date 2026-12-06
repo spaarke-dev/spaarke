@@ -2,21 +2,22 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Older detail: `notes/handoff-history/current-task-archive-2026-12-05.md` and git history.
 
-> **Last Updated**: 2026-12-06 ~08:00Z (checkpoint at 85% context; merging five PRs on owner OK).
+> **Last Updated**: 2026-12-06 ~22:00Z (checkpoint at 85% context; 1.3.7.0 merged, awaiting the owner's OK to publish).
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
 | **Task** | Keep the ACME demo current with dev (owner 2026-12-05). Close the dev→new-stamp parity gaps. |
-| **Session** | Desktop session; main worktree here (branch `work/customer-provisioning-orchestration-r1`). Master worktree for reads: `C:\tmp\wt-acme-run`. |
-| **OWNER APPROVED 2026-12-06 (this session)** | "1. Yes merge all 5  2. Yes delete old branch": merge #3765, #3766, #3768, #3776, #3785; delete the remote branch `fix/h7b-external-collaborators-no-profile`. |
-| **NOW (2026-12-06)** | All 5 PRs merged (#3785 = 9e99de6868); ISS-069/071/078 Done. Owner: "Yes, start 1.3.7.0" → release PR **#3810** (branch `release/spaarkemaster-1.3.7.0`, worktree `C:\tmp\wt-sm136`, commit 677d55628b, built from master f17c580edf; 22 pages changed, SemanticSearchControl 1.1.98, checks all green locally). NEXT: once #3810's CI is terminal and green, ask the owner to merge; then each of (dev version set, publish dry run + publish, Worker deploy, BFF 154 artifact, ACME import = access change) needs its own OK. **Collision with ebilling-r1 #3818** (Billing Admin role XML + G5 ratchet raised against 1.3.6.0): whichever of #3810/#3818 merges second fails `NewestExpectationsFileCarriesTheRuledSet`. DECIDED (owner in ebilling-r1, relayed 2026-12-06): #3810 merges and 1.3.7.0 publishes first; #3818 re-raised G5 against 1.3.7.0 (80954f7a15) and merges after the publish (ships in 1.3.8.0, whose expectations file must carry the four Billing Admin Globals). Tell ebilling-r1 when #3810 merges and when 1.3.7.0 is published. #3810 CI all green (48) at 2026-12-06; merge needs the owner's go in THIS session. Also from #3818: post-import stamp step `Deploy-EbillingBillingAdminRole.ps1 -FlaggedUserPlacementConfirmed` (guide step; H-step/PRQ is an owner question; never on ACME without OK). |
-| **DONE EARLIER** | Integration check before merging. Temp worktree `C:\tmp\wt-merge5` = origin/master + all five branches merged locally (no conflicts; never pushed). Running: ControlPlane tests, ArchTests, and BFF integration `ExternalDeleteServiceRequestTests`. If green, merge in order #3765 → #3766 → #3768 → #3776 → #3785 (`gh pr merge --merge`). For #3785, uac-r2 asked for a merge-tree re-check against master just before merging. Each PR's own CI is all green; #3785's CI was still finishing 6 "Tier 2 (Advisory)" jobs, so re-check that every check is terminal and green before merging it. |
-| **THEN** | Delete the remote branch `fix/h7b-external-collaborators-no-profile` (owner OK). Mark ISS-069/071/078 Done in `notes/defer-issues.md` and close #3753/#3755/#3780 if the PRs didn't auto-close them. Tell uac-r2, word-add-in-r1 and ontology-r1 (#3766). Then cut SpaarkeMaster **1.3.7.0** (process of PR #3729): ISS-069 columns plus `sprk_communication.sprk_documentfilingpending` (memo, MaxLength 42000, IsSecured, 4/0/0 + 4/4/4), the role-privilege-expectations file and release notes. Afterwards, put the ACME 1.3.7.0 import (an access change) and dev's cascade change (Restrict→RemoveLink) to the owner. |
-| **ACME** | Run `da05e524` Completed 2026-12-06 05:42Z (BFF 2026.12.05-159, SpaarkeMaster 1.3.6.0, H7b 14). Report `runs/da05e524-57cd-4278-bbd2-a953fff13712.md`. Form layers removed; #3512 closed. Registry Ready / 1.3.6.0. |
+| **Session** | Desktop session; main worktree here (branch `work/customer-provisioning-orchestration-r1`). Master read worktree `C:\tmp\wt-acme-run`; release worktree `C:\tmp\wt-sm136` (now on branch `docs/spaarkemaster-1.3.7.0-addendum`). |
+| **DONE 2026-12-06** | All 5 owner-approved PRs merged (#3765 3f5c8feb62, #3766 572d433bb6, #3768 bde5e3bca5, #3776 d1ebd55e17, #3785 9e99de6868); old review branch deleted; ISS-069/071/078 Done; #3780 closed. Owner "Yes, start 1.3.7.0" → release PR **#3810 MERGED** as **185e974a99** (owner "Yes, merge #3810"). Release commit 677d55628b, bundles built from f17c580edf: 22 code pages changed, SemanticSearchControl 1.1.97→1.1.98, 15 PCF byte-identical; nothing removed; no role change; local checks + ArchTests 3031 + Pester 869 green. **Publish DRY RUN** on master 185e974a99 succeeded (run 47703747057): packs SpaarkeMaster 1.3.7.0 managed + unmanaged. |
+| **OPEN PR** | **#3831** docs-only addendum to the 1.3.7.0 release-log row: #3796 (11 Event views → statuscode eq Open) merged after the release commit and IS in this publish; #3802 (Record Family push panel, DI-060) is NOT in the rebuilt `sprk_recordfamily` bundle. Merge when every check is green + owner OK (docs only). |
+| **OWNER DECISIONS PENDING (ask in this session; peer relays are never approval)** | (1) **Publish 1.3.7.0**: `gh workflow run publish-dataverse-solutions-manifest.yml --ref master -f publish=true`; read back `dataverse-solutions-latest.json` = 1.3.7.0. Release doc says first set SpaarkeMaster in spaarkedev1 to 1.3.7.0 (dev write, needs OK; can follow). (2) After publish: tell **ebilling-r1** (it holds #3818 until then; #3818 = Billing Admin G5, ships in 1.3.8.0, merges only on the owner's go typed in ebilling-r1) and **word-add-in-r1**, uac-r2. (3) Then ordering §7.6: deploy an L2 Worker built from master ≥ 18c8aa0d1c, then a BFF artifact containing task 154 (uac-r2 runs dev BFF deploys). (4) ACME 1.3.7.0 import via provisioning run = ACCESS CHANGE (held "Restricted when saved" email documents drop to inherited level) — needs the owner's OK. (5) Dev cascade Restrict→RemoveLink on `sprk_servicerequest_processingjob_servicerequest` (owner OK). (6) Whether `Deploy-EbillingBillingAdminRole.ps1 -FlaggedUserPlacementConfirmed` (post-import stamp step from #3818) becomes an H-step/PRQ. |
+| **Notes for ACME** | 1.3.7.0 Console shows "Submit as a request"; ACME BFF 582fa06fa7 has the route with `IntakePipeline:Doors:Console` off → 503 INTAKE_DISABLED ("not available right now"). Every client change since 1.3.6.0 is in 582fa06fa7 except cbccf75314 (layout only). |
+| **ACME** | Run `da05e524` Completed 2026-12-06 05:42Z (BFF 2026.12.05-159 = 582fa06fa7, SpaarkeMaster 1.3.6.0, H7b 14). Report `runs/da05e524-57cd-4278-bbd2-a953fff13712.md`. Registry Ready / 1.3.6.0. |
+| **Peers told** | uac-r2 + word-add-in-r1: the 5 merges. word-add-in-r1: 1.3.7.0 status, #3779 unscheduled, 240c open (blocked on 240b + owner OK for shared-prod service). ebilling-r1: #3810 merged, not yet published. Scrollbar session: 1.3.6.0 is on ACME; no owner hand-check recorded. |
 
-## PRs being merged (label customer-provisioning-orchestration-r1)
+## PRs merged 2026-12-06 (label customer-provisioning-orchestration-r1)
 
 | PR | What | Branch / head |
 |---|---|---|
@@ -24,7 +25,7 @@
 | #3766 | #3698 option (a) comment fix (ontology-r1 signed off) | docs/3698-log-detail-comment 563e50ded5 |
 | #3768 | ISS-071b H12b app config rows | fix/iss-071b-app-config-seed-rows e3e7617767 |
 | #3776 | ISS-069 columns + field locks into SpaarkeMaster; RemoveLink delete (owner) | fix/iss-069-script-only-columns adca5f032f |
-| #3785 | ISS-078 / #3780 H7b procedure 16 (External Collaborators team in no profile); uac-r2 gate PASS on 0b567bf213 | fix/h7b-external-collaborators-guard 0b567bf213 |
+| #3785 | ISS-078 / #3780 H7b procedure 16 — MERGED 9e99de6868 | fix/h7b-external-collaborators-guard |
 
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
