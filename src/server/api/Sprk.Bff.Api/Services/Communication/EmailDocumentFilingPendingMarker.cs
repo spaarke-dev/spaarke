@@ -11,8 +11,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// (spaarkeai-word-add-in-r1 task 154; Multiline Text, <see cref="MaxLength"/> characters): a small JSON object the mirror writes
 /// and task 158's pass reads.
 /// <code>{"since":"2026-12-06T10:00:00.0000000Z","prior":[["sprk_matter","&lt;guid&gt;"],...],"pending":["&lt;documentGuid&gt;",...]}</code>
-/// <c>since</c> is when the marker was set (UTC); <c>prior</c> is the records C was filed to (table, id) as the mirror read them;
-/// <c>pending</c> is the ids of the email documents still to be moved, or the literal string <c>"overflow"</c> when they cannot
+/// <c>since</c> is when the marker was set (UTC); <c>prior</c> is the records C was filed to BEFORE the move (table, id; the
+/// union over every move since the marker was first set — what an email document must be filed within to follow C, uac-r2 gate
+/// F1); <c>pending</c> is the ids of the email documents that follow C still to be moved, or the literal string <c>"overflow"</c> when they cannot
 /// all be listed (more than <see cref="EmailDocumentFilingMirror.MaxEmailDocuments"/>, or the value would not fit): an overflow
 /// marker is VALID and means "the set is unknown", so a reader treats it as unfinished and moves nothing.
 /// </summary>

@@ -10,7 +10,6 @@
 // only doubles, ADR-038 §4).
 
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -25,12 +24,6 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 public sealed class EmailDocumentFilingMirrorReviewFixTests
 {
     private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
-
-    private static void ShouldBeFiledOnlyTo(Entity row, Guid matter)
-    {
-        Held(row, "sprk_matter").Should().Be(matter, "the communication's primary goes to the direct lookup of its table");
-        row.Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse("a stale related value the mirror owns is cleared");
-    }
 
     /// <summary>
     /// The email documents on the old matter in its related column only, and a document hand-linked to it: bringing the email
@@ -67,11 +60,13 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task AnOwnerWriteFault_AfterTheChangeIsWritten_WhenTheDocumentsCannotFollow_MarksTheCommunication_LogsTheWarning_AndRethrows()
+    public async Task AnOwnerWriteFault_AfterTheChangeIsWritten_ThatPutsTheFilingBack_AlignsNothing_MarksNothing_AndRethrows()
     {
-        // Must fire (R1-1): the move into a secure matter is written, then the owner write faults with an ordinary exception (not
-        // RecordOwnerUnsettledException); the resolver puts the filing back and rethrows. The documents cannot be brought to the
-        // communication's filing, so it is marked and the Warning is logged, whatever the failure was.
+        // R1-1 under uac-r2 gate K1 (rule G): the move into a secure matter is written, then the owner write faults with an
+        // ordinary exception (not RecordOwnerUnsettledException); the resolver puts the filing back and rethrows. C's filing as
+        // re-read is the one read before the write, so nothing is aligned and nothing marked — even though the documents could
+        // not have been written. (A failure that leaves the filing changed still aligns:
+        // EmailDocumentFilingMirrorTests.AWriteThatCommitsAndThenThrows_StillAlignsTheDocuments_AndTheFailureIsRethrown.)
         var world = EmailDocumentsOnTheRelatedColumnOnly();
         var failure = new InvalidOperationException("Test: missing prvAssignsprk_communication");
         world.Directory.AssignmentFault = failure;
@@ -80,18 +75,17 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
         var act = () => world.RefileAsync(MoveTo(SecureMatter, world.Caller(ReadAndAppendTo)));
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure, "the writer sees the original failure");
-        world.MarkerWrites.Should().ContainSingle().Which.Id.Should().Be(CommunicationId);
-        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().NotBeNullOrEmpty();
-        world.MirrorLog.Entries.Should().ContainSingle(e =>
-                e.Level == LogLevel.Warning && e.Message.Contains("marked for the alignment pass"))
-            .Which.Message.Should().Contain(CommunicationId.ToString()).And.NotContain(SecureMatter.ToString());
+        Held(world.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
+        world.DocumentWrites.Should().BeEmpty();
+        world.MarkerWrites.Should().BeEmpty();
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 
     [Fact]
-    public async Task AnOwnerWriteFault_AfterTheChangeIsWritten_LeavesTheDocumentsOnTheCommunicationsFilingAsReadThen_AndNoMarker()
+    public async Task AnOwnerWriteFault_AfterTheChangeIsWritten_LeavesTheDocumentsAsTheyWere_AndNoMarker()
     {
-        // The same fault with documents that can be written: they end on the communication's filing as re-read after the
-        // put-back (its old matter, in the direct lookup), so nothing is unfinished and nothing is marked.
+        // The same fault with documents that can be written: C's filing is put back, so the documents are not re-shaped (their
+        // old matter stays in its related column) and nothing is marked.
         var world = EmailDocumentsOnTheRelatedColumnOnly();
         var failure = new InvalidOperationException("Test: missing prvAssignsprk_communication");
         world.Directory.AssignmentFault = failure;
@@ -100,8 +94,9 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
         Held(world.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
+        world.DocumentWrites.Should().BeEmpty();
         foreach (var document in EmailDocuments)
-            ShouldBeFiledOnlyTo(world.Row(document), OldMatter);
+            Held(world.Row(document), "sprk_relatedmatter").Should().Be(OldMatter);
         world.MarkerWrites.Should().BeEmpty();
         Held(world.Row(HandLinked), "sprk_matter").Should().Be(OldMatter, "a hand-linked document is not the email's");
     }

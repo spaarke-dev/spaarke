@@ -2302,7 +2302,7 @@ internal static class OwnedChildWrite
     }
 
     /// <summary>The caller's PATCH was refused by Dataverse inside the re-file — carried out so no owner is assigned.</summary>
-    private sealed class CallerWriteFailedException(DataverseUserResponse response) : Exception("The caller's update was refused.")
+    internal sealed class CallerWriteFailedException(DataverseUserResponse response) : Exception("The caller's update was refused.")
     {
         public DataverseUserResponse Response { get; } = response;
     }
@@ -2313,6 +2313,19 @@ internal static class OwnedChildWrite
     {
         public InvoiceFamilyLockedWrite.CallerPatchKind Kind { get; } = kind;
     }
+
+    /// <summary>
+    /// Task 154 (uac-r2 gate K1): whether <paramref name="failure"/>, thrown by a re-file's change, says the caller's change was
+    /// NOT written — refused by Dataverse (<see cref="CallerWriteFailedException"/>), or a locked-column write refused or
+    /// unanswered (nothing written; a partly saved one may have moved a lookup, so it is not one). The resolver then aligns no
+    /// email document of a re-filed communication: nothing of it moved.
+    /// </summary>
+    internal static bool IsCallerChangeNotWritten(Exception failure) => failure switch
+    {
+        CallerWriteFailedException => true,
+        LockedWriteNotWrittenException { Kind: not InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved } => true,
+        _ => false,
+    };
 
     /// <summary>
     /// Task 146 r2 (verifier item 2), shared by the update tool and the browser re-file routes since task 147 r1 (owner

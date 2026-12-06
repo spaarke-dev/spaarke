@@ -2013,6 +2013,21 @@ public sealed record RecordOwnerResolution(
     public bool IndexRefreshPending { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 gate F1): on a WRITTEN re-file of an email communication, the ids of its email
+    /// documents left where they are because they are filed on their own — to a record the communication was not filed to before
+    /// the move (<c>EmailDocumentFilingMirror</c>: they do not follow it). Nothing was written to them; they are not unfinished.
+    /// Empty on every other answer.
+    /// </summary>
+    public IReadOnlyList<Guid> EmailDocumentsFiledOnTheirOwn { get; init; } = [];
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 gate F1, option b): on a WRITTEN re-file of an email communication by a person, the
+    /// ids of its email documents that follow it but that the person may not write: left where they are, as if filed on their
+    /// own, and not unfinished. Empty on every other answer.
+    /// </summary>
+    public IReadOnlyList<Guid> EmailDocumentsNotWritable { get; init; } = [];
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (review M5): set on a refused re-file of an email communication because the caller does
     /// not hold Read and AppendTo on a record its email documents would be filed to. Nothing was written (the communication
     /// included). An HTTP writer answers it exactly as a target that does not exist, so the refusal names and reveals nothing.
@@ -2751,9 +2766,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             // Review M3, review R1-1: the communication's change was written and something after it failed — its owner did not
             // settle (RecordOwnerUnsettledException), the owner write faulted and its filing was put back or kept, or the put-back
             // itself failed. Review F2: or the write itself threw after it may have committed (a lost response). Whatever failed,
-            // the documents follow the communication's filing as re-read now (no write when they already do, nothing when the
-            // change did not land), or the communication is marked for the alignment pass. The mirror never throws and runs with
-            // no cancellation, so the original failure is what the writer sees.
+            // the documents that follow the communication move to its filing as re-read now, or the communication is marked for
+            // the alignment pass. Uac-r2 gate K1: AlignAsync aligns only when that filing differs from the one read before the
+            // write (a write that threw and did not land, or a filing put back, aligns nothing), and a change the caller's own
+            // write was refused for never gets here (ParentMoveAttempted is cleared). The mirror never throws and runs with no
+            // cancellation, so the original failure is what the writer sees.
             await session.AlignAsync().ConfigureAwait(false);
             throw;
         }
@@ -2764,7 +2781,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         }
 
         var aligned = await session.AlignAsync().ConfigureAwait(false);
-        var settled = aligned ? answer : answer with { DocumentFilingUnfinished = true };
+        var settled = (aligned ? answer : answer with { DocumentFilingUnfinished = true }) with
+        {
+            EmailDocumentsFiledOnTheirOwn = session.DocumentsFiledOnTheirOwn,
+            EmailDocumentsNotWritable = session.DocumentsNotWritable,
+        };
         return session.IndexRefreshesPending > 0 ? settled with { IndexRefreshPending = true } : settled;
     }
 
@@ -3201,13 +3222,22 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         }
 
         // Review F2 (task 154): attempted is set BEFORE the write, so a write that commits and then throws still aligns C's email
-        // documents (ReparentAsync's catch); written is set after it returns.
+        // documents (ReparentAsync's catch); written is set after it returns. Uac-r2 gate K1: a write the caller's own change was
+        // refused for (or that wrote nothing) clears it again, so nothing of C's documents is aligned or marked.
         if (mirrors)
         {
             mirror!.ParentMoveAttempted = true;
         }
 
-        await applyChange(ct).ConfigureAwait(false);
+        try
+        {
+            await applyChange(ct).ConfigureAwait(false);
+        }
+        catch (Exception refused) when (mirrors && OwnedChildWrite.IsCallerChangeNotWritten(refused))
+        {
+            mirror!.ParentMoveAttempted = false;
+            throw;
+        }
         if (mirrors)
         {
             mirror!.ParentMoveWritten = true;

@@ -45,6 +45,7 @@ public sealed class EmailDocumentFilingMirrorTests
     private static readonly Guid SavedAttachment = Guid.Parse("15415415-0000-4000-8000-000000000013");
     private static readonly Guid HandLinked = Guid.Parse("15415415-0000-4000-8000-000000000014");
     private static readonly Guid Organization = Guid.Parse("15415415-0000-4000-8000-000000000021");
+    private static readonly Guid WorkAssignment = Guid.Parse("15415415-0000-4000-8000-000000000022");
 
     private const string Marker = EmailDocumentFilingMirror.PendingMarkerColumn;
     private const int ChatType = 100000001;
@@ -214,9 +215,22 @@ public sealed class EmailDocumentFilingMirrorTests
             (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo),
             (set, id, _) =>
             {
+                // Task 154 (uac-r2 gate F1 rule D): a person's Write on a document that follows the communication.
+                if (set == "sprk_documents")
+                {
+                    DocumentRightsAsked.Add(id);
+                    return Task.FromResult(NotWritable.Contains(id) ? rights & ~AccessRights.Write : rights | AccessRights.Write);
+                }
+
                 RightsAsked.Add((set, id));
                 return fault is null ? Task.FromResult(rights) : Task.FromException<AccessRights>(fault);
             });
+
+        /// <summary>Every question about a caller's rights on an email document (Write, uac-r2 gate F1 rule D).</summary>
+        public List<Guid> DocumentRightsAsked { get; } = new();
+
+        /// <summary>The documents a <see cref="Caller"/> may not write (every other one it may).</summary>
+        public HashSet<Guid> NotWritable { get; } = new();
 
         /// <summary>The communication's re-file through the REAL resolver; the change lands on the row as a PATCH would.</summary>
         public Task<RecordOwnerResolution> RefileAsync(RecordReparent request) =>
@@ -288,6 +302,18 @@ public sealed class EmailDocumentFilingMirrorTests
 
         private void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields)
         {
+            // Task 154 part 2 (rule F): the marker is set and cleared conditionally on the communication's row version.
+            if (table == "sprk_communication" && fields.TryGetValue(Marker, out var marker))
+            {
+                if (MarkerFault is { } fault)
+                    throw fault;
+
+                Directory.UpdateIfVersion(table, id, version, fields);
+                MarkerWrites.Add((id, marker,
+                    Stamps.AccessPermissionWrites.Any(w => w.Table == "sprk_communication" && w.Id == id)));
+                return;
+            }
+
             if (table == "sprk_document" && !fields.ContainsKey("ownerid"))
             {
                 BeforeDocumentWrite?.Invoke(id);
@@ -994,27 +1020,30 @@ public sealed class EmailDocumentFilingMirrorTests
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task WhenTheCommunicationsOwnerDoesNotSettle_ItsDocumentsFollowItsFilingAsReadThen_AndTheFailureIsRethrown()
+    public async Task WhenTheCommunicationsOwnerDoesNotSettle_AndItsFilingIsPutBack_NoDocumentIsWritten_AndTheFailureIsRethrown()
     {
         // A move into another business unit's matter; the owner write is accepted but another owner is read back, so the
-        // resolver throws "unsettled" after the change was written. The documents follow the communication as re-read then.
+        // resolver throws "unsettled" after the change was written, and puts the filing back. Uac-r2 gate K1 (rule G): C's filing
+        // as re-read is the one read before the write, so nothing is aligned — the documents keep the shape they had (the
+        // attachments' old matter in its related column), no write, no marker.
         var rig = new Rig().StandardDocuments();
         rig.OwnerWritesIgnored.Add(Communication);
 
         var act = () => rig.RefileAsync(MoveTo(OtherUnitMatter));
 
         await act.Should().ThrowAsync<RecordOwnerUnsettledException>();
-        var filing = Held(rig.CommunicationRow, "sprk_regardingmatter");
-        filing.Should().NotBeNull();
-        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
-            ShouldBeFiledOnlyTo(rig.Row(document), filing!.Value);
+        Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
+        rig.DocumentWrites.Should().BeEmpty();
+        Held(rig.Row(Attachment), "sprk_relatedmatter").Should().Be(OldMatter);
+        rig.MarkerWrites.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task WhenTheCommunicationsChangeIsPutBack_ItsDocumentsFollowTheFilingAsPutBack_AndNoMarkerIsSet()
+    public async Task WhenTheCommunicationsChangeIsPutBack_NoDocumentIsWritten_AndNoMarkerIsSet()
     {
-        // Review R1-1: any fault after the change is written ends with the documents on the communication's filing as re-read
-        // then (here the old record, put back), or the communication marked. The original fault still reaches the caller.
+        // Review R1-1 under uac-r2 gate K1 (rule G): a fault after the change is written puts the filing back; C's filing as
+        // re-read is then the one read before the write, so no document is aligned and nothing is marked. The original fault
+        // still reaches the caller.
         var rig = new Rig().StandardDocuments();
         var failure = new InvalidOperationException("missing prvAssignsprk_communication");
         rig.Directory.AssignmentFault = failure;
@@ -1023,8 +1052,9 @@ public sealed class EmailDocumentFilingMirrorTests
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
         Held(rig.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter, "the change was put back");
-        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
-            ShouldBeFiledOnlyTo(rig.Row(document), OldMatter);
+        rig.DocumentWrites.Should().BeEmpty();
+        Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+        Held(rig.Row(Attachment), "sprk_relatedmatter").Should().Be(OldMatter, "not re-shaped: C's filing did not change");
         Held(rig.Row(HandLinked), "sprk_matter").Should().Be(OldMatter, "a document hand-linked to the record is not the email's");
         rig.MarkerWrites.Should().BeEmpty();
     }
@@ -1082,7 +1112,8 @@ public sealed class EmailDocumentFilingMirrorTests
         written.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
         written.Overflow.Should().BeFalse();
         written.Since.Kind.Should().Be(DateTimeKind.Utc);
-        written.Prior.Should().ContainSingle().Which.Should().Match<EntityReference>(r => r.LogicalName == "sprk_matter" && r.Id == NewMatter);
+        // Uac-r2 gate F1 rule A: prior is C's filing as read BEFORE the write (the old matter), never its filing after it.
+        written.Prior.Should().ContainSingle().Which.Should().Match<EntityReference>(r => r.LogicalName == "sprk_matter" && r.Id == OldMatter);
         written.Pending.Should().Equal(Eml);
         marker.AccessRefreshedFirst.Should().BeTrue("the communication's inherited value is refreshed before it is marked");
         rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be((string)marker.Value);
@@ -1153,11 +1184,15 @@ public sealed class EmailDocumentFilingMirrorTests
     public async Task ThePrimaryMovedFromItsRelatedColumnIntoItsDirectTwin_OnTheSameRecord_IsWrittenAsMovingNoParent()
     {
         // The converse of a secondary's move (option A): the .eml holds the communication's primary in its related column only,
-        // so the mirror moves it into the direct twin. The same records, the same primary order: no parent moves.
+        // so the mirror moves it into the direct twin. The same records, the same primary order: no parent moves. (Uac-r2 gate
+        // F1: the .eml follows C — the matter is one C was filed to before; C's change clears its work assignment.)
         var rig = new Rig();
+        rig.Directory.WithOrdinaryRoot("sprk_workassignment", WorkAssignment);
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingworkassignment", new EntityReference("sprk_workassignment", WorkAssignment)));
         rig.EmlArchive(("sprk_relatedmatter", MatterRef(NewMatter)));
 
-        var answer = await rig.RefileAsync(MoveTo(NewMatter, rig.Caller(ReadAndAppendTo)));
+        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingworkassignment", null)));
 
         answer.DocumentFilingUnfinished.Should().BeFalse();
         ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
@@ -1172,12 +1207,16 @@ public sealed class EmailDocumentFilingMirrorTests
     public async Task ASecondaryMovedFromItsDirectColumnIntoItsRelatedTwin_BehindTheSamePrimary_IsWrittenAsMovingNoParent()
     {
         // R2-S5 for a secondary: the .eml holds the matter (the primary) and the project, both direct; the communication's
-        // filing keeps the matter direct and puts the project in its related column. The primary order is unchanged.
+        // filing keeps the matter direct and puts the project in its related column. The primary order is unchanged. (Uac-r2
+        // gate F1: the .eml follows C — both records are ones C was filed to before; C's change clears its work assignment.)
         var rig = new Rig();
-        rig.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+        rig.Directory.WithOrdinaryRoot("sprk_workassignment", WorkAssignment);
+        rig.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingworkassignment", new EntityReference("sprk_workassignment", WorkAssignment)));
         rig.EmlArchive(("sprk_matter", MatterRef(NewMatter)), ("sprk_project", ProjectRef(Project)));
 
-        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
+        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingworkassignment", null)));
 
         answer.DocumentFilingUnfinished.Should().BeFalse();
         ShouldBeFiledOnlyTo(rig.Row(Eml), NewMatter);
@@ -1194,13 +1233,16 @@ public sealed class EmailDocumentFilingMirrorTests
     {
         // Option A, condition 4: the .eml holds the project direct (it governs) and the matter related; the communication's
         // primary is the matter, which moves into its direct column ahead of the project. The same records, another governing
-        // parent: not stated as moving no parent, so the owner follows the matter's business unit.
+        // parent: not stated as moving no parent, so the owner follows the matter's business unit. (Uac-r2 gate F1: the .eml
+        // follows C — both records are ones C was filed to before; C's change clears its work assignment.)
         var rig = new Rig();
+        rig.Directory.WithOrdinaryRoot("sprk_workassignment", WorkAssignment);
         rig.EmailCommunication(
-            ("sprk_regardingmatter", MatterRef(OtherUnitMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+            ("sprk_regardingmatter", MatterRef(OtherUnitMatter)), ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingworkassignment", new EntityReference("sprk_workassignment", WorkAssignment)));
         rig.EmlArchive(("sprk_project", ProjectRef(Project)), ("sprk_relatedmatter", MatterRef(OtherUnitMatter)));
 
-        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingproject", ProjectRef(Project))));
+        var answer = await rig.RefileAsync(RefileOf(rig.Caller(ReadAndAppendTo), ("sprk_regardingworkassignment", null)));
 
         answer.DocumentFilingUnfinished.Should().BeFalse();
         ShouldBeFiledOnlyTo(rig.Row(Eml), OtherUnitMatter);

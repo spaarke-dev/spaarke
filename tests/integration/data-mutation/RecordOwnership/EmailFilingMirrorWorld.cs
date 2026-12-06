@@ -201,19 +201,31 @@ internal sealed class EmailFilingMirrorWorld
 
     public static EntityReference ProjectRef(Guid id) => new("sprk_project", id);
 
+    /// <summary>Every question about the caller's rights on an email document (task 154, uac-r2 gate F1 rule D: Write).</summary>
+    public List<Guid> DocumentRightsAsked { get; } = new();
+
     /// <summary>A caller holding <paramref name="rights"/> on every record (each question recorded), or one whose rights
-    /// question throws <paramref name="fault"/>.</summary>
-    public SecureRemovalCaller Caller(AccessRights rights, Exception? fault = null) => new(
+    /// question throws <paramref name="fault"/>. On a document (<c>sprk_documents</c>, recorded in
+    /// <see cref="DocumentRightsAsked"/>) it holds <paramref name="rights"/> with Write, except on <paramref name="notWritable"/>,
+    /// where it holds <paramref name="rights"/> without Write.</summary>
+    public SecureRemovalCaller Caller(AccessRights rights, Exception? fault = null, params Guid[] notWritable) => new(
         _ => Task.FromResult<Guid?>(OwnershipDirectory.CallerUserId),
         (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo),
         (set, id, _) =>
         {
+            if (set == "sprk_documents")
+            {
+                DocumentRightsAsked.Add(id);
+                return Task.FromResult(notWritable.Contains(id) ? rights & ~AccessRights.Write : rights | AccessRights.Write);
+            }
+
             RightsAsked.Add((set, id));
             return fault is null ? Task.FromResult(rights) : Task.FromException<AccessRights>(fault);
         });
 
     /// <summary>The caller's rights as the share service answers them (the field-mapping push builds its caller from it):
-    /// <paramref name="rights"/> on every record, <see cref="AccessRights.None"/> on <paramref name="denied"/>.</summary>
+    /// <paramref name="rights"/> on every record, <see cref="AccessRights.None"/> on <paramref name="denied"/>; on a document,
+    /// <paramref name="rights"/> with Write (recorded in <see cref="DocumentRightsAsked"/>).</summary>
     public IDataverseRecordShareService RightsOf(AccessRights rights, params Guid[] denied)
     {
         var shares = new Mock<IDataverseRecordShareService>();
@@ -221,6 +233,12 @@ internal sealed class EmailFilingMirrorWorld
             .Setup(s => s.GetPrincipalRightsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns((Guid _, string set, Guid id, CancellationToken _) =>
             {
+                if (set == "sprk_documents")
+                {
+                    DocumentRightsAsked.Add(id);
+                    return Task.FromResult(denied.Contains(id) ? AccessRights.None : rights | AccessRights.Write);
+                }
+
                 RightsAsked.Add((set, id));
                 return Task.FromResult(denied.Contains(id) ? AccessRights.None : rights);
             });
@@ -327,6 +345,8 @@ internal sealed class EmailFilingMirrorWorld
         }
 
         Directory.UpdateIfVersion(table, id, version, fields);
+        if (table == "sprk_communication" && fields.TryGetValue(Marker, out var marker))
+            MarkerWrites.Add((id, marker));
         MirrorOwner(table, id, fields);
     }
 

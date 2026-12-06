@@ -16,6 +16,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
@@ -369,11 +370,16 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
     }
 
     /// <summary>The communication filed to <see cref="NewMatter"/> and <see cref="OtherProject"/>, with email documents that
-    /// still hold <see cref="SecureMatter"/> in their DIRECT lookup (an earlier filing they were not moved from).</summary>
+    /// still hold <see cref="SecureMatter"/> in their DIRECT lookup (an earlier filing they were not moved from: the
+    /// communication's retry marker names it as a record it was filed to, and the two documents as pending — so they follow it,
+    /// uac-r2 gate F1).</summary>
     private static EmailFilingMirrorWorld WorldWithASecureRecordInTheDirectSlot()
     {
         var world = new EmailFilingMirrorWorld();
-        world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)));
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [Eml, Attachment], null).Value!;
+        world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)), (Marker, (object)marker));
         world.EmlArchive(("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));
         world.Document(Attachment,
             ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
@@ -381,11 +387,12 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
         return world;
     }
 
-    /// <summary>A caller of the communication's re-file who holds Full Access (Write and Delete) on every secure record.</summary>
+    /// <summary>A caller of the communication's re-file who holds Full Access (Write and Delete) on every secure record, and
+    /// Write on every email document (uac-r2 gate F1 rule D).</summary>
     private static SecureRemovalCaller FullAccessCaller() => new(
         _ => Task.FromResult<Guid?>(OwnershipDirectory.CallerUserId),
         (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Delete | AccessRights.Append | AccessRights.AppendTo),
-        (_, _, _) => Task.FromResult(ReadAndAppendTo));
+        (set, _, _) => Task.FromResult(set == "sprk_documents" ? ReadAndAppendTo | AccessRights.Write : ReadAndAppendTo));
 
     [Fact]
     public async Task AnEmailDocumentHoldingASecureRecordInItsDirectLookup_IsHeld_WhenTheCallerMayNotTakeItOut()
@@ -425,6 +432,8 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
             Held(world.Row(document), "sprk_relatedproject").Should().Be(Project);
         }
 
-        world.MarkerWrites.Should().BeEmpty();
+        // Rule F: nothing is pending any more, so the marker is cleared (conditionally).
+        world.MarkerWrites.Should().ContainSingle().Which.Value.Should().Be(DBNull.Value);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 }

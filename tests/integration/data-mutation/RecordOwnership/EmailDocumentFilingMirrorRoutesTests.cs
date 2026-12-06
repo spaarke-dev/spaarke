@@ -105,6 +105,26 @@ public sealed class EmailDocumentFilingMirrorRoutesTests
     }
 
     [Fact]
+    public async Task TheFilingPatch_RefusedByDataverse_AlignsNoDocument_AndMarksNothing()
+    {
+        // Task 154 part 2 (uac-r2 gate K1): the caller's own PATCH is refused, so nothing of the communication moved and nothing
+        // follows it — not even the attachments whose old matter sits in its related column (a shape an alignment would fix).
+        _world.EmlArchive(("sprk_relatedmatter", MatterRef(OldMatter)));
+        _world.Document(Attachment,
+            ("sprk_relatedcommunication", new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", CommunicationId)),
+            ("sprk_relatedmatter", MatterRef(OldMatter)));
+        _user.PatchStatus = StatusCodes.Status403Forbidden;
+
+        var result = await FilingPatchAsync(FileUnderMatter(NewMatter));
+
+        Status(result).Should().Be(StatusCodes.Status403Forbidden, Body(result));
+        Held(_world.CommunicationRow, "sprk_regardingmatter").Should().Be(OldMatter);
+        _world.DocumentWrites.Should().BeEmpty();
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.DocumentRightsAsked.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task TheFilingPatch_ACallerWithoutAppendToOnARecordTheCommunicationIsAlreadyFiledTo_IsAnswered404_AndNothingIsWritten()
     {
         // M5 end to end: the mirror files ALL of the communication's records, so the caller needs Read and AppendTo on the project

@@ -12,12 +12,28 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// THE owner of invariant E-1 on the re-file path (spaarkeai-word-add-in-r1 task 154): every email document of an email
-/// communication C carries C's filing. Run by <see cref="RecordOwnershipResolver.ReparentAsync"/> after a re-file of C that
-/// moves one of C's own ownership-parent lookups (owner 2026-12-05, option B): each email document of C is re-filed to C's
-/// filing as re-read then, through task 159's document re-file core, re-aligned up to <see cref="MaxAlignAttempts"/> times,
-/// and an unfinished result is marked on C (<see cref="PendingMarkerColumn"/>) for task 158's pass.
+/// communication C that FOLLOWS C carries C's filing. Run by <see cref="RecordOwnershipResolver.ReparentAsync"/> after a re-file
+/// of C that moves one of C's own ownership-parent lookups (owner 2026-12-05, option B): each email document of C that follows
+/// C is re-filed to C's filing as re-read then, through task 159's document re-file core, re-aligned up to
+/// <see cref="MaxAlignAttempts"/> times, and an unfinished result is marked on C (<see cref="PendingMarkerColumn"/>) for task
+/// 158's pass.
 /// </summary>
 /// <remarks>
+/// <para><b>Follows C</b> (uac-r2 gate F1, agreed design): a document follows C when every record it is filed to (every owned
+/// column, a direct and a related column alike, compared by table and id) is one C was filed to BEFORE the move — C's regarding
+/// lookups as read before the write (<see cref="Session.RefuseBeforeWriteAsync"/>, whatever C's status), unioned with a valid
+/// marker's <c>prior</c>; never C's filing after the write (<see cref="PriorFiling"/>). A document filed to nothing follows only
+/// when C was filed to nothing, or was Suggested, before the write. A document that does not follow was filed on its own (to a
+/// Restricted record, or another unit's): it gets NO write of any kind — no filing change, no owner move, no restamp, no
+/// container move, no index job — never enters the marker's pending list, and is logged (Information) and reported
+/// (<see cref="RecordOwnerResolution.EmailDocumentsFiledOnTheirOwn"/>). On a person's re-file each document that follows also
+/// needs the person's Write on it (<see cref="SecureRemovalCaller.RecordRightsAsync"/>); one without it is left the same way
+/// (<see cref="RecordOwnerResolution.EmailDocumentsNotWritable"/>). A re-file with no person (an inbound or app-context writer)
+/// that finds a valid marker moves ONLY the documents it lists (re-checked to follow); over an overflow, invalid or unreadable
+/// marker it moves nothing and leaves the marker as it is. The marker is set and cleared conditionally on C's row version.
+/// C's filing is re-read after the write and the documents aligned only when it changed (its lookups, or a Suggested filing
+/// confirmed) or a marker is set; a caller's change that was refused, or a write that threw and moved nothing, aligns
+/// nothing.</para>
 /// <para><b>Email documents</b> (uac-r2 review R2-S4: <c>sprk_isemailarchive</c>, <c>sprk_relatedcommunication</c> and
 /// <c>sprk_parentdocument</c> only, never <c>sprk_sourcetype</c>): every document whose <c>sprk_relatedcommunication</c> is C
 /// (its .eml archives and its attachments), and every document whose <c>sprk_parentdocument</c> is an .eml archive of C. A
@@ -55,9 +71,10 @@ public sealed class EmailDocumentFilingMirror
 {
     /// <summary>
     /// THE retry marker on <c>sprk_communication</c> (uac-r2 marker review 2026-12-05): Multiline Text, nullable, a small JSON
-    /// value (<see cref="EmailDocumentFilingPendingMarker"/>: when it was set, C's filing records, the documents still to move).
-    /// Set by this mirror when C's email documents could not all be brought to C's filing; cleared ONLY by task 158's pass,
-    /// after a read-back shows them aligned. BFF-owned (<c>InheritedAccessPermission.BffOwnedCommunicationColumns</c>) and
+    /// value (<see cref="EmailDocumentFilingPendingMarker"/>: when it was set, the records C was filed to before the move, the
+    /// documents that follow C still to move). Set by this mirror when C's email documents that follow it could not all be
+    /// brought to C's filing; cleared by this mirror's next pass (or task 158's) once none of them is pending, each write
+    /// conditional on C's row version. BFF-owned (<c>InheritedAccessPermission.BffOwnedCommunicationColumns</c>) and
     /// field-secured (<c>scripts/Set-ThreadFlagFieldSecurity.ps1</c>); never returned by the external plane.
     /// </summary>
     public const string PendingMarkerColumn = "sprk_documentfilingpending";
@@ -99,6 +116,7 @@ public sealed class EmailDocumentFilingMirror
 
     private const string CommunicationTable = "sprk_communication";
     private const string DocumentTable = "sprk_document";
+    private const string DocumentEntitySet = "sprk_documents";
     private const string CommunicationTypeColumn = "sprk_communicationtype";
     private const string AssociationStatusColumn = "sprk_associationstatus";
     private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
@@ -222,6 +240,83 @@ public sealed class EmailDocumentFilingMirror
                    .SetEquals(RecordOwnershipContext.SecureOnlyParentsOf(after));
     }
 
+    /// <summary>
+    /// Every record <paramref name="document"/> is filed to in a column the mapping owns (<see cref="EmailDocumentFilingMap.OwnedColumns"/>),
+    /// as (table, id) with the table in lower case: a direct column and its related twin naming the same record are one record.
+    /// </summary>
+    internal static IReadOnlySet<(string Table, Guid Id)> FiledRecordsOf(Entity document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var records = new HashSet<(string Table, Guid Id)>();
+        foreach (var field in EmailDocumentFilingMap.RelatedFields.Concat(EmailDocumentFilingMap.DirectFields))
+        {
+            if (document.GetAttributeValue<EntityReference>(field.LogicalName) is { } held && held.Id != Guid.Empty)
+                records.Add(PriorFiling.KeyOf(field.TargetEntityLogicalName, held.Id));
+        }
+
+        return records;
+    }
+
+    /// <summary>
+    /// Uac-r2 gate F1 rule B: whether <paramref name="document"/> follows C — every record it is filed to (every owned column,
+    /// direct or related alike) is one C was filed to before the move (<paramref name="prior"/>). A document filed to nothing
+    /// follows only when C was filed to nothing before (<see cref="PriorFiling.Records"/> empty) or was Suggested
+    /// (<see cref="PriorFiling.SuggestedBefore"/>). A document that does not follow was filed on its own: the mirror never writes it.
+    /// </summary>
+    internal static bool Follows(Entity document, PriorFiling prior) => Follows(document, prior, writtenByThisPass: null);
+
+    /// <summary>
+    /// <see cref="Follows(Entity, PriorFiling)"/> within one alignment: a document this alignment itself wrote is also allowed the
+    /// records it wrote to it (<paramref name="writtenByThisPass"/>), so it keeps following C when another re-file of C lands
+    /// between two passes — and stops following the moment someone files it to any other record.
+    /// </summary>
+    private static bool Follows(Entity document, PriorFiling prior, IReadOnlySet<(string Table, Guid Id)>? writtenByThisPass)
+    {
+        ArgumentNullException.ThrowIfNull(prior);
+        var records = FiledRecordsOf(document);
+        return records.Count == 0
+            ? prior.Records.Count == 0 || prior.SuggestedBefore || writtenByThisPass is not null
+            : records.All(r => prior.Records.Contains(r) || writtenByThisPass?.Contains(r) == true);
+    }
+
+    /// <summary>
+    /// Uac-r2 gate F1 rule A: the records C was filed to before the move (every regarding lookup of <c>RegardingFieldMap</c>, as
+    /// read BEFORE the write, unioned with a valid marker's <c>prior</c>), and whether C was Suggested then. Never C's filing
+    /// after the write.
+    /// </summary>
+    internal sealed class PriorFiling
+    {
+        private PriorFiling(IReadOnlyList<EntityReference> references, bool suggestedBefore)
+        {
+            References = references;
+            Records = references.Select(r => KeyOf(r.LogicalName, r.Id)).ToHashSet();
+            SuggestedBefore = suggestedBefore;
+        }
+
+        /// <summary>The records, in order, each once: what a marker's <c>prior</c> is written as.</summary>
+        internal IReadOnlyList<EntityReference> References { get; }
+
+        /// <summary>The records as (lower-case table, id).</summary>
+        internal IReadOnlySet<(string Table, Guid Id)> Records { get; }
+
+        /// <summary>Whether C's filing was Suggested before the write (<see cref="TargetsOf"/> answered <see langword="null"/>).</summary>
+        internal bool SuggestedBefore { get; }
+
+        /// <summary>The union of <paramref name="sets"/>, keeping the first spelling of each record.</summary>
+        internal static PriorFiling Of(bool suggestedBefore, params IEnumerable<EntityReference>[] sets) => new(
+            sets.SelectMany(s => s)
+                .Where(r => r is not null && r.Id != Guid.Empty && !string.IsNullOrWhiteSpace(r.LogicalName))
+                .DistinctBy(r => KeyOf(r.LogicalName, r.Id))
+                .ToArray(),
+            suggestedBefore);
+
+        internal static (string Table, Guid Id) KeyOf(string table, Guid id) => (table.Trim().ToLowerInvariant(), id);
+    }
+
+    /// <summary>A marker's <c>prior</c> when it is valid (overflow included); nothing otherwise.</summary>
+    private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
+        marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
+
     private static bool IsEmail(Entity communication) =>
         communication.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value == (int)CommunicationType.Email;
 
@@ -281,23 +376,33 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// The passes (see the class remarks). <see langword="true"/> when the documents hold C's filing (or there is nothing to
-    /// mirror); <see langword="false"/> when they still differ after <see cref="MaxAlignAttempts"/> passes. Each re-filed
-    /// document is added to <paramref name="changed"/>; what the last read showed is left in <paramref name="findings"/> for the
-    /// marker. Throws on a read fault (the caller answers unfinished).
+    /// The passes (see the class remarks). <see langword="true"/> when every document that follows C (<see cref="Follows"/>,
+    /// over <paramref name="prior"/>) and may be moved holds C's filing (or there is nothing to mirror); <see langword="false"/>
+    /// when one still differs after <see cref="MaxAlignAttempts"/> passes. <paramref name="only"/>, when set, is the marker's
+    /// pending list of an app-only retry: no other document is considered (uac-r2 gate F1 rule E). A document that does not
+    /// follow C, or whose person may not write it (<paramref name="person"/>, rule D), is never written and never pending; it is
+    /// left in <paramref name="pass"/> for the report. Each re-filed document is added to <paramref name="changed"/>; the
+    /// documents still to move at the last read are left in <paramref name="pass"/> for the marker. Throws on a read fault (the
+    /// caller answers unfinished).
     /// </summary>
     private async Task<bool> AlignPassesAsync(
-        Guid communicationId, SecureRemovalCaller? refiler, Dictionary<Guid, Entity> changed, PassFindings findings)
+        Guid communicationId, PriorFiling prior, IReadOnlySet<Guid>? only, SecureRemovalCaller? person,
+        Dictionary<Guid, Entity> changed, PassState pass)
     {
+        var writable = new Dictionary<Guid, bool>();
+        var written = new Dictionary<Guid, IReadOnlySet<(string Table, Guid Id)>>();
         for (var attempt = 0; ; attempt++)
         {
-            findings.Pending = null; // unknown until this attempt's listing is read
+            pass.Pending = null; // unknown until this attempt's listing is read
             var communication = await _appOnly
                 .RetrieveAsync(CommunicationTable, communicationId, CommunicationColumns, CancellationToken.None)
                 .ConfigureAwait(false);
-            findings.Filing = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All);
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
-                return true;
+            {
+                // Nothing to mirror (no longer an email, or Suggested now): no document moves and the marker is left as it is.
+                pass.LeaveMarker = true;
+                return pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
+            }
 
             var documents = await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false);
             if (documents.Any(IsSubmissionDocument))
@@ -305,12 +410,38 @@ public sealed class EmailDocumentFilingMirror
                 _logger.LogInformation(
                     "Email-document mirror: communication {CommunicationId} is an invoice-submission email; its documents are not mirrored.",
                     communicationId);
+                pass.LeaveMarker = true;
                 return true;
             }
 
-            var misaligned = documents.Where(d => !Aligned(d, targets)).ToArray();
-            findings.Pending = misaligned.Select(d => d.Id).ToArray();
-            if (misaligned.Length == 0)
+            // Uac-r2 gate F1: only a document that follows C moves. One that is filed on its own (rule C), or whose person may not
+            // write it (rule D, option b), is left where it is: no write, never pending.
+            pass.FiledOnTheirOwn.Clear();
+            pass.NotWritable.Clear();
+            var misaligned = new List<Entity>();
+            foreach (var document in documents)
+            {
+                if (only is not null && !only.Contains(document.Id))
+                    continue;
+                if (Aligned(document, targets))
+                    continue;
+                if (!Follows(document, prior, written.GetValueOrDefault(document.Id)))
+                {
+                    pass.FiledOnTheirOwn.Add(document.Id);
+                    continue;
+                }
+
+                if (person is not null && !await MayWriteAsync(communicationId, person, document.Id, writable).ConfigureAwait(false))
+                {
+                    pass.NotWritable.Add(document.Id);
+                    continue;
+                }
+
+                misaligned.Add(document);
+            }
+
+            pass.Pending = misaligned.Select(d => d.Id).ToArray();
+            if (misaligned.Count == 0)
                 return true;
             if (attempt >= MaxAlignAttempts)
                 return false;
@@ -320,9 +451,11 @@ public sealed class EmailDocumentFilingMirror
             var governing = EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All);
             foreach (var document in misaligned)
             {
-                if (await RefileDocumentAsync(communicationId, document, targets, governing, refiler).ConfigureAwait(false))
+                if (await RefileDocumentAsync(communicationId, document, targets, governing, person).ConfigureAwait(false))
                 {
                     changed[document.Id] = document;
+                    written[document.Id] = targets.Values.OfType<EntityReference>()
+                        .Select(t => PriorFiling.KeyOf(t.LogicalName, t.Id)).ToHashSet();
                     // Review S10 / S12: the document's stored value follows its new filing now (max of its own narrowing and
                     // what its parents give), not a reconcile cycle later. Never throws.
                     await _restamper.RefreshInheritedAccessPermissionAsync(DocumentTable, document.Id, CancellationToken.None)
@@ -401,81 +534,189 @@ public sealed class EmailDocumentFilingMirror
     }
 
     /// <summary>
-    /// Uac-r2 marker conditions 3 and 4: C's inherited access value first (the external document narrowing reads it live), then
-    /// the marker, then one Warning naming C by id only. A marker that cannot be written is logged CRITICAL: nothing else would
-    /// bring task 158's pass back to C. The marker is the JSON of <see cref="EmailDocumentFilingPendingMarker"/>: now, C's filing
-    /// records and the documents this pass left unmoved (<paramref name="findings"/>). A set that does not fit (or could not be
-    /// read) is written as the capped overflow marker when C holds none, and refused over an existing marker, whose old value
-    /// stays (uac-r2 ruling). Written unconditionally for now (part 2 of task 154 makes it conditional).
+    /// Uac-r2 gate F1 rule D: whether <paramref name="person"/> holds Write on the document <paramref name="documentId"/>, asked
+    /// once per pass through the same seam as the record check (<see cref="SecureRemovalCaller.RecordRightsAsync"/>). A question
+    /// that cannot be answered is a "no" (fail closed: the document stays where it is).
     /// </summary>
-    private async Task MarkPendingAsync(Guid communicationId, PassFindings findings)
+    private async Task<bool> MayWriteAsync(
+        Guid communicationId, SecureRemovalCaller person, Guid documentId, Dictionary<Guid, bool> answered)
     {
-        await _restamper.RefreshInheritedAccessPermissionAsync(CommunicationTable, communicationId, CancellationToken.None)
-            .ConfigureAwait(false);
+        if (answered.TryGetValue(documentId, out var known))
+            return known;
+
+        bool may;
         try
         {
+            may = (await person.RecordRightsAsync(DocumentEntitySet, documentId, CancellationToken.None).ConfigureAwait(false)
+                   & AccessRights.Write) == AccessRights.Write;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: whether the person may write document {DocumentId} of communication {CommunicationId} could "
+                + "not be read; it is left where it is.", documentId, communicationId);
+            may = false;
+        }
+
+        answered[documentId] = may;
+        return may;
+    }
+
+    /// <summary>
+    /// The marker as the pass read it at its start, with C's row version (rule F: every set and clear is conditional on it).
+    /// A read that faults leaves <see cref="PassState.MarkerRead"/> false: never read as "no marker" (fail closed).
+    /// </summary>
+    private async Task ReadMarkerAsync(Guid communicationId, PassState pass)
+    {
+        try
+        {
+            var row = await _appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
+                .ConfigureAwait(false);
+            pass.MarkerRaw = row.GetAttributeValue<string>(PendingMarkerColumn);
+            pass.Marker = EmailDocumentFilingPendingMarker.Parse(pass.MarkerRaw);
+            pass.Version = VersionOf(row);
+            pass.MarkerRead = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: the retry marker of communication {CommunicationId} could not be read; it is neither written "
+                + "nor cleared by this pass.", communicationId);
+            pass.MarkerRead = false;
+        }
+    }
+
+    /// <summary>
+    /// Uac-r2 gate F1 rule F (and marker condition 4): after the passes, C's marker is cleared when nothing is pending, or set to
+    /// the documents still pending (<see cref="EmailDocumentFilingPendingMarker"/>: now, the prior filing the pass used, the
+    /// pending ids), each write conditional on the row version the pass read with the marker. A conflict writes nothing (a
+    /// Warning; the re-file is unfinished); a marker that cannot be written is logged CRITICAL — nothing else would bring task
+    /// 158's pass back to C. A marker that could not be read, or that the pass must leave as it is, is never written. Answers
+    /// whether the re-file is finished: nothing pending and no marker left on C.
+    /// </summary>
+    private async Task<bool> SettleMarkerAsync(Guid communicationId, PassState pass, bool aligned)
+    {
+        if (!pass.MarkerRead)
+        {
+            if (!aligned)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
+                    + "retry marker could not be read, so it was not written.", communicationId);
+            }
+
+            return false;
+        }
+
+        if (pass.LeaveMarker)
+            return aligned && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
+
+        string? value;
+        var overflow = false;
+        if (aligned)
+        {
+            if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)
+                return true;
+
+            value = null; // clear
+        }
+        else
+        {
             var result = EmailDocumentFilingPendingMarker.Serialize(
-                DateTime.UtcNow, findings.Filing, findings.Pending, await ReadMarkerAsync(communicationId).ConfigureAwait(false));
+                DateTime.UtcNow, pass.Prior?.References ?? [], pass.Pending, pass.MarkerRaw);
             if (result.Value is null)
             {
                 _logger.LogCritical(
                     "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
                     + "retry marker was not written ({Outcome}); the marker it already holds, if any, stays.",
                     communicationId, result.Outcome);
-                return;
+                return false;
             }
 
-            await _appOnly.UpdateAsync(
-                CommunicationTable, communicationId,
-                new Dictionary<string, object> { [PendingMarkerColumn] = result.Value },
+            value = result.Value;
+            overflow = result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow;
+        }
+
+        if (pass.Version is not { } version)
+        {
+            _logger.LogCritical(
+                "Email-document mirror: communication {CommunicationId} carries no row version, so its retry marker was not "
+                + "{Action} (a conditional write needs one).", communicationId, value is null ? "cleared" : "written");
+            return false;
+        }
+
+        try
+        {
+            await _appOnly.UpdateIfRowVersionMatchesAsync(
+                CommunicationTable, communicationId, version,
+                new Dictionary<string, object> { [PendingMarkerColumn] = value is null ? DBNull.Value : value },
                 CancellationToken.None).ConfigureAwait(false);
-            if (result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow)
-            {
-                _logger.LogError(
-                    "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
-                    + "marker; it was written as overflow.", communicationId);
-            }
-
-            _logger.LogWarning(
-                "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
-                + "for the alignment pass.", communicationId);
+        }
+        catch (System.Data.DBConcurrencyException ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: communication {CommunicationId} changed after this pass read its retry marker; the marker "
+                + "was not {Action}, and the re-file is answered unfinished.", communicationId, value is null ? "cleared" : "written");
+            return false;
         }
         catch (Exception ex)
         {
             _logger.LogCritical(ex,
-                "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
-                + "retry marker could not be written.", communicationId);
+                "Email-document mirror: the retry marker of communication {CommunicationId} could not be {Action}.",
+                communicationId, value is null ? "cleared" : "written");
+            return false;
         }
+
+        if (value is null)
+        {
+            _logger.LogInformation(
+                "Email-document mirror: the email documents of communication {CommunicationId} that follow it are all filed with it; "
+                + "its retry marker was cleared.", communicationId);
+            return true;
+        }
+
+        if (overflow)
+        {
+            _logger.LogError(
+                "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
+                + "marker; it was written as overflow.", communicationId);
+        }
+
+        _logger.LogWarning(
+            "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
+            + "for the alignment pass.", communicationId);
+        return false;
     }
 
     /// <summary>
-    /// What the last <see cref="AlignPassesAsync"/> read, for <see cref="MarkPendingAsync"/>: C's filing records, and the ids of the
-    /// documents that still differed from it (<see langword="null"/>: not known — the listing could not be read, or no pass ran).
+    /// One alignment's state: the marker and row version read at its start, the prior filing it used, the documents still
+    /// pending at its last read (<see langword="null"/>: not known — a listing could not be read, or no pass ran), and the
+    /// documents it left where they are (filed on their own; or not writable by the person).
     /// </summary>
-    private sealed class PassFindings
+    private sealed class PassState
     {
-        internal IReadOnlyList<EntityReference> Filing { get; set; } = [];
+        internal bool MarkerRead { get; set; }
+
+        internal string? MarkerRaw { get; set; }
+
+        internal EmailDocumentFilingPendingMarker.ParsedMarker Marker { get; set; } = EmailDocumentFilingPendingMarker.ParsedMarker.Absent;
+
+        internal EmailDocumentFilingPendingMarker.MarkerState MarkerState => Marker.State;
+
+        internal string? Version { get; set; }
+
+        internal PriorFiling? Prior { get; set; }
 
         internal IReadOnlyList<Guid>? Pending { get; set; }
-    }
 
-    /// <summary>C's marker as stored now; <see langword="null"/> when none, or when it could not be read (written over, as before).</summary>
-    private async Task<string?> ReadMarkerAsync(Guid communicationId)
-    {
-        try
-        {
-            var row = await _appOnly
-                .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn], CancellationToken.None)
-                .ConfigureAwait(false);
-            return row.GetAttributeValue<string>(PendingMarkerColumn);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex,
-                "Email-document mirror: the retry marker of communication {CommunicationId} could not be read before it is written.",
-                communicationId);
-            return null;
-        }
+        /// <summary>The marker is neither written nor cleared by this pass (an app-only pass over an overflow or invalid marker,
+        /// a person pass over an invalid one, or nothing to mirror).</summary>
+        internal bool LeaveMarker { get; set; }
+
+        internal HashSet<Guid> FiledOnTheirOwn { get; } = new();
+
+        internal HashSet<Guid> NotWritable { get; } = new();
     }
 
     /// <summary>
@@ -546,20 +787,49 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>
         /// Review F2: set by the resolver just BEFORE C's change that moves one of its own ownership-parent lookups is sent. A write
         /// that commits and then throws (a lost response) leaves <see cref="ParentMoveWritten"/> unset; the resolver aligns on
-        /// this one then too (<see cref="AlignAsync"/> re-reads C, so it changes nothing when the change did not land).
+        /// this one then too (<see cref="AlignAsync"/> re-reads C and, with the write unconfirmed, aligns only when C's filing
+        /// differs from the one read before it — K1). Cleared by the resolver when the caller's own change was refused (nothing
+        /// of C moved, so nothing follows it).
         /// </summary>
         public bool ParentMoveAttempted { get; internal set; }
 
         /// <summary>
+        /// Uac-r2 gate F1: the email documents of C the last <see cref="AlignAsync"/> left where they are because they are filed on
+        /// their own (a record C was not filed to before the move): never written, never pending. Logged at Information.
+        /// </summary>
+        public IReadOnlyList<Guid> DocumentsFiledOnTheirOwn { get; private set; } = [];
+
+        /// <summary>
+        /// Uac-r2 gate F1 rule D (option b): the email documents that follow C but that the person re-filing C may not write: left
+        /// where they are, never pending. Logged at Information.
+        /// </summary>
+        public IReadOnlyList<Guid> DocumentsNotWritable { get; private set; } = [];
+
+        /// <summary>C's regarding records as read BEFORE the write (rule A); <see langword="null"/> until
+        /// <see cref="RefuseBeforeWriteAsync"/> runs.</summary>
+        private IReadOnlyList<EntityReference>? _lookupsBefore;
+
+        /// <summary><see cref="TargetsOf"/> of C as read BEFORE the write (<see langword="null"/>: Suggested).</summary>
+        private IReadOnlyDictionary<string, EntityReference?>? _targetsBefore;
+
+        /// <summary>
         /// Review M5, asked by the resolver as its last step before C's change is written: the caller's Read and AppendTo on every
-        /// record C's email documents would be filed to (C's filing after the change), when a document would change. A "no"
-        /// refuses with <see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>; a check that cannot be made refuses too (fail
-        /// closed). <see langword="null"/>: allowed, or nothing to check — no caller (an app-context writer writes only C's
-        /// stored filing, a known limit), not an email, or an invoice-submission email.
+        /// record C's email documents would be filed to (C's filing after the change), when a document that follows C (uac-r2 gate
+        /// F1) would change. A "no" refuses with <see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>; a check that cannot
+        /// be made refuses too (fail closed). <see langword="null"/>: allowed, or nothing to check — no caller (an app-context
+        /// writer writes only C's stored filing, a known limit), not an email, or an invoice-submission email. For every pass,
+        /// a person's or an app-only one, it first keeps C's filing as read here: the prior filing (rule A) a document must be
+        /// filed within to follow C.
         /// </summary>
         public async Task<RecordOwnerResolution?> RefuseBeforeWriteAsync(Entity current, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(current);
+
+            // Uac-r2 gate F1 rule A: C's lookups (both families) and its effective targets as read BEFORE the write, whatever its
+            // status, for a person and an app-only pass alike. Never C's filing after the write.
+            _lookupsBefore = EmailDocumentFilingMap.FilingOf(current, RegardingFieldMap.All);
+            _targetsBefore = TargetsOf(current);
+
             if (_request.SecureExitCaller is not { } caller || !IsEmail(current))
                 return null;
 
@@ -586,7 +856,10 @@ public sealed class EmailDocumentFilingMirror
                 return RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUndetermined, TargetUncheckedReason);
             }
 
-            if (documents.Any(IsSubmissionDocument) || documents.All(d => Aligned(d, targets)))
+            // Only a document that follows C moves (rule B): one filed on its own asks no right, because nothing is written to it.
+            var prior = PriorFiling.Of(_targetsBefore is null, _lookupsBefore, PriorOfMarker(
+                EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn))));
+            if (documents.Any(IsSubmissionDocument) || !documents.Any(d => !Aligned(d, targets) && Follows(d, prior)))
                 return null;
 
             return await RefuseUnlessCallerMayFileAsync(caller, targets, ct).ConfigureAwait(false);
@@ -666,39 +939,151 @@ public sealed class EmailDocumentFilingMirror
 
         /// <summary>
         /// The alignment (review M1 / M3), run once C's change is written — after its owner settled, or after anything after the
-        /// write failed (C as re-read then; review R1-1). Never throws. <see langword="false"/>: unfinished — C carries the marker
-        /// and the writer answers <c>refile_unfinished</c>.
+        /// write failed (C as re-read then; review R1-1). Only the email documents that follow C (uac-r2 gate F1) move; see the
+        /// class remarks. Never throws. <see langword="false"/>: unfinished — C carries the marker (or its marker could not be
+        /// read) and the writer answers <c>refile_unfinished</c>.
         /// </summary>
         public async Task<bool> AlignAsync()
         {
             var communicationId = _request.RecordId;
             var changed = new Dictionary<Guid, Entity>();
-            var findings = new PassFindings();
-            bool aligned;
+            var pass = new PassState();
+            bool? aligned;
             try
             {
                 // Review R1-K3: C's own stored Access Permission first, from the filing it holds now, so each document's value
                 // (refreshed as it moves; it reads C's) is never left above C's after a move from a Restricted record to a
-                // Standard one. Never throws.
+                // Standard one. Never throws. Marker condition 3: it is refreshed before the marker is set — and before the
+                // marker and C's row version are read, so the marker's conditional write is not refused by this refresh.
                 await _mirror._restamper.RefreshInheritedAccessPermissionAsync(
                     CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false);
 
-                aligned = await CallerMayFileAfterSuggestedAsync(communicationId).ConfigureAwait(false)
-                    && await _mirror.AlignPassesAsync(communicationId, _request.SecureExitCaller, changed, findings).ConfigureAwait(false);
+                await _mirror.ReadMarkerAsync(communicationId, pass).ConfigureAwait(false);
+                aligned = await RunAsync(communicationId, pass, changed).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 _mirror._logger.LogError(ex,
                     "Email-document mirror: the email documents of communication {CommunicationId} could not be read or re-filed.",
                     communicationId);
+                pass.Pending = null;
                 aligned = false;
             }
 
             IndexRefreshesPending = await _mirror.RefreshIndexesAsync(changed.Values).ConfigureAwait(false);
-            if (!aligned)
-                await _mirror.MarkPendingAsync(communicationId, findings).ConfigureAwait(false);
+            if (aligned is null)
+                return true;
 
-            return aligned;
+            ReportLeftAlone(communicationId, pass);
+            return await _mirror.SettleMarkerAsync(communicationId, pass, aligned.Value).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The alignment's decisions (uac-r2 gate F1 rules E and G). <see langword="null"/>: nothing to do — C's filing is the one
+        /// read before the write and either the write was not confirmed (it threw: it did not land, or moved nothing) or C carries
+        /// no marker; no document is read and the marker is untouched. Otherwise whether every document that may move is aligned.
+        /// </summary>
+        private async Task<bool?> RunAsync(Guid communicationId, PassState pass, Dictionary<Guid, Entity> changed)
+        {
+            if (_lookupsBefore is null)
+            {
+                // The resolver asks RefuseBeforeWriteAsync before every write that runs the alignment; without C's prior filing
+                // no document can be shown to follow C, so none moves.
+                _mirror._logger.LogWarning(
+                    "Email-document mirror: communication {CommunicationId}'s filing before its re-file is not known; no email document "
+                    + "is moved.", communicationId);
+                return null;
+            }
+
+            // Rule A: the prior filing, known before anything else is read (a marker set after a later read fault names it too).
+            pass.Prior = PriorFiling.Of(_targetsBefore is null, _lookupsBefore, pass.MarkerRead ? PriorOfMarker(pass.Marker) : []);
+
+            // K1 (rule G): C re-read after the write; it is aligned only when its filing changed (its lookups, or its effective
+            // targets — a Suggested filing confirmed), or when it carries a marker the write itself confirmed it may act on.
+            var communication = await _mirror._appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, CommunicationColumns, CancellationToken.None)
+                .ConfigureAwait(false);
+            var filingChanged =
+                !SameRecords(_lookupsBefore, EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All))
+                || !SameTargets(_targetsBefore, TargetsOf(communication));
+            if (!filingChanged
+                && (!ParentMoveWritten
+                    || (pass.MarkerRead && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)))
+            {
+                return null;
+            }
+
+            var person = _request.SecureExitCaller;
+            if (!await CallerMayFileAfterSuggestedAsync(communicationId).ConfigureAwait(false))
+            {
+                pass.Pending = null; // the documents were not read: the set is unknown (a first set is the capped overflow marker)
+                return false;
+            }
+
+            IReadOnlySet<Guid>? only = null;
+            if (person is null)
+            {
+                // Rule E: a pass with no person moves only what the marker lists, and nothing when the list is unknown.
+                if (!pass.MarkerRead || pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Invalid || pass.Marker.Overflow)
+                {
+                    _mirror._logger.LogError(
+                        "Email-document mirror: communication {CommunicationId} carries a retry marker that lists no documents ({State}); "
+                        + "a pass with no person moves none of its email documents and leaves the marker as it is.",
+                        communicationId, !pass.MarkerRead ? "unreadable" : pass.Marker.Overflow ? "overflow" : "invalid");
+                    pass.LeaveMarker = true;
+                    return false;
+                }
+
+                if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid)
+                    only = pass.Marker.Pending.ToHashSet();
+            }
+            else if (pass.MarkerRead && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+            {
+                // Its prior filing is unknown, so only what follows C's filing as read before the write moves; the marker stays.
+                _mirror._logger.LogError(
+                    "Email-document mirror: communication {CommunicationId} carries a retry marker this mirror cannot read; it is left "
+                    + "as it is.", communicationId);
+                pass.LeaveMarker = true;
+            }
+
+            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, only, person, changed, pass).ConfigureAwait(false);
+        }
+
+        /// <summary>Rule C: the documents left where they are, reported (ids) and logged at Information (count and ids).</summary>
+        private void ReportLeftAlone(Guid communicationId, PassState pass)
+        {
+            DocumentsFiledOnTheirOwn = pass.FiledOnTheirOwn.OrderBy(id => id).ToArray();
+            DocumentsNotWritable = pass.NotWritable.OrderBy(id => id).ToArray();
+            if (DocumentsFiledOnTheirOwn.Count > 0)
+            {
+                _mirror._logger.LogInformation(
+                    "Email-document mirror: {Count} email document(s) of communication {CommunicationId} are filed on their own and were "
+                    + "left where they are: {DocumentIds}.",
+                    DocumentsFiledOnTheirOwn.Count, communicationId, string.Join(",", DocumentsFiledOnTheirOwn));
+            }
+
+            if (DocumentsNotWritable.Count > 0)
+            {
+                _mirror._logger.LogInformation(
+                    "Email-document mirror: {Count} email document(s) of communication {CommunicationId} may not be written by the person "
+                    + "re-filing it and were left where they are: {DocumentIds}.",
+                    DocumentsNotWritable.Count, communicationId, string.Join(",", DocumentsNotWritable));
+            }
+        }
+
+        private static bool SameRecords(IReadOnlyList<EntityReference> before, IReadOnlyList<EntityReference> after) =>
+            before.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
+                .SetEquals(after.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)));
+
+        private static bool SameTargets(
+            IReadOnlyDictionary<string, EntityReference?>? before, IReadOnlyDictionary<string, EntityReference?>? after)
+        {
+            if (before is null || after is null)
+                return before is null && after is null;
+
+            return EmailDocumentFilingMap.OwnedColumns.All(column =>
+                ((before.TryGetValue(column, out var b) ? b?.Id : null) ?? Guid.Empty)
+                == ((after.TryGetValue(column, out var a) ? a?.Id : null) ?? Guid.Empty));
         }
 
         /// <summary>

@@ -583,6 +583,10 @@ public sealed class DocumentRefileCaller
     /// re-file follows a person's re-file of the communication (<see cref="FollowingRefileBy"/>).
     /// <b>Limit (K2):</b> this cannot check that <paramref name="appOnlyDataverse"/> is the app-only seam; the writer's wiring
     /// (task 154's mirror) must pass the app-only <see cref="IGenericEntityService"/>.
+    /// <b>Which documents</b> (uac-r2 gate F1): this core checks only that the document is the communication's and the targets
+    /// are its stored records. Whether the document FOLLOWS the communication — every record it is filed to is one the
+    /// communication was filed to before the move, and a person re-filing it may write it — is the writer's decision
+    /// (<c>EmailDocumentFilingMirror.Follows</c>); a document filed on its own never reaches this core.
     /// </summary>
     /// <param name="filingGoverning">Option A: the communication's governing record as the writer read it from the server
     /// (<see cref="FilingGoverning"/>); <c>null</c> when it has none, and then no direct column is set.</param>

@@ -432,7 +432,9 @@ public static class DocumentAssociationMap
 
 /// <summary>
 /// THE mapping from an email communication's filing to its email documents' record lookups (spaarkeai-word-add-in-r1 task 154,
-/// invariant E-1: every email document of a communication carries the communication's filing). Option A (owner 2026-12-05;
+/// invariant E-1: every email document of a communication that FOLLOWS it carries the communication's filing — uac-r2 gate F1:
+/// a document follows when every record it is filed to, in any of the <see cref="OwnedColumns"/>, is one the communication was
+/// filed to before the move; one filed on its own elsewhere is never written by the mirror). Option A (owner 2026-12-05;
 /// supersedes the 2026-12-04 related-only rule): the communication's GOVERNING record (<c>GoverningOf</c>: the record
 /// D-218's archive link links — the first of its records, primary first and then in <c>RegardingFieldMap.All</c> order, that
 /// <see cref="DocumentAssociationMap"/> maps) goes to the column that map gives it. That is the DIRECT lookup of its table
