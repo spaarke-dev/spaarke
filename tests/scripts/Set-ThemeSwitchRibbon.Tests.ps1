@@ -146,6 +146,8 @@ Describe 'the Theme switch definition (acceptance: two locations, Light and Dark
         @{ Name = 'a switch with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeMenu16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
         @{ Name = 'a menu choice with no modern icon'; Old = ' ModernImage="$webresource:sprk_ThemeDark16.svg"'; New = ''; Expect = 'no $webresource: ModernImage' }
         @{ Name = 'a named modern icon'; Old = 'ModernImage="$webresource:sprk_ThemeLight16.svg"'; New = 'ModernImage="Permissions"'; Expect = 'no $webresource: ModernImage' }
+        @{ Name = 'a switch with no Sequence of its own'; Old = 'Id="sprk.ThemeSwitch.{table}.Form.Flyout" Sequence="1000"'; New = 'Id="sprk.ThemeSwitch.{table}.Form.Flyout"'; Expect = "must carry its CustomAction's Sequence" }
+        @{ Name = 'a switch whose Sequence differs from its CustomAction'; Old = 'Id="sprk.ThemeSwitch.{table}.Grid.Flyout" Sequence="1000"'; New = 'Id="sprk.ThemeSwitch.{table}.Grid.Flyout" Sequence="5"'; Expect = "must carry its CustomAction's Sequence" }
         @{ Name = 'a choice that does not pass the form'; Old = "<StringParameter Value=`"dark`" />`n          <CrmParameter Value=`"PrimaryControl`" />"; New = '<StringParameter Value="dark" />'; Expect = 'must pass exactly the theme and then CrmParameter PrimaryControl' }
         @{ Name = 'a choice that passes the grid instead of the form'; Old = '<CrmParameter Value="PrimaryControl" />'; New = '<CrmParameter Value="SelectedControl" />'; Expect = 'must pass exactly the theme and then CrmParameter PrimaryControl' }
     ) {
@@ -534,6 +536,8 @@ Describe 'command-bar change kinds (one fixture and test per kind; the input tas
         $action.GetAttribute('Sequence') | Should -Be '60'
         $flyout = $action.SelectSingleNode('.//*[local-name()="FlyoutAnchor"]')
         $flyout.GetAttribute('Id') | Should -Be $menu
+        # the menu button carries the position itself: the modern bar orders by the control's Sequence (Project form, 2026-12-06)
+        $flyout.GetAttribute('Sequence') | Should -Be '60'
         $flyout.GetAttribute('ModernImage') | Should -Be 'Add'
         $flyout.GetAttribute('LabelText') | Should -Be "`$LocLabels:$menu.Label"
         $flyout.SelectSingleNode('Menu').GetAttribute('Id') | Should -Be "$menu.Menu"

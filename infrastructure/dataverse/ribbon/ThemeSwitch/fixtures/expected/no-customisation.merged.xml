@@ -4,7 +4,7 @@
   <CustomActions>
     <CustomAction Id="sprk.ThemeSwitch.sprk_project.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_project.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_project.Grid.Flyout" Command="sprk.ThemeSwitch.sprk_project.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_project.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_project.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.sprk_project.Grid.Menu">
             <MenuSection Id="sprk.ThemeSwitch.sprk_project.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_project.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.sprk_project.Grid.Controls">
@@ -18,7 +18,7 @@
     </CustomAction>
     <CustomAction Id="sprk.ThemeSwitch.sprk_project.Form.CustomAction" Location="Mscrm.Form.sprk_project.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_project.Form.Flyout" Command="sprk.ThemeSwitch.sprk_project.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_project.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_project.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_project.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
           <Menu Id="sprk.ThemeSwitch.sprk_project.Form.Menu">
             <MenuSection Id="sprk.ThemeSwitch.sprk_project.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_project.Section.Title" Sequence="10" DisplayMode="Menu16">
               <Controls Id="sprk.ThemeSwitch.sprk_project.Form.Controls">

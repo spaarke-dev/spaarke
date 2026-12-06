@@ -255,6 +255,10 @@ function Test-ThemeSwitchFragment([xml] $Fragment, [string] $Table) {
         if (-not $rule -or $rule.GetAttribute('FunctionName') -ne 'Spaarke.Theme.isEnabled' -or $rule.GetAttribute('Library') -ne '$webresource:sprk_ThemeMenu.js') {
             $failures.Add("flyout $($flyout.GetAttribute('Id')) has no Spaarke.Theme.isEnabled enable rule")
         }
+        # The modern bar orders a control by its own Sequence; one without falls back to file order (041, 2026-12-06: the Project
+        # form's Create menu showed after Upload Documents). The switch carries its CustomAction's Sequence itself.
+        $ownerAction = $flyout.SelectSingleNode('ancestor::*[local-name()="CustomAction"][1]')
+        if (-not $ownerAction -or $flyout.GetAttribute('Sequence') -cne $ownerAction.GetAttribute('Sequence')) { $failures.Add("flyout $($flyout.GetAttribute('Id')) must carry its CustomAction's Sequence (found '$($flyout.GetAttribute('Sequence'))')") }
         # The modern command bar draws only ModernImage; without one it shows a puzzle-piece placeholder (041, 2026-12-05).
         foreach ($c in @($flyout) + $buttons) {
             if (-not $c.GetAttribute('ModernImage').StartsWith('$webresource:', [StringComparison]::Ordinal)) { $failures.Add("$($c.GetAttribute('Id')) has no `$webresource: ModernImage; the modern command bar would show a placeholder icon") }
@@ -422,7 +426,7 @@ function Invoke-GroupChange([System.Xml.XmlElement] $Root, [System.Xml.XmlElemen
         $images = if ("$($menu.icon)".StartsWith('$webresource:', [StringComparison]::Ordinal)) { " Image16by16=`"$icon`" Image32by32=`"$icon`"" } else { " ModernImage=`"$icon`"" }
     }
     $action = ('<CustomAction Id="{id}.CustomAction" Location="{location}" Sequence="{sequence}"><CommandUIDefinition>' +
-        '<FlyoutAnchor Id="{id}" Command="{id}.Command" LabelText="$LocLabels:{id}.Label" Alt="$LocLabels:{id}.Label" ToolTipTitle="$LocLabels:{id}.Label"{images} PopulateDynamically="false" TemplateAlias="o1">' +
+        '<FlyoutAnchor Id="{id}" Sequence="{sequence}" Command="{id}.Command" LabelText="$LocLabels:{id}.Label" Alt="$LocLabels:{id}.Label" ToolTipTitle="$LocLabels:{id}.Label"{images} PopulateDynamically="false" TemplateAlias="o1">' +
         '<Menu Id="{id}.Menu"><MenuSection Id="{id}.Section" Sequence="10" DisplayMode="Menu16"><Controls Id="{id}.Controls" /></MenuSection></Menu>' +
         '</FlyoutAnchor></CommandUIDefinition></CustomAction>').Replace('{id}', $menuId).Replace('{location}', (ConvertTo-XmlText $menu.location)).Replace('{sequence}', (ConvertTo-XmlText $menu.sequence)).Replace('{images}', $images)
     $command = '<CommandDefinition Id="{id}.Command"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>'.Replace('{id}', $menuId)
