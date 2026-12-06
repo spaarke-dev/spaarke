@@ -53,6 +53,11 @@ public sealed partial class DataverseWebApiPolicySeederTests
     // Policy ids of the embedded definitions.
     private static readonly Guid TaskOverdue = Guid.Parse("00000000-0000-4000-8000-000000006101");
     private static readonly Guid MatterNoBudget = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET").PolicyId;
+    private static readonly Guid CommitBudget = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-COMMIT-BUDGET").PolicyId;
+
+    // The two triage categories POL-COMMIT-BUDGET's rule names by id (fixed-id rows of the reference-data seed, ISS-039).
+    private static readonly Guid CommitBudgetFeeChange = Guid.Parse("8b62dd84-1fbc-f111-aaaf-3833c5e9614d");
+    private static readonly Guid CommitBudgetScopeChange = Guid.Parse("8d62dd84-1fbc-f111-aaaf-3833c5e9614d");
 
     // ======================= create path =======================
 
@@ -1061,6 +1066,58 @@ public sealed partial class DataverseWebApiPolicySeederTests
             .And.HaveCount(8, "sprk_event, sprk_workassignment, sprk_todo, sprk_servicerequest, sprk_matter, sprk_budget, sprk_communication, sprk_budgetrevision");
     }
 
+    // ISS-071 (#3755): a row the rule names by id must exist on the stamp.
+
+    [Theory]
+    [InlineData("8b62dd84-1fbc-f111-aaaf-3833c5e9614d")]
+    [InlineData("8d62dd84-1fbc-f111-aaaf-3833c5e9614d")]
+    public async Task ISS071_ATriageCategoryTheCommitBudgetRuleNames_IsMissing_ThePolicyIsCreatedDisabled_NamingTheRow(string missingId)
+    {
+        var fake = new FakeDataverse();
+        fake.TriageCategories.Remove(Guid.Parse(missingId));
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain(
+            $"POL-COMMIT-BUDGET created disabled: sprk_communication.sprk_triagecategory names sprk_triagecategory row {missingId}, which is missing");
+        PolicyPost(fake, CommitBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeFalse();
+        fake.Policies[CommitBudget]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse();
+        // Only that policy: every other one reads nothing missing.
+        fake.Policies.Values.Count(p => p["sprk_enabled"]!.GetValue<bool>()).Should().Be(7);
+        fake.Policies.Should().HaveCount(8);
+    }
+
+    [Fact]
+    public async Task ISS071_BothTriageCategoriesPresent_TheCommitBudgetPolicyIsCreatedEnabled_AndTheRowsAreAskedForByTheirIds()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        PolicyPost(fake, CommitBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
+        result.Diagnostic.Should().NotContain("POL-COMMIT-BUDGET created disabled");
+        var rowRead = fake.Requests.Should().ContainSingle(r => r.Method == "GET" && r.Path.EndsWith("/sprk_triagecategories", StringComparison.Ordinal)).Which;
+        rowRead.Query.Should().Contain($"sprk_triagecategoryid eq {CommitBudgetFeeChange:D}").And.Contain($"sprk_triagecategoryid eq {CommitBudgetScopeChange:D}");
+    }
+
+    [Fact]
+    public async Task ISS071_ATriageCategoryRowReadFailure_FailsTheSeed_NeverASilentDisable()
+    {
+        var fake = new FakeDataverse();
+        fake.FailGets["/sprk_triagecategories"] = HttpStatusCode.Forbidden;
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("sprk_triagecategories").And.Contain("403");
+        fake.Policies.Should().NotContainKey(CommitBudget);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.Forbidden)]
@@ -1208,6 +1265,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
         /// <summary>Tables the stamp lacks: their attribute metadata answers 404.</summary>
         public HashSet<string> MissingTables { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// ISS-071: the triage-category rows the stamp holds (the reference-data seed's fixed ids). POL-COMMIT-BUDGET's rule names two
+        /// of them through sprk_communication.sprk_triagecategory, the only lookup a rule filters by id.
+        /// </summary>
+        public HashSet<Guid> TriageCategories { get; } = [CommitBudgetFeeChange, CommitBudgetScopeChange];
+
         /// <summary>When set, a created sprk_policy row stores this sprk_enabled whatever the POST said (a service default overriding it).</summary>
         public bool? EnabledOnCreateOverride { get; set; }
 
@@ -1311,6 +1374,28 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
                 var present = RuleReads().GetValueOrDefault(table, []).Concat([table + "id"]).Where(c => !MissingColumns.Contains($"{table}.{c}"));
                 return Ok(new JsonObject { ["value"] = new JsonArray(present.Select(c => (JsonNode)new JsonObject { ["LogicalName"] = c }).ToArray()) }.ToJsonString());
+            }
+
+            var relationships = RelationshipsPath().Match(path);
+            if (relationships.Success)
+            {
+                var referencing = ReferencingAttribute().Match(query).Groups[1].Value;
+                var lookups = relationships.Groups[1].Value == "sprk_communication" && referencing == "sprk_triagecategory"
+                    ? new JsonArray(new JsonObject { ["ReferencedEntity"] = "sprk_triagecategory", ["ReferencedAttribute"] = "sprk_triagecategoryid" })
+                    : [];
+                return Ok(new JsonObject { ["value"] = lookups }.ToJsonString());
+            }
+
+            if (path.EndsWith("EntityDefinitions(LogicalName='sprk_triagecategory')", StringComparison.Ordinal))
+            {
+                return Ok(new JsonObject { ["EntitySetName"] = "sprk_triagecategories" }.ToJsonString());
+            }
+
+            if (path.EndsWith("/sprk_triagecategories", StringComparison.Ordinal))
+            {
+                var asked = FilterId().Matches(query).Select(m => Guid.Parse(m.Groups[1].Value));
+                return Rows(asked.Where(TriageCategories.Contains)
+                    .Select(id => new JsonObject { ["sprk_triagecategoryid"] = id.ToString("D") }).ToList());
             }
 
             var metadata = MetadataPath().Match(path);
@@ -1509,6 +1594,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         [GeneratedRegex(@"eq ([0-9a-fA-F-]{36})")]
         private static partial Regex FilterId();
+
+        [GeneratedRegex(@"EntityDefinitions\(LogicalName='(\w+)'\)/ManyToOneRelationships$")]
+        private static partial Regex RelationshipsPath();
+
+        [GeneratedRegex(@"ReferencingAttribute eq '(\w+)'")]
+        private static partial Regex ReferencingAttribute();
 
         [GeneratedRegex(@"/(?<table>sprk_policies|sprk_policyversions)\((?<id>[0-9a-fA-F-]{36})\)$")]
         private static partial Regex PatchTarget();
