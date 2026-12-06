@@ -681,7 +681,7 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** A red external-spa suite hides real regressions.
 
-**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
+**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: **Done** 2026-12-06: PR #3815 merged (713b442d4e). Cause: the tests' `useExternalContext` mock built a fresh context object on every render, so the dashboard's `[context]` effects re-fetched in a loop (4-6 loads instead of 1). The fix gives one stable mock in the three dashboard test files and adds load-once guards. Test-only. Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
 ## D-57 — External SPA: the Documents tab leaves out documents on the caller's service requests (https://github.com/spaarke-dev/spaarke/issues/3734)
 
 **Found.** 2026-12-05, by the owner on dev while retesting #3713 (a requester's two service requests carry returned documents; the Documents tab shows only two matter documents).
