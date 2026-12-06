@@ -1274,6 +1274,11 @@ internal static class InheritedAccessPermission
     /// <c>RecordTableRule.MappingProtectedColumns</c>. A field-mapping PUSH to existing rows refuses such a rule at rule selection, by
     /// this refusal as <see cref="WriteIdentity.AppOnly"/> (DI-053, <c>PushRuleSelection.TypedWriterTargetRefusal</c>): a rule is
     /// configuration, so no field-mapping rule writes a column of this registry on any surface.</item>
+    /// <item>ebilling-r1 task 197 (#2274). <c>sprk_ruleset</c>: its firm-visibility columns <c>sprk_visibletofirms</c>,
+    /// <c>sprk_scope</c> (<see cref="Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn"/>) and <c>sprk_firm</c> join
+    /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
+    /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
+    /// not ask this refusal. A rule set's other columns are ordinary data.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1411,6 +1416,14 @@ internal static class InheritedAccessPermission
                 "sprk_lane",
                 "sprk_policy",
                 "sprk_policyversion",
+            },
+            // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set. Typed writers
+            // only (RuleSetService, ProcedureService, ProcedureAssignmentService, through IGenericEntityService, not these paths).
+            [Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "sprk_visibletofirms",
+                Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn,
+                "sprk_firm",
             },
         };
 
