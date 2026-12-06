@@ -24,10 +24,10 @@
 | 022 | G1-NDA runs: pilots, full runs and verdict | 3 | ✅ [done] | 003, 020 | Group C | sonnet / high | STANDARD |
 | 023 | G5 routing runs and G2 checks | 3 | ✅ [done] | 020 | Group C | sonnet / high | STANDARD |
 | 024 | G6 coexistence runs; results to accelerator-r1 | 3 | ✅ [done] | 005 | Group C | sonnet / high | STANDARD |
-| 025 | Cowork patent-drafting spike | 3 | 🔄 [wip] | 006 | Group C | sonnet / high | STANDARD |
+| 025 | Cowork patent-drafting spike (transferred 2026-12-06 to `specialist-legal-agents-patents-r3`) | 3 | ⏸️ [deferred] | 006 | Group C | sonnet / high | STANDARD |
 | 026 | G1-PAT repeat for variants still in contention | 3 | ✅ [done] | 022 | alone | sonnet / high | STANDARD |
-| 030 | Go/no-go record: phase0/G1-decision.md | 4 | 🔄 [wip] | 007, 021, 022, 023, 024, 025, 026 | alone | opus / high | STANDARD |
-| 031 | Clean-up: tenant, DEV and inventory | 4 | 🔲 [open] | 030 | alone | sonnet / high | STANDARD |
+| 030 | Go/no-go record: phase0/G1-decision.md | 4 | ✅ [done] | 007, 021, 022, 023, 024, 025, 026 | alone | opus / high | STANDARD |
+| 031 | Clean-up: tenant, DEV and inventory | 4 | 🔄 [wip] | 030 | alone | sonnet / high | STANDARD |
 | 090 | Phase 0 wrap-up | Wrap-up | 🔲 [open] | all | alone | sonnet / high | STANDARD |
 
 Phase 0 merges no product code. Only task 011 writes code, on branch `spike/specialist-agents-phase0`, which is never merged. Every other task writes only under `projects/specialist-legal-agents-r1/`. No task touches `.claude/`.

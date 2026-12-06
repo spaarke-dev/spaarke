@@ -4,7 +4,7 @@
     <title>Clean-up: tenant, DEV and inventory</title>
     <phase>4 Decision and clean-up</phase>
     <gate>after 030</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 4 deployment-touching clean-up with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>

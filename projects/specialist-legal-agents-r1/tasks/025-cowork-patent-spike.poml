@@ -4,7 +4,7 @@
     <title>Cowork patent-drafting spike</title>
     <phase>3 Test runs</phase>
     <gate>after 006</gate>
-    <status>in-progress</status>
+    <status>deferred</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 3 integration testing with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -73,7 +73,7 @@
     <criterion testable="true">The skill upload has an R4 row quoted.</criterion>
   </acceptance-criteria>
 
-  <notes>See spec.md for the FR this task implements.</notes>
+  <notes>Deferred 2026-12-06 (owner: close Phase 0 now): this spike transfers to the child project specialist-legal-agents-patents-r3, where it is the first input. The package phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip was built and never uploaded. See spec.md for the FR this task implements.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
