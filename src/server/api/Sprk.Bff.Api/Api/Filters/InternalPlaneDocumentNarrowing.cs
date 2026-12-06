@@ -113,26 +113,13 @@ internal static class InternalPlaneDocumentNarrowing
             var results = await batch.AuthorizeManyAsync(
                 userId, documentIds.Select(id => id.ToString()).ToList(), operation, userAccessToken,
                 httpContext.TraceIdentifier, ct).ConfigureAwait(false);
-            if (results.Count != documentIds.Count)
+            var decision = FirstDenyElseFirstAllow(results, documentIds.Count);
+            if (decision is { IsAllowed: false })
             {
-                // Never reached (one result per id by construction); a partial answer is never an allow.
-                return new AuthorizationResult
-                {
-                    IsAllowed = false,
-                    ReasonCode = AuthorizationResult.SystemFailureReasonCode,
-                    RuleName = "SystemError",
-                };
+                return decision;
             }
 
-            foreach (var result in results)
-            {
-                if (!result.IsAllowed)
-                {
-                    return result;
-                }
-
-                allowed ??= result;
-            }
+            allowed = decision;
         }
         else
         {
@@ -168,6 +155,41 @@ internal static class InternalPlaneDocumentNarrowing
         }
 
         return new AuthorizationResult { IsAllowed = false, ReasonCode = HiddenReasonCode, RuleName = HiddenRuleName };
+    }
+
+    /// <summary>
+    /// The one answer for a batch of root-grant results (<see cref="AuthorizationService.AuthorizeManyAsync"/>), the same
+    /// the per-id loop of <see cref="AuthorizeDocumentsAsync"/> gives: the first deny in input order, else the first allow;
+    /// <see langword="null"/> when there are no results and none were expected. A batch that does not answer for every id
+    /// (<paramref name="results"/> not <paramref name="expectedCount"/> long) is denied as a system failure: a partial answer
+    /// is never an allow. The production batch answers once per id by construction, so that branch is reachable only from a
+    /// test (mutation alert #1821).
+    /// </summary>
+    internal static AuthorizationResult? FirstDenyElseFirstAllow(IReadOnlyList<AuthorizationResult> results, int expectedCount)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        if (results.Count != expectedCount)
+        {
+            return new AuthorizationResult
+            {
+                IsAllowed = false,
+                ReasonCode = AuthorizationResult.SystemFailureReasonCode,
+                RuleName = "SystemError",
+            };
+        }
+
+        AuthorizationResult? allowed = null;
+        foreach (var result in results)
+        {
+            if (!result.IsAllowed)
+            {
+                return result;
+            }
+
+            allowed ??= result;
+        }
+
+        return allowed;
     }
 
     /// <summary>
