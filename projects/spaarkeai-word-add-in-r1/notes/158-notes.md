@@ -48,3 +48,12 @@ The POML has two sets of requirements that cannot both hold.
 - The external-access owner's OK is still required before Apply (S18).
 
 After the owner chooses, uac-r2 reviews the choice, because F1 is their gate.
+
+## 2. Owner rulings (2026-12-06)
+
+The owner chose all three recommendations:
+1. **Option A.** The writers that change C's filing without `ReparentAsync` run 154's mirror session.
+2. **Backfill: fill empty only.**
+3. **AC1 is dropped.** A document whose filing was edited directly is left and counted.
+
+Recorded in the project `CLAUDE.md` decision log. Next: uac-r2 reviews the design (F1 is their gate), then implementation.
