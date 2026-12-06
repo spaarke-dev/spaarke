@@ -511,3 +511,7 @@ Fix of the placement unit lookup (branch fix/uac-191e-placement-unit-guard). The
 - **Team count, or a role on the team:** REVOKES ONLY, meaning only the revokes a normal pass would make (a row the predicate still shows keeps its External-team share). External-team share revokes run when exactly one default team is identified, and flagged users' own share revokes always run. The job reports Incomplete, not ok. No grant and no re-own; the status is Incomplete, with an Error each pass. Revoking is the safe direction; stopping revokes too would leave stale external access in place until an administrator fixed the unit.
 - **Record ownership:** a flagged creator is refused (ActingUserUnresolved) when the configured customer unit is one of the External unit's candidates.
 - **Census:** it keeps grading every other drift against the candidate unit, so one problem never hides the rest.
+
+## K8: a service request's requester sees the emails filed to their request (owner, 2026-12-06)
+
+Raised at the uac-r2 access gate of #3777 (word-add-in task 154). Owner ruling, confirmed in uac-r2: "Yes requester should be able to see email and attachments." A service request's requester sees the .eml and the attachments of emails filed to their request (through `sprk_relatedservicerequest`). Every existing veto still applies (deny list, Restricted, Secure, internal-only). The behaviour that shipped in #3777 (18c8aa0d1c) stands; no code change.
