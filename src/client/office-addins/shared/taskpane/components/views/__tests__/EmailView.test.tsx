@@ -470,6 +470,49 @@ describe('templates and AI draft', () => {
     expect(await screen.findByText('Could not apply the template.')).toBeInTheDocument();
   });
 
+  // word-add-in-r1 (PR #3827): the template's merge fields come from the record the document is filed to. The pane
+  // makes that record the first association, and the render names it as regarding. Without a record, it names none.
+  it.each([
+    ['a filed record → the render names it as regarding', true],
+    ['no filed record → the render names no regarding', false],
+  ])('%s', async (_label, filed) => {
+    let renderBody: Record<string, unknown> | undefined;
+    routeFetch({
+      '/api/communications/templates': async () =>
+        fakeResponse(200, { templates: [{ id: 't-1', name: 'Engagement letter' }], truncated: false }),
+    });
+    const listAndSend = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === `${BFF}/api/communications/template/render`) {
+        renderBody = JSON.parse(String(init?.body));
+        return Promise.resolve(fakeResponse(200, { subject: 'Engagement', body: '<p>Hi</p>', isHtml: true }));
+      }
+      return listAndSend(url, init);
+    });
+    renderView(filed ? {} : { relatedRecord: null });
+    await screen.findByRole('region', { name: 'Email composer' });
+    await openTemplates();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Engagement letter' }));
+    });
+    const confirm = screen.queryByRole('alertdialog', { hidden: true });
+    if (confirm) {
+      await act(async () => {
+        fireEvent.click(within(confirm).getByRole('button', { name: 'Apply', hidden: true }));
+      });
+    }
+
+    await waitFor(() => expect(renderBody).toBeDefined());
+    expect(renderBody!['templateId']).toBe('t-1');
+    if (filed) {
+      expect(renderBody).toMatchObject({ regardingEntityType: 'sprk_matter', regardingRecordId: REC });
+    } else {
+      expect(renderBody!['regardingEntityType']).toBeUndefined();
+      expect(renderBody!['regardingRecordId']).toBeUndefined();
+    }
+  });
+
   it('an AI draft that gets no response raises no send banner', async () => {
     routeFetch({ '/api/communications/draft': () => Promise.reject(new TypeError('Failed to fetch')) });
     renderView();
