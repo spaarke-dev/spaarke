@@ -256,6 +256,16 @@ public static class AnalysisServicesModule
         // hoist reconciles code with the documented intent.
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam, Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>();
 
+        // GitHub #1548 (D-98) — the recipient access check every appnotification write through NotificationActionCore passes
+        // (the CreateNotification executor's single and per-item paths, and IActionSeam above). UNCONDITIONAL, like the seam
+        // that resolves it (§10 F.1): its dependencies are AddExternalAccess's (CallerRecordAccessProbe, SecureShareNoAccessGuard,
+        // INoAccessListReader, ExternalParticipationService, AppOnlyExternalVisibility; unconditional in Program.cs),
+        // AddNotificationsModule's ISystemUserIdentityResolver (unconditional), AddCoreAncestorResolver (above, unconditional)
+        // and IGenericEntityService. SCOPED: the guard and the visibility seam are scoped, and its memo must last one run only;
+        // the singleton executor and seam each resolve it from a scope of their own (NotificationRecipientAccessLease).
+        // Concrete (ADR-010: one implementation). §11 justification: the class's own doc comment.
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
+
         var documentIntelligenceEnabled = configuration.GetValue<bool>("DocumentIntelligence:Enabled");
         if (documentIntelligenceEnabled)
         {

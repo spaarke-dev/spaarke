@@ -67,7 +67,10 @@ public sealed class ActionSeam : IActionSeam
         if (invalid is not null)
             return new CreateNotificationResult(false, null, false, invalid);
 
-        var core = new NotificationActionCore(_entityService, _logger);
+        // #1548: the same recipient access check the executor runs, from a scope of this call's own (opened only when the
+        // notification names a regarding record).
+        using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
+        var core = new NotificationActionCore(_entityService, recipientAccess.Get, _logger);
         var result = await core.CreateAsync(
             new NotificationActionInput(
                 Title: request.Title,

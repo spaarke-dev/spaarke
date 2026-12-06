@@ -68,23 +68,67 @@ internal sealed class NotificationActionCore
     private const int ToastTypeHidden = Sprk.Bff.Api.Services.AppNotificationOptions.ToastType.Hidden;
 
     private readonly IGenericEntityService _entityService;
+    private readonly Func<NotificationRecipientAccess> _recipientAccess;
     private readonly ILogger _logger;
 
-    public NotificationActionCore(IGenericEntityService entityService, ILogger logger)
+    /// <param name="recipientAccess">#1548: the run's recipient check (<see cref="NotificationRecipientAccessLease.Get"/>), asked
+    /// only for a notification that names a regarding record. Required, so no write path can skip it.</param>
+    public NotificationActionCore(
+        IGenericEntityService entityService,
+        Func<NotificationRecipientAccess> recipientAccess,
+        ILogger logger)
     {
         _entityService = entityService;
+        _recipientAccess = recipientAccess;
         _logger = logger;
     }
 
     /// <summary>
-    /// Runs the idempotency check (skip-if-unread-duplicate by recipient + regarding + category) and,
-    /// when not a duplicate, builds + creates the appnotification. Returns a skipped result or the
-    /// created id.
+    /// Runs the recipient access check (#1548), then the idempotency check (skip-if-unread-duplicate by
+    /// recipient + regarding + category) and, when not a duplicate, builds + creates the appnotification.
+    /// Returns a skipped result or the created id.
     /// </summary>
     public async Task<NotificationActionResult> CreateAsync(
         NotificationActionInput input,
         CancellationToken cancellationToken)
     {
+        // #1548 (D-98): the regarding record is named to the recipient only when the recipient could read it (Dataverse Read
+        // for the recipient, no No Access entry on it or its governing record, and THE external visibility predicate for a
+        // recipient flagged external). Every write through this core passes here, item by item. Fail closed: a check that
+        // cannot be made skips the notification.
+        // A notification with NO regarding record is unchanged: it carries no record id or type to check, so nothing here
+        // names a record (a caller that puts a record's text in the title or body without a regarding record is outside this
+        // check, and every shipped notification playbook sets one).
+        if (input.RegardingId is { } regardingId)
+        {
+            bool mayName;
+            try
+            {
+                mayName = await _recipientAccess()
+                    .MayNameRecordAsync(input.RecipientId, input.RegardingType, regardingId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // The check itself never throws; this is the check not being resolvable at all.
+                _logger.LogWarning(
+                    "CreateNotification skipped — the recipient access check for user {UserId}, regarding {RegardingId} could not " +
+                    "run ({ExceptionType}); fail closed",
+                    input.RecipientId,
+                    regardingId,
+                    ex.GetType().Name);
+                mayName = false;
+            }
+
+            if (!mayName)
+            {
+                return new NotificationActionResult(
+                    NotificationId: null,
+                    Skipped: true,
+                    SkipReason: NotificationRecipientAccess.SkipReason);
+            }
+        }
+
         // Idempotency check: query for existing unread notification with same user + regarding + category
         if (input.RegardingId.HasValue && !string.IsNullOrWhiteSpace(input.Category))
         {

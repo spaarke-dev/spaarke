@@ -59,6 +59,7 @@ public class CreateNotificationNodeExecutorSeamTests
         _executor = new CreateNotificationNodeExecutor(
             new TemplateEngine(NullLogger<TemplateEngine>.Instance),
             _entityServiceMock.Object,
+            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Allowing().Object),
             NullLogger<CreateNotificationNodeExecutor>.Instance);
     }
 
