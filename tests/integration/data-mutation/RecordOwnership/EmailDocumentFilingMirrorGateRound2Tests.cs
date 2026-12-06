@@ -2,16 +2,19 @@
 //   - Category: `data-mutation`
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 154, uac-r2 gate round 2 on 9499d6d1ae — "follows C" reads every filing link
-//     of a document, not only the columns the mapping owns (F-1).
+//     of a document, not only the columns the mapping owns (F-1); a re-file with no person moves only the documents that held
+//     C's filing before the write and those its marker lists (F-2, F-3).
 //
 // The REAL resolver, mirror, restamper and reconciler over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's
 // rights are the only doubles, ADR-038 §4).
 
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
 
@@ -27,6 +30,10 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
     private static readonly Guid OtherRecord = Guid.Parse("15415415-0000-4000-8000-000000000402");
 
     private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
+
+    /// <summary>A marker C holds, as the mirror writes it.</summary>
+    private static string MarkerOf(Guid[] prior, Guid[] pending) => EmailDocumentFilingPendingMarker.Serialize(
+        new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), prior.Select(MatterRef), pending, null).Value!;
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // F-1: every filing link counts
@@ -74,5 +81,74 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
                         && q.Criteria.Conditions.Any(c => c.AttributeName is "sprk_relatedcommunication" or "sprk_parentdocument"))
             .Should().NotBeEmpty()
             .And.OnlyContain(q => q.ColumnSet.Columns.Contains(column));
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // F-2: a pass with no person and no marker moves only what held C's filing before the write
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task APersonWhoMayNotWriteADocument_LeavesIt_AndALaterReFileWithNoPersonDoesNotLaunderIt()
+    {
+        // F-2: P re-files C (adds project X, keeps matter A) and lacks Write on D (the attachment), so D stays on A with no
+        // marker. A later re-file with no person moves C A → B: C's prior filing {A, X} covers D, but D did not hold C's filing
+        // ({A direct, X related}) before that write, and no marker lists it. D is left where it is, with no write.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        var first = await world.RefileAsync(
+            RefileOf(world.Caller(ReadAndAppendTo, null, Attachment), ("sprk_regardingproject", ProjectRef(Project))));
+        first.DocumentFilingUnfinished.Should().BeFalse();
+        first.EmailDocumentsNotWritable.Should().Equal(Attachment);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("a document the person may not write is never pending");
+        var version = world.Directory.Version("sprk_document", Attachment);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        Held(world.Row(Attachment), "sprk_matter").Should().Be(OldMatter, "no person vouched for it");
+        world.Row(Attachment).Attributes.ContainsKey("sprk_relatedproject").Should().BeFalse();
+        world.Directory.Version("sprk_document", Attachment).Should().Be(version, "no write of any kind reaches the document");
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().Equal(Attachment);
+        answer.EmailDocumentsFiledOnTheirOwn.Should().BeEmpty();
+        foreach (var document in new[] { Eml, SavedAttachment })
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter, "a document on C's filing before the write follows it");
+            Held(world.Row(document), "sprk_relatedproject").Should().Be(Project);
+        }
+
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("nothing it may move is pending");
+        world.MirrorLog.Entries.Should().Contain(e =>
+            e.Level == LogLevel.Information && e.Message.Contains("re-file with no person") && e.Message.Contains(Attachment.ToString()));
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // F-3: a pass with no person and a valid marker also moves what held C's filing before the write
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task AReFileWithNoPerson_OverAMarker_MovesThePendingDocuments_AndTheDocumentsOnCsFilingBeforeTheWrite()
+    {
+        // F-3: C is on B (the new matter) with the .eml pending on A. The attachments are on B. An inbound re-file adds project
+        // X: the .eml moves (pending), and so do the attachments (aligned with C's filing before the write) — not skipped.
+        var world = new EmailFilingMirrorWorld();
+        world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerOf([OldMatter], [Eml])));
+        world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(NewMatter)));
+        world.Document(SavedAttachment,
+            ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), ("sprk_matter", MatterRef(NewMatter)));
+
+        var answer = await world.RefileAsync(RefileOf(null, ("sprk_regardingproject", ProjectRef(Project))));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().BeEmpty();
+        foreach (var document in EmailDocuments)
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter);
+            Held(world.Row(document), "sprk_relatedproject").Should().Be(Project, "every document vouched for takes C's new filing");
+        }
+
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 }

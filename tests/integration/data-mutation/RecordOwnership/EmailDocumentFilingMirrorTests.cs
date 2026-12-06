@@ -786,11 +786,15 @@ public sealed class EmailDocumentFilingMirrorTests
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         answer.DocumentFilingUnfinished.Should().BeFalse();
-        foreach (var document in new[] { Eml, Attachment, SavedAttachment })
-        {
-            rig.Row(document).Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse();
-            rig.Row(document).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
-        }
+        rig.Row(Eml).Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse();
+        rig.Row(Eml).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
+
+        // Uac-r2 gate F-2: a re-file with no person moves only a document that held the communication's filing before the
+        // write (the .eml, in the direct lookup); the attachments held the old matter in its related column, so no person
+        // vouched for them: they are left, never pending, and reported.
+        foreach (var document in new[] { Attachment, SavedAttachment })
+            Held(rig.Row(document), "sprk_relatedmatter").Should().Be(OldMatter);
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().BeEquivalentTo(new[] { Attachment, SavedAttachment });
 
         // Filed under nothing, with no person to own them: the documents keep the owner they have (#2468's unfiled answer).
         rig.Directory.Assignments.Should().NotContain(a => a.Id == Eml || a.Id == Attachment || a.Id == SavedAttachment);

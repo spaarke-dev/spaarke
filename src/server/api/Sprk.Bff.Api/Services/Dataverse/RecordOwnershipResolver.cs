@@ -2028,6 +2028,14 @@ public sealed record RecordOwnerResolution(
     public IReadOnlyList<Guid> EmailDocumentsNotWritable { get; init; } = [];
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 154 (uac-r2 gate F-2/F-3): on a WRITTEN re-file of an email communication with no person (an
+    /// inbound or app-context writer), the ids of its email documents that follow it but that no person vouched for — neither on
+    /// the communication's filing before the write nor listed in its retry marker: left where they are, never pending, and not
+    /// unfinished. Empty on every other answer.
+    /// </summary>
+    public IReadOnlyList<Guid> EmailDocumentsNotMovedWithoutPerson { get; init; } = [];
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (review M5): set on a refused re-file of an email communication because the caller does
     /// not hold Read and AppendTo on a record its email documents would be filed to. Nothing was written (the communication
     /// included). An HTTP writer answers it exactly as a target that does not exist, so the refusal names and reveals nothing.
@@ -2785,6 +2793,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             EmailDocumentsFiledOnTheirOwn = session.DocumentsFiledOnTheirOwn,
             EmailDocumentsNotWritable = session.DocumentsNotWritable,
+            EmailDocumentsNotMovedWithoutPerson = session.DocumentsNotMovedWithoutPerson,
         };
         return session.IndexRefreshesPending > 0 ? settled with { IndexRefreshPending = true } : settled;
     }

@@ -29,9 +29,12 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// container move, no index job — never enters the marker's pending list, and is logged (Information) and reported
 /// (<see cref="RecordOwnerResolution.EmailDocumentsFiledOnTheirOwn"/>). On a person's re-file each document that follows also
 /// needs the person's Write on it (<see cref="SecureRemovalCaller.RecordRightsAsync"/>); one without it is left the same way
-/// (<see cref="RecordOwnerResolution.EmailDocumentsNotWritable"/>). A re-file with no person (an inbound or app-context writer)
-/// that finds a valid marker moves ONLY the documents it lists (re-checked to follow); over an overflow, invalid or unreadable
-/// marker it moves nothing and leaves the marker as it is. The marker is set and cleared conditionally on C's row version.
+/// (<see cref="RecordOwnerResolution.EmailDocumentsNotWritable"/>). A re-file with no person (an inbound or app-context writer;
+/// uac-r2 gate F-2/F-3) moves ONLY the documents someone vouched for: those that held C's filing as it was before the write
+/// (<see cref="NoPersonScope"/>; when C was Suggested then, those filed to nothing), and those a valid marker lists — each
+/// re-checked to follow. Any other document that follows is left where it is, never pending, and reported
+/// (<see cref="RecordOwnerResolution.EmailDocumentsNotMovedWithoutPerson"/>). Over an overflow, invalid or unreadable marker a
+/// pass with no person moves nothing and leaves the marker as it is. The marker is set and cleared conditionally on C's row version.
 /// C's filing is re-read after the write and the documents aligned only when it changed (its lookups, or a Suggested filing
 /// confirmed) or a marker is set; a caller's change that was refused, or a write that threw and moved nothing, aligns
 /// nothing.</para>
@@ -332,6 +335,35 @@ public sealed class EmailDocumentFilingMirror
         internal static (string Table, Guid Id) KeyOf(string table, Guid id) => (table.Trim().ToLowerInvariant(), id);
     }
 
+    /// <summary>
+    /// Uac-r2 gate F-2/F-3: what a pass with no person may move — no person's Write vouches for any document, so only one that
+    /// held C's filing as it was BEFORE the write (<see cref="TargetsBefore"/>, <see cref="TargetsOf"/> of C as read then; when C was
+    /// Suggested then, a document filed to nothing), or one a valid marker lists (<see cref="Pending"/>). Every candidate is still
+    /// re-checked to follow C.
+    /// </summary>
+    internal sealed class NoPersonScope
+    {
+        internal NoPersonScope(IReadOnlyDictionary<string, EntityReference?>? targetsBefore, IEnumerable<Guid> pending)
+        {
+            TargetsBefore = targetsBefore;
+            Pending = pending.ToHashSet();
+        }
+
+        /// <summary>C's targets as read before the write; <see langword="null"/>: C was Suggested then.</summary>
+        internal IReadOnlyDictionary<string, EntityReference?>? TargetsBefore { get; }
+
+        /// <summary>The marker's pending ids (empty when C carries no marker).</summary>
+        internal IReadOnlySet<Guid> Pending { get; }
+
+        /// <summary>The ids among <paramref name="documents"/> this pass may move, plus every pending id.</summary>
+        internal IReadOnlySet<Guid> DocumentsVouchedFor(IEnumerable<Entity> documents) =>
+            documents
+                .Where(d => TargetsBefore is null ? FiledRecordsOf(d).Count == 0 : Aligned(d, TargetsBefore))
+                .Select(d => d.Id)
+                .Concat(Pending)
+                .ToHashSet();
+    }
+
     /// <summary>A marker's <c>prior</c> when it is valid (overflow included); nothing otherwise.</summary>
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
         marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Prior : [];
@@ -397,17 +429,19 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>
     /// The passes (see the class remarks). <see langword="true"/> when every document that follows C (<see cref="Follows"/>,
     /// over <paramref name="prior"/>) and may be moved holds C's filing (or there is nothing to mirror); <see langword="false"/>
-    /// when one still differs after <see cref="MaxAlignAttempts"/> passes. <paramref name="only"/>, when set, is the marker's
-    /// pending list of an app-only retry: no other document is considered (uac-r2 gate F1 rule E). A document that does not
+    /// when one still differs after <see cref="MaxAlignAttempts"/> passes. <paramref name="scope"/>, set on a pass with no person,
+    /// names the only documents it may move (uac-r2 gate F1 rule E, F-2/F-3), fixed at its first listing; another document that
+    /// follows is left in <paramref name="pass"/> for the report, never written and never pending. A document that does not
     /// follow C, or whose person may not write it (<paramref name="person"/>, rule D), is never written and never pending; it is
     /// left in <paramref name="pass"/> for the report. Each re-filed document is added to <paramref name="changed"/>; the
     /// documents still to move at the last read are left in <paramref name="pass"/> for the marker. Throws on a read fault (the
     /// caller answers unfinished).
     /// </summary>
     private async Task<bool> AlignPassesAsync(
-        Guid communicationId, PriorFiling prior, IReadOnlySet<Guid>? only, SecureRemovalCaller? person,
+        Guid communicationId, PriorFiling prior, NoPersonScope? scope, SecureRemovalCaller? person,
         Dictionary<Guid, Entity> changed, PassState pass)
     {
+        IReadOnlySet<Guid>? only = null;
         var writable = new Dictionary<Guid, bool>();
         var written = new Dictionary<Guid, IReadOnlySet<(string Table, Guid Id)>>();
         for (var attempt = 0; ; attempt++)
@@ -433,20 +467,29 @@ public sealed class EmailDocumentFilingMirror
                 return true;
             }
 
-            // Uac-r2 gate F1: only a document that follows C moves. One that is filed on its own (rule C), or whose person may not
-            // write it (rule D, option b), is left where it is: no write, never pending.
+            // Uac-r2 gate F-2/F-3: a pass with no person moves only the documents vouched for, as its FIRST listing shows them
+            // (a document this pass itself moves is not aligned with C's earlier filing on a later attempt, but stays in the set).
+            only ??= scope?.DocumentsVouchedFor(documents);
+
+            // Uac-r2 gate F1: only a document that follows C moves. One that is filed on its own (rule C), whose person may not
+            // write it (rule D, option b), or that no person vouched for (F-2/F-3), is left where it is: no write, never pending.
             pass.FiledOnTheirOwn.Clear();
             pass.NotWritable.Clear();
+            pass.NotMovedWithoutPerson.Clear();
             var misaligned = new List<Entity>();
             foreach (var document in documents)
             {
-                if (only is not null && !only.Contains(document.Id))
-                    continue;
                 if (Aligned(document, targets))
                     continue;
                 if (!Follows(document, prior, written.GetValueOrDefault(document.Id)))
                 {
                     pass.FiledOnTheirOwn.Add(document.Id);
+                    continue;
+                }
+
+                if (only is not null && !only.Contains(document.Id))
+                {
+                    pass.NotMovedWithoutPerson.Add(document.Id);
                     continue;
                 }
 
@@ -736,6 +779,9 @@ public sealed class EmailDocumentFilingMirror
         internal HashSet<Guid> FiledOnTheirOwn { get; } = new();
 
         internal HashSet<Guid> NotWritable { get; } = new();
+
+        /// <summary>Uac-r2 gate F-2/F-3: documents that follow C that a pass with no person may not move.</summary>
+        internal HashSet<Guid> NotMovedWithoutPerson { get; } = new();
     }
 
     /// <summary>
@@ -823,6 +869,13 @@ public sealed class EmailDocumentFilingMirror
         /// where they are, never pending. Logged at Information.
         /// </summary>
         public IReadOnlyList<Guid> DocumentsNotWritable { get; private set; } = [];
+
+        /// <summary>
+        /// Uac-r2 gate F-2/F-3: the email documents that follow C but that a re-file with no person left where they are — neither
+        /// on C's filing before the write nor listed in its marker (<see cref="NoPersonScope"/>): never written, never pending.
+        /// Logged at Information.
+        /// </summary>
+        public IReadOnlyList<Guid> DocumentsNotMovedWithoutPerson { get; private set; } = [];
 
         /// <summary>C's regarding records as read BEFORE the write (rule A); <see langword="null"/> until
         /// <see cref="RefuseBeforeWriteAsync"/> runs.</summary>
@@ -1039,10 +1092,11 @@ public sealed class EmailDocumentFilingMirror
                 return false;
             }
 
-            IReadOnlySet<Guid>? only = null;
+            NoPersonScope? scope = null;
             if (person is null)
             {
-                // Rule E: a pass with no person moves only what the marker lists, and nothing when the list is unknown.
+                // Rule E (F-2/F-3): a pass with no person moves only what held C's filing before the write and what the marker
+                // lists, and nothing when the list is unknown.
                 if (!pass.MarkerRead || pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Invalid || pass.Marker.Overflow)
                 {
                     _mirror._logger.LogError(
@@ -1053,8 +1107,9 @@ public sealed class EmailDocumentFilingMirror
                     return false;
                 }
 
-                if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid)
-                    only = pass.Marker.Pending.ToHashSet();
+                scope = new NoPersonScope(
+                    _targetsBefore,
+                    pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Pending : []);
             }
             else if (pass.MarkerRead && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
             {
@@ -1065,7 +1120,7 @@ public sealed class EmailDocumentFilingMirror
                 pass.LeaveMarker = true;
             }
 
-            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, only, person, changed, pass).ConfigureAwait(false);
+            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, scope, person, changed, pass).ConfigureAwait(false);
         }
 
         /// <summary>Rule C: the documents left where they are, reported (ids) and logged at Information (count and ids).</summary>
@@ -1073,6 +1128,7 @@ public sealed class EmailDocumentFilingMirror
         {
             DocumentsFiledOnTheirOwn = pass.FiledOnTheirOwn.OrderBy(id => id).ToArray();
             DocumentsNotWritable = pass.NotWritable.OrderBy(id => id).ToArray();
+            DocumentsNotMovedWithoutPerson = pass.NotMovedWithoutPerson.OrderBy(id => id).ToArray();
             if (DocumentsFiledOnTheirOwn.Count > 0)
             {
                 _mirror._logger.LogInformation(
@@ -1087,6 +1143,14 @@ public sealed class EmailDocumentFilingMirror
                     "Email-document mirror: {Count} email document(s) of communication {CommunicationId} may not be written by the person "
                     + "re-filing it and were left where they are: {DocumentIds}.",
                     DocumentsNotWritable.Count, communicationId, string.Join(",", DocumentsNotWritable));
+            }
+
+            if (DocumentsNotMovedWithoutPerson.Count > 0)
+            {
+                _mirror._logger.LogInformation(
+                    "Email-document mirror: {Count} email document(s) of communication {CommunicationId} follow it but were not on its "
+                    + "filing before this re-file with no person, nor in its retry marker, and were left where they are: {DocumentIds}.",
+                    DocumentsNotMovedWithoutPerson.Count, communicationId, string.Join(",", DocumentsNotMovedWithoutPerson));
             }
         }
 
