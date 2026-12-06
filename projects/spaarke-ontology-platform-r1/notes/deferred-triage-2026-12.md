@@ -1,6 +1,6 @@
 # Ontology deferred-issue triage refresh (2026-12-06)
 
-All **141 open `ontology-deferred` issues**, re-checked against `origin/master` @ `9e99de6868`. Owner asked 2026-12-06 ("Yes, triage them"). Nothing has been closed, labelled or commented on GitHub.
+All **141 open `ontology-deferred` issues**, re-checked against `origin/master` @ `9e99de6868`. Owner asked 2026-12-06 ("Yes, triage them"). Section A (12) was closed on GitHub 2026-12-06 on the owner's go; nothing else was changed there.
 
 **Method.** This refreshes [`deferred-triage-2026-11.md`](deferred-triage-2026-11.md): 130 of the 141 were in that pass, 11 were filed after it. Three read-only Sonnet agents re-read each issue and checked the code it names on master (present / fixed / can't tell); the 2026-11 pass had judged the LATER and HYGIENE groups from titles only. The main session spot-checked every close candidate on master (#1984, #1690, #1702, #1727, #2023, #1808, #1845, #2518, #1648, #1868) and #2776. `prev` is the 2026-11 group (NEW = filed after it). Since 2026-11: 13 of its 15 FIX items and 4 others were closed.
 
@@ -20,6 +20,8 @@ All **141 open `ontology-deferred` issues**, re-checked against `origin/master` 
 **High severity (reachable today):** [#1548](https://github.com/spaarke-dev/spaarke/issues/1548) (HANDOFF), [#1709](https://github.com/spaarke-dev/spaarke/issues/1709) (FIX), [#2776](https://github.com/spaarke-dev/spaarke/issues/2776) (FIX).
 
 ## A. Close: fixed or superseded on master (evidence checked) (12)
+
+All 12 closed on GitHub 2026-12-06 on the owner's go ("Yes, close the 12"), each with its evidence as a comment.
 
 | # | Title | Prev | Sev | Size | Owner | Why | Evidence |
 |---|---|---|---|---|---|---|---|
