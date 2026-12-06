@@ -1065,6 +1065,7 @@ public class ExternalDocumentNarrowingGuardTests
         var fixtures = new[]
         {
             typeof(DocumentGrantControlDirect), typeof(DocumentGrantControlDirectThroughTheInterface),
+            typeof(DocumentGrantControlDirectBatch),
             typeof(DocumentGrantControlThroughTheHelper), typeof(DocumentGrantControlRecordPath),
             typeof(DocumentGrantControlListed),
         };
@@ -1080,6 +1081,7 @@ public class ExternalDocumentNarrowingGuardTests
             new[]
             {
                 $"DIRECT document grant: {typeof(DocumentGrantControlDirect).FullName}::GrantAsync",
+                $"DIRECT document grant: {typeof(DocumentGrantControlDirectBatch).FullName}::GrantAsync",
                 $"DIRECT document grant: {typeof(DocumentGrantControlDirectThroughTheInterface).FullName}::GrantAsync",
                 $"STALE entry {typeof(DocumentGrantControlThroughTheHelper).FullName}::GrantAsync: it no longer grants directly — remove it (the ratchet).",
             },
@@ -1096,12 +1098,16 @@ public class ExternalDocumentNarrowingGuardTests
         return problems;
     }
 
-    /// <summary>Every source method that calls the document-resource <c>AuthorizeAsync</c> of Spaarke.Core's authorization service.</summary>
+    /// <summary>
+    /// Every source method that calls the document-resource <c>AuthorizeAsync</c> of Spaarke.Core's authorization service, or
+    /// its batch sibling <c>AuthorizeManyAsync</c> (#3730: the same root-grant decision for several documents).
+    /// </summary>
     private static IReadOnlySet<string> DirectDocumentGrantCallers(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
             .Where(r => (r.Target.DeclaringType == typeof(Spaarke.Core.Auth.AuthorizationService)
                          || r.Target.DeclaringType == typeof(Spaarke.Core.Auth.IAuthorizationService))
-                        && r.Target.Name == nameof(Spaarke.Core.Auth.IAuthorizationService.AuthorizeAsync))
+                        && (r.Target.Name == nameof(Spaarke.Core.Auth.IAuthorizationService.AuthorizeAsync)
+                            || r.Target.Name == nameof(Spaarke.Core.Auth.AuthorizationService.AuthorizeManyAsync)))
             .Select(r => SourceKey(r.Caller, r.CallerMethod))
             .ToHashSet(StringComparer.Ordinal);
 
@@ -1169,6 +1175,7 @@ public class ExternalDocumentNarrowingGuardTests
         var fixtures = new[]
         {
             typeof(DocumentDecisionControlSnapshotSkipsTheNarrowing), typeof(DocumentDecisionControlSnapshotNarrows),
+            typeof(DocumentDecisionControlBatchSnapshotSkipsTheNarrowing),
             typeof(DocumentDecisionControlRecordCheckOnADocument), typeof(DocumentDecisionControlRecordAccessOnDocuments),
             typeof(DocumentDecisionControlDocumentPath), typeof(DocumentDecisionControlListed), typeof(DocumentGrantControlRecordPath),
         };
@@ -1185,6 +1192,7 @@ public class ExternalDocumentNarrowingGuardTests
             {
                 $"NOT NARROWED (record path on sprk_documents): {typeof(DocumentDecisionControlRecordAccessOnDocuments).FullName}::ReadAsync",
                 $"NOT NARROWED (record path on sprk_documents): {typeof(DocumentDecisionControlRecordCheckOnADocument).FullName}::Declare",
+                $"NOT NARROWED (snapshot): {typeof(DocumentDecisionControlBatchSnapshotSkipsTheNarrowing).FullName}::ReadAsync",
                 $"NOT NARROWED (snapshot): {typeof(DocumentDecisionControlSnapshotSkipsTheNarrowing).FullName}::ReadAsync",
                 $"STALE entry {typeof(DocumentDecisionControlSnapshotNarrows).FullName}::ReadAsync: it now reaches the narrowing — remove it (the ratchet).",
             },
@@ -1232,7 +1240,8 @@ public class ExternalDocumentNarrowingGuardTests
 
     private static string? DocumentSnapshotPrimitive(MethodBase method) =>
         method.DeclaringType == typeof(Spaarke.Core.Auth.AuthorizationService)
-        && method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessAsync)
+        && (method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessAsync)
+            || method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessManyAsync))
             ? "snapshot"
             : null;
 
@@ -2171,6 +2180,13 @@ internal sealed class DocumentGrantControlDirectThroughTheInterface(Spaarke.Core
         });
 }
 
+/// <summary>MUST FIRE (#3730): the batch document grant on the root grants alone.</summary>
+internal sealed class DocumentGrantControlDirectBatch(Spaarke.Core.Auth.AuthorizationService authorization)
+{
+    internal Task<IReadOnlyList<Spaarke.Core.Auth.AuthorizationResult>> GrantAsync(Guid id) =>
+        authorization.AuthorizeManyAsync("u", new[] { id.ToString() }, "read", null, null);
+}
+
 /// <summary>MUST NOT FIRE (r4b F1-2): grants through THE helper.</summary>
 internal sealed class DocumentGrantControlThroughTheHelper(Spaarke.Core.Auth.AuthorizationService authorization)
 {
@@ -2204,6 +2220,14 @@ internal sealed class DocumentDecisionControlSnapshotSkipsTheNarrowing(Spaarke.C
 {
     internal async Task<bool> ReadAsync(Guid id) =>
         (await authorization.GetCallerAccessAsync("u", id.ToString(), "t")).AccessRights.HasFlag(Spaarke.Dataverse.AccessRights.Read);
+}
+
+/// <summary>MUST FIRE (#3730): a Read answer from the batch rights snapshot alone.</summary>
+internal sealed class DocumentDecisionControlBatchSnapshotSkipsTheNarrowing(Spaarke.Core.Auth.AuthorizationService authorization)
+{
+    internal async Task<bool> ReadAsync(Guid id) =>
+        (await authorization.GetCallerAccessManyAsync("u", new[] { id.ToString() }, "t"))[0].AccessRights
+            .HasFlag(Spaarke.Dataverse.AccessRights.Read);
 }
 
 /// <summary>MUST NOT FIRE (r4c F1): the snapshot, then THE narrowing (the control lists it as a stale entry).</summary>
