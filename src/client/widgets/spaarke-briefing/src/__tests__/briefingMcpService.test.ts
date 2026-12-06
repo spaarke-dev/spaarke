@@ -156,7 +156,7 @@ describe('createBriefingMcpService', () => {
     expect(transport.callTool).not.toHaveBeenCalled();
   });
 
-  it('calls the tool for every read after the first (Refresh), passing the window', async () => {
+  it('calls the tool for every read after the first (Refresh), with no windows so the saved preferences apply (#3232)', async () => {
     const transport = transportReturning({ structuredContent: BRIEFING }, { structuredContent: BRIEFING });
     const opening = new OpeningResult();
     opening.offer(BRIEFING);
@@ -167,7 +167,7 @@ describe('createBriefingMcpService', () => {
 
     expect(refreshed.status).toBe('success');
     expect(transport.callTool).toHaveBeenCalledTimes(1);
-    expect(transport.callTool).toHaveBeenCalledWith(GET_BRIEFING_TOOL, { dueWithinDays: 3, recencyHours: 48 });
+    expect(transport.callTool).toHaveBeenCalledWith(GET_BRIEFING_TOOL, {});
   });
 
   it('asks the tool itself, with no arguments, when no opening result arrives', async () => {
