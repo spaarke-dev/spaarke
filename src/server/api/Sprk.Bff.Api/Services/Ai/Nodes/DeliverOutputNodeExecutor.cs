@@ -361,7 +361,7 @@ public sealed class DeliverOutputNodeExecutor : INodeExecutor
     /// Renders a structured JSON element as readable markdown.
     /// Prefers large narrative fields (fullReport, draftResponse, etc.) over field-by-field rendering.
     /// </summary>
-    private static string RenderStructuredDataAsMarkdown(JsonElement element)
+    internal static string RenderStructuredDataAsMarkdown(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object)
             return element.GetRawText();

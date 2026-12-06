@@ -447,7 +447,8 @@ describe('what the server says is shown, and the Work Item stays open', () => {
     enter(screen.getByRole('textbox', { name: /^Message/ }), 'Please confirm the budget.');
     next();
     await confirmAndRecord(host);
-    const warnings = await screen.findByTestId('record-warnings');
+    // The shared finish screen shows the route's warnings in its own warnings section (the other wizards' pattern).
+    const warnings = await screen.findByTestId('wizard-success-warnings');
     expect(warnings).toHaveTextContent(
       'The inquiry email was sent, but a copy of it could not be saved to the matter.'
     );

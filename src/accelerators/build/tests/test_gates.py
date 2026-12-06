@@ -12,7 +12,7 @@ import gates  # noqa: E402
 TOPICS = {"nda.term", "nda.remedies"}
 VALID_MD = """---
 name: spaarke-sample-skill
-description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (use review-contract).
+description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (outside this skill).
 license: Proprietary
 metadata:
   category: writing
@@ -84,13 +84,26 @@ class GateTests(unittest.TestCase):
     def test_description_rules(self):
         self.md('Use for "review this sample". ', "")
         self.assertIn("description-triggers", self.rules())
-        self.md("Do NOT use for anything else (use review-contract).", "")
+        self.md("Do NOT use for anything else (outside this skill).", "")
         self.assertIn("description-routing", self.rules())
         self.md("Review a sample agreement.", "x" * 1100)
         self.assertIn("description-length", self.rules())
 
+    def test_description_names_no_microsoft_legal_skill(self):
+        """D-A13: Legal for Cowork is off for Spaarke users, so no description sends the user to one of its skills."""
+        self.assertNotIn("description-handoff", self.rules())  # must not fire: "(outside this skill)"
+        for old, new in (("(outside this skill)", "(use review-contract)"),
+                         ("(outside this skill)", "(use summarize-redlines or create-playbook)"),
+                         ("anything else", "drafting (draft-new-contract)")):
+            self.md(old, new)
+            self.assertIn("description-handoff", self.rules(), new)
+        # must not fire: our own names and the Word legal plugin, which stays on
+        for text in ("(use spaarke-nda-review)", "(use the Word legal plugin)", "(not a review-contracts list)"):
+            self.md("(outside this skill)", text)
+            self.assertNotIn("description-handoff", self.rules(), text)
+
     def test_description_must_be_plain_line(self):
-        line = 'description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (use review-contract).'
+        line = 'description: Review a sample agreement. Use for "review this sample". Do NOT use for anything else (outside this skill).'
         value = line[len("description: "):]
         for bad in (f"description: >-\n  {value}", f"description: |\n  {value}", f"description: '{value}'"):
             self.md(line, bad)

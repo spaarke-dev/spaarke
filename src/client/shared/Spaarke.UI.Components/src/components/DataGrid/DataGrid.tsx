@@ -2080,9 +2080,10 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     entityMetadata: loadState.entityMetadata,
   };
 
-  // Task 023a: host row-source states (`hostRowsTruncated` is always false on the FetchXML path).
+  // Task 023a: host row-source states. D-57 review F1: on the FetchXML path the notice follows the client's `truncated` flag
+  // (the external module seam's "records you may read can be missing"); a client that never sets it shows no notice.
   const hostRowsError = hostRowsActive ? hostRows.error : null;
-  const hostRowsTruncated = hostRowsActive && hostRows.truncated;
+  const hostRowsTruncated = hostRowsActive ? hostRows.truncated : lazy.truncated;
   const rowNounOne = rowNoun?.one || 'row';
   const rowNounOther = rowNoun?.other || 'rows';
   // An incomplete list with no rows, or a failed load, is not "no records": the notice / banner says so instead.

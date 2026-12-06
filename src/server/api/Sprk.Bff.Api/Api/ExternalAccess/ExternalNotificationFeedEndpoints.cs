@@ -350,41 +350,20 @@ public static class ExternalNotificationFeedEndpoints
             var serviceRequests = canReadTable(ServiceRequestEntity) ? registry.FindByEntity(ServiceRequestEntity) : null;
             if (serviceRequests is not null)
             {
-                var requesterIds = serviceRequests.EffectiveDimensions
-                    .SelectMany(d => d.AccessibleIds(principal))
-                    .Where(id => id != Guid.Empty)
-                    .ToHashSet();
-                if (requesterIds.Count > 0)
+                // The module's own predicate decides, as on the grid and the thread read — not the query (D-57 review F2: the one
+                // helper the module documents fetch shares). ebilling-r1 task 130-0b F3b fix round 1 (F2): a request follows the child
+                // rule on the feed as on its routes. One linked to an invoice the caller may not see is not reported (no title, no
+                // message items, no sender names); a decision that could not be made hides every linked request and the feed says
+                // truncated.
+                var own = await ExternalModuleDataEndpoints.AdmittedOwnServiceRequestsAsync(
+                        principal, serviceRequests, dataService.GetServiceRequestsRequestedByAsync, hideInvoices, logger,
+                        "notification feed service requests", ct)
+                    .ConfigureAwait(false);
+                truncated |= own.Truncated;
+                foreach (var request in own.Visible)
                 {
-                    var own = await dataService.GetServiceRequestsRequestedByAsync(requesterIds, ct).ConfigureAwait(false);
-                    truncated |= own.Truncated;
-
-                    // The module's own predicate decides, as on the grid and the thread read — not the query.
-                    var rows = own.Requests.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(
-                        StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["@logicalName"] = ServiceRequestEntity,
-                        ["sprk_requestedby"] = r.RequestedBy,
-                        ["sprk_servicerequestid"] = r.Id,
-                    }).ToList();
-                    var admitted = serviceRequests.ScopeRows(principal, rows)
-                        .Select(r => r.TryGetValue("sprk_servicerequestid", out var v) && v is Guid g ? g : Guid.Empty)
-                        .Where(g => g != Guid.Empty)
-                        .ToHashSet();
-                    // ebilling-r1 task 130-0b F3b fix round 1 (F2): a request follows the child rule on the feed as on its routes. One
-                    // linked to an invoice the caller may not see is not reported (no title, no message items, no sender names); a
-                    // decision that could not be made hides every linked request and the feed says truncated.
-                    var (visible, invoiceTruncated) = await ExternalDataService.HideInvoiceLinkedRowsAsync(
-                            principal, own.Requests.Where(r => admitted.Contains(r.Id)).ToList(),
-                            r => r.InvoiceLinks ?? new[] { ExternalDocumentNarrowing.UnreadableLink },
-                            hideInvoices, logger, "notification feed service requests", ct)
-                        .ConfigureAwait(false);
-                    truncated |= invoiceTruncated;
-                    foreach (var request in visible)
-                    {
-                        records.Add((ServiceRequestEntity, request.Id));
-                        serviceRequestNames[request.Id] = request.Name;
-                    }
+                    records.Add((ServiceRequestEntity, request.Id));
+                    serviceRequestNames[request.Id] = request.Name;
                 }
             }
 

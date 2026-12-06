@@ -49,17 +49,36 @@ async function openWizard(): Promise<HTMLElement> {
   fireEvent.click(await screen.findByTestId('decide-invoice'));
   return screen.findByRole('dialog', WIZARD);
 }
+/**
+ * The step's content is the dialog's `data-layout` body and the shell's footer (Cancel, Skip, Back, Next, Finish) is the element after it.
+ * Search the part that holds the target, not the whole dialog: a role query computes the role and name of every match in what it
+ * searches, which is slow in a big dialog (#1906).
+ */
+const bodyElement = (d: HTMLElement) => d.querySelector('[data-layout]') as HTMLElement;
+const bodyOf = (d: HTMLElement) => within(bodyElement(d));
+const footerOf = (d: HTMLElement) => within(bodyElement(d).nextElementSibling as HTMLElement);
+
 async function closeWizard(d: HTMLElement) {
-  fireEvent.click(within(d).getByRole('button', { name: 'Cancel', hidden: true }));
+  press(d, 'Cancel');
   await waitFor(() => expect(screen.queryByRole('dialog', WIZARD)).not.toBeInTheDocument());
 }
 
-const btn = (d: HTMLElement, name: string | RegExp) => within(d).getByRole('button', { name, hidden: true });
+/**
+ * A footer button pressed by its text, and a radio chosen by its label: the handles of a step. The role queries below (btn, radio, sendSwitch)
+ * stay for the assertions on state; what a press does is asserted after it.
+ */
+const press = (d: HTMLElement, name: string | RegExp) => {
+  const text = footerOf(d).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
+const pick = (d: HTMLElement, name: RegExp) => bodyOf(d).getByLabelText(name);
+const btn = (d: HTMLElement, name: string | RegExp) => footerOf(d).getByRole('button', { name, hidden: true });
 const next = (d: HTMLElement) => btn(d, 'Next');
-const back = (d: HTMLElement) => btn(d, 'Back');
-const skip = (d: HTMLElement) => btn(d, 'Skip');
-const radio = (d: HTMLElement, name: RegExp) => within(d).getByRole('radio', { name, hidden: true });
-const sendSwitch = (d: HTMLElement) => within(d).getByRole('switch', { name: 'Send this notice to the firm', hidden: true });
+const radio = (d: HTMLElement, name: RegExp) => bodyOf(d).getByRole('radio', { name, hidden: true });
+const sendSwitch = (d: HTMLElement) => bodyOf(d).getByRole('switch', { name: 'Send this notice to the firm', hidden: true });
 const subjectBox = (d: HTMLElement) => within(d).getByLabelText('Notice subject') as HTMLInputElement;
 const proseBox = (d: HTMLElement) => within(d).getByLabelText('Notice message') as HTMLTextAreaElement;
 const reasonBox = (d: HTMLElement) => within(d).getByLabelText('Reason for the decision') as HTMLTextAreaElement;
@@ -72,10 +91,10 @@ const FINISH_RETURN = /^Return to firm & record$/;
 
 /** Choose an outcome, give a reason, and arrive on the Notify step (draft not awaited). */
 async function toNotify(d: HTMLElement, which: RegExp, reason = 'Not payable as billed') {
-  fireEvent.click(radio(d, which));
-  fireEvent.click(next(d));
+  fireEvent.click(pick(d, which));
+  press(d, 'Next');
   type(reasonBox(d), reason);
-  fireEvent.click(next(d));
+  press(d, 'Next');
   await within(d).findByTestId('notify-step');
 }
 /** Arrive on the Notify step and wait for the draft to load into the fields. */
@@ -84,7 +103,7 @@ async function toLoadedNotify(d: HTMLElement, which: RegExp, reason?: string) {
   await within(d).findByTestId('notice-subject');
 }
 async function toConfirm(d: HTMLElement) {
-  fireEvent.click(next(d));
+  press(d, 'Next');
   await within(d).findByTestId('confirm-decision');
 }
 
@@ -109,8 +128,8 @@ describe('AC1: where the Notify step shows', () => {
     expect(radio(d, /^Approve/)).toBeChecked();
     expect(within(d).queryByText('Notify firm')).not.toBeInTheDocument();
     // Through the whole Approve path: no Notify step, no draft.
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    fireEvent.click(await footerOf(d).findByRole('button', { name: 'Skip', hidden: true }));
     await within(d).findByTestId('confirm-decision');
     expect(within(d).queryByTestId('notify-step')).not.toBeInTheDocument();
     expect(within(d).queryByTestId('confirm-notice')).not.toBeInTheDocument();
@@ -126,8 +145,8 @@ describe('AC1: where the Notify step shows', () => {
     fireEvent.click(await screen.findByTestId('view-decision'));
     const d = await screen.findByRole('dialog', { name: 'Invoice decision', hidden: true });
     expect(within(d).queryByText('Notify firm')).not.toBeInTheDocument();
-    fireEvent.click(next(d)); // Decision -> Reason
-    fireEvent.click(next(d)); // Reason -> Recorded decision (no Notify between)
+    press(d, 'Next'); // Decision -> Reason
+    press(d, 'Next'); // Reason -> Recorded decision (no Notify between)
     await within(d).findByTestId('confirm-decision');
     expect(within(d).queryByTestId('notify-step')).not.toBeInTheDocument();
     expect(within(d).queryByTestId('confirm-notice')).not.toBeInTheDocument();
@@ -142,11 +161,11 @@ describe('AC2: the draft is asked for once per kind, with the kind of the outcom
     const d = await openWizard();
 
     // Not before the step is shown: choosing Reject and writing the reason asks for nothing.
-    fireEvent.click(radio(d, REJECT));
-    fireEvent.click(next(d));
+    fireEvent.click(pick(d, REJECT));
+    press(d, 'Next');
     type(reasonBox(d), 'Not payable as billed');
     expect(decision.getFirmNoticeDraft).not.toHaveBeenCalled();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(1);
     expect(decision.getFirmNoticeDraft).toHaveBeenLastCalledWith(INVOICE_ID, 'InvoiceRejected');
@@ -154,18 +173,18 @@ describe('AC2: the draft is asked for once per kind, with the kind of the outcom
     type(proseBox(d), 'Reject message edited');
 
     // Leave the step and come back: no second request, the edit is still there.
-    fireEvent.click(back(d));
-    fireEvent.click(next(d));
+    press(d, 'Back');
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(1);
     expect(subjectBox(d).value).toBe('Reject subject edited');
 
     // Switch the decision to Return: its own draft, asked for once, with its own kind.
-    fireEvent.click(back(d));
-    fireEvent.click(back(d));
-    fireEvent.click(radio(d, RETURN));
-    fireEvent.click(next(d));
-    fireEvent.click(next(d));
+    press(d, 'Back');
+    press(d, 'Back');
+    fireEvent.click(pick(d, RETURN));
+    press(d, 'Next');
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(2);
     expect(decision.getFirmNoticeDraft).toHaveBeenLastCalledWith(INVOICE_ID, 'ReturnedToFirm');
@@ -173,19 +192,19 @@ describe('AC2: the draft is asked for once per kind, with the kind of the outcom
     type(subjectBox(d), 'Return subject edited');
 
     // And back to Reject, then Return again: each kind kept its own edit, and nothing was asked for again.
-    fireEvent.click(back(d));
-    fireEvent.click(back(d));
-    fireEvent.click(radio(d, REJECT));
-    fireEvent.click(next(d));
-    fireEvent.click(next(d));
+    press(d, 'Back');
+    press(d, 'Back');
+    fireEvent.click(pick(d, REJECT));
+    press(d, 'Next');
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(subjectBox(d).value).toBe('Reject subject edited');
     expect(proseBox(d).value).toBe('Reject message edited');
-    fireEvent.click(back(d));
-    fireEvent.click(back(d));
-    fireEvent.click(radio(d, RETURN));
-    fireEvent.click(next(d));
-    fireEvent.click(next(d));
+    press(d, 'Back');
+    press(d, 'Back');
+    fireEvent.click(pick(d, RETURN));
+    press(d, 'Next');
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(subjectBox(d).value).toBe('Return subject edited');
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(2);
@@ -274,7 +293,7 @@ describe('AC3 / AC4: the request carries the edited, trimmed notice only when it
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('The firm will be emailed this notice');
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('Your invoice is rejected (INV-2025-78232.1)');
     fireEvent.change(within(d).getByLabelText('Note for the decision'), { target: { value: 'internal note' } });
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject).toHaveBeenCalledWith(INVOICE_ID, 'Duplicate of an earlier invoice', 'internal note', {
       subject: 'Your invoice is rejected (INV-2025-78232.1)',
@@ -289,7 +308,7 @@ describe('AC3 / AC4: the request carries the edited, trimmed notice only when it
     const d = await openWizard();
     await toLoadedNotify(d, RETURN, 'Please correct the rates');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledTimes(1));
     const d3 = firmNoticeDraft({ kind: 'ReturnedToFirm' });
     expect(decision.returnToFirm).toHaveBeenCalledWith(INVOICE_ID, 'Please correct the rates', undefined, { subject: d3.subject, prose: d3.prose });
@@ -301,13 +320,13 @@ describe('AC3 / AC4: the request carries the edited, trimmed notice only when it
     renderDecisions(clean(), decision);
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
-    fireEvent.click(sendSwitch(d));
+    fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm'));
     expect(sendSwitch(d)).not.toBeChecked();
     expect(within(d).getByTestId('notice-off')).toHaveTextContent('The firm gets no email');
     expect(within(d).queryByTestId('notice-subject')).not.toBeInTheDocument();
     await toConfirm(d);
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     // Exactly the old call: no notice argument, not even an undefined one.
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate']);
@@ -321,10 +340,10 @@ describe('AC3 / AC4: the request carries the edited, trimmed notice only when it
     await toLoadedNotify(d, RETURN, 'Please correct the rates');
     // The draft is loaded and sending is on, but the step is skipped.
     expect(sendSwitch(d)).toBeChecked();
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledTimes(1));
     expect(decision.returnToFirm.mock.calls[0]).toEqual([INVOICE_ID, 'Please correct the rates']);
     expect(decision.returnToFirm.mock.calls[0]).toHaveLength(2);
@@ -335,14 +354,14 @@ describe('AC3 / AC4: the request carries the edited, trimmed notice only when it
     renderDecisions(clean(), decision);
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notice-subject');
     await toConfirm(d);
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('The firm will be emailed this notice');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0][3]).toEqual({ subject: firmNoticeDraft().subject, prose: firmNoticeDraft().prose });
   });
@@ -366,7 +385,7 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     await toConfirm(d);
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
 
     // On the Confirm step the refusal is shown with the way back; no success screen, nothing re-read, no second alert from the shell.
     const onConfirm = await within(d).findByTestId('confirm-notice-refused');
@@ -378,7 +397,7 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     expect(screen.getByTestId('decide-invoice')).toBeInTheDocument();
 
     // On the Notify step it is under the notice fields, with the text the reviewer typed still there.
-    fireEvent.click(back(d));
+    press(d, 'Back');
     const under = await within(d).findByTestId('notice-refused');
     expect(under).toHaveTextContent('(prose.digit)');
     expect(proseBox(d).value).toBe('We cannot pay invoice 5.');
@@ -388,7 +407,7 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
     await toConfirm(d);
     expect(within(d).queryByTestId('confirm-notice-refused')).not.toBeInTheDocument();
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(decision.reject.mock.calls[1][3]).toEqual({ subject: firmNoticeDraft().subject, prose: 'We cannot pay this invoice.' });
     expect(await within(d).findByText('Rejected')).toBeInTheDocument();
@@ -401,13 +420,13 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     const d = await openWizard();
     await toLoadedNotify(d, RETURN, 'Please correct the rates');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await within(d).findByTestId('confirm-notice-refused');
-    fireEvent.click(back(d));
-    fireEvent.click(sendSwitch(d));
+    press(d, 'Back');
+    fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm'));
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledTimes(2));
     expect(decision.returnToFirm.mock.calls[1]).toEqual([INVOICE_ID, 'Please correct the rates']);
   });
@@ -419,7 +438,7 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('confirm-notice-refused');
     expect(within(d).queryByTestId('decision-note-locked')).not.toBeInTheDocument();
     await closeWizard(d);
@@ -434,7 +453,7 @@ describe('AC5: a 400 ebilling.notice_refused is shown under the notice fields an
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('A reason is required. (ebilling.reason_required)');
     expect(within(d).queryByTestId('confirm-notice-refused')).not.toBeInTheDocument();
   });
@@ -465,7 +484,7 @@ describe('AC6: a failed draft shows the message and code with Retry, and the rev
     expect(next(d)).toBeEnabled();
     await toConfirm(d);
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate']);
   });
@@ -482,7 +501,7 @@ describe('AC6: a failed draft shows the message and code with Retry, and the rev
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(2);
     expect(sendSwitch(d)).toBeChecked();
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0][3]).toEqual({ subject: firmNoticeDraft().subject, prose: firmNoticeDraft().prose });
   });
@@ -497,12 +516,12 @@ describe('AC6: a failed draft shows the message and code with Retry, and the rev
     await waitFor(() => expect(landDraft).toBeDefined());
     expect(within(d).getByTestId('notice-loading')).toBeInTheDocument();
     expect(next(d)).toBeDisabled();
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     // The draft arrives while the Confirm step is showing: the words and the request do not change.
     await act(async () => landDraft(ok(firmNoticeDraft())));
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate']);
   });
@@ -564,10 +583,10 @@ describe('AC7: a subject over 120 or a message over 1500 characters, or a blank 
     await toLoadedNotify(d, REJECT, 'Duplicate');
     type(proseBox(d), 'b'.repeat(1501));
     expect(next(d)).toBeDisabled();
-    fireEvent.click(sendSwitch(d));
+    fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm'));
     expect(next(d)).toBeEnabled();
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(1));
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate']);
   });
@@ -588,16 +607,16 @@ describe('AC8: a decision that came back unsure reopens with the same reason, no
     type(proseBox(d), 'Edited message.');
     await toConfirm(d);
     fireEvent.change(within(d).getByLabelText('Note for the decision'), { target: { value: 'The first note' } });
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('decision-note-locked');
     expect(decision.reject).toHaveBeenCalledTimes(1);
     await closeWizard(d);
 
     const again = await openWizard();
     expect(radio(again, REJECT)).toBeChecked();
-    fireEvent.click(next(again));
+    press(again, 'Next');
     expect(reasonBox(again).value).toBe('Duplicate of an earlier invoice');
-    fireEvent.click(next(again));
+    press(again, 'Next');
     await within(again).findByTestId('notify-step');
     // The same notice and choice, locked; no new draft was asked for.
     expect(sendSwitch(again)).toBeChecked();
@@ -611,10 +630,10 @@ describe('AC8: a decision that came back unsure reopens with the same reason, no
     expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(1);
 
     // Skip does not drop a locked notice: the repeat is the same request.
-    fireEvent.click(skip(again));
+    press(again, 'Skip');
     await within(again).findByTestId('confirm-decision');
     expect(within(again).getByTestId('confirm-notice')).toHaveTextContent('The firm will be emailed this notice');
-    fireEvent.click(btn(again, FINISH_REJECT));
+    press(again, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(decision.reject.mock.calls[1]).toEqual(decision.reject.mock.calls[0]);
     expect(decision.reject.mock.calls[1][3]).toEqual({ subject: 'Edited subject (INV-2025-78232.1)', prose: 'Edited message.' });
@@ -627,28 +646,28 @@ describe('AC8: a decision that came back unsure reopens with the same reason, no
     const d = await openWizard();
     await toLoadedNotify(d, RETURN, 'Please correct the rates');
     // Skipped with a draft loaded and sending on: the request carried none.
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await within(d).findByTestId('decision-note-locked');
     expect(decision.returnToFirm.mock.calls[0]).toEqual([INVOICE_ID, 'Please correct the rates']);
     // Back on the Notify step of the same wizard: locked off, however the shell was left.
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(sendSwitch(d)).not.toBeChecked();
     expect(sendSwitch(d)).toBeDisabled();
     await closeWizard(d);
 
     const again = await openWizard();
-    fireEvent.click(next(again));
-    fireEvent.click(next(again));
+    press(again, 'Next');
+    press(again, 'Next');
     await within(again).findByTestId('notify-step');
     expect(sendSwitch(again)).not.toBeChecked();
     expect(sendSwitch(again)).toBeDisabled();
-    fireEvent.click(next(again));
+    press(again, 'Next');
     await within(again).findByTestId('confirm-decision');
     expect(within(again).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(again, FINISH_RETURN));
+    press(again, FINISH_RETURN);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledTimes(2));
     expect(decision.returnToFirm.mock.calls[1]).toEqual(decision.returnToFirm.mock.calls[0]);
   });
@@ -662,13 +681,13 @@ describe('AC8: a decision that came back unsure reopens with the same reason, no
     const d = await openWizard();
     await toNotify(d, REJECT, 'Duplicate');
     await waitFor(() => expect(landDraft).toBeDefined());
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('decision-note-locked');
     await act(async () => landDraft(ok(firmNoticeDraft())));
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(decision.reject.mock.calls[1]).toEqual(decision.reject.mock.calls[0]);
     expect(decision.reject.mock.calls[1]).toHaveLength(2);
@@ -681,9 +700,9 @@ describe('AC8: a decision that came back unsure reopens with the same reason, no
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('The service is busy. Try again.');
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notice-subject');
     expect(subjectBox(d)).not.toHaveAttribute('readonly');
     expect(sendSwitch(d)).toBeEnabled();
@@ -769,7 +788,7 @@ async function sendThenStrand(finishName: RegExp, which: RegExp, tweak?: (d: HTM
   await toLoadedNotify(d, which, 'Duplicate of an earlier invoice');
   tweak?.(d);
   await toConfirm(d);
-  fireEvent.click(btn(d, finishName));
+  press(d, finishName);
   await within(d).findByTestId('decision-note-locked');
   await closeWizard(d);
 }
@@ -799,7 +818,7 @@ describe('Review round 1 F1-a: the banner\'s Finish repeats the wizard\'s reques
     await toLoadedNotify(d, RETURN, 'Please correct the rates');
     await toConfirm(d);
     fireEvent.change(within(d).getByLabelText('Note for the decision'), { target: { value: 'A note' } });
-    fireEvent.click(btn(d, FINISH_RETURN));
+    press(d, FINISH_RETURN);
     await within(d).findByTestId('decision-note-locked');
     await closeWizard(d);
     fireEvent.click(await screen.findByTestId('finish-decision'));
@@ -813,7 +832,7 @@ describe('Review round 1 F1-a: the banner\'s Finish repeats the wizard\'s reques
 
   it('(must-not-fire) a wizard lock with the notice off carries none: the banner says no email and its call has no notice fields', async () => {
     const { decision } = strandingPage('Reject');
-    await sendThenStrand(FINISH_REJECT, REJECT, d => fireEvent.click(sendSwitch(d)));
+    await sendThenStrand(FINISH_REJECT, REJECT, d => fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm')));
     expect(decision.reject.mock.calls[0]).toEqual([INVOICE_ID, 'Duplicate of an earlier invoice']);
 
     fireEvent.click(await screen.findByTestId('finish-decision'));
@@ -826,7 +845,7 @@ describe('Review round 1 F1-a: the banner\'s Finish repeats the wizard\'s reques
   });
 
   it('ISS-041 (must-not-fire): with the notice kept in memory (on, or off) the Finish form offers no Notify step and asks for no second draft', async () => {
-    for (const tweak of [undefined, (d: HTMLElement) => fireEvent.click(sendSwitch(d))]) {
+    for (const tweak of [undefined, (d: HTMLElement) => fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm'))]) {
       const { decision } = strandingPage('Reject');
       await sendThenStrand(FINISH_REJECT, REJECT, tweak);
       expect(decision.getFirmNoticeDraft).toHaveBeenCalledTimes(1);
@@ -909,32 +928,32 @@ describe('Review round 1 F1-b: a refusal of the notice is not shown once there i
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('confirm-notice-refused');
     return { d, decision };
   }
 
   it('(1) Skip: Confirm then shows only "no email", and the refusal is gone from the Notify fields too', async () => {
     const { d } = await refusedOnReject();
-    fireEvent.click(back(d));
+    press(d, 'Back');
     expect(await within(d).findByTestId('notice-refused')).toBeInTheDocument();
-    fireEvent.click(skip(d));
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     expect(within(d).queryByTestId('confirm-notice-refused')).not.toBeInTheDocument();
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
   });
 
   it('(2) switching to Return: no refusal under Return\'s notice, and none on its Confirm', async () => {
     const { d } = await refusedOnReject();
-    fireEvent.click(back(d)); // Notify
-    fireEvent.click(back(d)); // Reason
-    fireEvent.click(back(d)); // Decision
-    fireEvent.click(radio(d, RETURN));
-    fireEvent.click(next(d));
-    fireEvent.click(next(d));
+    press(d, 'Back'); // Notify
+    press(d, 'Back'); // Reason
+    press(d, 'Back'); // Decision
+    fireEvent.click(pick(d, RETURN));
+    press(d, 'Next');
+    press(d, 'Next');
     await within(d).findByTestId('notice-subject');
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
     await toConfirm(d);
@@ -944,12 +963,12 @@ describe('Review round 1 F1-b: a refusal of the notice is not shown once there i
 
   it('(3) switching to Approve: Confirm shows no refusal', async () => {
     const { d } = await refusedOnReject();
-    fireEvent.click(back(d));
-    fireEvent.click(back(d));
-    fireEvent.click(back(d));
-    fireEvent.click(radio(d, /^Approve/));
-    fireEvent.click(next(d));
-    fireEvent.click(skip(d));
+    press(d, 'Back');
+    press(d, 'Back');
+    press(d, 'Back');
+    fireEvent.click(pick(d, /^Approve/));
+    press(d, 'Next');
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     expect(within(d).queryByTestId('confirm-notice-refused')).not.toBeInTheDocument();
     expect(within(d).queryByTestId('confirm-notice')).not.toBeInTheDocument();
@@ -958,7 +977,7 @@ describe('Review round 1 F1-b: a refusal of the notice is not shown once there i
   it('(must-not-fire) with the notice still on, the refusal stays on both steps until the reviewer edits it', async () => {
     const { d } = await refusedOnReject();
     expect(within(d).getByTestId('confirm-notice-refused')).toBeInTheDocument();
-    fireEvent.click(back(d));
+    press(d, 'Back');
     expect(await within(d).findByTestId('notice-refused')).toBeInTheDocument();
   });
 });
@@ -973,18 +992,18 @@ describe('Review round 1 F1-c: a locked notice keeps its tracking suffix, so it 
     type(subjectBox(d), `${'x'.repeat(110)} (INV-2025-78232.1)`);
     expect(within(d).getByTestId('notice-subject-count')).toHaveTextContent('110 / 120 characters');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('decision-note-locked');
     // The same wizard, Back to the Notify step: the entry now comes from the lock.
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(within(d).getByTestId('notice-subject-count')).toHaveTextContent('110 / 120 characters');
     expect(within(d).queryByText(/at most 120/)).not.toBeInTheDocument();
     await closeWizard(d);
 
     const again = await openWizard();
-    fireEvent.click(next(again));
-    fireEvent.click(next(again));
+    press(again, 'Next');
+    press(again, 'Next');
     await within(again).findByTestId('notify-step');
     expect(within(again).getByTestId('notice-subject-count')).toHaveTextContent('110 / 120 characters');
     expect(within(again).queryByText(/at most 120/)).not.toBeInTheDocument();
@@ -1018,9 +1037,9 @@ describe('Review round 1 K4: the counters and the refusal are tied to their fiel
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
 
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('confirm-notice-refused');
-    fireEvent.click(back(d));
+    press(d, 'Back');
     const bar = await within(d).findByTestId('notice-refused');
     expect(bar.id).not.toBe('');
     expect(describedBy(subjectBox(d))).toEqual(expect.arrayContaining([bar.id, within(d).getByTestId('notice-subject-count').id]));
@@ -1042,18 +1061,18 @@ describe('Review round 2: a locked repeat that the server refuses on the notice 
     await toLoadedNotify(d, REJECT, 'Duplicate of an earlier invoice');
     type(proseBox(d), 'We cannot pay invoice 5.');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('decision-note-locked');
     await closeWizard(d);
 
     const again = await openWizard();
-    fireEvent.click(next(again));
-    fireEvent.click(next(again));
+    press(again, 'Next');
+    press(again, 'Next');
     await within(again).findByTestId('notify-step');
     expect(subjectBox(again)).toHaveAttribute('readonly');
-    fireEvent.click(next(again));
+    press(again, 'Next');
     await within(again).findByTestId('confirm-decision');
-    fireEvent.click(btn(again, FINISH_REJECT));
+    press(again, FINISH_REJECT);
     await within(again).findByTestId('confirm-notice-refused');
     expect(decision.reject).toHaveBeenCalledTimes(2);
     expect(decision.reject.mock.calls[1]).toEqual(decision.reject.mock.calls[0]);
@@ -1065,7 +1084,7 @@ describe('Review round 2: a locked repeat that the server refuses on the notice 
     // The refusal stays; the note box is editable again; the reason and the typed notice are as they were.
     expect(within(d).queryByTestId('decision-note-locked')).not.toBeInTheDocument();
     expect(within(d).getByLabelText('Note for the decision')).not.toHaveAttribute('readonly');
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(within(d).getByTestId('notice-refused')).toHaveTextContent('(prose.digit)');
     expect(within(d).queryByTestId('notice-locked')).not.toBeInTheDocument();
@@ -1073,14 +1092,14 @@ describe('Review round 2: a locked repeat that the server refuses on the notice 
     expect(proseBox(d)).not.toHaveAttribute('readonly');
     expect(proseBox(d).value).toBe('We cannot pay invoice 5.');
     expect(sendSwitch(d)).toBeEnabled();
-    fireEvent.click(back(d));
+    press(d, 'Back');
     expect(reasonBox(d).value).toBe('Duplicate of an earlier invoice');
-    fireEvent.click(next(d));
+    press(d, 'Next');
     await within(d).findByTestId('notice-prose');
     type(proseBox(d), 'We cannot pay this invoice.');
     await toConfirm(d);
     expect(within(d).queryByTestId('confirm-notice-refused')).not.toBeInTheDocument();
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(3));
     expect(decision.reject.mock.calls[2][3]).toEqual({ subject: firmNoticeDraft().subject, prose: 'We cannot pay this invoice.' });
     expect(await within(d).findByText('Rejected')).toBeInTheDocument();
@@ -1088,15 +1107,15 @@ describe('Review round 2: a locked repeat that the server refuses on the notice 
 
   it('the reviewer can turn the notice off, and the next Finish carries none', async () => {
     const { decision, d } = await lockedThenRefused();
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(sendSwitch(d)).toBeEnabled();
-    fireEvent.click(sendSwitch(d));
+    fireEvent.click(bodyOf(d).getByLabelText('Send this notice to the firm'));
     expect(sendSwitch(d)).not.toBeChecked();
     expect(within(d).queryByTestId('notice-refused')).not.toBeInTheDocument();
     await toConfirm(d);
     expect(within(d).getByTestId('confirm-notice')).toHaveTextContent('No email is sent to the firm');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(3));
     expect(decision.reject.mock.calls[2]).toEqual([INVOICE_ID, 'Duplicate of an earlier invoice']);
   });
@@ -1116,13 +1135,13 @@ describe('Review round 2: a locked repeat that the server refuses on the notice 
     const d = await openWizard();
     await toLoadedNotify(d, REJECT, 'Duplicate');
     await toConfirm(d);
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await within(d).findByTestId('decision-note-locked');
-    fireEvent.click(btn(d, FINISH_REJECT));
+    press(d, FINISH_REJECT);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
     expect(await within(d).findByRole('alert', { hidden: true })).toBeInTheDocument();
     expect(within(d).getByTestId('decision-note-locked')).toBeInTheDocument();
-    fireEvent.click(back(d));
+    press(d, 'Back');
     await within(d).findByTestId('notify-step');
     expect(subjectBox(d)).toHaveAttribute('readonly');
     expect(sendSwitch(d)).toBeDisabled();

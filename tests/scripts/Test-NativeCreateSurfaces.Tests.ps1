@@ -36,9 +36,9 @@ BeforeAll {
     # Grid (gridButton = add only): group MainTab.Management, Sequence 5 (the platform New is at 10).
     function New-GoodPlacement($e) {
         $p = [ordered]@{}
-        $p["sprk.NativeCreate.$($e.table).Form.New"] = [ordered]@{ group = "Mscrm.Form.$($e.table).MainTab.Save"; sequence = '11'; label = "New $($e.label)"; alt = "New $($e.label)" }
+        $p["sprk.NativeCreate.$($e.table).Form.New"] = [ordered]@{ group = "Mscrm.Form.$($e.table).MainTab.Save"; sequence = '11'; label = "New $($e.label)"; alt = "New $($e.label)"; icon = 'Add' }
         if ($e.gridButton -eq 'add') {
-            $p["sprk.NativeCreate.$($e.table).Grid.New"] = [ordered]@{ group = "Mscrm.HomepageGrid.$($e.table).MainTab.Management"; sequence = '5'; label = "New $($e.label)"; alt = "New $($e.label)" }
+            $p["sprk.NativeCreate.$($e.table).Grid.New"] = [ordered]@{ group = "Mscrm.HomepageGrid.$($e.table).MainTab.Management"; sequence = '5'; label = "New $($e.label)"; alt = "New $($e.label)"; icon = 'Add' }
         }
         return $p
     }
@@ -75,15 +75,21 @@ BeforeAll {
             $ca = $b.ParentNode.ParentNode
             $placement[$b.GetAttribute('Id')] = [ordered]@{
                 group = ($ca.GetAttribute('Location') -replace '\.Controls\._children$', ''); sequence = $b.GetAttribute('Sequence')
-                label = (& $text $b.GetAttribute('LabelText')); alt = (& $text $b.GetAttribute('Alt'))
+                label = (& $text $b.GetAttribute('LabelText')); alt = (& $text $b.GetAttribute('Alt')); icon = $b.GetAttribute('ModernImage')
             }
         }
         return $placement
     }
 
     # The generator as it was before #3643, rebuilt from the current script (label "+New {label}", MainTab.Actions at Sequence 1).
-    function New-EarlierGenerator([switch] $Label, [switch] $Position) {
+    # -Icon: the earlier icon name, CommandBarNewIcon, which the modern bar drew as the fallback puzzle (dev, 2026-12-05).
+    function New-EarlierGenerator([switch] $Label, [switch] $Position, [switch] $Icon) {
         $text = Get-Content -Raw -LiteralPath $merge
+        if ($Icon) {
+            $old = $text.Replace('ModernImage="Add"', 'ModernImage="CommandBarNewIcon"')
+            $old | Should -Not -Be $text -Because 'the icon of the generator was found and reverted'
+            $text = $old
+        }
         if ($Label) {
             $old = $text.Replace('Alt = "New $label"; LabelText = "New $label";', 'Alt = "+New $label"; LabelText = "+New $label";')
             $old | Should -Not -Be $text -Because 'the label line of the generator was found and reverted'
@@ -363,7 +369,7 @@ Describe 'Get-ButtonPlacement (the -Verify read of an effective ribbon)' {
 <RibbonDefinitions><RibbonDefinition><UI><Ribbon><Tabs><Tab Id="Mscrm.Form.sprk_todo.MainTab"><Scaling Id="s"/><Groups>
   <Group Id="Mscrm.Form.sprk_todo.MainTab.Save"><Controls Id="Mscrm.Form.sprk_todo.MainTab.Save.Controls">
     <Button Id="Mscrm.Form.sprk_todo.Save" Sequence="10" LabelText="Save" />
-    <Button Id="sprk.NativeCreate.sprk_todo.Form.New" Sequence="11" LabelText="$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText" Alt="$LocLabels:sprk.NativeCreate.sprk_todo.New.Alt" />
+    <Button Id="sprk.NativeCreate.sprk_todo.Form.New" Sequence="11" ModernImage="Add" LabelText="$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText" Alt="$LocLabels:sprk.NativeCreate.sprk_todo.New.Alt" />
   </Controls></Group>
   <Group Id="Mscrm.Form.sprk_todo.MainTab.Actions"><Controls Id="x"><Button Id="sprk.NativeCreate.sprk_todo.Grid.New" Sequence="1" LabelText="+New To Do" Alt="New To Do" /></Controls></Group>
 </Groups></Tab></Tabs></Ribbon></UI>
@@ -382,6 +388,7 @@ Describe 'Get-ButtonPlacement (the -Verify read of an effective ribbon)' {
         $f.sequence | Should -Be '11'
         $f.label | Should -Be 'New To Do'
         $f.alt | Should -Be 'New To Do'
+        $f.icon | Should -Be 'Add'
         $g = $p['sprk.NativeCreate.sprk_todo.Grid.New']
         $g.group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.Actions'
         $g.label | Should -Be '+New To Do'
@@ -389,6 +396,57 @@ Describe 'Get-ButtonPlacement (the -Verify read of an effective ribbon)' {
 
     It 'returns nothing for text that is not XML' {
         (Get-ButtonPlacement -Text 'not xml <' -Ids 'x').Count | Should -Be 0
+    }
+
+    It 'accepts an empty id list (a table with no owned New button) and returns nothing, without throwing' {
+        { Get-ButtonPlacement -Text $ribbonText -Ids @() } | Should -Not -Throw
+        (Get-ButtonPlacement -Text $ribbonText -Ids @()).Count | Should -Be 0
+    }
+
+    It 'resolves a $LocLabels reference through -Labels when the ribbon carries no LocLabels (the live effective ribbon)' {
+        $live = $ribbonText -replace '(?s)<LocLabels>.*</LocLabels>', ''
+        $unresolved = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New'
+        $unresolved['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText'
+        $labels = @{ 'sprk.NativeCreate.sprk_todo.New.LabelText' = '+New To Do'; 'sprk.NativeCreate.sprk_todo.New.Alt' = 'New To Do' }
+        $p = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New' -Labels $labels
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '+New To Do'
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].alt | Should -Be 'New To Do'
+    }
+}
+
+Describe 'ConvertFrom-LocLabelDiff (label text from the stored ribbon diff)' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($verify, [ref] $null, [ref] $null)
+        $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-LocLabelDiff' }, $true) | Select-Object -First 1
+        $fn | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+
+    It 'maps each LocLabel row (the shape a ribbondiffs rdx has on dev) to its language-1033 text' {
+        $rdx = @(
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.LabelText"><Titles><Title description="+New To Do" languagecode="1033" /></Titles></LocLabel>',
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.Alt"><Titles><Title description="Neu" languagecode="1031" /><Title description="New To Do" languagecode="1033" /></Titles></LocLabel>'
+        )
+        $l = ConvertFrom-LocLabelDiff -Rdx $rdx
+        $l['sprk.NativeCreate.sprk_todo.New.LabelText'] | Should -Be '+New To Do'
+        $l['sprk.NativeCreate.sprk_todo.New.Alt'] | Should -Be 'New To Do'
+    }
+
+    It 'skips a CustomAction row, a label with no 1033 title, text that is not XML and an empty list' {
+        $rdx = @(
+            '<CustomAction Id="sprk.NativeCreate.sprk_todo.Form.New.CustomAction" Location="x" Sequence="11" />',
+            '<LocLabel Id="only.german"><Titles><Title description="Neu" languagecode="1031" /></Titles></LocLabel>',
+            'not xml <', ''
+        )
+        (ConvertFrom-LocLabelDiff -Rdx $rdx).Count | Should -Be 0
+        (ConvertFrom-LocLabelDiff -Rdx @()).Count | Should -Be 0
+    }
+
+    It 'is what the live read uses: -Verify reads ribbondiffs for an owned button and passes the labels to Get-ButtonPlacement' {
+        $src = Get-Content -Raw -LiteralPath $verify
+        $src | Should -Match "ribbondiffs\?"
+        $src | Should -Match 'ConvertFrom-LocLabelDiff -Rdx'
+        $src | Should -Match 'Get-ButtonPlacement -Text \$text -Ids @\(\$ownedIds\) -Labels \$labels'
     }
 }
 
@@ -607,7 +665,7 @@ Describe 'Merge-NativeCreateRibbon' {
             $expectedIds = @("sprk.NativeCreate.$t.Form.New") + @($(if ($e.gridButton -eq 'add') { "sprk.NativeCreate.$t.Grid.New" }))
             @($buttons | ForEach-Object { $_.GetAttribute('Id') } | Sort-Object) | Should -Be @($expectedIds | Sort-Object) -Because $t
             foreach ($b in $buttons) {
-                $b.GetAttribute('ModernImage') | Should -Be 'CommandBarNewIcon'
+                $b.GetAttribute('ModernImage') | Should -Be 'Add'
                 $ca = $b.ParentNode.ParentNode
                 if ($b.GetAttribute('Id') -like '*.Form.New') {
                     $ca.GetAttribute('Location') | Should -Be "Mscrm.Form.$t.MainTab.Save.Controls._children"
@@ -673,6 +731,27 @@ Describe 'Merge-NativeCreateRibbon' {
         $r.Exit | Should -Be 1
         $r.Out | Should -Match "FAIL sprk_todo: .*Form.New is in group 'Mscrm.Form.sprk_todo.MainTab.Actions'"
         $r.Out | Should -Not -Match 'repeats the'
+    }
+
+    It 'NEGATIVE CONTROL: the earlier icon alone (CommandBarNewIcon, drawn as the fallback puzzle) is enough to fail -Verify' {
+        $e = $cfg.tables | Where-Object { $_.table -eq 'sprk_todo' }
+        $iconOnly = New-EarlierGenerator -Icon
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement = Get-GeneratedPlacement $iconOnly $e $seed
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].icon | Should -Be 'CommandBarNewIcon'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: .*sprk.NativeCreate.sprk_todo.Form.New icon is 'CommandBarNewIcon'"
+        $r.Out | Should -Match "sprk.NativeCreate.sprk_todo.Grid.New icon is 'CommandBarNewIcon'"
+        $r.Out | Should -Not -Match 'repeats the|is in group|is at Sequence'
+    }
+
+    It 'MUST FIRE: a New button whose icon was not read fails (never a pass)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_matter'].placement['sprk.NativeCreate.sprk_matter.Form.New'].Remove('icon')
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_matter: .*sprk.NativeCreate.sprk_matter.Form.New icon was not read \(expected 'Add'\)"
     }
 
     It 'rejects a table that is not in the config' {

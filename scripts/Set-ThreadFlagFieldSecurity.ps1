@@ -26,11 +26,11 @@
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
       (p0) each of the nine columns exists. Checked first, before any other read or any write; a missing column stops the
-           run in EVERY mode with exit 1 and nothing written. sprk_directrecipient is added by
-           scripts/Set-DirectRecipientSchema.ps1 -Apply and the three sprk_privatecontext* references by
-           scripts/Set-PrivateContextSchema.ps1 -Apply (run them first); sprk_documentfilingunfinishedon (DateTime, nullable,
-           time zone independent) is created with the dataverse-create-schema procedure once its schema is reviewed and
-           approved; the other four come with the SpaarkeMaster import;
+           run in EVERY mode with exit 1 and nothing written. Eight come with the SpaarkeMaster 1.3.6.0 (#3729) or later
+           import and the retry marker sprk_documentfilingunfinishedon with SpaarkeMaster 1.3.7.0 or later; on an older
+           release sprk_directrecipient is added by scripts/Set-DirectRecipientSchema.ps1 -Apply, the three
+           sprk_privatecontext* references by scripts/Set-PrivateContextSchema.ps1 -Apply and the marker by
+           scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply (run them first);
       (p1) both profiles exist and are in -SolutionUniqueName;
       (p2) the reader profile is on EVERY business unit's default team;
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
@@ -59,22 +59,27 @@
     LIVE ORDER: dev BFF deployed from master -> THIS SCRIPT (-Apply, then -Verify) -> Direct setup (UAC-r2: the
     DirectMessage:* settings) -> 054c Stamp -> piece 3 -> 054c Move.
     PRIVATE-CONTEXT COLUMNS (task 056b): an environment whose -Verify passed before 056 reports (p0) FAIL for the three
-    sprk_privatecontext* columns until scripts/Set-PrivateContextSchema.ps1 -Apply has run there. Live order for 056:
-    Set-PrivateContextSchema.ps1 (-Apply, then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
+    sprk_privatecontext* columns until they exist there: import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them.
+    Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev) use scripts/Set-PrivateContextSchema.ps1 -Apply
+    instead; on a stamp it would add an unmanaged column under the managed import. Live order for 056: the columns (import,
+    or that script's -Apply then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
     RETRY-MARKER COLUMN (spaarkeai-word-add-in-r1 task 154): an environment whose -Verify passed before task 154 reports (p0)
-    FAIL for sprk_communication.sprk_documentfilingunfinishedon until the column is created there. The BFF writes it when a
-    communication's email documents could not all be re-filed with it, and only the alignment pass (task 158) clears it.
-    Its absence does not touch the DirectMessage:* binding rule below.
+    FAIL for sprk_communication.sprk_documentfilingunfinishedon until the column exists there: import SpaarkeMaster 1.3.7.0 or
+    later, which creates it. Only on an environment not on SpaarkeMaster 1.3.7.0 or later (dev, which is unmanaged and never
+    imports SpaarkeMaster) use scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead; on a stamp it would add an
+    unmanaged column under the managed import. The BFF writes the marker when a communication's email documents could not all
+    be re-filed with it, and only the alignment pass (task 158) clears it. Its absence does not touch the DirectMessage:*
+    binding rule below.
 
-    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import,
-    scripts/Set-DirectRecipientSchema.ps1 -Apply and scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply,
-    then -Verify (each must exit 0). The import alone is not enough: the solution source marks sprk_sentby, the message's
-    sprk_communicationthread, sprk_threadtype and sprk_isdefaultthread IsSecured and carries both profiles' permissions on
-    them, but the profiles' members (every business unit's default team, the BFF application users) are per environment,
-    and sprk_directrecipient is not in the solution source at all.
+    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import and
+    scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply, then -Verify (each must exit 0). The import alone
+    is not enough: the solution source (1.3.6.0 on, #3729, for eight columns; 1.3.7.0 on for the retry marker) marks
+    every column IsSecured and carries both profiles' permissions on them, but the profiles' members (every business unit's
+    default team, the BFF application users) are per environment.
     A CUSTOMER STAMP: provisioning does NOT run this script. H7b adds the profiles' members and its S28 (customer-
-    provisioning-orchestration-r1 task 270) refuses the stamp unless the four packaged columns' lock is whole; the direct
-    recipient is absent there, so the Direct-message feature stays off (deployment guide §7.4).
+    provisioning-orchestration-r1 task 270; procedure 15) refuses the stamp unless all nine columns exist and their lock is
+    whole (eight come with SpaarkeMaster 1.3.6.0, the retry marker with 1.3.7.0). The columns do not turn the Direct-message feature on: the DirectMessage:* settings (binding rule above;
+    deployment guide §7.4) decide that, and provisioning does not set them.
 
     AFTER EVERY SpaarkeMaster IMPORT: run -Verify. A non-zero exit is a gap: -Apply, then -Verify again.
 
@@ -211,9 +216,12 @@ foreach ($target in $Targets) {
     foreach ($col in $target.Columns) {
         if ($present -contains $col) { Report 'OK' "(p0) $($target.Table).$col exists" }
         else {
-            $remedy = if ($col -eq 'sprk_directrecipient') { 'run scripts/Set-DirectRecipientSchema.ps1 -Apply first' }
-            elseif ($col -like 'sprk_privatecontext*') { 'run scripts/Set-PrivateContextSchema.ps1 -Apply first' }
-            elseif ($col -eq 'sprk_documentfilingunfinishedon') { 'create it first (DateTime, nullable, time zone independent; word-add-in-r1 task 154)' }
+            # SpaarkeMaster 1.3.6.0 (#3729) creates eight of the nine and 1.3.7.0 the retry marker. On a stamp (managed import) a
+            # schema script would add an UNMANAGED column under the managed solution, so the import comes first; the schema
+            # scripts only where the environment is not on the SpaarkeMaster release that carries the column (dev).
+            $remedy = if ($col -eq 'sprk_directrecipient') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-DirectRecipientSchema.ps1 -Apply)' }
+            elseif ($col -like 'sprk_privatecontext*') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-PrivateContextSchema.ps1 -Apply)' }
+            elseif ($col -eq 'sprk_documentfilingunfinishedon') { 'import SpaarkeMaster 1.3.7.0 or later first (only on an environment not on SpaarkeMaster 1.3.7.0 or later, e.g. dev: run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply)' }
             else { 'import SpaarkeMaster first' }
             Report 'FAIL' "(p0) $($target.Table).$col does not exist in this environment; $remedy"
             $missingColumns.Add("$($target.Table).$col")
@@ -222,14 +230,19 @@ foreach ($target in $Targets) {
 }
 if ($missingColumns.Count -gt 0) {
     Write-Host "`nREFUSED: $($missingColumns -join ', ') missing. Nothing was written." -ForegroundColor Red
+    $missingFrom1360 = @($missingColumns | Where-Object { $_ -eq 'sprk_communication.sprk_directrecipient' -or $_ -like 'sprk_communication.sprk_privatecontext*' })
+    if ($missingFrom1360.Count -gt 0) {
+        Write-Host '  Import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them, then re-run this script. On a stamp, never use a schema script here: it would add an unmanaged column under the managed import.' -ForegroundColor Red
+    }
     if ($missingColumns -contains 'sprk_communication.sprk_directrecipient') {
-        Write-Host '  Run scripts/Set-DirectRecipientSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-DirectRecipientSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     if (@($missingColumns | Where-Object { $_ -like 'sprk_communication.sprk_privatecontext*' }).Count -gt 0) {
-        Write-Host '  Run scripts/Set-PrivateContextSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-PrivateContextSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     if ($missingColumns -contains 'sprk_communication.sprk_documentfilingunfinishedon') {
-        Write-Host '  Create sprk_communication.sprk_documentfilingunfinishedon on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Import SpaarkeMaster 1.3.7.0 or later, which creates sprk_communication.sprk_documentfilingunfinishedon, then re-run this script. On a stamp, never use a schema script here: it would add an unmanaged column under the managed import.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.7.0 or later (dev): run scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     # The DirectMessage:* binding rule is 054b's: it applies while a 054b column is missing. An environment missing only the
     # fm task 056 private-context columns or the task 154 retry marker may already run Direct messages; it is told only to

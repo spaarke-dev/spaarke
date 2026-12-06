@@ -105,8 +105,8 @@ describe('command bar and record header (DEF-074 task 3)', () => {
   it('with ticked lines, Accept all clean gives way to Accept selected (n), Disallow selected (n) and Clear selection; clearing swaps back', async () => {
     renderPage(mockApi(three()));
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
-    fireEvent.click(within(row(3)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
+    fireEvent.click(within(row(3)).getByLabelText('Select line 3'));
     expect(commandIds()).toEqual(['bulk-accept', 'bulk-disallow', 'clear-selection', 'correct-header', 'add-line']);
     expect(screen.getByTestId('bulk-accept')).toHaveTextContent('Accept selected (2)…');
     expect(screen.getByTestId('bulk-disallow')).toHaveTextContent('Disallow selected (2)…');
@@ -196,17 +196,26 @@ describe('lines grid: sort (DEF-074 task 5)', () => {
   });
 
   it('A to Z and Z to A on Amount reorder the rows and mark the column; another column replaces the sort', async () => {
+    // The Amount header, read fresh each time from its own options button. A role-and-name query works out the name of every header
+    // (each holds a menu button), which cost about a second per check (#1906).
+    const amountHeader = () => {
+      const header = screen.getByLabelText(/^Amount column options/).closest('[role="columnheader"]');
+      expect(header).not.toBeNull();
+      return header as HTMLElement;
+    };
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
     await sortBy('Amount', 'asc');
     await waitFor(() => expect(shownSequences()).toEqual([3, 1, 2]));
-    expect(screen.getByRole('columnheader', { name: /Amount/ })).toHaveAttribute('aria-sort', 'ascending');
+    expect(amountHeader()).toHaveAttribute('aria-sort', 'ascending');
     await sortBy('Amount', 'desc');
     await waitFor(() => expect(shownSequences()).toEqual([2, 1, 3]));
-    expect(screen.getByRole('columnheader', { name: /Amount/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(amountHeader()).toHaveAttribute('aria-sort', 'descending');
     await sortBy('Date', 'asc');
     await waitFor(() => expect(shownSequences()).toEqual([1, 3, 2]));
-    expect(screen.getByRole('columnheader', { name: /Amount/ })).not.toHaveAttribute('aria-sort');
+    expect(amountHeader()).not.toHaveAttribute('aria-sort');
+    // The sort moved to Date: the mark is on a header, so the negative check above is not passing on a header without the attribute.
+    expect(screen.getByLabelText(/^Date column options/).closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
   });
 
   it('"Next to decide" keeps invoice order, not the sort order', async () => {
@@ -278,7 +287,7 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
   it('the count cards and a column filter combine: the To decide card (lines 2 and 4) with a Narrative filter leaves line 4', async () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
-    fireEvent.click(screen.getByRole('button', { name: /To decide, 2 lines/ }));
+    fireEvent.click(screen.getByLabelText(/To decide, 2 lines/));
     await waitFor(() => expect(shownSequences()).toEqual([2, 4]));
     const form = await openFilter('Narrative', 'narrative');
     fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'delta' } });
@@ -326,7 +335,7 @@ describe('lines grid: filters (DEF-074 task 5)', () => {
     renderPage(mockApi(review(lines())));
     await screen.findByTestId('review-title');
     // Tick line 4 first, then filter to the reviewer-added lines and select all there.
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(within(row(4)).getByLabelText('Select line 4'));
     const form = await openFilter('Indicators', 'indicators');
     fireEvent.click(within(form).getByRole('checkbox', { name: 'Added by reviewer' }));
     apply(form);

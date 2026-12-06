@@ -231,9 +231,8 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
             dv.SecuredColumns[ColumnKey(SecureRecordSetupProcedure.InvoiceMoneyTable, column)] = true;
         }
 
-        // Task 270: the invoice-family links (#2799) and the four packaged message-access columns (field-mapping 054b) as a
-        // release carrying both locks ships them. The optional columns are absent (provisioning never creates them):
-        // AddDirectRecipient / AddPrivateContextColumns add them.
+        // Task 270: the invoice-family links (#2799) and the eight message-access columns (field-mapping 054b, 056b) as a
+        // release carrying both locks ships them (SpaarkeMaster 1.3.6.0 on, #3729). RemoveColumn shapes an older release.
         foreach (var (table, column) in SecureRecordSetupProcedure.InvoiceFamilyLinkColumns.Concat(SecureRecordSetupProcedure.MessageAccessColumns))
         {
             dv.SeedBffManagedLock(table, column);
@@ -379,27 +378,14 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         SecuredColumns[ColumnKey(table, column)] = true;
     }
 
-    /// <summary>Task 270: the environment ran scripts/Set-DirectRecipientSchema.ps1 and Set-ThreadFlagFieldSecurity.ps1.</summary>
-    internal void AddDirectRecipient()
-        => AddOptionalMessageAccessColumn(SecureRecordSetupProcedure.DirectRecipientColumnName);
-
-    /// <summary>Field-mapping task 056b: the environment ran scripts/Set-PrivateContextSchema.ps1 and Set-ThreadFlagFieldSecurity.ps1.</summary>
-    internal void AddPrivateContextColumns()
+    /// <summary>
+    /// <paramref name="table"/>.<paramref name="column"/> does not exist in the environment: no IsSecured flag and no
+    /// permission row on it (e.g. a message-access column on a release before SpaarkeMaster 1.3.6.0, #3729).
+    /// </summary>
+    internal void RemoveColumn(string table, string column)
     {
-        foreach (var (_, column, createdBy) in SecureRecordSetupProcedure.OptionalMessageAccessColumns)
-        {
-            if (createdBy.EndsWith("Set-PrivateContextSchema.ps1", StringComparison.Ordinal))
-            {
-                AddOptionalMessageAccessColumn(column);
-            }
-        }
-    }
-
-    /// <summary>One of <see cref="SecureRecordSetupProcedure.OptionalMessageAccessColumns"/> exists, with the whole BFF-managed lock.</summary>
-    internal void AddOptionalMessageAccessColumn(string column)
-    {
-        var (table, _, _) = SecureRecordSetupProcedure.OptionalMessageAccessColumns.Single(c => c.Column == column);
-        SeedBffManagedLock(table, column);
+        SecuredColumns.Remove(ColumnKey(table, column));
+        ColumnPermissions(column).RemoveAll(p => string.Equals(p.EntityName, table, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Every permission row on <paramref name="table"/>.<paramref name="column"/> for <paramref name="profileId"/> removed.</summary>

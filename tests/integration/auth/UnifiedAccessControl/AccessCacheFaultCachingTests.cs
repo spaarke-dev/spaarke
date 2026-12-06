@@ -435,16 +435,14 @@ public sealed class AccessCacheFaultCachingTests
     }
 
     /// <summary>
-    /// Criterion 9, document path (<c>GetUserAccessAsync</c>) — the same classification, including the two sub-reads
-    /// this path adds (teams, roles) and the document probe. Timeout here is the user lookup hanging.
+    /// Criterion 9, document path (<c>GetUserAccessAsync</c>) — the same classification, including the document probe.
+    /// Timeout here is the user lookup hanging. (#3730: the team and role sub-reads are gone, so they cannot fault it.)
     /// </summary>
     [Theory]
     [InlineData("user-lookup-500", AccessRights.None)]
     [InlineData("user-lookup-timeout", AccessRights.None)]
     [InlineData("rpa-unanswered-probe-readable", AccessRights.Read)]
     [InlineData("rpa-unanswered-probe-500", AccessRights.None)]
-    [InlineData("teams-500", AccessRights.Read | AccessRights.Write)]
-    [InlineData("roles-500", AccessRights.Read | AccessRights.Write)]
     [InlineData("obo-failure", AccessRights.None)]
     public async Task Snapshot_DocumentPath_AFaultOrADegradedAnswer_IsNotCached_AndKeepsTodaysRights(
         string fault, AccessRights expectedRights)
@@ -460,10 +458,13 @@ public sealed class AccessCacheFaultCachingTests
         (await world.CachedDocumentEntryAsync()).Should().BeNull();
     }
 
-    /// <summary>Criterion 9, document path — an answer (RPA answered, with rights or with none) IS cached.</summary>
+    /// <summary>Criterion 9, document path — an answer (RPA answered, with rights or with none) IS cached. #3730: a
+    /// failing team or role endpoint no longer matters — nothing reads it — so the answer is still complete and cached.</summary>
     [Theory]
     [InlineData("rpa-answered-no-rights", AccessRights.None)]
     [InlineData("healthy", AccessRights.Read | AccessRights.Write)]
+    [InlineData("teams-500", AccessRights.Read | AccessRights.Write)]
+    [InlineData("roles-500", AccessRights.Read | AccessRights.Write)]
     public async Task Snapshot_DocumentPath_AnAnswer_IsCached_AndServedAsAHit(string answer, AccessRights expectedRights)
     {
         await using var world = await SnapshotWorld.StartAsync();

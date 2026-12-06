@@ -444,6 +444,7 @@ public sealed class AiCompletionNodeExecutor : INodeExecutor
                 OutputVariable = context.Node.OutputVariable,
                 Success = true,
                 TextContent = rawJson,
+                IsAiOutput = true,
                 StructuredData = structuredData,
                 Metrics = NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow)
             };

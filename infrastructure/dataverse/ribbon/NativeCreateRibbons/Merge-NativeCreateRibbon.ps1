@@ -164,13 +164,14 @@ if ($entry.nativeNew -eq 'redirected') {
         Add-Fragment $customActions @"
 <CustomAction Id="$id.CustomAction" Location="$($s.Location)" Sequence="$($s.Sequence)">
   <CommandUIDefinition>
-    <Button Id="$id" Command="$commandId" Alt="`$LocLabels:sprk.NativeCreate.$t.New.Alt" LabelText="`$LocLabels:sprk.NativeCreate.$t.New.LabelText" ToolTipTitle="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipTitle" ToolTipDescription="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="CommandBarNewIcon" Sequence="$($s.Sequence)" TemplateAlias="o1" />
+    <Button Id="$id" Command="$commandId" Alt="`$LocLabels:sprk.NativeCreate.$t.New.Alt" LabelText="`$LocLabels:sprk.NativeCreate.$t.New.LabelText" ToolTipTitle="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipTitle" ToolTipDescription="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="$($s.Sequence)" TemplateAlias="o1" />
   </CommandUIDefinition>
 </CustomAction>
 "@
         $added += $id
     }
-    # LABEL: "New <label>" with no text plus sign: the button icon (ModernImage CommandBarNewIcon) is the plus, so a plus in the label showed it twice.
+    # LABEL: "New <label>" with no text plus sign: the button icon is the plus, so a plus in the label showed it twice. ICON: ModernImage "Add", the
+    # named modern icon the Create menu uses (a +). "CommandBarNewIcon" is not a modern icon name: the modern bar drew the fallback puzzle (dev, 2026-12-05).
     $text = @{
         Alt = "New $label"; LabelText = "New $label"; ToolTipTitle = "New $label"
         ToolTipDescription = "Create a new $label in Spaarke, so it is filed, owned and mapped by the server"

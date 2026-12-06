@@ -717,6 +717,22 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "run before anything is filed (ADR-003 fail-closed). ConflictBehavior.Replace at a run-and-role path, so a "
             + "redelivered Persist replaces its own item instead of adding a second (FR-07b)."),
 
+        // ── ADDED 2026-12-05 by spaarke-intake-pipeline-r1 task 022 (Console door, note 022-console-door.md decision 2) — a NEW site. ──
+        // Traced backwards: containerId <- IntakeRequestSubmitService.SubmitAsync's decision.ContainerId <-
+        // RecordContainerResolver.ResolveForRecordAsync("sprk_servicerequest", requestId), the request the caller's own
+        // submit just created (its deterministic id; never a value from the body, which carries only a session id and a
+        // session file id). Accepted only for ContainerDecisionOutcome.ResolvedFallback with a non-empty container: a secure
+        // request (ResolvedSecure), FailClosed, Unresolved, any 4xx refusal of the resolver or an empty container is refused
+        // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload.
+        new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "decision.ContainerId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", the request this submit created)",
+            "The Console door files the one document a signed-in person submitted onto the request it created, app-only, in the "
+            + "request's own decided container (ADR-007; ADR-002: the BFF is the only writer). Only a non-secure, non-empty "
+            + "decision is used; every other decision refuses before a byte is written (ADR-003 fail-closed). The path is flat and "
+            + "carries the request id (intake-{requestId}_{file}), ConflictBehavior.Replace, so a retry of the same click replaces "
+            + "its own item and nothing else's."),
+
         // ── ADDED 2026-10-06 by spaarkeai-word-add-in-r1 task 097 (owner option A) — a NEW site. ──
         // Traced backwards: driveId <- ResolveCommunicationContentContainerAsync(speScope, communicationId) <-
         // CommunicationContainerResolver.ResolveContainerAsync(communicationId, _options.ArchiveContainerId) — the SAME

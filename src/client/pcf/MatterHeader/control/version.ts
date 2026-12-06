@@ -14,6 +14,9 @@
  * See docs/guides/PCF-DEPLOYMENT-GUIDE.md and .claude/skills/pcf-deploy/SKILL.md
  * for the update workflow.
  *
+ * 1.0.25 (2026-12-05) - rebuild for SpaarkeMaster 1.3.6.0, no change to this control's behaviour: picks up
+ *   the shared-library changes since 1.0.24 (@spaarke/ui-components).
+ *
  * 1.0.24 (2026-12-01) - one build carrying both 1.0.23 changes below. spaarke-mda-darkmode-theme-r3 and
  *   spaarkeai-mcp-bff-api-r2 each bumped to 1.0.23 independently; neither 1.0.23 build holds both.
  *
@@ -34,4 +37,4 @@
  * column deleted in the 2026-08-25 standardization, so Dataverse 400'd and the
  * whole header failed to load. Now reads the shared RECORDSUMMARY_FIELD.
  */
-export const CONTROL_VERSION = '1.0.24';
+export const CONTROL_VERSION = '1.0.25';

@@ -71,6 +71,16 @@ public sealed class IntakePipelineOptionsValidatorTests
     }
 
     [Fact]
+    public void IsDoorEnabled_WithNoConsoleSetting_IsOffForTheConsole_AndTheSwitchTurnsItOn()
+    {
+        // Task 022 (note 022-console-door.md, decision 11): the Console door ships off, like the Front Door, until an environment says so.
+        Bound(new()).IsDoorEnabled("Console").Should().BeFalse("the Console door is off unless an environment switches it on");
+        Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:Console"] = "true" }).IsDoorEnabled("console").Should().BeTrue("the switch matches in any case");
+        Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:Console"] = "false" }).IsDoorEnabled("Console").Should().BeFalse();
+        Bound(new() { [$"{IntakePipelineOptions.SectionName}:Doors:FrontDoor"] = "true" }).IsDoorEnabled("Console").Should().BeFalse("another door's switch does not turn the Console on");
+    }
+
+    [Fact]
     public void BoundReason_ALongNote_IsCutToTheStoredBound_AndABlankNoteIsNone()
     {
         IntakeRunState.BoundReason(new string('x', IntakeRunState.MaxStoredAssertionReasonLength + 50))
