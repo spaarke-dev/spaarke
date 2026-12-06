@@ -51,7 +51,7 @@
 - Promised 2026-12-06: #3789 this week, after #1548 (told word-add-in: no wait for 158; new "changed since plan" outcome = skip-and-report). #1044: run 152 live gate (team-owned to-do in its creator's briefing) then close. #2800: delete external to-do routes once spa-r4 confirms no caller in the LIVE SPA (route list). #3153 D-39: send spa-r4 the server shape (per-tab entitlements in /me) next week. D-58 #3744: spa-r4 implements, I gate.
 - #3806 (ontology-r1, GET /api/communications/templates): design OK with 4 changes sent (503 not 502; truncated flag at 500; resolver must refuse home-directory tokens + test; strict app-only mock; /draft zero-reads test). Gate their PR.
 - D-57: PASS 18:57:01Z ("2 of 2 own service request(s)", 5/7 rows, 2 own_restricted hidden); spa-r4 told. Portal perf (owner report): no regression vs the #2845 baseline; repeated per-request reads + 3 parallel Organization.svc calls on notifications filed as #3811 (mine, BFF access resolution).
-- ebilling 121 Q1 (A) + Q2 (a) SENT to ebilling-r1 (e0d6279d0a); its PR comes to me for the gate.
+- ebilling 121 Q1 (A) + Q2 (a) SENT (e0d6279d0a). PR #3818 (head cd5635b862) access gate PASS sent ~20:45Z; non-blocking note: Billing Admin Global Create/Write on sprk_procedure allows direct MDA/Web API edits outside ProcedureService (I-22 limit already says so). Dev live run waits for candidate 65 + owner OK in ebilling-r1; after it, re-run the secure census check.
 - word-add-in 158: owner chose (ii) narrow mirror (one classifier; hand-linked docs get no write). My gate adds: no write on any path, unknown sourcetype = hand-linked, a single classifier method. Built in their part 2C1.
 
 ## Scratch
