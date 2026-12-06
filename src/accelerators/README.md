@@ -17,6 +17,7 @@ core/
     xlsx_lite.py        stdlib .xlsx writer: styled cells, links, native bar charts with cached values
     review_visuals.py   review dashboard (static HTML + SVG) and audit pack (.xlsx) from review.json + plan
     library_grid.py     documents x topics grid (.xlsx) and heatmap (HTML); quotes checked against the text
+    markup_reader.py    tracked changes + comments (.docx) or [-…-]/[+…+] text markup -> change list with anchors
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
   schemas/            edit-plan, review-result, legal-playbook, key-term-columns, markup-changes (JSON Schema)
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
