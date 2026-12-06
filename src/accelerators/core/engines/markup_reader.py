@@ -129,7 +129,8 @@ def _merge(pieces):
 def _paragraph(pieces, **extra):
     merged = _merge(pieces)
     original, accepted = _layout(merged)
-    p = {"pieces": merged, "original": original, "accepted": accepted, "mark": None, "row_ins": False,
+    p = {"pieces": merged, "original": original, "accepted": accepted, "mark": None, "joins_original": False,
+         "joins_accepted": False, "next": None, "row_ins": False,
          "row_del": False, "numpr_original": None, "numpr_accepted": None, "quiet": False, "txbx": False}
     p.update(extra)
     return p
@@ -163,7 +164,7 @@ def _sym(el):
     except ValueError:
         return "�"
     # Symbol-font characters are stored in the private-use range F000-F0FF with no Unicode mapping.
-    return "�" if 0xE000 <= code <= 0xF8FF or code > 0x10FFFF else chr(code)
+    return "�" if 0xD800 <= code <= 0xDFFF or 0xE000 <= code <= 0xF8FF or code > 0x10FFFF else chr(code)
 
 
 def _hidden(run):
@@ -267,13 +268,17 @@ def read_docx(data):
             c += len(pc["text"])
             bounds.append(c)
         ppr = p.find(q("pPr"))
-        mark = None
+        mark, seen = None, set()
         if ppr is not None and ppr.find(q("rPr")) is not None:
             for m in ppr.find(q("rPr")):
                 if m.tag in MARK_CHANGE:
-                    author, date = _meta(m)
-                    mark = {"change": MARK_CHANGE[m.tag], "author": author, "date": date}
-                    break
+                    seen.add(MARK_CHANGE[m.tag])
+                    if mark is None:
+                        author, date = _meta(m)
+                        mark = {"change": MARK_CHANGE[m.tag], "author": author, "date": date}
+            if len(seen) == 2:
+                mark["change"] = "inserted-then-deleted"
+        nxt = p.getnext()
         pchg = ppr.find(q("pPrChange")) if ppr is not None else None
         numpr_now = ppr.find(q("numPr")) if ppr is not None else None
         numpr_before = numpr_now
@@ -289,14 +294,17 @@ def read_docx(data):
             if a.tag == q("tc") and a.find(q("tcPr")) is not None:
                 row_ins |= a.find(q("tcPr")).find(q("cellIns")) is not None
                 row_del |= a.find(q("tcPr")).find(q("cellDel")) is not None
-        para = _paragraph(raw, mark=mark, row_ins=row_ins, row_del=row_del, numpr_original=numpr_before,
+        para = _paragraph(raw, mark=mark, joins_original="inserted" in seen, joins_accepted="deleted" in seen,
+                          next=index[nxt] if nxt is not None and nxt.tag == q("p") else None,
+                          row_ins=row_ins, row_del=row_del, numpr_original=numpr_before,
                           numpr_accepted=numpr_now, quiet=any(a.tag == "{%s}Fallback" % MC for a in ancestors),
                           txbx=any(a.tag == q("txbxContent") for a in ancestors))
         para["bounds"] = bounds
         if pchg is not None and not para["quiet"]:
             author, date = _meta(pchg)
             old = pchg.find(q("pPr"))
-            para["pformat"] = (author, date, _formatting(_props(ppr), _props(old)))
+            own = {k: v for k, v in _props(ppr).items() if k not in ("rPr", "sectPr")}
+            para["pformat"] = (author, date, _formatting(own, _props(old)))
         paras.append(para)
         if para["quiet"]:
             continue
@@ -414,8 +422,11 @@ def read_text(data):
         para = _paragraph(_tokens(pi, line, warnings))
         if para["accepted"] and not para["original"]:
             para["mark"] = {"change": "inserted", "author": None, "date": None}
+            para["joins_original"] = True
         elif para["original"] and not para["accepted"]:
             para["mark"] = {"change": "deleted", "author": None, "date": None}
+            para["joins_accepted"] = True
+        para["next"] = pi + 1 if pi + 1 < len(blocks) else None
         paras.append(para)
     return paras, warnings
 
@@ -425,27 +436,31 @@ def number_views(paras):
     """Set original_index, accepted_index, clause and accepted_clause on every paragraph.
 
     In a view, a paragraph whose mark that view removes (inserted mark when rejecting, deleted mark when
-    accepting) joins the next paragraph; one with no text left in the view as well is not in it (index null);
-    a paragraph in a row or cell the view removes is not in it. Numbering follows segment_clauses.py on the
-    joined paragraphs (Word numbering of the surviving paragraph properties, else a typed number), and a
-    paragraph not in the view takes the clause of the paragraph before it."""
-    for view, joins, row, numpr in (("original", "inserted", "row_ins", "numpr_original"),
-                                    ("accepted", "deleted", "row_del", "numpr_accepted")):
-        groups, cur = [], []
+    accepting) joins the next sibling paragraph, as Word and ooxml_redline.accept_all join them; one with no
+    text left in the view as well is not in it (index null); a paragraph in a row or cell the view removes is
+    not in it. Numbering follows segment_clauses.py on the joined paragraphs (Word numbering of the surviving,
+    last paragraph's properties, else a typed number), and a paragraph not in the view takes the clause of the
+    paragraph before it."""
+    for view, joins, row, numpr in (("original", "joins_original", "row_ins", "numpr_original"),
+                                    ("accepted", "joins_accepted", "row_del", "numpr_accepted")):
+        groups, where, pending = [], {}, {}  # pending: next sibling index -> group it joins
         for i, p in enumerate(paras):
-            joined = p["mark"] is not None and p["mark"]["change"] == joins
-            if p[row] or (joined and not p[view]):
+            carried = pending.pop(i, None)
+            if p[row]:
                 continue
-            cur.append(i)
-            if not joined:
-                groups.append(cur)
-                cur = []
-        if cur:
-            groups.append(cur)
-        where, numbers, counters, current = {}, [], {}, None
-        for g, members in enumerate(groups):
-            for i in members:
-                where[i] = g
+            if p[joins] and not p[view]:  # gone in this view; a join into it passes on to its next sibling
+                if carried is not None and p["next"] is not None:
+                    pending[p["next"]] = carried
+                continue
+            if carried is None:
+                carried = len(groups)
+                groups.append([])
+            groups[carried].append(i)
+            where[i] = carried
+            if p[joins] and p["next"] is not None:
+                pending[p["next"]] = carried
+        numbers, counters, current = [], {}, None
+        for members in groups:
             text = "".join(paras[i][view] for i in members).strip()
             if text and not any(paras[i]["txbx"] for i in members):
                 num, _, _ = segment_clauses.clause_number(text, paras[members[-1]][numpr], counters)
@@ -466,10 +481,10 @@ def _anchor(pi, para, o0, o1, a0, a1):
             "original": {"start": o0, "end": o1}, "accepted": {"start": a0, "end": a1}}
 
 
-def collect(paras):
+def collect(paras, infer_moves=False):
     """Group revision pieces into changes. Returns (changes, spans, warnings); spans[i] lists the combined
     (paragraph, start, end) ranges change i covers, for attaching comments."""
-    raw = []
+    raw, last_move = [], {}
     for pi, para in enumerate(paras):
         if para["quiet"]:
             continue
@@ -487,11 +502,13 @@ def collect(paras):
                 i += 2
                 continue
             kind = {"ins": "insert", "del": "delete", "fmt": "format"}.get(st, st)
-            prev = next((r for r in reversed(raw) if r["pi"] == pi and r["kind"] == kind), None)
-            if (kind in ("move-from", "move-to") and prev is not None and pcs[prev["first"]]["rev"] == pc["rev"]):
+            prev = last_move.get((pi, kind, pc["rev"])) if kind in ("move-from", "move-to") else None
+            if prev is not None:
                 prev["last"] = i  # one move range in one paragraph, even with an edit inside it
             else:
                 raw.append({"kind": kind, "pi": pi, "first": i, "last": i})
+                if kind in ("move-from", "move-to"):
+                    last_move[(pi, kind, pc["rev"])] = raw[-1]
             i += 1
     warnings = []
     by_name = {}
@@ -506,7 +523,7 @@ def collect(paras):
             r["kind"] = "delete" if r["kind"] == "move-from" else "insert"
             warnings.append({"code": "unpaired-move", "paragraph": r["pi"],
                              "message": f"moved text with no other end; reported as {'a delete' if r['kind'] == 'delete' else 'an insert'}"})
-    if not by_name:  # text markup (or a .docx without moves): identical text deleted and inserted is a move
+    if infer_moves:  # text markup only: identical text deleted and inserted is a move
         def text_of(r):
             return paras[r["pi"]]["pieces"][r["first"]]["text"].strip()
         anonymous = [r for r in raw if paras[r["pi"]]["pieces"][r["first"]]["author"] is None]
@@ -639,7 +656,7 @@ def read(path, clause_topics=None):
             raise MarkupError(f"text markup is {len(data)} bytes (limit {MAX_TEXT_BYTES})")
         paras, warnings = read_text(data)
     number_views(paras)
-    changes, spans, move_warnings = collect(paras)
+    changes, spans, move_warnings = collect(paras, infer_moves=fmt == "text-markup")
     comments = attach_comments(comments_raw, changes, spans, paras)
     topics = check_clause_topics(clause_topics or {})
     for ch in changes:

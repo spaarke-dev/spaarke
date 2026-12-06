@@ -81,7 +81,7 @@
             "$ref": "#/$defs/accepted_clause"
           },
           "mark": {
-            "description": "A revision of the paragraph mark, which is not a change: `inserted` means the paragraph was split from the next (they are one paragraph in the original), `deleted` that it is joined to the next (one paragraph when accepted). A wholly inserted paragraph is an insert of its text plus an inserted mark. Text markup sets it, with null author and date, for a block that is all insertion or all deletion. Null when the mark is unchanged.",
+            "description": "A revision of the paragraph mark, which is not a change: `inserted` means the paragraph was split from the next (they are one paragraph in the original), `deleted` that it is joined to the next (one paragraph when accepted). A wholly inserted paragraph is an insert of its text plus an inserted mark. Text markup sets it, with null author and date, for a block that is all insertion or all deletion. `inserted-then-deleted` (one author added the paragraph, another removed it) is in neither document. Null when the mark is unchanged.",
             "oneOf": [
               {
                 "type": "object",
@@ -89,7 +89,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "change": {
-                    "enum": ["inserted", "deleted"]
+                    "enum": ["inserted", "deleted", "inserted-then-deleted"]
                   },
                   "author": {
                     "type": ["string", "null"]

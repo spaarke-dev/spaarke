@@ -345,6 +345,123 @@ class ViewsAndClauses(Base):
                          ["paragraphs"][1]["original_index"], 1)  # must-not-fire: no marks, no joining
 
 
+class JoinRules(Base):
+    """number_views: the paragraph AFTER a join, joined text, rows and cells, pPrChange numbering, the surviving
+    paragraph's properties, and a mark with both ins and del."""
+
+    def test_index_after_a_split(self):
+        out = self.read(self.raw(P(R("1. A. First half."), ppr=MARK_INS) + P(R(" Second half.")) + P(R("2. B. "), INS("New.", "1"))))
+        p2 = self.para(out, 2)
+        self.assertEqual((p2["original_index"], p2["accepted_index"], p2["clause"], p2["accepted_clause"]), (1, 2, "2", "2"))
+
+    def test_index_after_a_merge(self):
+        out = self.read(self.raw(P(R("1. A. First half."), ppr=MARK_DEL) + P(R(" second half.")) + P(R("2. B. "), INS("New.", "1"))))
+        p2 = self.para(out, 2)
+        self.assertEqual((p2["original_index"], p2["accepted_index"]), (2, 1))
+
+    def test_joined_text_is_numbered_together(self):
+        out = self.read(self.raw(P(R("7"), ppr=MARK_INS) + P(R(". Term. One year."), INS(" More.", "1"))))
+        c = out["changes"][0]
+        self.assertEqual((c["anchor"]["clause"], c["anchor"]["accepted_clause"]), ("7", None))
+
+    def test_surviving_properties_are_the_last_paragraphs(self):
+        out = self.read(self.raw(P(R("Heading"), ppr=NUM('<w:rPr><w:del w:id="71" %s/></w:rPr>' % REV))
+                                 + P(R(" text."), INS(" More.", "1"))))
+        c = out["changes"][0]
+        self.assertEqual((c["anchor"]["clause"], c["anchor"]["accepted_clause"]), ("1", None))
+
+    def test_numbering_added_by_a_paragraph_format_change(self):
+        ppr = ('<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+               '<w:pPrChange w:id="6" %s><w:pPr/></w:pPrChange></w:pPr>' % REV)
+        out = self.read(self.raw(P(R("5. Fees. Pay.")) + P(R("Survival. "), INS("Lasts.", "1"), ppr=ppr)))
+        ins = next(c for c in out["changes"] if c["kind"] == "insert")
+        self.assertEqual((ins["anchor"]["clause"], ins["anchor"]["accepted_clause"]), ("5", "1"))
+
+    def test_inserted_row_and_deleted_cell(self):
+        row = ('<w:tbl><w:tr><w:trPr><w:ins w:id="80" %s/></w:trPr><w:tc>%s</w:tc></w:tr>'
+               '<w:tr><w:tc><w:tcPr><w:cellDel w:id="81" %s/></w:tcPr>%s</w:tc></w:tr></w:tbl>'
+               % (REV, P(INS("New row.", "1")), REV, P(DEL("Old cell.", "2"))))
+        out = self.read(self.raw(P(R("1. A. One.")) + row + P(R("2. B. "), INS("Two.", "3"))))
+        got = [(p["index"], p["original_index"], p["accepted_index"]) for p in out["paragraphs"]]
+        self.assertEqual(got, [(1, None, 1), (2, 1, None), (3, 2, 2)])
+
+    def test_mark_inserted_then_deleted(self):
+        both = '<w:pPr><w:rPr><w:ins w:id="70" %s/><w:del w:id="72" %s/></w:rPr></w:pPr>' % (REV, REV)
+        nested = '<w:ins w:id="1" %s><w:del w:id="2" %s><w:r><w:delText>Gone.</w:delText></w:r></w:del></w:ins>' % (REV, REV)
+        out = self.read(self.raw(P(R("1. A. One.")) + P(nested, ppr=both) + P(R("2. B. "), INS("Two.", "3"))))
+        p1, p2 = self.para(out, 1), self.para(out, 2)
+        self.assertEqual((p1["original_index"], p1["accepted_index"], p1["mark"]["change"]), (None, None, "inserted-then-deleted"))
+        self.assertEqual((p2["original_index"], p2["accepted_index"]), (1, 1))
+
+    def test_join_is_to_the_next_sibling_not_a_text_box(self):
+        box = ('<w:r><w:pict><v:shape><v:textbox><w:txbxContent>%s</w:txbxContent></v:textbox></v:shape></w:pict></w:r>'
+               % P(R("Box.")))
+        out = self.read(self.raw(P(R("1. Term. One. "), box, ppr=MARK_DEL) + P(R("continued."), INS(" More.", "1"))))
+        p2 = self.para(out, 2)
+        self.assertEqual((p2["accepted_index"], p2["accepted_clause"]), (0, "1"))
+
+
+class ReCheckControls(Base):
+    def test_mismatched_closer_inside_markup_is_text(self):
+        out = self.read(self.text("1. A. [-a +] b-] end.\n"))
+        self.assertEqual(self.kinds(out), [("delete", "a +] b", None)])
+
+    def test_reference_only_comment(self):
+        path = self.raw(P(R("1. Fees. Pay in "), DEL("thirty", "1"), INS("sixty", "2"), R(" days.")))
+        fx.add_existing_comment(path, "Fees", "Point note.")
+        fx._rewrite(path, lambda parts: parts.__setitem__("word/document.xml", parts["word/document.xml"]
+                                                           .replace(b'<w:commentRangeStart w:id="0"/>', b"")
+                                                           .replace(b'<w:commentRangeEnd w:id="0"/>', b"")))
+        out = self.read(path)
+        k = out["comments"][0]
+        self.assertEqual((k["anchor"]["paragraph"], k["quoted"]), (0, ""))
+        self.assertEqual(k["anchor"]["original"]["start"], len("1. Fees. Pay in thirty days."))
+
+    def test_different_moves_and_formats_stay_apart(self):
+        def to(name, rid, text):
+            return ('<w:moveToRangeStart w:id="%s" w:name="%s" %s/><w:moveTo w:id="%s1" %s>%s</w:moveTo>'
+                    '<w:moveToRangeEnd w:id="%s"/>' % (rid, name, REV, rid, REV, R(text), rid))
+
+        def frm(name, rid, text):
+            return ('<w:moveFromRangeStart w:id="%s" w:name="%s" %s/><w:moveFrom w:id="%s1" %s>%s</w:moveFrom>'
+                    '<w:moveFromRangeEnd w:id="%s"/>' % (rid, name, REV, rid, REV, R(text), rid))
+        body = (P(R("1. A. "), to("m1", "20", "First moved part."), to("m2", "30", " Second moved part."))
+                + P(R("2. B. "), frm("m1", "40", "First moved part.")) + P(R("3. C. "), frm("m2", "50", " Second moved part.")))
+        out = self.read(self.raw(body))
+        self.assertEqual([(c["kind"], c["anchor"]["paragraph"]) for c in out["changes"]], [("move", 1), ("move", 2)])
+
+        def fmt(text, rid, prop):
+            return R(text, '<w:rPr><w:%s/><w:rPrChange w:id="%s" %s><w:rPr/></w:rPrChange></w:rPr>' % (prop, rid, REV))
+        out = self.read(self.raw(P(R("1. A. "), fmt("Bold", "5", "b"), fmt("Italic", "6", "i")), "f.docx"))
+        self.assertEqual([c["formatting"]["added"] for c in out["changes"]], [["b"], ["i"]])
+
+    def test_docx_never_infers_moves(self):
+        anon_del = '<w:del w:id="1"><w:r><w:delText> This sentence is long enough to move.</w:delText></w:r></w:del>'
+        anon_ins = '<w:ins w:id="2"><w:r><w:t> This sentence is long enough to move.</w:t></w:r></w:ins>'
+        out = self.read(self.raw(P(R("1. A."), anon_del) + P(R("2. B."), anon_ins)))
+        self.assertEqual([k for k, _, _ in self.kinds(out)], ["delete", "insert"])
+
+    def test_paragraph_format_ignores_mark_properties(self):
+        ppr = ('<w:pPr><w:jc w:val="center"/><w:rPr><w:b/></w:rPr><w:pPrChange w:id="6" %s><w:pPr><w:jc w:val="left"/>'
+               '</w:pPr></w:pPrChange></w:pPr>' % REV)
+        out = self.read(self.raw(P(R("1. Title."), ppr=ppr)))
+        self.assertEqual(out["changes"][0]["formatting"], {"added": [], "removed": [], "changed": ["jc"]})
+
+    def test_surrogate_symbol_does_not_crash(self):
+        sym = '<w:ins w:id="2" %s><w:r><w:sym w:font="X" w:char="D800"/></w:r></w:ins>' % REV
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(mr.main([self.raw(P(R("1. A. "), sym))]), 0)
+        self.assertEqual(json.loads(buf.getvalue())["changes"][0]["new_text"], "�")
+
+    def test_many_changes_stay_fast(self):
+        path = self.text("\n\n".join("%d. A. x[-old-][+new+]" % (i + 1) for i in range(20000)) + "\n")
+        t0 = time.perf_counter()
+        out = mr.read(path)
+        self.assertLess(time.perf_counter() - t0, 10)
+        self.assertEqual(len(out["changes"]), 20000)
+
+
 class TextMarkup(Base):
     def test_kinds_and_clauses(self):
         out = self.read(self.text(
