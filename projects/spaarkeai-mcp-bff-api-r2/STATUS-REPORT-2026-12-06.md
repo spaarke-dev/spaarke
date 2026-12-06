@@ -55,15 +55,15 @@ Out of scope by design:
 
 | Issue | Item | Disposition |
 |---|---|---|
-| #3716 | run_playbook start vs the 5 s bound | 2.9 s warm on candidate 64; one more sample, then close |
-| #3714 | search vs the 5 s bound | 1.3–4.9 s on candidate 64; one more sample, then close |
+| #3716 | run_playbook: first start after idle ~6.6 s vs the 5 s bound | Warm 2.9 s (met). First-start cost: break it down once #3752 is understood |
+| #3714 | search vs the 5 s bound | Closed 2026-12-06 (1.2–4.9 s, two samples) |
 | #3752 | some MCP tool calls leave no App Insights telemetry | Investigate now |
 | #3615 | a failed run gives no failure category | Fix now (r2 code) |
 | #3178 | runs left "Running" after a restart or a failed final write | Fix now: read-time staleness, no worker (ADR-052) |
 | #3179 | retention for the run tables | Owner decision on the period. The mechanism is a Dataverse bulk-delete job (dev change, owner go) |
-| #3232 | the briefing ignores saved Daily Digest preferences | Fix next (r2 code) |
-| #3226 | briefing generation time vs the 27 s budget | Measured within it (p95 16.1 s; 5.3 s 2026-12-05) under D-042-briefing-bound; close |
-| #3303 | finalize swallowed its failures | Largely resolved by #3767 (returns bool, logged, informational); verify and close |
+| #3232 | the briefing ignores saved Daily Digest preferences | Fix in progress (r2 code) |
+| #3226 | briefing generation time vs the 27 s budget | Closed 2026-12-06 (p95 16.1 s; D-042-briefing-bound) |
+| #3303 | finalize swallowed its failures | Closed 2026-12-06 (resolved by #3767) |
 | #3281 | the AI Completion node ignores the run's user focus | Next release (AI platform prompt builders) |
 | #3229 | briefing widget 1.13 MB vs the 1 MB aim (3 MB ceiling met) | Next release |
 | #3227, #3228 | one widget-resource factory; one widget build list | Next release (maintainability) |
@@ -73,7 +73,7 @@ Out of scope by design:
 
 - **Data:** #3614 (dev playbook "Quick Document Review" has no Action).
 - **AI and analysis:** #3761 (choice columns written as int, same class as #3757), #3285, #3233, #3208, #3209, #3230.
-- **Search:** #3220, #3221, #3219, #3218 (fixed in 027; close).
+- **Search:** #3220, #3221, #3219, #3218 (fixed in 027; closed 2026-12-06).
 - **Other:** #3205 portfolio, #3215 document mapping, #3207 unused route, #3198 URL fallback.
 - **Agent-removal leftovers:** #3186 (bicep Azure Bot), #3173 (provisioning T257), #3196 (CI path filter), #3185 (Dataverse MCP skill refresh), #3182 (event-status test).
 
@@ -86,11 +86,11 @@ Out of scope by design:
 | A3 | 019 Console smoke; 029/039 widgets render in Copilot Chat | mcp-r2 (after A1) | Open |
 | A4 | 043: write the E2E checklist, run it in Chat and Cowork in both themes, fix or file failures | mcp-r2 + owner (after A1) | Open |
 | A5 | 041 run D: run the 59 prompts, score them, fix descriptions if needed | mcp-r2 (after A1) | Open |
-| A6 | #3716 and #3714: second warm sample on dev; close if under 5 s | mcp-r2 | In progress |
-| A7 | Close resolved issues #3303, #3218, #3226 with evidence | mcp-r2 | In progress |
+| A6 | #3716 and #3714: second warm sample on dev; close if under 5 s | mcp-r2 | Done 2026-12-06: #3714 closed (1.2–4.9 s); #3716 narrowed to the first start after idle (~6.6 s; warm 2.9 s) |
+| A7 | Close resolved issues #3303, #3218, #3226 with evidence | mcp-r2 | Done 2026-12-06 (all three closed) |
 | A8 | #3615 failure category + #3178 stale-run status: one PR | mcp-r2 | In progress |
 | A9 | #3752 telemetry gap: root cause, then fix or file | mcp-r2 | In progress |
-| A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | Open |
+| A10 | #3232: the briefing applies saved Daily Digest preferences | mcp-r2 | In progress |
 | A11 | #3179: decide the retention period for run records (proposal: 90 days), then the owner's go for the dev bulk-delete job | Owner | Open |
 | A12 | The stray-process prevention proposal (watchdog + Bash pre-check) | Owner | Open |
 | A13 | Deploy A8–A10 fixes to dev (uac-r2, owner go per SHA), then re-check | Owner + uac-r2 | Open |

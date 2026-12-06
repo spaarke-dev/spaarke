@@ -196,7 +196,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ## D-027-2 — empty record page past the end leaked the total count (FIXED in 027) → #3218
-- **Status**: fixed in scope (RecordSearchAuthorizationFilter sets TotalCount = 0 on an empty page); the issue tracks the regression test `tests/integration/regression/Ai/Issue3218_RecordSearchEmptyPageCountLeakTests.cs`.
+- **Status**: fixed in scope (RecordSearchAuthorizationFilter sets TotalCount = 0 on an empty page); the issue tracks the regression test `tests/integration/regression/Ai/Issue3218_RecordSearchEmptyPageCountLeakTests.cs`. **CLOSED 2026-12-06.**
 
 ## D-027-3 — `useRecordSearch.ts:182` `hasMore` can never be true → #3219
 - **Status**: deferred (client, not this project's surface). Since uac-r2 task 077 `TotalCount` is the page's row count, so `hasMore = totalCount > results.length` is always false and `loadMore` never loads. Found by the 027 pass-2 review.
@@ -229,7 +229,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Labels**: compose; Type=Bug. Owner: the active Compose project (r7) / uac-r2 for the ADR-052 position.
 
 ## D-034-1 — measure whether real Daily Briefings exceed the tool's 27 s budget (FR-14 start/status not used) → #3226
-- **Status**: deferred (needs a dev deploy: tasks 039/043).
+- **Status**: deferred (needs a dev deploy: tasks 039/043). **CLOSED 2026-12-06:** measured within budget (p95 16.1 s in 042; 5.3 s on 2026-12-05) under D-042-briefing-bound.
 - **Draft issue** — title: `spaarke_get_briefing: measure briefing generation time; add FR-14 start/status if it exceeds 27 s`.
   Body: the tool enforces `McpLongRunning.Budget - 3 s` and answers `briefing.timeout` (504). The render is one synchronous composite call with no
   run record to poll, so FR-14's start/status pair was not built. At the dev deploy, record p50/p95 of `/render` for real users; if p95 is near
@@ -358,7 +358,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 
 ## D-037-3 — `FinalizeAnalysisAsync` swallows its own failures (found 2026-11-27, task 037 review)
 
-- **Status**: filed as #3303 (https://github.com/spaarke-dev/spaarke/issues/3303).
+- **Status**: filed as #3303 (https://github.com/spaarke-dev/spaarke/issues/3303). **CLOSED 2026-12-06:** resolved by PR #3767 (finalize returns bool, writes OptionSetValue + completedon, logs a failure with an outcome code). Residual by design: no retry.
 - **Failure**: the write succeeds and the finalize fails. The analysis then stays `statuscode` 1 with content: the Console shows it as still in progress, while the results tool shows the content as available.
 - **Fix**: a Try variant with an outcome code; consider one retry.
 
@@ -438,6 +438,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-05, task 042 (dev logs since 2026-12-02).
 - **Failure:** p95 15,902 ms (n=7), about 300 ms per hit; every call with 20 or more hits is over 5 s. All calls predate #3679 (batched detail reads, live on dev in `82100e5dfb`).
 - **Fix:** time it on `82100e5dfb` or later at 20 and 50 hits. If it is still over 5 s, remove the remaining per-hit cost.
+- **CLOSED 2026-12-06:** 1.2–4.9 s over two samples on candidate 64 (#3730/#3731 + #3679).
 
 ## D-042-2 — spaarke_get_briefing over the 3 s read bound → #3715
 - **Found:** 2026-12-05, task 042.
@@ -454,6 +455,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-05, task 042.
 - **Failure:** 6,259 and 6,541 ms (n=2) to start a detached run.
 - **Fix:** find what the start awaits before returning. Move anything the start answer does not need onto the run's own path, then re-time it.
+- **2026-12-06:** warm 2.9–3.1 s (met); the first start after idle is still ~6.6 s (two samples). Issue narrowed to that cost; breakdown waits on #3752.
 
 ## D-042-4 — Some MCP tool calls leave no App Insights telemetry → #3752
 - **Found:** routing-eval run C, finding F4 (2026-12-03). Reproduced 2026-12-05 on dev `4890f7f3fb`.

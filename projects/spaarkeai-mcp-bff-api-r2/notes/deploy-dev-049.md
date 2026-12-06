@@ -228,3 +228,7 @@ uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which ca
 - **#3716 start:** 6,702 ms on the cold first call, then 2,926 and 2,878 ms; before the fixes, 6.3–6.5 s. Warm starts meet the 5 s bound.
 - **#3714 search:** 1.3–4.9 s at limits 20/50; indemnity at 50 (43 hits) dropped from 7,306 to 2,181 ms. All under 5 s, with agreement close to it (4.9 / 4.2 s).
 - Posted on #3716, #3714 and #3757 (closed by the PR). #3716 and #3714 stay open for one more sample at a later point.
+- **Second sample (2026-12-06 ~17:45Z, same build), issues updated:**
+  - #3714 search: 4.3 / 3.4 / 1.2 / 3.2 / 2.1 / 2.3 s for the same 6 queries. All 12 samples were under 5 s, so #3714 is **closed**.
+  - #3716 start: **6.6 s**, then 2.9 and 3.1 s. The first start after an idle period is reproducibly ~6.6 s; warm starts meet the bound. #3716 stays **open**, retitled to the first-start cost. App Insights holds only 9 of about 30 requests from this window (#3752), so the first call can't be broken down until #3752 is understood.
+  - All three runs completed and their results read back as `available` (#3757 holds).

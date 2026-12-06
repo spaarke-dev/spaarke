@@ -1,8 +1,8 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-06 ~14:45Z (checkpoint at 85% context)
+> **Last Updated**: 2026-12-06 ~18:00Z
 > **Phase**: All build phases (0–3) are merged and live on dev. 31 of 38 tasks are done. Open: 019, 029, 039 (only the browser-pane parts remain), 041 (run D), 043 (E2E), 090 (wrap-up).
-> **Active work:** none in flight. The owner asked for a project status synopsis (answered in chat 2026-12-06).
+> **Active work:** the action list in `STATUS-REPORT-2026-12-06.md` §6 is the working list. Background agents: #3615+#3178 implementer (worktree `C:/wt3615`, branch `work/spaarkeai-mcp-bff-api-r2-runstatus`); #3232 implementer (`C:/wt3232`, branch `work/spaarkeai-mcp-bff-api-r2-briefing-prefs`); #3752 read-only investigation. Then: adversarial review, publish size, one PR per branch.
 
 ## Exact next action
 1. **Owner sign-in in the browser pane** (it shows login.microsoftonline.com; the agent never types passwords). Then:
@@ -11,10 +11,9 @@
    - 043 E2E checklist (`notes/e2e-dev.md`, not yet written);
    - 041 run D (`notes/routing-eval-D.md`, 59 prompts) → score it.
 2. **019 runbook E1**, the owner's tenant step (delete both "Spaarke AI" Registry rows): not confirmed (decisions.md #5).
-3. **#3716 / #3714:** one more warm sample on dev; close each if it stays under 5 s.
-4. **#3303** (FinalizeAnalysisAsync swallows failures): #3767 made it return bool and log. Verify, then close it or narrow it.
-5. Report T1 to consolidation-r1 when dev deploys from master without the spike branch (dev still carries the spike).
-6. 090 wrap-up after 041 and 043.
+3. **#3716:** warm met; the first start after idle is ~6.6 s (two samples). Break it down once #3752 is understood. #3714, #3303, #3218, #3226 closed 2026-12-06.
+4. Report T1 to consolidation-r1 when dev deploys from master without the spike branch (dev still carries the spike).
+5. 090 wrap-up after 041 and 043.
 
 ## Dev state
 - Dev BFF: **candidate 64 `4ade5f9186`**, LIVE 2026-12-06 14:01:26Z, **GATE PASS** 14:32Z (uac-r2). It is 4890f7f3fb + master 1d8f6e0a59 (#3730, #3731, #3732, #3767). Rollback: 4890f7f3fb. Still carries the specialist spike branch and the file probe.
