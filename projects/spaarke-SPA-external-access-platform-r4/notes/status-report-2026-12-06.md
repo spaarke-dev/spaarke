@@ -91,6 +91,14 @@ Each code step follows the standing rules: must-fire and must-not-fire tests, an
 | A7 | **Done 2026-12-06 (merged bdf344060b).** Merge notes PR #3745 (D-57 live, retest passed, this report) | merge / hold | Merge (docs only) |
 | A8 | **Done 2026-12-06** (uac-r2 confirmed at 18:57:01Z). **D-57 telemetry check.** uac-r2's logs show no Documents-tab fetch after 17:20Z, and the earlier fetches (16:21–16:22Z) found "0 of 0 own service requests". As Tony Howe, hard-refresh (Ctrl+F5) the workspace **Documents tab**, then send the UTC minute, the row count, and whether the RQST-0019 documents are listed there (not only inside the request) | do it once | Needed: it confirms D-57 really works in the tab, or shows a bug |
 
+## 6b. Owner decisions on 2026-12-06
+
+- **D-25: Events and invoice Files use option (c).** The shared grid loads its metadata from the BFF metadata route, which serves only module entities. So for these two record-route lists, the SPA host supplies the column definitions. They are typed against the route DTOs and reuse the SPA's existing status and priority labels. No shared-lib or BFF metadata change.
+  - Rejected: (a), a BFF metadata route for `sprk_event` / `sprk_storedfile`. It adds surface, and the DTO wire names differ from the Dataverse names.
+  - Rejected: (b), a shared-grid option. No consumer outside R4 needs it yet.
+  - Possible later improvement: the events route sends the status and priority labels (FormattedValue), so the labels follow Dataverse. That is a uac-r2-reviewed BFF change, not started.
+- The record Invoices list is moved and in review (branch `work/spa-r4-d25-shared-grid-lists`).
+
 ## 7. Work started on 2026-12-06
 
 - D-56 #3719, the flaky test (implementer, branch `work/spa-r4-d56-dashboard-flake`).
