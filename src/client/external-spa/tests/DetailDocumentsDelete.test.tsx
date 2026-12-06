@@ -175,7 +175,9 @@ interface DocRow {
  * it: the list-level answer AND the row being the signed-in caller's own (`ME`'s contact stamp or `SYSTEM_USER`'s person stamp),
  * filed nowhere else. A row that names its own `canDelete` (even `undefined`) is sent as it is.
  */
-function withServerRowAnswers(rows: DocRow[], listCanDelete: boolean | null | undefined): DocRow[] {
+function withServerRowAnswers<
+  T extends { _sprk_createdbycontact_value?: unknown; _sprk_createdbyperson_value?: unknown },
+>(rows: T[], listCanDelete: boolean | null | undefined): T[] {
   return rows.map(row =>
     'canDelete' in row
       ? row
@@ -921,16 +923,19 @@ describe('delete own event', () => {
   // R4 D-27 / task 090 fix 4: the events list answers a list-level `canDelete` (the delete route's workforce ceiling and, for a
   // Dataverse-decided caller, the sprk_event Delete privilege); the SPA offers Delete only on a known `true` AND the creator stamp.
   // `undefined` omits the member (an older BFF that does not say).
+  // D-58 (#3744): each row also carries the BFF's own answer, as the server writes it for every caller: the list-level answer AND
+  // the row being the caller's own, filed nowhere else.
   function install(onDelete?: () => unknown, answer: { canDelete?: boolean } = { canDelete: true }): void {
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
       if (options?.method === 'DELETE') return onDelete ? onDelete() : undefined;
       if (path === `/api/v1/external/projects/${PROJECT}/events`) {
+        const mine = answer.canDelete === true;
         return {
           ...answer,
           value: [
-            event(1, 'My call', { _sprk_createdbycontact_value: ME }),
-            event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }),
-            event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }),
+            { ...event(1, 'My call', { _sprk_createdbycontact_value: ME }), canDelete: mine },
+            { ...event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }), canDelete: false },
+            { ...event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: false },
           ],
         };
       }
@@ -969,34 +974,44 @@ describe('delete own event', () => {
     SLOW
   );
 
-  // #3433: a Dataverse-decided caller's rows carry their own canDelete (the delete route's check of Dataverse's Delete on THAT
-  // row). With the list's canDelete true and the caller's stamp, a row the BFF says false is hidden; true or absent is offered.
-  it(
-    "a row's own canDelete narrows the list's: false hides Delete on the caller's own event, true or absent keeps it",
-    async () => {
+  // #3433, D-58 (#3744): every event row carries its own canDelete (the delete route's own row decision: the stamp, Read on EVERY
+  // record the event is filed under, and for a Dataverse-decided caller Dataverse's Delete on the row). With the list's canDelete
+  // true and the caller's stamp, only an explicit true offers Delete: false, absent, null or a malformed value hide it.
+  it.each([
+    ['a Dataverse-decided caller', asSystemUser, { _sprk_createdbyperson_value: SYSTEM_USER }],
+    ['a contact', asContact, { _sprk_createdbycontact_value: ME }],
+  ] as Array<[string, CallerIdentity, Record<string, string>]>)(
+    "a row's own canDelete decides for %s: only an explicit true offers Delete on the caller's own event",
+    async (_label, caller, own) => {
       bffApiCall.mockImplementation(async (path: string) => {
         if (path === `/api/v1/external/projects/${PROJECT}/events`) {
           return {
             canDelete: true,
             value: [
-              { ...event(1, 'Granted call', { _sprk_createdbyperson_value: SYSTEM_USER }), canDelete: true },
-              { ...event(2, 'Denied call', { _sprk_createdbyperson_value: SYSTEM_USER }), canDelete: false },
-              event(3, 'Unsaid call', { _sprk_createdbyperson_value: SYSTEM_USER }),
+              { ...event(1, 'Granted call', own), canDelete: true },
+              // must-fire: the caller created it, but it is also filed under a record they cannot read (the route's 403)
+              { ...event(2, 'Denied call', own), canDelete: false },
+              // must-fire: no answer (an older BFF) offers nothing
+              event(3, 'Unsaid call', own),
+              { ...event(5, 'Null call', own), canDelete: null },
+              { ...event(6, 'Malformed call', own), canDelete: 'true' },
               { ...event(4, 'Staff call', { _sprk_createdbyperson_value: STAFF }), canDelete: true },
             ],
           };
         }
         throw new Error(`unexpected BFF call ${path}`);
       });
-      renderEvents(asSystemUser);
+      renderEvents(caller);
       await screen.findByText('Granted call');
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(deleteButton('Delete event Granted call')).not.toBeNull();
-      expect(deleteButton('Delete event Unsaid call')).not.toBeNull();
       expect(deleteButton('Delete event Denied call')).toBeNull();
+      expect(deleteButton('Delete event Unsaid call')).toBeNull();
+      expect(deleteButton('Delete event Null call')).toBeNull();
+      expect(deleteButton('Delete event Malformed call')).toBeNull();
       expect(deleteButton('Delete event Staff call')).toBeNull(); // the row answer never stands in for the creator stamp
-      expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: /^Delete event / })).toHaveLength(1);
     },
     SLOW
   );
@@ -1199,7 +1214,11 @@ function installDetailNet(key: GridKey, net: DetailNet): void {
       };
     }
     if (/\/events$/.test(path))
-      return { value: net.events, ...(net.eventsCanDelete === undefined ? {} : { canDelete: net.eventsCanDelete }) };
+      return {
+        // D-58 (#3744): every event row carries the BFF's own answer too, as for documents.
+        value: withServerRowAnswers(net.events, net.eventsCanDelete),
+        ...(net.eventsCanDelete === undefined ? {} : { canDelete: net.eventsCanDelete }),
+      };
     if (/\/messages$/.test(path)) {
       if (options?.method === 'POST') {
         if (!net.onPostMessage) throw new Error(`unexpected message POST ${path}`);
