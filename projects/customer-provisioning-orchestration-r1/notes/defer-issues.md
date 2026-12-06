@@ -1592,7 +1592,7 @@ section.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done in source (2026-12-06: PR #3776 merged as d1ebd55e17). Stamps get it with SpaarkeMaster 1.3.7.0; ACME import needs owner OK (access change); dev cascade Restrict→RemoveLink needs owner OK |
 | **Urgency** | now |
 | **Filed** | 2026-12-05 |
 | **Source** | Parity audit 2026-12-05 (`notes/parity-audit-2026-12-05/`, groups G1 + G2; reports A row 4, D rows 1–5) |
@@ -1672,7 +1672,7 @@ Dev carries components in side solutions or the default solution that are not in
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (2026-12-06: part A PR #3765 merged as 3f5c8feb62, part B PR #3768 merged as bde5e3bca5; reaches stamps with the next L2 Worker deploy, held until 1.3.7.0 is published) |
 | **Urgency** | now |
 | **Filed** | 2026-12-05 |
 | **Source** | Parity audit 2026-12-05 (group G4; report B rows 1–22) |
