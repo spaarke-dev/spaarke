@@ -10,6 +10,37 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 public static class TelemetryModule
 {
     /// <summary>
+    /// Log-level defaults for SDK categories whose Information lines only duplicate dependency telemetry (#3801).
+    /// Measured on dev 2026-12-06: AppTraces about 2.5 M rows/day (about 56 GB/month); <c>Azure.Identity</c> alone
+    /// about 1.7 M/day (one line per GetToken, forwarded from the Azure SDK EventSource), then the
+    /// <c>System.Net.Http.HttpClient.*</c> "Start processing / Received response" pairs and
+    /// <c>Microsoft.IdentityModel</c>. The BFF ships no appsettings.json, so without these every environment logged
+    /// these categories at Information. Applied as the lowest-precedence configuration source, so app settings and
+    /// environment variables (e.g. <c>Logging__LogLevel__Azure.Identity=Information</c>) still win.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string?> LogLevelDefaults = new Dictionary<string, string?>
+    {
+        ["Logging:LogLevel:Azure.Identity"] = "Warning",
+        ["Logging:LogLevel:Azure.Core"] = "Warning",
+        ["Logging:LogLevel:System.Net.Http.HttpClient"] = "Warning",
+        ["Logging:LogLevel:Microsoft.IdentityModel"] = "Warning",
+    };
+
+    /// <summary>
+    /// Inserts <see cref="LogLevelDefaults"/> as the first (lowest-precedence) configuration source. Deliberately
+    /// not <c>builder.Logging.AddFilter</c>: a code filter would beat app settings and stop an operator turning a
+    /// category back on.
+    /// </summary>
+    public static T AddTelemetryLogLevelDefaults<T>(this T configuration) where T : IConfigurationBuilder
+    {
+        configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource
+        {
+            InitialData = LogLevelDefaults,
+        });
+        return configuration;
+    }
+
+    /// <summary>
     /// Adds OpenTelemetry metrics/tracing, health checks (Redis), and circuit breaker registry.
     /// </summary>
     public static IServiceCollection AddTelemetryModule(
