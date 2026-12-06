@@ -1,6 +1,6 @@
 # Phase 1 scope draft (input to `/design-to-spec`)
 
-> **Status:** draft, 2026-12-05. Not a spec and not a task list. Nothing here is decided unless a source says so.
+> **Status:** draft, 2026-12-05 (Q5 resolved by D-A13 the same day). Not a spec and not a task list. Nothing here is decided unless a source says so.
 > **Sources:** `phase0/G1-decision.md` v2; `design.md` §0–§4, §11, §12; `notes/decisions.md` (2026-12-04/05); `notes/ai-platform-plan-2026-12-04.md`; `notes/phase0-desk-items.md`; project `CLAUDE.md`, `spec.md`, `current-task.md`; root `CLAUDE.md` §10–§11; `CAPABILITY-INDEX.md`.
 > **Code citations** are against `origin/master` at `846f383f63` (read with `git show` / `git grep`), because this worktree's branch is behind master. Paths are repo-relative.
 > **"Mine"** marks a requirement or remark the draft author added; it is not in a source.
@@ -175,7 +175,7 @@ Design.md has no `<hot-path-declaration>` block (`current-task.md`). Proposed va
 
 | Wave | Work | Gate to start |
 |---|---|---|
-| 0: before code | Task 031 (spike off dev, Action row deleted, removals reported). G6 (024) and the patent spike (025) report; owner records D-A13. Owner answers Q1, Q2, Q4. Name a patent golden-set reviewer if patents | Owner steps |
+| 0: before code | Task 031 (spike off dev, Action row deleted, removals reported). The patent spike (025) reports (G6 and D-A13 done 2026-12-05). Owner answers Q1, Q2, Q4. Name a patent golden-set reviewer if patents | Owner steps |
 | 1: positions schema (first Wave C step) | Draft with intake; validate against the accelerator file; decide plain vs structured. Notify consolidation (D7-3) and acclerator-r1 | Q1 answered (the schema's first standard: Mutual v1.2, or patent topics) |
 | 2: server core | Send the `IAgreementAi` extension shape to intake, then build: review id, per-position outcomes, positions and ratchet input. Profile resolution (fail closed). Run-record columns through the store (tell mcp-r2). Ratchet floor in `RiskTierResolver` with `adr-check`. Keyed hashes | Wave 1 settled; intake's review of the shape |
 | 3: profile layers (if Q4 = in) | Profile tables, compiler with ratchet, versions and rollback; MCP narrowing per caller | Wave 2 |
@@ -191,7 +191,7 @@ Waves 3 and 4 can overlap where files do not collide.
 2. **Q2. How does the area agent get into the one plugin?** The plugin is skills-only and relies on the tenant connector. An agent needs its own MCP action and a per-user sign-in (G8). Who owns the agent's instructions and starters: us, or mcp-r2's successor (not yet named)?
 3. **Q3. Who builds the positions input to the edit plan?** ai-platform-plan Wave C gives it to intake-r1 Phase 2. G1 §3 #1 and `current-task.md` have us writing the `IAgreementAi` extension for intake to review.
 4. **Q4. Are the profile tables, layer compiler and profile Code Page Phase 1?** Design §4 says yes. G1 §3 lists none of them, and Wave C says "the layered profile".
-5. **Q5. D-A13 (compose or recommend Microsoft skills)** stays provisional until G6 (task 024), which needs the owner to switch on Legal for Cowork.
+5. ~~**Q5. D-A13 (compose or recommend Microsoft skills)**~~ **Resolved 2026-12-05.** G6 (task 024) failed in both directions, and the owner decided D-A13: Legal for Cowork is off for Spaarke users, the Word legal plugin stays on, and Spaarke recommends but never composes (`legal-for-cowork-off-protocol.md`). Its Phase 1 consequence is rows 23–28. General contract review and redline summary are **required** before any tenant switches the plugin off, which bears on Q1.
 
 **Others:**
 - **Q6.** The admin diagnostic tool (input 15): it has a weak §11 Q3 answer while the script works. Build it in Phase 1, or keep the script? How are admins gated (ADR-028 review)?
