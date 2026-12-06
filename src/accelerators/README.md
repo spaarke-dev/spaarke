@@ -49,7 +49,7 @@ build/
 ./build/Build-Accelerator.ps1 -Practice nda
 ```
 
-Needs a real Python 3.9+ (not the Windows Store stub) with `pyyaml`, `python-docx`, `lxml`.
+Needs a real Python 3.9+ (not the Windows Store stub) with `pyyaml`, `python-docx` (1.2 or later: the contract golden-set builder adds Word comments), `lxml`.
 Outputs in `build/out/nda/`:
 
 | Output | Use |

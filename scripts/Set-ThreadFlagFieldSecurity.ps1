@@ -24,9 +24,9 @@
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
       (p0) each of the eight columns exists. Checked first, before any other read or any write; a missing column stops the
-           run in EVERY mode with exit 1 and nothing written. sprk_directrecipient is added by
-           scripts/Set-DirectRecipientSchema.ps1 -Apply and the three sprk_privatecontext* references by
-           scripts/Set-PrivateContextSchema.ps1 -Apply (run them first); the other four come with the SpaarkeMaster import;
+           run in EVERY mode with exit 1 and nothing written. All eight come with the SpaarkeMaster 1.3.6.0 (#3729) or later
+           import; on an older release sprk_directrecipient is added by scripts/Set-DirectRecipientSchema.ps1 -Apply and
+           the three sprk_privatecontext* references by scripts/Set-PrivateContextSchema.ps1 -Apply (run them first);
       (p1) both profiles exist and are in -SolutionUniqueName;
       (p2) the reader profile is on EVERY business unit's default team;
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
@@ -55,18 +55,20 @@
     LIVE ORDER: dev BFF deployed from master -> THIS SCRIPT (-Apply, then -Verify) -> Direct setup (UAC-r2: the
     DirectMessage:* settings) -> 054c Stamp -> piece 3 -> 054c Move.
     PRIVATE-CONTEXT COLUMNS (task 056b): an environment whose -Verify passed before 056 reports (p0) FAIL for the three
-    sprk_privatecontext* columns until scripts/Set-PrivateContextSchema.ps1 -Apply has run there. Live order for 056:
-    Set-PrivateContextSchema.ps1 (-Apply, then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
+    sprk_privatecontext* columns until they exist there: import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them.
+    Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev) use scripts/Set-PrivateContextSchema.ps1 -Apply
+    instead; on a stamp it would add an unmanaged column under the managed import. Live order for 056: the columns (import,
+    or that script's -Apply then -Verify) -> THIS SCRIPT (-Apply, then -Verify) -> the BFF build that writes them.
 
-    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import,
-    scripts/Set-DirectRecipientSchema.ps1 -Apply and scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply,
-    then -Verify (each must exit 0). The import alone is not enough: the solution source marks sprk_sentby, the message's
-    sprk_communicationthread, sprk_threadtype and sprk_isdefaultthread IsSecured and carries both profiles' permissions on
-    them, but the profiles' members (every business unit's default team, the BFF application users) are per environment,
-    and sprk_directrecipient is not in the solution source at all.
+    A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import and
+    scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply, then -Verify (each must exit 0). The import alone
+    is not enough: the solution source (1.3.6.0 on, #3729) marks all eight columns IsSecured and carries both profiles'
+    permissions on them, but the profiles' members (every business unit's default team, the BFF application users) are per
+    environment.
     A CUSTOMER STAMP: provisioning does NOT run this script. H7b adds the profiles' members and its S28 (customer-
-    provisioning-orchestration-r1 task 270) refuses the stamp unless the four packaged columns' lock is whole; the direct
-    recipient is absent there, so the Direct-message feature stays off (deployment guide §7.4).
+    provisioning-orchestration-r1 task 270; procedure 14) refuses the stamp unless all eight columns exist and their lock is
+    whole. The columns do not turn the Direct-message feature on: the DirectMessage:* settings (binding rule above;
+    deployment guide §7.4) decide that, and provisioning does not set them.
 
     AFTER EVERY SpaarkeMaster IMPORT: run -Verify. A non-zero exit is a gap: -Apply, then -Verify again.
 
@@ -203,8 +205,11 @@ foreach ($target in $Targets) {
     foreach ($col in $target.Columns) {
         if ($present -contains $col) { Report 'OK' "(p0) $($target.Table).$col exists" }
         else {
-            $remedy = if ($col -eq 'sprk_directrecipient') { 'run scripts/Set-DirectRecipientSchema.ps1 -Apply first' }
-            elseif ($col -like 'sprk_privatecontext*') { 'run scripts/Set-PrivateContextSchema.ps1 -Apply first' }
+            # SpaarkeMaster 1.3.6.0 (#3729) creates all eight. On a stamp (managed import) a schema script would add an
+            # UNMANAGED column under the managed solution, so the import comes first; the schema scripts only where the
+            # environment is not on SpaarkeMaster 1.3.6.0 or later (dev).
+            $remedy = if ($col -eq 'sprk_directrecipient') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-DirectRecipientSchema.ps1 -Apply)' }
+            elseif ($col -like 'sprk_privatecontext*') { 'import SpaarkeMaster 1.3.6.0 or later first (only on an environment not on SpaarkeMaster 1.3.6.0 or later, e.g. dev: run scripts/Set-PrivateContextSchema.ps1 -Apply)' }
             else { 'import SpaarkeMaster first' }
             Report 'FAIL' "(p0) $($target.Table).$col does not exist in this environment; $remedy"
             $missingColumns.Add("$($target.Table).$col")
@@ -213,11 +218,15 @@ foreach ($target in $Targets) {
 }
 if ($missingColumns.Count -gt 0) {
     Write-Host "`nREFUSED: $($missingColumns -join ', ') missing. Nothing was written." -ForegroundColor Red
+    $missingFrom1360 = @($missingColumns | Where-Object { $_ -eq 'sprk_communication.sprk_directrecipient' -or $_ -like 'sprk_communication.sprk_privatecontext*' })
+    if ($missingFrom1360.Count -gt 0) {
+        Write-Host '  Import SpaarkeMaster 1.3.6.0 or later (#3729), which creates them, then re-run this script. On a stamp, never use a schema script here: it would add an unmanaged column under the managed import.' -ForegroundColor Red
+    }
     if ($missingColumns -contains 'sprk_communication.sprk_directrecipient') {
-        Write-Host '  Run scripts/Set-DirectRecipientSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-DirectRecipientSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     if (@($missingColumns | Where-Object { $_ -like 'sprk_communication.sprk_privatecontext*' }).Count -gt 0) {
-        Write-Host '  Run scripts/Set-PrivateContextSchema.ps1 -Apply on this environment, then re-run this script.' -ForegroundColor Red
+        Write-Host '  Only on an environment not on SpaarkeMaster 1.3.6.0 or later (dev): run scripts/Set-PrivateContextSchema.ps1 -Apply instead.' -ForegroundColor Red
     }
     # The DirectMessage:* binding rule is 054b's: it applies while a 054b column is missing. An environment missing only the
     # fm task 056 private-context columns may already run Direct messages; it is told only to run the 056 schema script.

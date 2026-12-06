@@ -92,8 +92,12 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      (ISS-025 / #1803), verified only.
     /// 13 = S29 — the BFF's two application users hold "Spaarke Decision Record Reader" (DEF-059); the role's one privilege and
     ///      its holders are verified only, and only the user-to-role association is written.
+    /// 14 = S28 requires all eight message-access columns and their lock: SpaarkeMaster 1.3.6.0 (#3729) creates and locks the
+    ///      direct recipient and the three private-context references, so an absent one now refuses (was: noted, skipped).
+    ///      CompletedPhases is per run, so a new run re-runs H7b whatever the version; the bump covers a redelivery of H7b's
+    ///      queue message within the same run that recorded H7b complete under 13.
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=13";
+    internal const string ProcedureVersion = "secure-setup-procedure=14";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
