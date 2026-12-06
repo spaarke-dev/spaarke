@@ -85,6 +85,7 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(world.Logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Mcp:Enabled"] = "true",
@@ -105,7 +106,9 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         builder.Services.AddMcpModule(builder.Configuration, [typeof(SearchDocumentsTool), typeof(FindRecordsTool)]);
 
         builder.Services.AddHttpContextAccessor();
-        builder.Services.TryAddSingleton(TimeProvider.System);
+        // The clock the search's access time limits run on (GitHub #3494): the system clock unless a test sets a fake one.
+        builder.Services.RemoveAll<TimeProvider>();
+        builder.Services.AddSingleton(world.Clock);
         builder.Services.Configure<DataverseOptions>(o => o.EnvironmentUrl = EnvironmentUrl);
 
         builder.Services.AddSingleton<IAccessDataSource>(world.Access);
@@ -215,6 +218,12 @@ internal sealed class SearchToolsWorld
     public StubTrim Trim { get; } = new();
 
     public AppOnlyDocumentWorld NarrowingWorld { get; } = new();
+
+    /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Every entry the host logs, so a test can check the warning an operator would see.</summary>
+    public Sprk.Bff.Api.Tests.Auth.Admin.CapturingLogs Logs { get; } = new();
 }
 
 /// <summary>The document index at its module boundary: returns the seeded rows and records every request it is sent.</summary>
@@ -379,6 +388,14 @@ internal sealed class StubTrim : IRetrievalAccessTrim
     /// <summary>When set, a trim throws it (the caller-scoped Dataverse read faulting).</summary>
     public Exception? Fault { get; set; }
 
+    /// <summary>
+    /// When true, a trim never answers and ignores its token (a read that does not observe cancellation); <see cref="HangStarted"/>
+    /// completes when it starts. GitHub #3494.
+    /// </summary>
+    public bool Hang { get; set; }
+
+    public TaskCompletionSource HangStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public bool CanEvaluate(string? callerObjectId) => !string.IsNullOrEmpty(callerObjectId);
 
     public Task<RetrievalTrimResult<T>> TrimAsync<T>(
@@ -388,6 +405,12 @@ internal sealed class StubTrim : IRetrievalAccessTrim
         if (Fault is { } fault)
         {
             throw fault;
+        }
+
+        if (Hang)
+        {
+            HangStarted.TrySetResult();
+            return new TaskCompletionSource<RetrievalTrimResult<T>>().Task;
         }
 
         if (Withhold)

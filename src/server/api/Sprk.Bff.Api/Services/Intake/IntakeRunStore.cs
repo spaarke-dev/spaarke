@@ -171,7 +171,17 @@ public class IntakeRunStore
     public static Guid RunIdFor(Guid requestId, string passKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passKey);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"intake-run|{requestId:N}|{passKey}"));
+        return NameGuid($"intake-run|{requestId:N}|{passKey}");
+    }
+
+    /// <summary>
+    /// A name-based Guid (SHA-256 of the UTF-8 name, version 5 layout): the one helper behind <see cref="RunIdFor"/> and the Console door's
+    /// request and document ids (task 022), so every deterministic intake id is made the same way. The same name always gives the same id.
+    /// </summary>
+    internal static Guid NameGuid(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(name));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50); // version 5 (name-based) in the Guid byte layout
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // RFC 4122 variant

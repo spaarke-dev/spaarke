@@ -97,8 +97,9 @@ public static class DataverseDocumentsEndpoints
         // task 166 (sweep finding S-36, owner round 10 item 1) had retired it as caller-less: since task 147 r1 (owner
         // round 28 item 1) the Compose document association re-files through it (SpaarkeAi documentAssociationWrite.ts),
         // so the "no caller" premise of the retirement no longer holds. It is kept under the condition 166 itself set for
-        // any body-bound document update: (1) AppendTo on every new parent, asked as the caller (task 146,
-        // AuthorizeRefileTargetsAsync below), and (2) the RESOURCE-NAMING fields are refused — GraphDriveId / GraphItemId /
+        // any body-bound document update: (1) AppendTo on every new parent, asked as the caller (task 146; since task 159
+        // in DocumentRefileCore.AuthorizeRefileTargetsAsync, the one document re-file core this route calls), and (2) the
+        // RESOURCE-NAMING fields are refused — GraphDriveId / GraphItemId /
         // ParentGraphItemId / FilePath / HasFile name the drive item GET /{id}/download streams as the application, and
         // only the BFF stamps them (POST /{id}/file; field-level security, scripts/Set-DocumentPointerFieldSecurity.ps1).
         documentsGroup.MapPut("/{id}", async (
@@ -114,11 +115,6 @@ public static class DataverseDocumentsEndpoints
             HttpContext context) =>
         {
             var traceId = context.TraceIdentifier;
-
-            // Task 147 r1c: set when this update re-filed the document (the reparent wrote) — the after-re-file step below.
-            Func<Task<bool>>? refiledFromIsolation = null;
-            Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? refiledBy = null;
-            Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller = null;
 
             try
             {
@@ -180,95 +176,34 @@ public static class DataverseDocumentsEndpoints
                     });
                 }
 
-                // Task 146: an update that FILES the document under a record (a matter, project, parent document, …)
-                // is a reparent — its owner is re-derived over every parent it will have (secure-if-any) BEFORE the
-                // lookup is written, and reassigned when it moves. A refusal writes nothing (409 + reason code); a
-                // Dataverse fault propagates to the 500 below.
-                var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request);
-                if (parentChanges.Count == 0)
-                {
-                    await dataverseService.UpdateDocumentAsync(id, request);
-                }
-                else
-                {
-                    // r2 (verifier items 7 and 8): filing the document under a record costs AppendTo on THAT record, asked
-                    // AS THE CALLER before anything is resolved or written — the Write filter above covers the document
-                    // only. Without it a caller could pull their document under a secure record they cannot see (and lose
-                    // it to that record's team), and the owner refusal's detail answered questions about such a record.
-                    var denial = await AuthorizeRefileTargetsAsync(authorization, context, Guid.Parse(id), parentChanges, logger);
-                    if (denial is not null)
-                    {
-                        return denial;
-                    }
-
-                    // Task 147 r1c (owner round 28 item 1 — the Compose document association re-files through this
-                    // route): whether the document is isolated BEFORE it moves, so a move OUT of every secure record
-                    // also takes the secure record's mirrored shares off it (owner round 22) and releases what is filed
-                    // under it, exactly as the other browser re-file routes do. A read fault is carried as "unknown"
-                    // (nothing is removed or released; logged).
-                    Exception? isolationReadFault = null;
-                    var isolatedBefore = false;
-                    try
-                    {
-                        isolatedBefore = await children.IsSecureTeamOwnedAsync("sprk_document", Guid.Parse(id), context.RequestAborted);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        isolationReadFault = ex;
-                    }
-
-                    var reparent = await ownershipResolver.ReparentAsync(
-                        new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+                // Task 146 / task 159 (word-add-in-r1; uac-r2 review M2): the update runs through THE document re-file core.
+                // An update that sets or clears a parent lookup (a matter, project, parent document, …) is a reparent —
+                // AppendTo on every new parent asked as this caller (a clear names none), the isolation read, the owner
+                // re-derived over every parent it will have (secure-if-any) BEFORE the lookup is written with this caller's
+                // F3 rights, then the re-stamp and the step after a re-file. Only an update with no parent lookup is a plain
+                // write, then the re-stamp. A denial or
+                // refusal writes nothing (403 / 409 + reason code); a Dataverse fault propagates to the 500 below.
+                var refile = await new Sprk.Bff.Api.Services.Documents.DocumentRefileCore(ownershipResolver, restamper, children, logger)
+                    .RefileAsync(
+                        new Sprk.Bff.Api.Services.Documents.DocumentRefileRequest
                         {
-                            EntityLogicalName = "sprk_document",
-                            RecordId = Guid.Parse(id),
-                            ParentChanges = parentChanges,
-                            CallerObjectId = Guid.TryParse(CallerResolution.ResolveObjectId(context.User), out var callerOid)
-                                ? callerOid
-                                : null,
-                            // Owner round 10 item 7 (task 146 c1): replacing a lookup can move the document OUT of a
-                            // secure root — an un-secure. The resolver asks THIS caller's F3 rights (Full Access on the
-                            // root, or the document's creator) before anything is written; a refusal is the unsecure
-                            // endpoint's 403 ProblemDetails.
-                            SecureExitCaller = secureExitCaller =
-                                Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForRequest(callerAccessProbe, context),
+                            DocumentId = Guid.Parse(id),
+                            ParentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesOf(request),
+                            Caller = Sprk.Bff.Api.Services.Documents.DocumentRefileCaller.ForRequest(
+                                context, authorization, callerAccessProbe),
+                            WriteAsync = token => dataverseService.UpdateDocumentAsync(id, request, token),
+                            RestampColumns = Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper.DocumentColumnsWritten(request),
                         },
-                        token => dataverseService.UpdateDocumentAsync(id, request, token),
                         context.RequestAborted);
-                    if (reparent.IsRefused)
-                    {
-                        return ProblemDetailsHelper.RecordOwnerRefused(reparent, "document", traceId);
-                    }
-
-                    // #2091: a change that moved none of the document's parents (ParentsUnchanged — a re-bind onto the
-                    // record a column already holds) is written, but is no re-file: no step after one.
-                    if (!reparent.ParentsUnchanged)
-                    {
-                        refiledBy = reparent;
-                        refiledFromIsolation = () => isolationReadFault is null
-                            ? Task.FromResult(isolatedBefore)
-                            : Task.FromException<bool>(isolationReadFault);
-                    }
+                if (refile.DeniedReasonCode is { } denyReason)
+                {
+                    return ProblemDetailsHelper.Forbidden(
+                        denyReason, "You do not have permission to file this document under that record.", traceId);
                 }
 
-                // Task 156 (owner round 4 item 5, option b): a document re-filed to another matter / project / work
-                // assignment re-stamps every to-do and analysis filed under it, in this same request. Never thrown: a
-                // child that fails is logged and the reconciliation job repairs it; the document's own update stands.
-                await restamper.AfterWriteAsync(
-                    "sprk_document", Guid.Parse(id),
-                    Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper.DocumentColumnsWritten(request),
-                    CancellationToken.None);
-
-                // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the analyses and to-dos under it are lookups the
-                // ownership rule reads): the document's mirror — moved under a secure record → shared with its sharees now;
-                // moved out of every secure record → the mirror goes — and task 148's pass over everything filed under it.
-                if (refiledFromIsolation is not null)
+                if (refile.Refusal is { } refusal)
                 {
-                    // #2143 round 7 (F1): every person's re-file hands the step its caller (a document has no thread to move).
-                    // #2159 slice 2: with the reparent's answer, so an F3 move from S1 to S2 records its file's release.
-                    await children.AfterRefileAsync(
-                        "sprk_document", Guid.Parse(id), refiledFromIsolation,
-                        Sprk.Bff.Api.Services.Access.RefileThreadStep.Reconcile, secureExitCaller, refiledBy, CancellationToken.None);
+                    return ProblemDetailsHelper.RecordOwnerRefused(refusal, "document", traceId);
                 }
 
                 var updatedDocument = await dataverseService.GetDocumentAsync(id);
@@ -809,92 +744,6 @@ public static class DataverseDocumentsEndpoints
         var all = documents.ToList();
         var visibility = await InternalPlaneDocumentNarrowing.ForCallerAsync(context, all.Select(d => d.Id), surface, logger);
         return visibility.Narrowed ? all.Where(d => visibility.IsShown(d.Id)).ToList() : all;
-    }
-
-    /// <summary>The right filing a document under a record costs on that record: AppendTo (the key the record-keyed
-    /// upload and Office save routes use; the associate-record and event re-file routes that also used it were deleted by
-    /// tasks 164 and 159).</summary>
-    internal const string RefileTargetOperation = "entity.associate_document";
-
-    /// <summary>
-    /// Authorizes a RE-FILE of a document AS THE CALLER on every record the update files it under (task 146 r2, verifier
-    /// items 7 and 8): AppendTo (<see cref="RefileTargetOperation"/>) on each new parent, asked of Dataverse through the
-    /// caller's own rights before the owner is resolved or anything is written. Write on the document itself is the
-    /// route's filter. <c>null</c> when allowed; otherwise a 403 ProblemDetails that names no target and no reason about
-    /// it — a caller without AppendTo learns nothing about the record (the owner refusal's detail is reached only by a
-    /// caller authorized on every target). Fails closed: an unsupported type, an unanswerable question or a fault denies.
-    /// A parent that is itself a document takes the document path (task 188 round 4d, #2200): AppendTo, then THE external
-    /// document narrowing, so a caller who is not an internal systemuser cannot file under a document it hides.
-    /// </summary>
-    private static async Task<IResult?> AuthorizeRefileTargetsAsync(
-        Spaarke.Core.Auth.AuthorizationService authorization,
-        HttpContext httpContext,
-        Guid documentId,
-        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> parentChanges,
-        ILogger logger)
-    {
-        var userId = CallerResolution.ResolveObjectId(httpContext.User);
-        var token = Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext);
-        var ct = httpContext.RequestAborted;
-
-        foreach (var (column, target) in parentChanges)
-        {
-            if (target is null)
-                continue; // this route's updates only SET lookups (RecordReparent.ParentChangesOf)
-
-            var entitySet = EntityAccessFilter.TryResolveEntitySet(target.LogicalName, out var resolved)
-                ? resolved
-                : string.Equals(target.LogicalName, "sprk_document", StringComparison.OrdinalIgnoreCase)
-                    ? FinanceAuthorizationFilter.DocumentEntitySet
-                    : null;
-
-            string? denyReason;
-            if (entitySet is null || string.IsNullOrEmpty(userId))
-            {
-                denyReason = FinanceAuthorizationFilter.NoTargetReasonCode;
-            }
-            else
-            {
-                try
-                {
-                    if (string.Equals(entitySet, FinanceAuthorizationFilter.DocumentEntitySet, StringComparison.Ordinal))
-                    {
-                        // Task 188 round 4d (#2200): a parent DOCUMENT is decided on the document path — the caller's
-                        // AppendTo, then THE external document narrowing (one call; none for an internal systemuser). A
-                        // parent the narrowing hides denies with the reason a caller without AppendTo gets, so filing
-                        // under it (which would hide this document too, a Restricted ancestor) answers nothing about it.
-                        var decision = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
-                            httpContext, authorization, userId, new[] { target.Id }, RefileTargetOperation, token,
-                            "document-refile-target", logger, ct);
-                        denyReason = decision.IsAllowed ? null : decision.ReasonCode;
-                    }
-                    else
-                    {
-                        var snapshot = await authorization.GetCallerRecordAccessAsync(userId, entitySet, target.Id, token, ct);
-                        denyReason = Spaarke.Core.Auth.OperationAccessPolicy.HasRequiredRights(snapshot.AccessRights, RefileTargetOperation)
-                            ? null
-                            : FinanceAuthorizationFilter.InsufficientRightsReasonCode;
-                    }
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogError(ex, "Document re-file authorization faulted on {EntitySet}({RecordId}); denying",
-                        entitySet, target.Id);
-                    denyReason = FinanceAuthorizationFilter.SystemFailureReasonCode;
-                }
-            }
-
-            if (denyReason is not null)
-            {
-                logger.LogWarning(
-                    "Document re-file DENIED: caller may not file document {DocumentId} under {Column} → {Entity}({RecordId}) ({Reason})",
-                    documentId, column, target.LogicalName, target.Id, denyReason);
-                return ProblemDetailsHelper.Forbidden(
-                    denyReason, "You do not have permission to file this document under that record.", httpContext.TraceIdentifier);
-            }
-        }
-
-        return null;
     }
 
     /// <summary>

@@ -1282,10 +1282,24 @@ public class PlaybookRouteAuthorizationContractTests
             return Answer(userId, Documents, id);
         }
 
+        /// <summary>
+        /// When set, every record-path call is HELD: it is written here and answers only when the test completes it, or ends
+        /// cancelled when its token is cancelled (a Dataverse read that is not answering). GitHub #3494.
+        /// </summary>
+        public System.Threading.Channels.Channel<TaskCompletionSource<AccessSnapshot>>? HeldRecordCalls { get; set; }
+
         public Task<AccessSnapshot> GetRecordAccessAsync(
             string userId, string entitySetName, Guid recordId, string? userAccessToken, CancellationToken ct = default)
         {
             Calls.Add(new AccessCall(AccessPath.Record, entitySetName, recordId, !string.IsNullOrEmpty(userAccessToken)));
+            if (HeldRecordCalls is { } held)
+            {
+                var call = new TaskCompletionSource<AccessSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ct.Register(() => call.TrySetCanceled(ct));
+                held.Writer.TryWrite(call);
+                return call.Task;
+            }
+
             return ThrowOnRecordCalls is not null
                 ? Task.FromException<AccessSnapshot>(ThrowOnRecordCalls)
                 : Answer(userId, entitySetName, recordId);

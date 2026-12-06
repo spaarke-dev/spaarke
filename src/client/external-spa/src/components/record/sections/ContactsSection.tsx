@@ -2,10 +2,13 @@
  * Contacts - a project's people (R4 D-53, #3469: the retired Project page's Contacts tab, now a section of the record view).
  *
  * `ContactsOrganizations` (the project's contacts and organisations, read-only) for every caller who may open the record.
- * `IssuedGrantsList` (the access the CALLER granted on this project, with Revoke) only when the caller may invite
- * (`inviteLevelOf`: Collaborate or Full Access on THIS project, known from `/me`, and not on the workforce plane; owner C4).
- * While `/me` is unknown or failed, for View Only and for a project `/me` has no level for, the grants are not read at all
- * (fail closed, hide don't disable). The intro line follows the "Invite user" rule (`inviteActionLevelOf`).
+ * `IssuedGrantsList` (the access the CALLER granted on this project, with Revoke) only when THIS project's `/me` entry says
+ * `canListIssuedGrants: true` (`inviteLevelOf`; owner C4; #3576: the BFF's answer of the list route's own decision; the
+ * display level is not a second rule, uac-r2 review of #3630). While `/me` is unknown or failed, and when the flag is `false`
+ * or absent, the grants are not read at all (fail closed, hide don't disable). Each row's Revoke is shown only when the
+ * entry also says `canRevokeIssuedGrants: true` (`mayRevokeIssuedGrants`: the revoke route's own ceiling, Write on the grant
+ * row, and record decision), so a caller who may list but not revoke sees the list without Revoke. The intro line follows the "Invite user"
+ * rule (`inviteActionLevelOf`, `canInvite`).
  * "Invite user" is the section header's action, owned by the `invite` action host (`actions/InviteUserAction.tsx`), which
  * asks this section to re-read (`refreshSection('contacts')`) after a grant so the new grant is listed.
  *
@@ -16,8 +19,7 @@ import * as React from 'react';
 import { Text, makeStyles, tokens } from '@fluentui/react-components';
 import { ContactsOrganizations } from '../../ContactsOrganizations';
 import { IssuedGrantsList } from '../../IssuedGrantsList';
-import { activePlaneOrNull } from '../../../auth/backend-selection';
-import { inviteActionLevelOf, inviteLevelOf } from '../recordAccess';
+import { inviteActionLevelOf, inviteLevelOf, mayRevokeIssuedGrants } from '../recordAccess';
 import type { RecordSectionContext } from '../recordTemplate.types';
 import { RecordSectionCard } from './RecordSectionCard';
 
@@ -41,9 +43,8 @@ export const ContactsSection: React.FC<RecordSectionContext> = ({
 }) => {
   const styles = useStyles();
   if (detail.entity !== 'sprk_project') return null;
-  const plane = activePlaneOrNull();
-  const mayList = inviteLevelOf(detail.documentsRoot, recordId, callerContext, plane) !== undefined;
-  const mayInvite = inviteActionLevelOf(detail.documentsRoot, recordId, callerContext, plane) !== undefined;
+  const mayList = inviteLevelOf(detail.documentsRoot, recordId, callerContext) !== undefined;
+  const mayInvite = inviteActionLevelOf(detail.documentsRoot, recordId, callerContext) !== undefined;
   return (
     <RecordSectionCard id="contacts" actions={headerActions}>
       <div data-testid="record-detail-contacts" key={refreshSignal}>
@@ -52,7 +53,13 @@ export const ContactsSection: React.FC<RecordSectionContext> = ({
             {CONTACTS_INVITE_INTRO}
           </Text>
         )}
-        {mayList && <IssuedGrantsList recordType="project" recordId={recordId} />}
+        {mayList && (
+          <IssuedGrantsList
+            recordType="project"
+            recordId={recordId}
+            canRevoke={mayRevokeIssuedGrants(detail.documentsRoot, recordId, callerContext)}
+          />
+        )}
         <ContactsOrganizations projectId={recordId} />
       </div>
     </RecordSectionCard>

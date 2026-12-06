@@ -41,8 +41,9 @@
  * (who they are, their project levels) is read once per opening, as R3 did, and handed to every section. Refresh re-runs
  * the record read, keeps the record on screen until the new answer arrives, and changes `refreshSignal`, on which every
  * section re-reads. Copy link writes `{origin}{path}?record={token}:{id}`. Submit invoice (Matter, Project, Work assignment;
- * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the caller's firms are linked
- * to the record, and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
+ * task 007, FR-10) is an action host (`actions/SubmitInvoiceAction.tsx`): offered only when the record's own `/me` entry says
+ * `canSubmitInvoice: true` (the BFF's answer of the submission flow's ceilings and the submit route's caller-and-record checks)
+ * AND one of the caller's `/me` `firms` lists the record in its firm-records read (the firm link, D-106), and (task 010) it opens the submission wizard in a child modal over the record: nothing navigates.
  *
  * COLLAPSIBLE SECTIONS AND CHILD RECORDS (task 013, owner 2026-11-14). The modal tells every section card the record type and
  * the caller's hashed `/me` id (`RecordSectionStateContext`), so a collapsed section is remembered per user and type
@@ -154,6 +155,12 @@ export interface RecordTemplateModalProps {
   seed?: DetailRecord;
   /** Task 015. How this opening reads its record again (a child opened from a list re-reads that list). Absent = the entity's reader. */
   readRecord?: (id: string) => Promise<DetailRecord>;
+  /**
+   * #3713. False when a link to this record could not open it: the record was read through the list it was opened from (a
+   * service request's document) and a `?record=` link reads it on its own, which the caller may not do. Copy link is then
+   * hidden, not offered to fail. Absent = offered (every other opening).
+   */
+  linkable?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,6 +290,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   nested = false,
   seed,
   readRecord,
+  linkable = true,
 }) => {
   const styles = useStyles();
   const isPhone = useIsPhoneWidth();
@@ -467,7 +475,7 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
   // shown while its owner offers it; the rest are hidden, not disabled.
   const handlers: Partial<Record<RecordToolbarActionId, () => void | Promise<void>>> = {
     ...(holdNavigation ? {} : { refresh: handleRefresh }),
-    copyLink: handleCopyLink,
+    ...(linkable ? { copyLink: handleCopyLink } : {}),
   };
   // Every action this record's config lists, in the toolbar or in a section's header (task 009).
   const actionIds = recordActionIdsOf(config);

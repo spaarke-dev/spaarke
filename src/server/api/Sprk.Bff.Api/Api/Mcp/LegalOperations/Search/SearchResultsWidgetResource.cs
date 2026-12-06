@@ -29,14 +29,15 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
 /// <remarks>
 /// <para><b>Declares no network origins.</b> <c>_meta.ui.csp</c> is an empty object on both the <c>resources/list</c> entry and the
 /// <c>resources/read</c> content item, so the host frame lets the widget talk to nothing but the host (the widget holds no token and
-/// calls only <c>callServerTool</c> and <c>openLink</c>).</para>
+/// calls only <c>callServerTool</c> and <c>openLink</c>: <c>callServerTool</c> for further pages of the two search tools and, when a reader
+/// asks to open a document, for that document's links through <c>spaarke_get_document</c>, as the caller).</para>
 /// <para><b>Embedded, never stale.</b> The build output is an <c>EmbeddedResource</c> with <c>Condition=Exists</c> (Sprk.Bff.Api.csproj),
 /// so a local <c>dotnet build</c> without the widget built still succeeds. <c>resources/read</c> then answers a JSON-RPC error saying the
 /// widget is not part of the build; it never serves a leftover or placeholder page. The publish and deploy workflows build the widget
 /// first, so a published artifact always embeds it.</para>
 /// <para><b>Access.</b> The route's <c>.RequireAuthorization()</c> and the A10 connector-token filter run before the transport
 /// (<see cref="McpEndpoints"/>), so an unauthenticated caller never reaches this read. The page carries no data: the hits reach it through
-/// the tool result and further pages through the same tools, as the caller.</para>
+/// the tool result, further pages through the same tools and a document's open links through <c>spaarke_get_document</c>, as the caller.</para>
 /// </remarks>
 public static class SearchResultsWidgetResource
 {

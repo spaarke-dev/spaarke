@@ -13,6 +13,11 @@
 #   7. task 066: the KPI subgrid has ONE create ("+ New"): -Verify fails and names a KPI ribbon that still shows "Add KPI Assessment"
 #      (must-fire) and passes without it (must-not-fire); the merge removes the button, its command and its labels from a fresh
 #      export; no SpaarkeMaster ribbon carries a retired button.
+#   8. #3643 (task 081): the New buttons the merge owns read "New {label}" (no text "+": the + icon is the plus) and sit first: the form
+#      button in MainTab.Save at Sequence 11 (directly after Save at 10), the home-grid button in MainTab.Management at Sequence 5.
+#      -Verify fails and names a "+New {label}" label, a form New in another group or outside 11-29, a grid New that is not first and a
+#      placement that was not read (must-fire); it passes the generator's output (must-not-fire); and the same judge FAILS the output
+#      of the earlier generator (label "+New", MainTab.Actions at Sequence 1), rebuilt here from the current script (negative control).
 #   6. r1: the SpaarkeMaster ribbons agree with the config (every redirected table hides its three platform New buttons and carries
 #      its launcher buttons; the home-grid New is the launcher on the seven redirected tables).
 #
@@ -26,19 +31,78 @@ BeforeAll {
     $script:configPath = Join-Path $repoRoot 'infrastructure/dataverse/ribbon/NativeCreateRibbons/native-create-surfaces.json'
     $script:cfg = Get-Content -Raw $configPath | ConvertFrom-Json
 
+    # The label and position a redirected table's generated New buttons must have (#3643): the oracle of these tests, written out
+    # (not read from the script under test). Form: group MainTab.Save, Sequence 11 (Save is at 10, the next platform control at 15+).
+    # Grid (gridButton = add only): group MainTab.Management, Sequence 5 (the platform New is at 10).
+    function New-GoodPlacement($e) {
+        $p = [ordered]@{}
+        $p["sprk.NativeCreate.$($e.table).Form.New"] = [ordered]@{ group = "Mscrm.Form.$($e.table).MainTab.Save"; sequence = '11'; label = "New $($e.label)"; alt = "New $($e.label)"; icon = 'Add' }
+        if ($e.gridButton -eq 'add') {
+            $p["sprk.NativeCreate.$($e.table).Grid.New"] = [ordered]@{ group = "Mscrm.HomepageGrid.$($e.table).MainTab.Management"; sequence = '5'; label = "New $($e.label)"; alt = "New $($e.label)"; icon = 'Add' }
+        }
+        return $p
+    }
+
     # A closed capture: every table exactly as the config expects.
     function New-ClosedCapture {
         $tables = [ordered]@{}
         foreach ($e in $cfg.tables) {
             $present = @()
             if ($e.alsoPresent) { $present += @($e.alsoPresent) }
+            $row = [ordered]@{ quickCreate = 'off'; present = $present; newRule = $(if ($e.subgridRule -eq $true) { 'table' } else { 'absent' }) }
             if ($e.nativeNew -eq 'redirected') {
                 $present += "sprk.NativeCreate.$($e.table).Form.New"
-                if ($e.gridButtonId) { $present += $e.gridButtonId }
+                if ($e.gridButton -eq 'add') { $present += "sprk.NativeCreate.$($e.table).Grid.New" }
+                if ($e.gridButtonId -and $e.gridButton -ne 'add') { $present += $e.gridButtonId }
+                $row.present = $present
+                $row.placement = New-GoodPlacement $e
             }
-            $tables[$e.table] = [ordered]@{ quickCreate = 'off'; present = $present; newRule = $(if ($e.subgridRule -eq $true) { 'table' } else { 'absent' }) }
+            $tables[$e.table] = $row
         }
         return @{ tables = $tables }
+    }
+
+    # The label and position of the generator's New buttons as the judge reads them: from a merged RibbonDiff (the CustomAction's
+    # Location is the group's Controls._children, so the group is the Location without that suffix).
+    function Get-GeneratedPlacement([string] $generator, $e, [string] $seedPath) {
+        $out = Join-Path $TestDrive ("gen-$($e.table)-" + [guid]::NewGuid().ToString('N') + '.xml')
+        Copy-Item -LiteralPath $seedPath -Destination $out
+        & $generator -RibbonDiff $out -Entity $e.table -Out $out -Config $configPath *>$null
+        [xml] $x = Get-Content -Raw -LiteralPath $out
+        $text = { param($v) $id = $v -replace '^\$LocLabels:', ''; $x.SelectSingleNode("//*[local-name()='LocLabel' and @Id='$id']//*[local-name()='Title']").GetAttribute('description') }
+        $placement = [ordered]@{}
+        foreach ($b in @($x.SelectNodes("//*[local-name()='Button' and starts-with(@Id,'sprk.NativeCreate.$($e.table).')]"))) {
+            $ca = $b.ParentNode.ParentNode
+            $placement[$b.GetAttribute('Id')] = [ordered]@{
+                group = ($ca.GetAttribute('Location') -replace '\.Controls\._children$', ''); sequence = $b.GetAttribute('Sequence')
+                label = (& $text $b.GetAttribute('LabelText')); alt = (& $text $b.GetAttribute('Alt')); icon = $b.GetAttribute('ModernImage')
+            }
+        }
+        return $placement
+    }
+
+    # The generator as it was before #3643, rebuilt from the current script (label "+New {label}", MainTab.Actions at Sequence 1).
+    # -Icon: the earlier icon name, CommandBarNewIcon, which the modern bar drew as the fallback puzzle (dev, 2026-12-05).
+    function New-EarlierGenerator([switch] $Label, [switch] $Position, [switch] $Icon) {
+        $text = Get-Content -Raw -LiteralPath $merge
+        if ($Icon) {
+            $old = $text.Replace('ModernImage="Add"', 'ModernImage="CommandBarNewIcon"')
+            $old | Should -Not -Be $text -Because 'the icon of the generator was found and reverted'
+            $text = $old
+        }
+        if ($Label) {
+            $old = $text.Replace('Alt = "New $label"; LabelText = "New $label";', 'Alt = "+New $label"; LabelText = "+New $label";')
+            $old | Should -Not -Be $text -Because 'the label line of the generator was found and reverted'
+            $text = $old
+        }
+        if ($Position) {
+            $old = $text.Replace('MainTab.Save.Controls._children"; Sequence = 11', 'MainTab.Actions.Controls._children"; Sequence = 1').Replace('MainTab.Management.Controls._children"; Sequence = 5', 'MainTab.Actions.Controls._children"; Sequence = 1')
+            $old | Should -Not -Be $text -Because 'the position lines of the generator were found and reverted'
+            $text = $old
+        }
+        $path = Join-Path $TestDrive ("earlier-generator-" + [guid]::NewGuid().ToString('N') + '.ps1')
+        Set-Content -LiteralPath $path -Value $text -Encoding utf8
+        return $path
     }
     function Invoke-Verify($capture) {
         $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.json')
@@ -198,6 +262,191 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $LASTEXITCODE | Should -Be 2
         & pwsh -NoProfile -File $verify -Verify -InputJson x.json -EnvironmentUrl https://x.crm.dynamics.com 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 2
+    }
+}
+
+Describe 'Test-NativeCreateSurfaces -InputJson: label and position of the generated New buttons (#3643)' {
+    It 'MUST NOT FIRE: passes a capture whose New buttons read "New {label}", the form one at Sequence 11 in MainTab.Save and the grid one at 5 in MainTab.Management' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.Save'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'PASS \(23 tables\)'
+    }
+
+    It 'MUST NOT FIRE: accepts any form Sequence from 11 to 29 and any grid Sequence from 0 to 9, and does not judge a wizard grid button it does not own' {
+        foreach ($seq in '11', '15', '29') {
+            $c = New-ClosedCapture
+            $c.tables['sprk_matter'].placement['sprk.NativeCreate.sprk_matter.Form.New'].sequence = $seq
+            (Invoke-Verify $c).Exit | Should -Be 0
+        }
+        foreach ($seq in '0', '5', '9') {
+            $c = New-ClosedCapture
+            $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Grid.New'].sequence = $seq
+            (Invoke-Verify $c).Exit | Should -Be 0
+        }
+        $c = New-ClosedCapture   # the Matter wizard grid button is a "+" label in the capture and sits anywhere: not this merge's button
+        $c.tables['sprk_matter'].placement['sprk.Matter.NewWizard.Grid.Button'] = [ordered]@{ group = 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions'; sequence = '1'; label = '+New Matter'; alt = '+New Matter' }
+        (Invoke-Verify $c).Exit | Should -Be 0
+    }
+
+    It 'MUST FIRE: fails and names the table and button when the LabelText is "+New {label}" (the shipped defect)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].label = '+New To Do'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: sprk.NativeCreate.sprk_todo.Form.New LabelText is '\+New To Do': a text '\+' repeats the \+ icon"
+        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_todo'
+    }
+
+    It 'MUST FIRE: fails when the Alt is "+New {label}", or the grid button label has a "+"' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_event'].placement['sprk.NativeCreate.sprk_event.Form.New'].alt = '+New Event'
+        $c.tables['sprk_communication'].placement['sprk.NativeCreate.sprk_communication.Grid.New'].label = '+New Email'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_event: sprk.NativeCreate.sprk_event.Form.New Alt is '\+New Event'"
+        $r.Out | Should -Match "FAIL sprk_communication: sprk.NativeCreate.sprk_communication.Grid.New LabelText is '\+New Email'"
+    }
+
+    It 'MUST FIRE: fails a label that is not exactly "New {label}" (wrong case, wrong name, empty, an unresolved reference)' {
+        foreach ($bad in 'new Matter', 'New  Matter', 'New Matters', '', '$LocLabels:sprk.NativeCreate.sprk_matter.New.LabelText') {
+            $c = New-ClosedCapture
+            $c.tables['sprk_matter'].placement['sprk.NativeCreate.sprk_matter.Form.New'].label = $bad
+            $r = Invoke-Verify $c
+            $r.Exit | Should -Be 1 -Because "'$bad' is not the label"
+            $r.Out | Should -Match 'FAIL sprk_matter: sprk.NativeCreate.sprk_matter.Form.New LabelText'
+        }
+    }
+
+    It 'MUST FIRE: fails a form New in the MainTab.Actions group (the last form group, where the earlier generator put it, so it is not after Save)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_project'].placement['sprk.NativeCreate.sprk_project.Form.New'].group = 'Mscrm.Form.sprk_project.MainTab.Actions'
+        $c.tables['sprk_project'].placement['sprk.NativeCreate.sprk_project.Form.New'].sequence = '1'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_project: sprk.NativeCreate.sprk_project.Form.New is in group 'Mscrm.Form.sprk_project.MainTab.Actions' \(expected Mscrm.Form.sprk_project.MainTab.Save: directly after Save\)"
+    }
+
+    It 'MUST FIRE: fails a form New in the Save group at a Sequence outside 11-29 (before or at Save at 10, or after SaveAndClose at 30)' {
+        foreach ($seq in '1', '5', '10', '30', '45', '', 'x') {
+            $c = New-ClosedCapture
+            $c.tables['sprk_document'].placement['sprk.NativeCreate.sprk_document.Form.New'].sequence = $seq
+            $r = Invoke-Verify $c
+            $r.Exit | Should -Be 1 -Because "Sequence '$seq' is not directly after Save"
+            $r.Out | Should -Match "FAIL sprk_document: sprk.NativeCreate.sprk_document.Form.New is at Sequence '$seq'"
+        }
+    }
+
+    It 'MUST FIRE: fails a home-grid New that is not first (the Actions group, or the Management group at 10 or more)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Grid.New'].group = 'Mscrm.HomepageGrid.sprk_todo.MainTab.Actions'
+        $c.tables['sprk_communication'].placement['sprk.NativeCreate.sprk_communication.Grid.New'].sequence = '10'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: sprk.NativeCreate.sprk_todo.Grid.New is in group 'Mscrm.HomepageGrid.sprk_todo.MainTab.Actions' \(expected Mscrm.HomepageGrid.sprk_todo.MainTab.Management: first in the list view\)"
+        $r.Out | Should -Match "FAIL sprk_communication: sprk.NativeCreate.sprk_communication.Grid.New is at Sequence '10'"
+    }
+
+    It 'MUST FIRE: fails a present New button whose label and position were not read (never a pass)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_workassignment'].Remove('placement')
+        $c.tables['sprk_reportcard'].placement = [ordered]@{}
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'FAIL sprk_workassignment: the label and position of sprk.NativeCreate.sprk_workassignment.Form.New were not observed'
+        $r.Out | Should -Match 'FAIL sprk_reportcard: the label and position of sprk.NativeCreate.sprk_reportcard.Form.New were not observed'
+    }
+}
+
+Describe 'Get-ButtonPlacement (the -Verify read of an effective ribbon)' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($verify, [ref] $null, [ref] $null)
+        $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ButtonPlacement' }, $true) | Select-Object -First 1
+        $fn | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $script:ribbonText = @'
+<RibbonDefinitions><RibbonDefinition><UI><Ribbon><Tabs><Tab Id="Mscrm.Form.sprk_todo.MainTab"><Scaling Id="s"/><Groups>
+  <Group Id="Mscrm.Form.sprk_todo.MainTab.Save"><Controls Id="Mscrm.Form.sprk_todo.MainTab.Save.Controls">
+    <Button Id="Mscrm.Form.sprk_todo.Save" Sequence="10" LabelText="Save" />
+    <Button Id="sprk.NativeCreate.sprk_todo.Form.New" Sequence="11" ModernImage="Add" LabelText="$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText" Alt="$LocLabels:sprk.NativeCreate.sprk_todo.New.Alt" />
+  </Controls></Group>
+  <Group Id="Mscrm.Form.sprk_todo.MainTab.Actions"><Controls Id="x"><Button Id="sprk.NativeCreate.sprk_todo.Grid.New" Sequence="1" LabelText="+New To Do" Alt="New To Do" /></Controls></Group>
+</Groups></Tab></Tabs></Ribbon></UI>
+<LocLabels>
+  <LocLabel Id="sprk.NativeCreate.sprk_todo.New.LabelText"><Titles><Title description="New To Do" languagecode="1033" /></Titles></LocLabel>
+  <LocLabel Id="sprk.NativeCreate.sprk_todo.New.Alt"><Titles><Title description="Neuer Eintrag" languagecode="1031" /><Title description="New To Do" languagecode="1033" /></Titles></LocLabel>
+</LocLabels></RibbonDefinition></RibbonDefinitions>
+'@
+    }
+
+    It 'returns the group, the Sequence and the resolved label of each requested button' {
+        $p = Get-ButtonPlacement -Text $ribbonText -Ids 'sprk.NativeCreate.sprk_todo.Form.New', 'sprk.NativeCreate.sprk_todo.Grid.New', 'sprk.NativeCreate.sprk_todo.NotThere'
+        $p.Keys.Count | Should -Be 2
+        $f = $p['sprk.NativeCreate.sprk_todo.Form.New']
+        $f.group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.Save'
+        $f.sequence | Should -Be '11'
+        $f.label | Should -Be 'New To Do'
+        $f.alt | Should -Be 'New To Do'
+        $f.icon | Should -Be 'Add'
+        $g = $p['sprk.NativeCreate.sprk_todo.Grid.New']
+        $g.group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.Actions'
+        $g.label | Should -Be '+New To Do'
+    }
+
+    It 'returns nothing for text that is not XML' {
+        (Get-ButtonPlacement -Text 'not xml <' -Ids 'x').Count | Should -Be 0
+    }
+
+    It 'accepts an empty id list (a table with no owned New button) and returns nothing, without throwing' {
+        { Get-ButtonPlacement -Text $ribbonText -Ids @() } | Should -Not -Throw
+        (Get-ButtonPlacement -Text $ribbonText -Ids @()).Count | Should -Be 0
+    }
+
+    It 'resolves a $LocLabels reference through -Labels when the ribbon carries no LocLabels (the live effective ribbon)' {
+        $live = $ribbonText -replace '(?s)<LocLabels>.*</LocLabels>', ''
+        $unresolved = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New'
+        $unresolved['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '$LocLabels:sprk.NativeCreate.sprk_todo.New.LabelText'
+        $labels = @{ 'sprk.NativeCreate.sprk_todo.New.LabelText' = '+New To Do'; 'sprk.NativeCreate.sprk_todo.New.Alt' = 'New To Do' }
+        $p = Get-ButtonPlacement -Text $live -Ids 'sprk.NativeCreate.sprk_todo.Form.New' -Labels $labels
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '+New To Do'
+        $p['sprk.NativeCreate.sprk_todo.Form.New'].alt | Should -Be 'New To Do'
+    }
+}
+
+Describe 'ConvertFrom-LocLabelDiff (label text from the stored ribbon diff)' {
+    BeforeAll {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($verify, [ref] $null, [ref] $null)
+        $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-LocLabelDiff' }, $true) | Select-Object -First 1
+        $fn | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+
+    It 'maps each LocLabel row (the shape a ribbondiffs rdx has on dev) to its language-1033 text' {
+        $rdx = @(
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.LabelText"><Titles><Title description="+New To Do" languagecode="1033" /></Titles></LocLabel>',
+            '<LocLabel Id="sprk.NativeCreate.sprk_todo.New.Alt"><Titles><Title description="Neu" languagecode="1031" /><Title description="New To Do" languagecode="1033" /></Titles></LocLabel>'
+        )
+        $l = ConvertFrom-LocLabelDiff -Rdx $rdx
+        $l['sprk.NativeCreate.sprk_todo.New.LabelText'] | Should -Be '+New To Do'
+        $l['sprk.NativeCreate.sprk_todo.New.Alt'] | Should -Be 'New To Do'
+    }
+
+    It 'skips a CustomAction row, a label with no 1033 title, text that is not XML and an empty list' {
+        $rdx = @(
+            '<CustomAction Id="sprk.NativeCreate.sprk_todo.Form.New.CustomAction" Location="x" Sequence="11" />',
+            '<LocLabel Id="only.german"><Titles><Title description="Neu" languagecode="1031" /></Titles></LocLabel>',
+            'not xml <', ''
+        )
+        (ConvertFrom-LocLabelDiff -Rdx $rdx).Count | Should -Be 0
+        (ConvertFrom-LocLabelDiff -Rdx @()).Count | Should -Be 0
+    }
+
+    It 'is what the live read uses: -Verify reads ribbondiffs for an owned button and passes the labels to Get-ButtonPlacement' {
+        $src = Get-Content -Raw -LiteralPath $verify
+        $src | Should -Match "ribbondiffs\?"
+        $src | Should -Match 'ConvertFrom-LocLabelDiff -Rdx'
+        $src | Should -Match 'Get-ButtonPlacement -Text \$text -Ids @\(\$ownedIds\) -Labels \$labels'
     }
 }
 
@@ -403,6 +652,106 @@ Describe 'Merge-NativeCreateRibbon' {
         & $merge -RibbonDiff $seed -Entity sprk_todo -Out $seed | Out-Null
         [xml]$x = Get-Content -Raw $seed
         $x.SelectSingleNode('//*[@Id="sprk.matter.subgrid.kpi.AddKpiButton.Command"]') | Should -Not -BeNullOrEmpty
+    }
+
+    It 'MUST NOT FIRE (#3643): every redirected table gets "New {label}" with no "+", the + icon, the form button at Sequence 11 in MainTab.Save and the grid button at 5 in MainTab.Management' {
+        foreach ($e in @($cfg.tables | Where-Object { $_.nativeNew -eq 'redirected' })) {
+            $t = $e.table
+            $out = Join-Path $TestDrive "gen-$t.xml"
+            Copy-Item $seed $out
+            & $merge -RibbonDiff $out -Entity $t -Out $out | Out-Null
+            [xml]$x = Get-Content -Raw $out
+            $buttons = @($x.SelectNodes("//*[local-name()='Button' and starts-with(@Id,'sprk.NativeCreate.$t.')]"))
+            $expectedIds = @("sprk.NativeCreate.$t.Form.New") + @($(if ($e.gridButton -eq 'add') { "sprk.NativeCreate.$t.Grid.New" }))
+            @($buttons | ForEach-Object { $_.GetAttribute('Id') } | Sort-Object) | Should -Be @($expectedIds | Sort-Object) -Because $t
+            foreach ($b in $buttons) {
+                $b.GetAttribute('ModernImage') | Should -Be 'Add'
+                $ca = $b.ParentNode.ParentNode
+                if ($b.GetAttribute('Id') -like '*.Form.New') {
+                    $ca.GetAttribute('Location') | Should -Be "Mscrm.Form.$t.MainTab.Save.Controls._children"
+                    $ca.GetAttribute('Sequence') | Should -Be '11'
+                    $b.GetAttribute('Sequence') | Should -Be '11'
+                }
+                else {
+                    $ca.GetAttribute('Location') | Should -Be "Mscrm.HomepageGrid.$t.MainTab.Management.Controls._children"
+                    $ca.GetAttribute('Sequence') | Should -Be '5'
+                    $b.GetAttribute('Sequence') | Should -Be '5'
+                }
+            }
+            foreach ($key in 'Alt', 'LabelText', 'ToolTipTitle') {
+                $x.SelectSingleNode("//*[@Id='sprk.NativeCreate.$t.New.$key']//*[local-name()='Title']").GetAttribute('description') | Should -BeExactly "New $($e.label)"
+            }
+        }
+        # No "+New" in the generator or in the config text.
+        (Get-Content -Raw $merge) | Should -Not -Match '\+New'
+        (Get-Content -Raw $configPath) | Should -Not -Match '\+New'
+    }
+
+    It 'MUST NOT FIRE (#3643): -Verify passes the generator output of every redirected table' {
+        $c = New-ClosedCapture
+        foreach ($e in @($cfg.tables | Where-Object { $_.nativeNew -eq 'redirected' })) {
+            $c.tables[$e.table].placement = Get-GeneratedPlacement $merge $e $seed
+        }
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'PASS \(23 tables\)'
+    }
+
+    It 'NEGATIVE CONTROL (#3643): -Verify FAILS the output of the earlier generator (label "+New", MainTab.Actions at Sequence 1) and names every redirected table' {
+        $earlier = New-EarlierGenerator -Label -Position
+        $c = New-ClosedCapture
+        $redirected = @($cfg.tables | Where-Object { $_.nativeNew -eq 'redirected' })
+        foreach ($e in $redirected) { $c.tables[$e.table].placement = Get-GeneratedPlacement $earlier $e $seed }
+        # The earlier output really is the old one (so the failure below is the judge firing, not a mistaken fixture).
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].label | Should -Be '+New To Do'
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.Actions'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        foreach ($e in $redirected) {
+            $r.Out | Should -Match "(FAIL) $($e.table): .*sprk.NativeCreate.$($e.table).Form.New LabelText is '\+New $([regex]::Escape($e.label))'"
+            $r.Out | Should -Match "$($e.table): .*sprk.NativeCreate.$($e.table).Form.New is in group 'Mscrm.Form.$($e.table).MainTab.Actions'"
+        }
+        $r.Out | Should -Match "NOT MET - $($redirected.Count) of 23 table\(s\)"
+    }
+
+    It 'NEGATIVE CONTROL (#3643): the label alone, and the position alone, are each enough to fail -Verify' {
+        $e = $cfg.tables | Where-Object { $_.table -eq 'sprk_todo' }
+        $labelOnly = New-EarlierGenerator -Label
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement = Get-GeneratedPlacement $labelOnly $e $seed
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: .*LabelText is '\+New To Do'"
+        $r.Out | Should -Not -Match 'is in group|is at Sequence'
+
+        $positionOnly = New-EarlierGenerator -Position
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement = Get-GeneratedPlacement $positionOnly $e $seed
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: .*Form.New is in group 'Mscrm.Form.sprk_todo.MainTab.Actions'"
+        $r.Out | Should -Not -Match 'repeats the'
+    }
+
+    It 'NEGATIVE CONTROL: the earlier icon alone (CommandBarNewIcon, drawn as the fallback puzzle) is enough to fail -Verify' {
+        $e = $cfg.tables | Where-Object { $_.table -eq 'sprk_todo' }
+        $iconOnly = New-EarlierGenerator -Icon
+        $c = New-ClosedCapture
+        $c.tables['sprk_todo'].placement = Get-GeneratedPlacement $iconOnly $e $seed
+        $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].icon | Should -Be 'CommandBarNewIcon'
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_todo: .*sprk.NativeCreate.sprk_todo.Form.New icon is 'CommandBarNewIcon'"
+        $r.Out | Should -Match "sprk.NativeCreate.sprk_todo.Grid.New icon is 'CommandBarNewIcon'"
+        $r.Out | Should -Not -Match 'repeats the|is in group|is at Sequence'
+    }
+
+    It 'MUST FIRE: a New button whose icon was not read fails (never a pass)' {
+        $c = New-ClosedCapture
+        $c.tables['sprk_matter'].placement['sprk.NativeCreate.sprk_matter.Form.New'].Remove('icon')
+        $r = Invoke-Verify $c
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "FAIL sprk_matter: .*sprk.NativeCreate.sprk_matter.Form.New icon was not read \(expected 'Add'\)"
     }
 
     It 'rejects a table that is not in the config' {

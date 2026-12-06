@@ -246,6 +246,10 @@ const WARNING_TEXT: Record<string, string> = {
     'This item had been closed automatically after the earlier attempt; it is now closed with this decision.',
   // Task 176 (D-216): the inquiry email went out; its copy was not filed in the matter's documents.
   inquiry_email_not_archived: 'The inquiry email was sent, but a copy of it could not be saved to the matter.',
+  inquiry_replies_not_tracked:
+    'The inquiry email was sent, but replies to it will not be tracked because no mailbox Spaarke reads will receive them. Record the outcome by hand when the firm answers.',
+  inquiry_reply_routing_not_checked:
+    "The inquiry email was sent, but Spaarke could not check whether replies to it will be tracked. If the firm's reply does not appear on the matter, record the outcome by hand.",
   // Task 168 (D-194): the task was created and the decision recorded; only the email did not go.
   assignee_email_not_sent: 'The task was assigned, but the email to the assignee could not be sent.',
   assignee_email_missing: 'The task was assigned, but the assignee has no email address, so no email was sent.',
@@ -267,4 +271,27 @@ export function describeWarning(warning: string): string {
     WARNING_TEXT[warning] ??
     (/^[a-z0-9_.]+$/.test(warning) ? 'The decision was recorded, but one follow-up step needs a look.' : warning)
   );
+}
+
+/**
+ * The next steps a recorded decision created, by the plan's label (the code when the plan does not name it). One place for the
+ * Confirm step's recorded view and the finish screen.
+ */
+export function createdNextStepLabels(
+  followOns: ReadonlyArray<{ code: string }> | null | undefined,
+  nextSteps: ReadonlyArray<{ code: string; label: string }>
+): string[] {
+  return (followOns ?? []).map(f => nextSteps.find(n => n.code === f.code)?.label ?? f.code);
+}
+
+/**
+ * What the route said while closing, as sentences: its own warnings and each Signal's (an item it could not close is named, not
+ * hidden), each said once. One place for the Confirm step's recorded view and the finish screen.
+ */
+export function recordWarnings(
+  recordResult: { warnings: readonly string[]; signals: ReadonlyArray<{ warning?: string | null }> } | null
+): string[] {
+  if (!recordResult) return [];
+  const codes = [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)];
+  return Array.from(new Set(codes.map(describeWarning)));
 }

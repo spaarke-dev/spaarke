@@ -82,6 +82,7 @@ import { ExternalDataGrid } from '../widgets/ExternalDataGrid';
 import { useGridSettings } from '../widgets/useGridSettings';
 import { useAmbientTheme } from '../widgets/useAmbientTheme';
 import { saveBlobAs } from './saveBlobAs';
+import { isNonPreviewableFileName } from './previewKind';
 import { AccessLevel, ApiError } from '../types';
 
 /**
@@ -685,12 +686,12 @@ export type DocumentLibraryProps = DocumentLibraryTarget & {
   /** Called with `true` while an upload is in flight and `false` otherwise (and on unmount), so the host can hold. */
   onBusyChange?: (busy: boolean) => void;
   /**
-   * Opens the document's record (task 013, owner 2026-11-14; the Project page too since the task 023c review). A click on
-   * a document's name calls this with the document's id and the control that was activated (focus returns to it when the
-   * record opened over this one closes; null when focus is on no control); a document with no file (`hasFile === false`)
-   * is still opened (FR-15: its record shows Information only). The record template passes its child-record opener, the
-   * Project page the shell's `useOpenRecord`. With none, the name is still the grid's link (the shared grid has no
-   * plain-text name) and a click does nothing; no host in the app omits it where a Documents list can be shown.
+   * Opens the document's record (task 013, owner 2026-11-14). A click on a document's name calls this with the document's
+   * id and the control that was activated (focus returns to it when the record opened over this one closes; null when focus
+   * is on no control); a document with no file (`hasFile === false`) is still opened (FR-15: its record shows Information
+   * only). A document whose name has an extension with no preview (.docx) is downloaded instead, when the caller may
+   * download it (owner 2026-12-05). The record template's Documents section passes its child-record opener. With none, the
+   * name is still the grid's link (the shared grid has no plain-text name) and a click does nothing.
    */
   onOpenDocument?: (documentId: string, trigger: HTMLElement | null) => void;
 };
@@ -931,13 +932,24 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // The name is the grid's primary-name link. The record template opens the document's record over this one and the Project
   // page through the shell's opener. With no opener the click is a no-op: the grid cannot draw the name as plain text, and
   // its own default (Xrm navigation) must not run in this Xrm-free host, so a handler is always passed.
+  //
+  // A file with no inline preview (owner 2026-12-05: "if docx are not viewable in preview then might as well just download
+  // directly when clicked"): where a name opens a record, the name of a document whose file name has a non-previewable
+  // extension downloads the file instead, exactly as the row's Download does (same route, same errors), when that Download is
+  // offered (`canActOnDocuments`, a file). A previewable file, a name with no extension, a document with no file and a caller
+  // who may not download still open the record.
   const handleRecordOpen = React.useCallback<DocumentsRecordOpen>(
-    documentId => {
+    (documentId, row) => {
       if (!onOpenDocument) return;
+      const doc = row ? documentOfRow(row) : null;
+      if (doc && canActOnDocuments && doc.hasFile !== false && isNonPreviewableFileName(doc.sprk_name)) {
+        void handleDownload(doc);
+        return;
+      }
       const active = document.activeElement;
       onOpenDocument(documentId, active instanceof HTMLElement && active !== document.body ? active : null);
     },
-    [onOpenDocument]
+    [onOpenDocument, canActOnDocuments, handleDownload]
   );
 
   // The grid's column widths and sort are remembered per browser and "Clear all" (which also clears the column filters) is a command of its toolbar (FR-19, task 032).

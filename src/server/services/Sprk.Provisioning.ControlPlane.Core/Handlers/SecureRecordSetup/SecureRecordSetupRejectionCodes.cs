@@ -177,9 +177,12 @@ public static class SecureRecordSetupRejectionCodes
     // ---- Message-access columns (field-mapping-server-write-path-r1 task 054b; task 270) ----
 
     /// <summary>
-    /// S28: the shipped lock on a column of <see cref="SecureRecordSetupProcedure.MessageAccessColumns"/> (or on the direct
-    /// recipient, where it exists) is incomplete (Resumable: import SpaarkeMaster 1.3.1.0 or later, or, only where the direct
-    /// recipient exists and H7b completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1 on the environment).
+    /// S28: a column of <see cref="SecureRecordSetupProcedure.MessageAccessColumns"/> is absent, or its shipped lock is
+    /// incomplete (Resumable: on a SpaarkeMaster older than 1.3.7.0, which creates and locks all nine (eight from 1.3.6.0,
+    /// #3729; the document-filing retry marker from 1.3.7.0), import it by hand with the owner's OK and resume the same run —
+    /// or, where this Worker's procedure 15 was deployed before that release is published, roll the Worker back below
+    /// procedure 15 until it is, then resume the same run — a resume never re-runs H6, and never start a new run; on 1.3.7.0 or later remove the unmanaged layer, or, only where
+    /// H7b completed before, run scripts/Set-ThreadFlagFieldSecurity.ps1, and resume — see MessageAccessLockRemedy).
     /// </summary>
     public const string MessageAccessLockIncomplete = "secure_setup.message_access_lock_incomplete";
 
@@ -416,6 +419,35 @@ public static class SecureRecordSetupRejectionCodes
     /// removed here).
     /// </summary>
     public const string OntologyWriterHoldsOtherProfile = "secure_setup.ontology_writer_holds_other_profile";
+
+    // ---- S24 (#3780, owner decision OQ-1 (a), 2026-12-06): the External Collaborators unit's default team ----
+
+    /// <summary>
+    /// S24: two or more business units carry the External Collaborators name, or the one unit reports other than one default
+    /// team (Resumable: which unit is reserved is not guessable — resolve the duplicate by hand, then resume). No such unit
+    /// is normal and refuses nothing.
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitUnresolved = "secure_setup.external_collaborators_bu_unresolved";
+
+    /// <summary>
+    /// S24: the unit Dataverse finds for the External Collaborators name is the customer's own unit (by id; names match
+    /// without case or accents) (QuarantineRequired, as <see cref="OntologyWriterBusinessUnitIsReserved"/> and
+    /// <see cref="BusinessUnitIsCustomerUnit"/>: renaming a unit is an owner decision).
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitIsCustomerUnit = "secure_setup.external_collaborators_bu_is_customer_bu";
+
+    /// <summary>
+    /// S24: the External Collaborators unit is not a DIRECT child of the root, or is the root (QuarantineRequired, as
+    /// <see cref="OntologyWriterBusinessUnitWrongParent"/>: re-parenting a unit is an owner decision).
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitWrongParent = "secure_setup.external_collaborators_bu_wrong_parent";
+
+    /// <summary>
+    /// S24: the External Collaborators unit's default team is a member of ANY field-security profile, reader or writer, at
+    /// the read or at the post-write re-check (QuarantineRequired, as <see cref="OntologyWriterHoldsOtherProfile"/>: nothing
+    /// is removed here; the operator removes it, owner OK).
+    /// </summary>
+    public const string ExternalCollaboratorsTeamHoldsProfile = "secure_setup.external_collaborators_team_holds_profile";
 
     // ---- S25 (task 267, #2618): "Spaarke Basic User" on the customer unit's default team ----
 

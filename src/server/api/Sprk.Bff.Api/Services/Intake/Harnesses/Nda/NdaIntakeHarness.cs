@@ -295,16 +295,41 @@ public class NdaIntakeHarness : IIntakeHarness
     /// with <c>container_ancestor_unverifiable</c> (a service request whose filing the resolver cannot verify: no container is decided
     /// for it); every other refusal or a fail-closed decision holds. Any container either decision does resolve must be the draft's
     /// drive. A transient fault (5xx) throws so the delivery retries.
+    /// <para><b>A draft filed on this run's own request.</b> A Front Door draft is a <c>sprk_document</c> filed on the run's service
+    /// request through <c>sprk_relatedservicerequest</c> (the requester-content gate requires it), and the resolver HOLDS a document
+    /// filed under a service request (<c>container_ancestor_unverifiable</c>): it carries no copy of the request's root to compare. That
+    /// refusal is excused for the DRAFT's decision only, and only when the draft's stored row, read here, shows (1) its
+    /// <c>sprk_relatedservicerequest</c> is this run's request, (2) no other link of the document is set (every column of the
+    /// resolver's own document entry and of the shared <see cref="DocumentLinkFields"/> vocabulary, the pair and the parent and
+    /// canonical documents included), and (3) the document's own secure flag, as the resolver honours it, is not set. The request's
+    /// own decision is then the authority, and it must be a positive one: a request whose container is unverifiable, refused or
+    /// unresolved holds the run (the excuse skips only the draft's duplicate decision). Any other refusal of the draft, an unreadable
+    /// row (a 5xx throws, so the delivery retries) or a row that fails any test above keeps the hold.</para>
     /// </summary>
     private async Task<(string? DriveId, string From, string? Refusal)> DecideOutputDriveAsync(
         IntakeHarnessRequest request, IntakeSourceFile source, CancellationToken ct)
     {
         const string refused = NdaIntakeCodes.OutputContainerRefused;
 
-        ContainerDecision draft;
+        ContainerDecision? draft = null;
+        var draftExcused = false;
         try
         {
             draft = await ResolveDraftContainerAsync(source.DocumentId, ct).ConfigureAwait(false);
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500
+            && string.Equals(problem.Code, RecordContainerResolver.AncestorUnverifiableCode, StringComparison.Ordinal))
+        {
+            if (!await IsHeldOnlyByThisRunsRequestAsync(request, source.DocumentId, ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning("Intake run {RunId}: the draft's container was refused ({Code})", request.RunId, problem.Code);
+                return (null, string.Empty, refused);
+            }
+
+            _logger.LogInformation(
+                "Intake run {RunId}: the draft is held only by this run's request ({Code}); the request's decision stands for it",
+                request.RunId, problem.Code);
+            draftExcused = true;
         }
         catch (SdapProblemException problem) when (problem.StatusCode < 500)
         {
@@ -312,20 +337,22 @@ public class NdaIntakeHarness : IIntakeHarness
             return (null, string.Empty, refused);
         }
 
-        string? draftContainer;
-        switch (draft.Outcome)
+        string? draftContainer = null;
+        if (draft is not null)
         {
-            case ContainerDecisionOutcome.ResolvedFallback:
-                draftContainer = draft.ContainerId;
-                break;
-            case ContainerDecisionOutcome.Unresolved:
-                draftContainer = null;
-                break;
-            default:
-                // A secure draft (or one whose decision fails closed) is never processed in r1: its outputs' container and owner
-                // would have to follow the draft, and task 022 refuses it at submit.
-                _logger.LogWarning("Intake run {RunId}: the draft's container decision is {Outcome}", request.RunId, draft.Outcome);
-                return (null, string.Empty, refused);
+            switch (draft.Outcome)
+            {
+                case ContainerDecisionOutcome.ResolvedFallback:
+                    draftContainer = draft.ContainerId;
+                    break;
+                case ContainerDecisionOutcome.Unresolved:
+                    break;
+                default:
+                    // A secure draft (or one whose decision fails closed) is never processed in r1: its outputs' container and owner
+                    // would have to follow the draft, and task 022 refuses it at submit.
+                    _logger.LogWarning("Intake run {RunId}: the draft's container decision is {Outcome}", request.RunId, draft.Outcome);
+                    return (null, string.Empty, refused);
+            }
         }
 
         string? requestContainer = null;
@@ -338,16 +365,17 @@ public class NdaIntakeHarness : IIntakeHarness
                 case ContainerDecisionOutcome.ResolvedFallback:
                     requestContainer = decision.ContainerId;
                     break;
-                case ContainerDecisionOutcome.Unresolved:
+                case ContainerDecisionOutcome.Unresolved when !draftExcused:
                     break;
                 default:
                     _logger.LogWarning("Intake run {RunId}: the request's container decision is {Outcome}", request.RunId, decision.Outcome);
                     return (null, string.Empty, refused);
             }
         }
-        catch (SdapProblemException problem) when (problem.StatusCode < 500
+        catch (SdapProblemException problem) when (problem.StatusCode < 500 && !draftExcused
             && string.Equals(problem.Code, RecordContainerResolver.AncestorUnverifiableCode, StringComparison.Ordinal))
         {
+            // Tolerated only where the draft's own decision succeeded: with the draft excused, the request is the only authority.
             _logger.LogInformation("Intake run {RunId}: the request's container cannot be verified ({Code})", request.RunId, problem.Code);
         }
         catch (SdapProblemException problem) when (problem.StatusCode < 500)
@@ -382,6 +410,73 @@ public class NdaIntakeHarness : IIntakeHarness
     /// <summary>The submitted draft's own container decision (a seam, as <see cref="ResolveRequestContainerAsync"/>).</summary>
     protected internal virtual Task<ContainerDecision> ResolveDraftContainerAsync(Guid documentId, CancellationToken ct) =>
         _containers.ResolveForRecordAsync(IntakeRunStore.DocumentEntity, documentId, ct);
+
+    /// <summary>
+    /// Every column a document can link a record through: the resolver's own document entry (typed links, carriers, the polymorphic pair,
+    /// the parent and canonical documents) joined with the shared <see cref="DocumentLinkFields"/> vocabulary (its party links too).
+    /// Derived, never a hand list, so a link added to either is covered.
+    /// </summary>
+    private static readonly string[] DraftLinkColumns =
+    [
+        .. (RecordContainerResolver.ChildAncestorLinks.For(IntakeRunStore.DocumentEntity)?.AllColumns ?? [])
+            .Concat(DocumentLinkFields.LogicalNames)
+            .Distinct(StringComparer.OrdinalIgnoreCase),
+    ];
+
+    /// <summary>
+    /// True only when the draft's STORED row (read now, never taken from the run's inputs) is filed on this run's request and on nothing
+    /// else, and the document's own secure flag, as the resolver honours it, is not set. A missing row, any other link set (an unexpected
+    /// shape counts as set), another request, or a secure or undecidable own flag is false. A fault other than not-found propagates.
+    /// </summary>
+    private async Task<bool> IsHeldOnlyByThisRunsRequestAsync(IntakeHarnessRequest request, Guid documentId, CancellationToken ct)
+    {
+        var row = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, DraftLinkColumns, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            _logger.LogWarning("Intake run {RunId}: the draft's row could not be read to check its filing", request.RunId);
+            return false;
+        }
+
+        if (row.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest) is not { } filed
+            || filed.Id != request.RequestId
+            || !string.Equals(filed.LogicalName, IntakeRunStore.RequestEntity, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("Intake run {RunId}: the draft is not filed on this run's request", request.RunId);
+            return false;
+        }
+
+        var other = DraftLinkColumns
+            .Where(c => !string.Equals(c, IntakeRunStore.DocumentRequest, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault(c => row.Attributes.TryGetValue(c, out var value) && value switch
+            {
+                null => false,
+                EntityReference reference => reference.Id != Guid.Empty,
+                string text => !string.IsNullOrWhiteSpace(text),
+                _ => true, // an unexpected shape is not proven empty
+            });
+        if (other is not null)
+        {
+            _logger.LogWarning("Intake run {RunId}: the draft is also linked through {Column}", request.RunId, other);
+            return false;
+        }
+
+        try
+        {
+            if ((await _containers.ResolveOwnContainerAsync(IntakeRunStore.DocumentEntity, documentId, ct).ConfigureAwait(false)).Outcome
+                != ContainerDecisionOutcome.Unresolved)
+            {
+                _logger.LogWarning("Intake run {RunId}: the draft's own container decision is not the plain one", request.RunId);
+                return false;
+            }
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Intake run {RunId}: the draft's own container was refused ({Code})", request.RunId, problem.Code);
+            return false;
+        }
+
+        return true;
+    }
 
     // ── segment ─────────────────────────────────────────────────────────────────────────────────────────────────────
 

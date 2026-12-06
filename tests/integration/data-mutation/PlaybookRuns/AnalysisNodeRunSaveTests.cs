@@ -60,7 +60,7 @@ public sealed class AnalysisNodeRunSaveTests
         _workingDocument.Setup(x => x.TryUpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _workingDocument.Setup(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(true);
     }
 
     [Fact(DisplayName = "037a wrapper node save: the Deliver Output text is the working document; the run's tokens finalize it")]
@@ -112,13 +112,14 @@ public sealed class AnalysisNodeRunSaveTests
             storageMessage: "Some nodes failed during execution but partial results are available."));
     }
 
-    [Fact(DisplayName = "037a wrapper node save: no output writes no working document, still finalizes, and ends in the error chunk")]
-    public async Task NoOutput_WritesNoWorkingDocument_FinalizesAndEndsInError()
+    [Fact(DisplayName = "037a wrapper node save: no output writes no working document, does not finalize (#3757), and ends in the error chunk")]
+    public async Task NoOutput_WritesNoWorkingDocument_DoesNotFinalize_AndEndsInError()
     {
         var chunks = await RunWrapperAsync(RunCompleted(tokensIn: 1, tokensOut: 2));
 
         _workingDocument.Verify(x => x.TryUpdateWorkingDocumentAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _workingDocument.Verify(x => x.FinalizeAnalysisAsync(AnalysisId, 1, 2, It.IsAny<CancellationToken>()), Times.Once);
+        _workingDocument.Verify(x => x.FinalizeAnalysisAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never,
+            "an empty run is not marked Completed (#3757)");
         chunks[^1].Should().Be(AnalysisStreamChunk.FromError("Node-based execution produced no output"));
     }
 

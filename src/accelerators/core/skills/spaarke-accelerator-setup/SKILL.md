@@ -1,12 +1,12 @@
 ---
 name: spaarke-accelerator-setup
-description: Set up the Spaarke legal accelerators for this attorney — check that the sandbox can run the accelerator scripts, record their usual side, posture and author details in a profile file, choose the NDA playbook (Spaarke baseline or their own), produce a custom-instructions block to paste into Preferences, and run a trial NDA review. Re-runnable. Use for "set up Spaarke", "set up my legal accelerators", "accelerator setup", "onboard me to the NDA accelerator", "change my Spaarke defaults". Do NOT use for reviewing a contract (use spaarke-nda-review or review-contract), for creating a playbook from precedents (use create-playbook), or for creating or editing skills in general (use Skill Management).
+description: Set up the Spaarke legal accelerators for this attorney — check that the sandbox can run the accelerator scripts, record their usual side, posture and author details in a profile file, choose the NDA playbook (Spaarke baseline or their own), produce a custom-instructions block to paste into Preferences, and run a trial NDA review. Re-runnable. Use for "set up Spaarke", "set up my legal accelerators", "accelerator setup", "onboard me to the NDA accelerator", "change my Spaarke defaults". Do NOT use for reviewing a contract (use spaarke-nda-review for NDAs; other contracts are outside this skill), for creating a playbook from precedents (outside this skill), or for creating or editing skills in general (use Skill Management).
 license: Proprietary
 metadata:
   category: productivity
   icon: Settings
   publisher: Spaarke
-  version: 0.1.1-mvp
+  version: 0.1.3-mvp
   homepage: https://spaarke.com
 ---
 
@@ -17,7 +17,8 @@ question card (at most 7 options, always Skip and free text). Never send mail; n
 file without showing the change and getting a yes.
 
 Options: no option resumes `[PENDING]` steps; `--redo` reruns all and shows a diff before
-writing; `--section profile|playbook|try`; `--check` runs step 1 only.
+writing; `--section profile|positions|playbook|try`; `--check` runs step 1 only. `--section positions`
+asks only the house-positions question (step 2) and rewrites only that section of the profile.
 
 ## 0. Welcome
 
@@ -40,7 +41,10 @@ run here. Also report whether `spaarke-nda-review` is listed among the user's sk
 - Jurisdiction default (default Delaware)
 - Email after a review: Ask each time / Draft only / Send to me  (default Ask each time)
 
-Practice-specific questions are in `references/onboarding-nda.md`.
+Practice-specific questions are in `references/onboarding-nda.md` (Full only). Its house-positions
+question fills the profile's `## House positions` section: one `<topic id>: <position>` line each, ids
+from `references/topics.json`, each on ONE line (never wrapped), the id plain (no backticks or bold).
+Quick writes `(none) [DEFAULT]`. Step 4 checks them.
 
 ## 3. Playbook
 
@@ -56,7 +60,12 @@ A Word `.docx` playbook cannot be imported in this version: say so and offer (a)
 
 Fill `references/profile-template.md` and save it as `Documents/Cowork/Profile/legal-profile.md`
 in the user's OneDrive. Every value the user did not give is written with `[DEFAULT]`; every
-skipped step is `[PENDING]`. Show the file before saving. Then tell the user where it was
+skipped step is `[PENDING]`. Before showing it, write the draft to the working folder and check the
+house positions: `python scripts/playbook_parse.py references/baseline-mutual.md --topics references/topics.json --profile <draft>`
+(the baseline only gives the check a valid playbook; the user's own playbook choice is unchanged).
+Every line you mapped to a topic id must come back under `house_positions` with the same words, and
+only the lines you left without an id may come back under `unmapped_house_positions`. Anything else
+(a warning, a missing or cut-short position): fix the line and check again. Show the file before saving. Then tell the user where it was
 actually saved (path as reported by the save), because later skills read it from there.
 
 ## 5. Custom-instructions block

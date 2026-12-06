@@ -33,7 +33,7 @@
                       Alt="$LocLabels:sprk.Access.{{entity}}.Menu.LabelText"
                       ToolTipTitle="$LocLabels:sprk.Access.{{entity}}.Menu.LabelText"
                       ToolTipDescription="$LocLabels:sprk.Access.{{entity}}.Menu.ToolTipDescription"
-                      ModernImage="Permissions"
+                      ModernImage="Share"
                       PopulateDynamically="false"
                       TemplateAlias="o1">
           <Menu Id="sprk.Access.{{entity}}.Form.Menu">
@@ -55,7 +55,7 @@
                         Alt="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
                         ToolTipTitle="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
                         ToolTipDescription="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
-                        ModernImage="Permissions"
+                        ModernImage="$webresource:sprk_AccessLock.svg"
                         Sequence="20" />
                 <Button Id="sprk.Access.{{entity}}.Form.RemoveSecure"
                         Command="sprk.Access.{{entity}}.RemoveSecure.Command"

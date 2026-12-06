@@ -520,6 +520,15 @@ public class OfficeDocumentSaveGuardTests
     /// </summary>
     private const string NdaHarnessFile = "src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs";
 
+    /// <summary>
+    /// The Console door's submit service (spaarke-intake-pipeline-r1 task 022, decision 3) gives the document it files on a request its
+    /// id too: the id is a name-based Guid of (the request, the session file), so a retry of the same click finds the row it already
+    /// created instead of creating a second one (ADR-004: the create with a primary key IS the atomic claim). Admitted only while the id
+    /// is <c>documentId</c>, the parameter <c>IntakeRequestSubmitService.DocumentIdFor</c> produced; an id taken from a request body
+    /// would fail here.
+    /// </summary>
+    private const string ConsoleSubmitFile = "src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRequestSubmitService.cs";
+
     /// <summary>The one expression the NDA harness's document id may come from (task 021c-2: scoped per subject).</summary>
     private const string NdaHarnessIdSource = "OutputDocumentIdFor(request.RunId,output.Role,request.Subject)";
 
@@ -575,9 +584,19 @@ public class OfficeDocumentSaveGuardTests
         }
 
         Assert.True(setters.Count > 0 && setters.All(s => s.StartsWith(IdSetterFile + ":", StringComparison.Ordinal)
-                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)),
-            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02) and in "
-            + $"{NdaHarnessFile} (an id derived from the run). Found:\n  " + string.Join("\n  ", setters));
+                                                          || s.StartsWith(NdaHarnessFile + ":", StringComparison.Ordinal)
+                                                          || s.StartsWith(ConsoleSubmitFile + ":", StringComparison.Ordinal)),
+            $"CreateDocumentRequest.Id is set only in {IdSetterFile} (the id the save stamped into the bytes, FR-02), in "
+            + $"{NdaHarnessFile} (an id derived from the run) and in {ConsoleSubmitFile} (an id derived from the request and the file). "
+            + "Found:\n  " + string.Join("\n  ", setters));
+
+        // The Console door's id is the request-and-file derivation and nothing else: one setter, taking the `documentId` it was handed,
+        // and DocumentIdFor derives it by name from the request id and the source key (never from the body).
+        var console = Read(ConsoleSubmitFile);
+        Assert.Single(CreateIdWrites(console));
+        Assert.Matches(@"new\s+CreateDocumentRequest\s*\{\s*Id\s*=\s*documentId\s*,", Code(console));
+        Assert.Contains("DocumentIdFor(Guid requestId, string sourceKey) =>", console);
+        Assert.Contains("IntakeRunStore.NameGuid($\"intake-document|{requestId:N}|{sourceKey}\")", console);
 
         // The harness's id is the run-derived one and nothing else: one setter, and its local's only source is the derivation.
         var nda = Code(Read(NdaHarnessFile));

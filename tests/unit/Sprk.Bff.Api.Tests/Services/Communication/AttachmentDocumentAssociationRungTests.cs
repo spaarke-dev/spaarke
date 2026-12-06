@@ -67,6 +67,29 @@ public class AttachmentDocumentAssociationRungTests
     }
 
     [Fact]
+    public async Task Evaluate_ProvenanceStoresIdsNotDisplayValues_DocumentIdLinkTargetAndTargetId()
+    {
+        // Provenance stores ids, not display values: the document id, link field, target entity and target id —
+        // never the document's file name or document name. Names are resolved for the reader at display time.
+        var matterId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var doc = Document(documentId, "Engagement Letter Smith v Smith.pdf", ("sprk_matter", "sprk_matter", matterId));
+        doc["sprk_documentname"] = "Smith engagement letter (signed)";
+        SetupDocuments(doc);
+
+        var matches = await Rung().EvaluateAsync(
+            MessageWithAttachment("Engagement Letter Smith v Smith.pdf"), new AssociationContext(), CancellationToken.None);
+
+        var match = matches.Should().ContainSingle().Subject;
+        match.Target!.Id.Should().Be(matterId);
+        match.Provenance.Should().Be(
+            $"attachment-document:document={documentId:D}:link=sprk_matter:target=sprk_matter:targetid={matterId:D}");
+        match.Provenance.Should().NotContain("name=\"");
+        match.Provenance.Should().NotContain("Engagement Letter");
+        match.Provenance.Should().NotContain("signed");
+    }
+
+    [Fact]
     public async Task Evaluate_DocumentMatch_MapperSuggestsButDoesNotAutoFileNorWrite()
     {
         // End-to-end through the real mapper: a lone document-association match must (a) NOT auto-file (its kind

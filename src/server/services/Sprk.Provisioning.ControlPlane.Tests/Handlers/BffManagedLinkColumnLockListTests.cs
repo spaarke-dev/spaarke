@@ -8,10 +8,10 @@
 //     tests/Spaarke.ArchTests/InvoiceFamilyFieldLockSourceGuardTests (blocking) pins it to the same psd1, both ways, at
 //     exactly S27's pass condition: IsSecured=1, Readers 4/0/0, Writers 4/4/4, no other profile. So this file pins H7b's
 //     list to the psd1 only and does not repeat that package check (the S28 rows below have no such guard to rely on).
-//   - S28 SecureRecordSetupProcedure.MessageAccessColumns + OptionalMessageAccessColumns = scripts/Set-ThreadFlagFieldSecurity.ps1
-//     $Targets (field-mapping tasks 054b, 056b), and the four packaged columns are what SpaarkeMaster ships: Entity.xml
-//     IsSecured=1, Other/FieldSecurityProfiles.xml Readers 4/0/0, Writers 4/4/4, no other profile. The optional four (the
-//     direct recipient and the three private-context references) are NOT packaged (H7b checks each only where it exists).
+//   - S28 SecureRecordSetupProcedure.MessageAccessColumns = scripts/Set-ThreadFlagFieldSecurity.ps1 $Targets (field-mapping
+//     tasks 054b, 056b; word-add-in-r1 task 154), and all nine are what SpaarkeMaster ships: Entity.xml IsSecured=1, Other/FieldSecurityProfiles.xml
+//     Readers 4/0/0, Writers 4/4/4, no other profile (the first four from 1.3.1.0; the direct recipient and the three
+//     private-context references from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0). H7b S28 requires every one of them.
 //
 // Maintenance: a column joins or leaves a lock → change the owning list (psd1 / the thread-flag script / the package) and
 // H7b's list together; these tests fail until they agree. A new profile granting one of the columns is a change to the
@@ -43,18 +43,16 @@ public sealed class BffManagedLinkColumnLockListTests
     }
 
     [Fact]
-    public void MessageAccessColumnsAndOptionalColumns_EqualTheThreadFlagScriptTargets()
+    public void MessageAccessColumns_EqualTheThreadFlagScriptTargets()
     {
         var script = File.ReadAllText(Path.Combine(RepoRoot(), ThreadFlagScriptPath));
 
-        ScriptTargetPairs(script).Should().BeEquivalentTo(
-            SecureRecordSetupProcedure.MessageAccessColumns
-                .Concat(SecureRecordSetupProcedure.OptionalMessageAccessColumns.Select(c => (c.Table, c.Column))),
-            $"H7b S28 checks exactly the columns {ThreadFlagScriptPath} secures (field-mapping tasks 054b, 056b)");
+        ScriptTargetPairs(script).Should().BeEquivalentTo(SecureRecordSetupProcedure.MessageAccessColumns,
+            $"H7b S28 checks exactly the columns {ThreadFlagScriptPath} secures (field-mapping tasks 054b, 056b; word-add-in-r1 task 154)");
     }
 
     [Fact]
-    public void MessageAccessColumns_AreSecuredAndGrantedInThePackage_AndTheOptionalColumnsAreNot()
+    public void MessageAccessColumns_AreSecuredAndGrantedInThePackage()
     {
         var profiles = XDocument.Load(PackagePath("Other", "FieldSecurityProfiles.xml"));
 
@@ -66,13 +64,6 @@ public sealed class BffManagedLinkColumnLockListTests
                 (SecureRecordSetupProcedure.ReaderProfileName, Read: 4, Create: 0, Update: 0),
                 (SecureRecordSetupProcedure.WriterProfileName, Read: 4, Create: 4, Update: 4),
             }, $"S28 passes only on exactly this lock for {table}.{column}");
-        }
-
-        foreach (var (table, column, _) in SecureRecordSetupProcedure.OptionalMessageAccessColumns)
-        {
-            IsSecured(Entity(table), column).Should().BeNull(
-                $"H7b treats {table}.{column} as optional because the package does not carry it; once it does, move it into " +
-                "MessageAccessColumns so S28 requires it");
         }
     }
 

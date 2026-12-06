@@ -40,12 +40,22 @@ public sealed class CommunicationAccountService
     /// </summary>
     public async Task<CommunicationAccount[]> QuerySendEnabledAccountsAsync(CancellationToken ct = default)
     {
-        return await GetCachedAccountsAsync(
-            SendEnabledCacheKey,
-            "sprk_sendenabled eq true and statecode eq 0",
-            "sprk_emailaddress,sprk_displayname,sprk_isdefaultsender,sprk_accounttype,sprk_securitygroupid,sprk_securitygroupname,sprk_name,sprk_verificationstatus,sprk_lastverified,sprk_archiveoutgoingoptin,sprk_sendstoday,sprk_dailysendlimit",
-            ct);
+        return await GetCachedAccountsAsync(SendEnabledCacheKey, SendEnabledFilter, SendEnabledSelect, ct);
     }
+
+    /// <summary>
+    /// As <see cref="QuerySendEnabledAccountsAsync"/>, but a Dataverse fault THROWS instead of answering an empty list (DI-195, #3617): for a
+    /// check that must tell "no such account" from "could not be read". Same cache entry, same filter and columns.
+    /// </summary>
+    public async Task<CommunicationAccount[]> QuerySendEnabledAccountsStrictAsync(CancellationToken ct = default)
+    {
+        return await GetCachedAccountsAsync(SendEnabledCacheKey, SendEnabledFilter, SendEnabledSelect, ct, throwOnQueryFault: true);
+    }
+
+    private const string SendEnabledFilter = "sprk_sendenabled eq true and statecode eq 0";
+
+    private const string SendEnabledSelect =
+        "sprk_emailaddress,sprk_displayname,sprk_isdefaultsender,sprk_accounttype,sprk_securitygroupid,sprk_securitygroupname,sprk_name,sprk_verificationstatus,sprk_lastverified,sprk_archiveoutgoingoptin,sprk_sendstoday,sprk_dailysendlimit";
 
     /// <summary>
     /// Returns all active communication accounts where sprk_receiveenabled eq true.
@@ -158,6 +168,7 @@ public sealed class CommunicationAccountService
             AccountType = entity.Contains("sprk_accounttype")
                 ? (AccountType)(entity.GetAttributeValue<OptionSetValue>("sprk_accounttype")?.Value ?? 100000000)
                 : AccountType.SharedAccount,
+            AccountTypeIsSet = entity.GetAttributeValue<OptionSetValue>("sprk_accounttype") is not null,
             SendEnabled = entity.GetAttributeValue<bool>("sprk_sendenabled"),
             IsDefaultSender = entity.GetAttributeValue<bool>("sprk_isdefaultsender"),
             ReceiveEnabled = entity.GetAttributeValue<bool>("sprk_receiveenabled"),

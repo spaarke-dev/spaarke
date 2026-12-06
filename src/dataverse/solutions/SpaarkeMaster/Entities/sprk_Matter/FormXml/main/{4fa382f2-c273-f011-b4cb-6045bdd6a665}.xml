@@ -689,7 +689,7 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{29d89fe6-46ed-4cb7-bd29-c97ea616f595}" locklevel="0" colspan="1" rowspan="1">
+                      <cell id="{29d89fe6-46ed-4cb7-bd29-c97ea616f595}" locklevel="0" colspan="1" rowspan="1" visible="false">
                         <labels>
                           <label description="Monthly Spend Timeline" languagecode="1033" />
                         </labels>

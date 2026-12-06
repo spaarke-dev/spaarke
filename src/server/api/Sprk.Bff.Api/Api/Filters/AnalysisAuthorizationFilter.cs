@@ -826,7 +826,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             if (request.PlaybookId is { } playbookId)
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    context.HttpContext.RequestServices, playbookId, "body.playbookId", context.HttpContext.RequestAborted);
+                    context.HttpContext, playbookId, "body.playbookId", context.HttpContext.RequestAborted);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);
@@ -975,7 +975,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             if (request.PlaybookId is { } playbookId)
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    httpContext.RequestServices, playbookId, "body.playbookId", ct);
+                    httpContext, playbookId, "body.playbookId", ct);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);
@@ -1118,7 +1118,7 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
             else
             {
                 var playbookCheck = await PlaybookAuthorizationFilter.BuildPlaybookUseCheckAsync(
-                    services, playbookId, "body.playbookId", ct);
+                    httpContext, playbookId, "body.playbookId", ct);
                 if (playbookCheck is not null)
                 {
                     checks.Add(playbookCheck);

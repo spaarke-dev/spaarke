@@ -13,9 +13,9 @@
          (HideActionId "sprk.<Location>.Hide", the convention of every hide in the repo). Hides the command only: prvAssign is
          NOT removed from any role. Applies to every table in the config.
       2. NEW, nativeNew = "redirected". Hides the platform New on the grid (Mscrm.HomepageGrid.<t>.NewRecord) and on the form
-         (Mscrm.Form.<t>.NewRecord and Mscrm.Form.<t>.SaveAndNew), and adds a Spaarke "+New <label>" button on the form (and on
-         the grid when gridButton = "add") whose command calls the table's standalone launcher and carries
-         sprk.CreatePrivilege.<t>.DisplayRule (task 180). An existing grid wizard button is left as it is.
+         (Mscrm.Form.<t>.NewRecord and Mscrm.Form.<t>.SaveAndNew), and adds a Spaarke "New <label>" button (label with no text plus: the icon is the plus) on the form,
+         first after Save (MainTab.Save, Sequence 11), and on the home grid (MainTab.Management, Sequence 5, first) when gridButton = "add"; its command calls the table's standalone launcher and carries
+         sprk.CreatePrivilege.<t>.DisplayRule (task 180, #3643). An existing grid wizard button is left as it is.
       3. NEW, nativeNew = "hidden-outright". Ensures the five platform New hides an invoice-family table carries (form New, form
          Save & New, grid New, subgrid Add New Standard, subgrid New). No replacement button.
       4. nativeNew = "kept": no form or subgrid New change (the entry's reason and ownerQuestion say why). With homeGridNew = "hidden"
@@ -149,21 +149,31 @@ if ($entry.nativeNew -eq 'redirected') {
         Add-Fragment $displayRules "<DisplayRule Id=`"$ruleId`"><EntityPrivilegeRule EntityName=`"$t`" PrivilegeType=`"Create`" PrivilegeDepth=`"Basic`" /></DisplayRule>"
     }
 
-    $surfaces = @(@{ Name = 'Form'; Location = "Mscrm.Form.$t.MainTab.Actions.Controls._children" })
-    if ($entry.gridButton -eq 'add') { $surfaces += @{ Name = 'Grid'; Location = "Mscrm.HomepageGrid.$t.MainTab.Actions.Controls._children" } }
+    # POSITION (command-bar standard, #3643, owner 2026-12-04): on a form New is the first button directly after Save; in a list view it
+    # is the first button. Evidence (theme r3 ribbon feed read 2026-12-04, task-044-notes.md; the group order and sequences are the
+    # platform's, the same on every table): a form bar's first group is Mscrm.Form.<t>.MainTab.Save with Save at Sequence 10, the next
+    # control at 15 or more (Document's Check-in at 15, SaveAsComplete at 20) and SaveAndClose at 30 (Matter has none), so New goes into
+    # that group at Sequence 11. The earlier placement (MainTab.Actions, Sequence 1) is the LAST form group, so New sat after every
+    # other group, not after Save. A list bar's first group is Mscrm.HomepageGrid.<t>.MainTab.Management, whose platform New is at
+    # Sequence 10, so New goes there at Sequence 5 (the Matter list button already sits at 5 in SpaarkeMaster). scripts/Test-
+    # NativeCreateSurfaces.ps1 -Verify and tests/Spaarke.ArchTests (SecureChildNewCommandAgreementTests) judge these same values.
+    $surfaces = @(@{ Name = 'Form'; Location = "Mscrm.Form.$t.MainTab.Save.Controls._children"; Sequence = 11 })
+    if ($entry.gridButton -eq 'add') { $surfaces += @{ Name = 'Grid'; Location = "Mscrm.HomepageGrid.$t.MainTab.Management.Controls._children"; Sequence = 5 } }
     foreach ($s in $surfaces) {
         $id = "sprk.NativeCreate.$t.$($s.Name).New"
         Add-Fragment $customActions @"
-<CustomAction Id="$id.CustomAction" Location="$($s.Location)" Sequence="1">
+<CustomAction Id="$id.CustomAction" Location="$($s.Location)" Sequence="$($s.Sequence)">
   <CommandUIDefinition>
-    <Button Id="$id" Command="$commandId" Alt="`$LocLabels:sprk.NativeCreate.$t.New.Alt" LabelText="`$LocLabels:sprk.NativeCreate.$t.New.LabelText" ToolTipTitle="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipTitle" ToolTipDescription="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="CommandBarNewIcon" Sequence="1" TemplateAlias="o1" />
+    <Button Id="$id" Command="$commandId" Alt="`$LocLabels:sprk.NativeCreate.$t.New.Alt" LabelText="`$LocLabels:sprk.NativeCreate.$t.New.LabelText" ToolTipTitle="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipTitle" ToolTipDescription="`$LocLabels:sprk.NativeCreate.$t.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="$($s.Sequence)" TemplateAlias="o1" />
   </CommandUIDefinition>
 </CustomAction>
 "@
         $added += $id
     }
+    # LABEL: "New <label>" with no text plus sign: the button icon is the plus, so a plus in the label showed it twice. ICON: ModernImage "Add", the
+    # named modern icon the Create menu uses (a +). "CommandBarNewIcon" is not a modern icon name: the modern bar drew the fallback puzzle (dev, 2026-12-05).
     $text = @{
-        Alt = "+New $label"; LabelText = "+New $label"; ToolTipTitle = "New $label"
+        Alt = "New $label"; LabelText = "New $label"; ToolTipTitle = "New $label"
         ToolTipDescription = "Create a new $label in Spaarke, so it is filed, owned and mapped by the server"
     }
     foreach ($key in 'Alt', 'LabelText', 'ToolTipTitle', 'ToolTipDescription') {

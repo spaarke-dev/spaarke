@@ -3497,7 +3497,7 @@ public class ExternalDataService
         var token = await GetAppOnlyTokenAsync(ct);
 
         // ADR-024 (task 077, #2686): the root's display name and its sprk_recordtype_ref, as CreateTodoAsync reads them.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
+        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, EventRootRefusal, ct);
         var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, EventRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
@@ -3916,11 +3916,11 @@ public class ExternalDataService
 
         var token = await GetAppOnlyTokenAsync(ct);
 
-        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. Absent root
-        // yields an empty name rather than a throw, matching the prior project-only behaviour.
+        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. An absent root (404) yields an
+        // empty name; a read that FAILED refuses the create with a 503 (#1409), before anything is written.
         // ⚠️ The column differs per root (sprk_projectname / sprk_mattername / sprk_name) and is NOT
         // the PrimaryNameAttribute for project or matter — see TodoRootBinding's remarks.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
+        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, TodoRootRefusal, ct);
 
         // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
@@ -4115,16 +4115,40 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Returns empty
-    /// when the root is absent or unreadable — matching the prior project-only behaviour, which
-    /// surfaced a missing root as an empty resolver name rather than a failed create.
+    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Absent and unreadable are different
+    /// answers (#1409): a 404 (the root is gone — it passed the route's access check moments before, so the create's own
+    /// root bind fails if it was deleted in between) and a 200 whose name is missing or not a string give an empty name
+    /// and the create goes on; a read that FAILED (a non-success status other than 404, a transport error or timeout, an
+    /// unreadable body) proves nothing, so the create is refused with a 503 rather than written with an empty name. A
+    /// cancelled request still surfaces <see cref="OperationCanceledException"/>. Both creates fetch their token before
+    /// this read, so a token failure there is not this refusal.
     /// </summary>
+    /// <param name="refusal">Names the row being created in the 503 (<see cref="TodoRootRefusal"/> /
+    /// <see cref="EventRootRefusal"/>), so an event refusal never says a to-do failed.</param>
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the read failed; nothing was created.</exception>
     private async Task<string> GetRootDisplayNameAsync(
-        TodoRootBinding binding, Guid rootId, CancellationToken ct)
+        TodoRootBinding binding, Guid rootId, (string Code, string Noun) refusal, CancellationToken ct)
     {
         var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}";
 
-        var row = await GetSingleAsync<Dictionary<string, JsonElement>>(url, ct);
+        Dictionary<string, JsonElement>? row;
+        try
+        {
+            row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+        }
+        catch (DataverseUnavailableException ex)
+        {
+            _logger.LogError(
+                "[EXT-DATA] The root '{Entity}' {RootId} could not be read ({ExceptionType}: {Reason}); the create is "
+                + "refused with {RefusalCode} rather than written with an empty regarding name.",
+                binding.EntityLogicalName, rootId, ex.GetType().Name, ex.Message, refusal.Code);
+            throw new SdapProblemException(
+                refusal.Code,
+                $"The {refusal.Noun} could not be created",
+                "Its record could not be read just now, so nothing was created. Please try again.",
+                StatusCodes.Status503ServiceUnavailable);
+        }
+
         if (row is null || !row.TryGetValue(binding.DisplayNameAttribute, out var value))
             return string.Empty;
 
@@ -4496,10 +4520,13 @@ public class ExternalDataService
 
     /// <summary>
     /// EVERY 1:N relationship from <c>sprk_servicerequest</c> (solution source
-    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 relationships, all
-    /// <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
-    /// blocks the delete. A relationship added to the solution must be added here; the pinned test
-    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c> reads the solution XML and fails until it is.
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 filed-child relationships,
+    /// all <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
+    /// blocks the delete. A relationship added to the solution must be added here or named as an exclusion in the pinned test
+    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c>, which reads the solution XML and fails until it
+    /// is. Its one exclusion is <c>sprk_processingjob.sprk_servicerequest</c> (an intake run: processing history, not a filed
+    /// child; RemoveLink, so the delete goes ahead and the run is kept, unlinked). This list also feeds RecordFamilyEdges,
+    /// SecureChildReconciler and RecordOwnershipResolver.FilingParentOf, so a run must not be listed here.
     /// </summary>
     internal static readonly IReadOnlyList<ServiceRequestRelation> ServiceRequestRelations = new ServiceRequestRelation[]
     {
@@ -4715,6 +4742,12 @@ public class ExternalDataService
 
     /// <summary>The 503 an event create's failed record-type read returns (task 077).</summary>
     private static readonly (string Code, string Noun) EventRecordTypeRefusal = ("event_record_type_unreadable", "event");
+
+    /// <summary>The 503 a to-do create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) TodoRootRefusal = ("todo_root_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) EventRootRefusal = ("event_root_unreadable", "event");
 
     /// <summary>
     /// Resolve the <c>sprk_recordtype_ref</c> GUID + display name for an entity logical name.

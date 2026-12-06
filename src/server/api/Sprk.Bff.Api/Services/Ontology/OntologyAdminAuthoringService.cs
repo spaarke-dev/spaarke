@@ -1229,7 +1229,14 @@ public sealed partial class OntologyAdminAuthoringService
                     superseded = pass.SupersededClosed;
                     raised = pass.Raised;
                     reevaluation = pass.Success ? ReevaluationCompleted : ReevaluationFailed;
-                    if (!pass.Success)
+                    if (pass.Unevaluable > 0)
+                    {
+                        // ISS-064: nothing was evaluated, and the nightly run cannot either, until the table or column the rule names exists.
+                        _logger.LogError("Ontology authoring: version {VersionId} of policy {PolicyId} is published, but the policy is not " +
+                            "evaluable in this environment (a table or column its rule names is not in the Dataverse schema); it is skipped " +
+                            "until the schema has it ({Summary}).", versionId, policy.Id, pass.FailureSummary);
+                    }
+                    else if (!pass.Success)
                     {
                         _logger.LogError("Ontology authoring: version {VersionId} of policy {PolicyId} is published, but the supersede pass " +
                             "did not complete ({Summary}); the nightly run retries.", versionId, policy.Id, pass.FailureSummary);

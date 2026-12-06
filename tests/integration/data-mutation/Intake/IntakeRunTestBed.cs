@@ -412,6 +412,12 @@ internal sealed class InMemoryDataverse
     /// </summary>
     public EntityReference? CreatedBy { get; set; }
 
+    /// <summary>
+    /// Task 022: columns the platform fills on a create (a team-owned row's <c>owningbusinessunit</c>, which the container resolver reads),
+    /// by table. Applied to the stored row only, never to <see cref="Writes"/>, and never over a column the create sent.
+    /// </summary>
+    public Dictionary<string, Action<Entity>> PlatformDefaults { get; } = new(StringComparer.Ordinal);
+
     public Mock<IGenericEntityService> Mock { get; } = new();
     public IGenericEntityService Object => Mock.Object;
 
@@ -465,6 +471,17 @@ internal sealed class InMemoryDataverse
                     if (!row.Contains("createdon"))
                     {
                         row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
+                    if (PlatformDefaults.TryGetValue(entity.LogicalName, out var defaults))
+                    {
+                        var sent = row.Attributes.Keys.ToHashSet(StringComparer.Ordinal);
+                        var stamped = Copy(row);
+                        defaults(stamped);
+                        foreach (var attribute in stamped.Attributes.Where(a => !sent.Contains(a.Key)))
+                        {
+                            row[attribute.Key] = attribute.Value;
+                        }
                     }
 
                     if (CreatedBy is { } creator && !row.Contains("createdby"))

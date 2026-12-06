@@ -65,6 +65,7 @@ import {
 import { dataGridTokens } from './tokens';
 import { dataGridCellStyle, dataGridHeaderCellStyle } from './cellStyles';
 import {
+  collectRequestedAttributeNames,
   resolveConfig,
   resolveEffectiveAvailableViews,
   resolveEffectivePageSize,
@@ -924,20 +925,28 @@ const MIN_COLUMN_WIDTH = 80;
 const HEADER_CHAR_WIDTH = 8;
 /** Cell padding (24) plus the sort chevron (about 20) plus slack. */
 const HEADER_CHROME_WIDTH = 56;
+/** How far a short heading may push its column past the configured width: 13 characters ("Last Activity"). */
+const SHORT_HEADING_MAX_WIDTH = 13 * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
 
 /**
  * The narrowest a column may be squeezed to (D-31, #3008). The old rule, `max(80, 0.5 x width)`, left about 30px for a
  * header label once padding and the sort chevron were taken off, so short labels were cut ("Ty...") whenever the grid was
- * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), never more than the
- * configured width, with 80px as the floor. A wide free-text column gives way instead: 0.35 of its configured width, so
- * width flows from it to the short-label columns.
+ * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), with 80px as the
+ * floor. A wide free-text column gives way instead: 0.35 of its configured width, so width flows from it to the
+ * short-label columns.
+ *
+ * A short heading (one that fits in {@link SHORT_HEADING_MAX_WIDTH}) may push its column past the configured width: a
+ * date column configured at 100px still shows "Created" in full (measured on DEV 2026-12-03: it needs about 103px). A
+ * longer heading would truncate anyway, so it claims no more than the configured width, as before; only short headings
+ * add width, at most 160px a column.
  *
  * This is the minimum for the container fit only. A width the user dragged or the host saved clamps to
  * {@link MIN_COLUMN_WIDTH} alone (see `columnSizingOptions`), so it can be narrower than this.
  */
 function columnMinWidth(label: string, configuredWidth: number): number {
   const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
-  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), Math.min(labelWidth, configuredWidth));
+  const labelMin = labelWidth <= SHORT_HEADING_MAX_WIDTH ? labelWidth : Math.min(labelWidth, configuredWidth);
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), labelMin);
 }
 
 /**
@@ -1235,8 +1244,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
         // on failure we fall back to a single-view ViewSelector (just the active view).
         // Task 157 (F1): the sibling list only feeds the ViewSelector, so it is NOT
         // requested when the picker is off (always the case on the external host).
+        // ISS-067: name the attributes the grid renders. `Xrm.Utility.getEntityMetadata` returns an EMPTY
+        // Attributes collection when called without a list, so every column would fall back to the default
+        // renderer (raw status codes / ISO dates). No declared columns → argument-less call, as before.
+        const requestedAttributes = collectRequestedAttributeNames(savedQuery?.layoutXml, configRecord);
         const [entityMetadata, siblingViews] = await Promise.all([
-          dataverseClient.retrieveEntityMetadata(entityName),
+          requestedAttributes
+            ? dataverseClient.retrieveEntityMetadata(entityName, requestedAttributes)
+            : dataverseClient.retrieveEntityMetadata(entityName),
           showViewSelector
             ? dataverseClient.retrieveSavedQueriesForEntity(entityName).catch(() => [] as SavedQuerySummary[])
             : Promise.resolve([] as SavedQuerySummary[]),
@@ -2065,9 +2080,10 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     entityMetadata: loadState.entityMetadata,
   };
 
-  // Task 023a: host row-source states (`hostRowsTruncated` is always false on the FetchXML path).
+  // Task 023a: host row-source states. D-57 review F1: on the FetchXML path the notice follows the client's `truncated` flag
+  // (the external module seam's "records you may read can be missing"); a client that never sets it shows no notice.
   const hostRowsError = hostRowsActive ? hostRows.error : null;
-  const hostRowsTruncated = hostRowsActive && hostRows.truncated;
+  const hostRowsTruncated = hostRowsActive ? hostRows.truncated : lazy.truncated;
   const rowNounOne = rowNoun?.one || 'row';
   const rowNounOther = rowNoun?.other || 'rows';
   // An incomplete list with no rows, or a failed load, is not "no records": the notice / banner says so instead.
