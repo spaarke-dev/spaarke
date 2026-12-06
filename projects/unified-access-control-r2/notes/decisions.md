@@ -525,3 +525,5 @@ The owner chose to finish 191i steps 5–7 on dev before uac-r2 agrees (2026-12-
 4. **`sprk_storedfile` stays dark.** The flip removes the until-191 rule for the Procedure tables only. The Stored File rule stays in the guard, renamed, until a separate uac-r2 agreement, because 121 grants nothing on it.
 5. **Dev live run:** only after the BFF build with 191e (#3786, candidate 65) is live on dev, and with the owner's OK in ebilling-r1.
 6. **Any other environment:** import the grants only where `ExternalAccess:FlaggedUserPlacement:WritesEnabled` is on and the secure census shows 0 Placement findings. Otherwise an unplaced flagged user holding Core User would read every Procedure.
+
+Clarification (2026-12-06, asked by ebilling-r1): condition 3 means **121 adds no privilege** on `sprk_procedureassignment`. The existing Billing Administrator Read at Deep on it (agreed 2026-11-12, EB-D-220 / task 084f) stays, as the guard's one allowance on that table. Every other role, privilege or depth on assignments is still reported.
