@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 
@@ -259,7 +260,7 @@ public sealed class PlaybookRunRecordStore
         {
             ColumnSet = new ColumnSet(
                 PlaybookColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorMessageColumn,
-                TriggeredByColumn, InputContextColumn),
+                TriggeredByColumn, InputContextColumn, ErrorCodeColumn),
             TopCount = 1,
         };
         runQuery.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
@@ -332,7 +333,8 @@ public sealed class PlaybookRunRecordStore
             ErrorMessage: row.GetAttributeValue<string>(ErrorMessageColumn),
             DocumentIds: ReadDocumentIds(row.GetAttributeValue<string>(InputContextColumn)),
             StartedByOid: startedByOid,
-            Nodes: nodes);
+            Nodes: nodes,
+            ErrorCode: row.GetAttributeValue<string>(ErrorCodeColumn));
     }
 
     /// <summary>
@@ -712,7 +714,8 @@ public sealed record StoredPlaybookRun(
     string? ErrorMessage,
     Guid[] DocumentIds,
     string? StartedByOid,
-    IReadOnlyList<StoredPlaybookNodeRun> Nodes)
+    IReadOnlyList<StoredPlaybookNodeRun> Nodes,
+    string? ErrorCode = null)
 {
     /// <summary>
     /// The run's metrics, derived the way <see cref="PlaybookRunContext.GetMetrics"/> counts them: every node that stored
@@ -749,6 +752,8 @@ public sealed record StoredPlaybookRun(
         Metrics = GetMetrics(now),
         Outputs = null,
         StartedByOid = StartedByOid,
+        FailureCode = State == PlaybookRunState.Failed ? ErrorCode : null,
+        FailureCategory = State == PlaybookRunState.Failed ? PlaybookFailureCategories.FromCode(ErrorCode) : null,
     };
 
     /// <summary>The detail the run detail route serializes.</summary>

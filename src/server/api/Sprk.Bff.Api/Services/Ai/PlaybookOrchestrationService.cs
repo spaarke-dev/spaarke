@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat.SseEventTypes;
 using Sprk.Bff.Api.Services.Ai.Insights.Routing;
 using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Schemas;
 
 namespace Sprk.Bff.Api.Services.Ai;
@@ -267,7 +268,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 context.MarkFailed("App-only execution requires a node-based playbook (no nodes found).", "playbook_has_no_nodes");
                 await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
                     context.RunId, context.PlaybookId,
-                    "App-only execution requires a node-based playbook. Configure nodes in the Playbook Builder."),
+                    "App-only execution requires a node-based playbook. Configure nodes in the Playbook Builder.",
+                    failureCode: context.FailureCode),
                     CancellationToken.None);
                 return;
             }
@@ -290,7 +292,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             var failureDetail = ProblemDetailsHelper.Explain("The playbook run failed.", ex);
             context.MarkFailed(failureDetail, "playbook_run_exception");
             await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
-                context.RunId, context.PlaybookId, failureDetail), CancellationToken.None);
+                context.RunId, context.PlaybookId, failureDetail, failureCode: context.FailureCode), CancellationToken.None);
         }
         finally
         {
@@ -353,7 +355,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // ADR-019: this event goes to the caller's SSE stream. The exception stays in the log above; the stream
             // gets the fixed text, the stable code and the trace id that finds the log entry.
             await nodeRunWriter.WriteAsync(PlaybookStreamEvent.BuildRunFailedEvent(
-                context.RunId, context.PlaybookId, context.HttpContext?.TraceIdentifier ?? context.RunId.ToString()),
+                context.RunId, context.PlaybookId, context.HttpContext?.TraceIdentifier ?? context.RunId.ToString(), context.FailureCode),
                 CancellationToken.None);
         }
         finally
@@ -927,7 +929,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             context.MarkFailed("Legacy mode requires HttpContext — use node-based playbook for app-only execution", "legacy_requires_http_context");
             await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
                 context.RunId, context.PlaybookId,
-                "Legacy mode requires HttpContext. Configure nodes in the Playbook Builder for app-only execution."),
+                "Legacy mode requires HttpContext. Configure nodes in the Playbook Builder for app-only execution.",
+                failureCode: context.FailureCode),
                 cancellationToken);
             return;
         }
@@ -961,7 +964,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                     var legacyError = ProblemDetailsHelper.Redact(chunk.Error) ?? "Unknown error";
                     context.MarkFailed(legacyError, "legacy_run_error");
                     await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
-                        context.RunId, context.PlaybookId, legacyError), cancellationToken);
+                        context.RunId, context.PlaybookId, legacyError, failureCode: context.FailureCode), cancellationToken);
                     return;
             }
         }
@@ -1081,13 +1084,14 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                     failedNode.node.Name, batchNumber);
 
                 var failureDetail = $"Node '{failedNode.node.Name}' failed: {ProblemDetailsHelper.Redact(failedNode.result.ErrorMessage)}";
-                context.MarkFailed(failureDetail, "playbook_node_failed");
+                context.MarkFailed(failureDetail, PlaybookFailureCategories.NodeFailedCode(failedNode.result.ErrorCode));
 
                 await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
                     context.RunId,
                     context.PlaybookId,
                     failureDetail,
-                    context.GetMetrics(totalNodes)), cancellationToken);
+                    context.GetMetrics(totalNodes),
+                    failureCode: context.FailureCode), cancellationToken);
 
                 return;
             }

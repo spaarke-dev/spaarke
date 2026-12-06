@@ -279,6 +279,15 @@ public record PlaybookStreamEvent
     public string? ErrorCode { get; init; }
 
     /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code (<c>sprk_errorcode</c> form, for example
+    /// <c>playbook_node_failed:INVALID_NODE_CONFIGURATION</c>) on a run-failed event, so a reader in this process can name the failure
+    /// category (<see cref="PublicContracts.PlaybookFailureCategories"/>). <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: it
+    /// never reaches a response or an SSE body.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
+
+    /// <summary>
     /// Correlation id (the request trace id) a user can quote to support so the server log entry can be found
     /// (ADR-019). Set only together with <see cref="ErrorCode"/>.
     /// </summary>
@@ -408,7 +417,8 @@ public record PlaybookStreamEvent
         string error,
         PlaybookRunMetrics? metrics = null,
         string? errorCode = null,
-        string? correlationId = null) => new()
+        string? correlationId = null,
+        string? failureCode = null) => new()
         {
             Type = PlaybookEventType.RunFailed,
             RunId = runId,
@@ -417,7 +427,8 @@ public record PlaybookStreamEvent
             Error = error,
             Metrics = metrics,
             ErrorCode = errorCode,
-            CorrelationId = correlationId
+            CorrelationId = correlationId,
+            FailureCode = failureCode
         };
 
     /// <summary>
@@ -439,8 +450,8 @@ public record PlaybookStreamEvent
     /// event to that log entry. Lives here, not on an endpoint class, so the service layer does not depend on the
     /// Api layer.
     /// </summary>
-    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId) =>
-        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId);
+    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId, string? failureCode = null) =>
+        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId, failureCode: failureCode);
 
     /// <summary>Creates a RunCancelled event.</summary>
     public static PlaybookStreamEvent RunCancelled(Guid runId, Guid playbookId) => new()
@@ -740,6 +751,21 @@ public record PlaybookRunStatus
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? StartedByOid { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code of a failed run (<c>sprk_errorcode</c> form). Never part of a
+    /// response body (<see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>): the body carries only the category.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: why a failed run failed, as one word of <see cref="PublicContracts.PlaybookFailureCategories"/>
+    /// (<c>configuration</c>, <c>transient</c>, <c>access</c>, <c>input</c>, <c>unknown</c>). Purely additive: <c>null</c>, so absent from
+    /// the body, unless the run failed. Never exception text (NFR-07).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureCategory { get; init; }
 }
 
 /// <summary>

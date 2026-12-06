@@ -63,8 +63,9 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     internal const string Description =
         "Use for: the status, progress and result summary of a Spaarke JPS playbook (AI analysis recipe) run that the signed-in user "
         + "started with spaarke_run_playbook. Needs the runId that spaarke_run_playbook returned. A run that is still running says so: "
-        + "call this again shortly. A finished run reports completed or failed with node counts; a run that was interrupted or stopped "
-        + "says so and can be started again. Not for: starting a run (use spaarke_run_playbook); reading an analysis record (use "
+        + "call this again shortly. A finished run reports completed or failed with node counts; a failed run also has a failureCategory: "
+        + "offer to start it again only for transient, and for configuration say an administrator must fix the playbook. A run that was "
+        + "interrupted or stopped says so and can be started again. Not for: starting a run (use spaarke_run_playbook); reading an analysis record (use "
         + "spaarke_get_analysis); legal or contract-review playbooks (Markdown or Microsoft contract-review playbooks).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
@@ -188,6 +189,8 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
             };
 
         var reasonCode = interrupted ? PlaybookRunReasonCodes.Interrupted : Short(run.ReasonCode, ReasonCodeMaxChars);
+        // #3615: only a run that failed has a category; a cancelled or interrupted one says what it says.
+        var failureCategory = outcome == "failed" ? ClosedCategory(run.FailureCategory) : null;
         var counts = $"Nodes: {run.CompletedNodes} completed, {run.FailedNodes} failed, {run.SkippedNodes} skipped.";
         var sentence = outcome switch
         {
@@ -195,7 +198,7 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
             "completed" => "The run completed.",
             "interrupted" => "The run was interrupted (Spaarke restarted while it ran) and did not finish; start it again.",
             "cancelled" => "The run was stopped before it finished; start it again if it is still needed.",
-            _ => "The run failed.",
+            _ => FailedSentence(failureCategory),
         };
         var summary = SearchToolSupport.Clip($"{sentence} {counts}", SummaryMaxChars)!;
 
@@ -208,12 +211,28 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
             run.CompletedNodes,
             run.FailedNodes,
             run.SkippedNodes,
-            summary);
+            summary,
+            failureCategory);
 
         var line = $"JPS playbook run {run.RunId:D}: {summary}"
                    + (state == McpRunState.Running ? $" Call {ToolName} again shortly." : string.Empty);
         return McpLongRunning.Status(run.RunId.ToString("D"), state, state == McpRunState.Running ? run.Progress : null, body, McpText.SingleLine(line));
     }
+
+    /// <summary>The category if it is one of the closed set, else <c>unknown</c> (a view from elsewhere never puts free text in the result); <c>null</c> when none.</summary>
+    private static string? ClosedCategory(string? category) =>
+        string.IsNullOrWhiteSpace(category) ? null : PlaybookFailureCategories.All.Contains(category) ? category : PlaybookFailureCategories.Unknown;
+
+    /// <summary>The one sentence for a failed run (#3615): a retry is suggested for <c>transient</c> only. Fixed text, never the run's own message.</summary>
+    internal static string FailedSentence(string? failureCategory) => failureCategory switch
+    {
+        PlaybookFailureCategories.Transient => "The run failed for a temporary reason (category: transient); starting it again may work.",
+        PlaybookFailureCategories.Configuration => "The run failed because the playbook is not set up correctly (category: configuration). Do not retry: an administrator must fix the playbook.",
+        PlaybookFailureCategories.Access => "The run failed because Spaarke was refused access (category: access). Do not retry until access is fixed.",
+        PlaybookFailureCategories.Input => "The run failed because a document or input could not be used (category: input). Do not retry until that is fixed.",
+        PlaybookFailureCategories.Unknown => "The run failed and its cause is not recorded (category: unknown). Do not assume a retry will help.",
+        _ => "The run failed.",
+    };
 
     private static string? Short(string? value, int maxChars) =>
         string.IsNullOrWhiteSpace(value) ? null : SearchToolSupport.Clip(McpText.SingleLine(value).Trim(), maxChars);
@@ -231,5 +250,6 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         int CompletedNodes,
         int FailedNodes,
         int SkippedNodes,
-        string Summary);
+        string Summary,
+        string? FailureCategory = null);
 }

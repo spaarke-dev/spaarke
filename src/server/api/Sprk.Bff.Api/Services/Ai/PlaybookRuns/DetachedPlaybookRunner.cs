@@ -821,7 +821,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             ReasonCode: null,
             status.StartedAt,
             status.CompletedAt,
-            FromDurableRecord: true);
+            FromDurableRecord: true,
+            FailureCategory: status.FailureCategory);
     }
 
     /// <inheritdoc />
@@ -895,7 +896,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             coded.ErrorCode,
             coded.StartedAt,
             coded.CompletedAt,
-            FromDurableRecord: true);
+            FromDurableRecord: true,
+            FailureCategory: coded.State == PlaybookRunState.Failed ? PlaybookFailureCategories.FromCode(coded.ErrorCode) : null);
 
     /// <inheritdoc />
     public string? RunConsoleLink(HttpContext http, Guid? documentId) =>
@@ -1229,6 +1231,9 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
         public string? ReasonCode { get; private set; }
 
+        /// <summary>#3615: the run record's failure code the engine reported on its run-failed event (carries the failing node's code).</summary>
+        private string? _failureCode;
+
         public void Apply(PlaybookStreamEvent evt, DateTimeOffset now)
         {
             lock (_gate)
@@ -1253,6 +1258,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                         break;
                     case PlaybookEventType.RunFailed:
                         TakeMetrics(evt.Metrics);
+                        _failureCode = evt.FailureCode;
                         Finish(PlaybookRunPhase.Failed, string.IsNullOrEmpty(evt.ErrorCode) ? FailedReasonCode : evt.ErrorCode, now);
                         break;
                     case PlaybookEventType.RunCancelled:
@@ -1315,7 +1321,10 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     ? 100
                     : _nodeCount > 0 ? Math.Min(99, (_completed + _failed + _skipped) * 100 / _nodeCount) : null;
                 return new PlaybookRunView(
-                    RunId, PlaybookId, Phase, progress, _completed, _failed, _skipped, ReasonCode, StartedAt, _completedAt, FromDurableRecord: false);
+                    RunId, PlaybookId, Phase, progress, _completed, _failed, _skipped, ReasonCode, StartedAt, _completedAt, FromDurableRecord: false,
+                    FailureCategory: Phase == PlaybookRunPhase.Failed || (Phase == PlaybookRunPhase.Cancelled && ReasonCode is not null)
+                        ? PlaybookFailureCategories.FromCode(_failureCode ?? ReasonCode)
+                        : null);
             }
         }
 

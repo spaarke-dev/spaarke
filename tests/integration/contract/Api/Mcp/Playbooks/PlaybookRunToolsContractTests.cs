@@ -577,7 +577,8 @@ public sealed class PlaybookRunToolsContractTests
     // SHA-256 of each descriptor without _meta, taken before task 037c added the widget link (the model reads all of it).
     private const string FrozenRunDescriptorSha256 = "91F2B0EFCBB0D5B25C7F5885CFC52272C74AB6510003152136439F43256EF127";
 
-    private const string FrozenGetDescriptorSha256 = "27A238939F187B3006E03AD4F0D7B27DC4F3E79DB3AB2637677491539B7AC8EC";
+    // Re-frozen for #3615: the description now names failureCategory and the retry rule (the schema and annotations are unchanged).
+    private const string FrozenGetDescriptorSha256 = "F0F8A6E6928E683967877472D288CFACEA27C42CDD3896FF19E6F0FEE23ABFC5";
 
     [Fact(DisplayName = "030 descriptions: both name a JPS playbook, say use for / not for, fit 1,024 characters; the start's hints are a reversible, idempotent write")]
     public void Descriptions_AndHints()

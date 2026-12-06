@@ -121,6 +121,7 @@ public enum PlaybookRunPhase
 /// <param name="StartedAt">When the run started.</param>
 /// <param name="CompletedAt">When it finished.</param>
 /// <param name="FromDurableRecord">True when this was read from the durable run record, not from this process's memory.</param>
+/// <param name="FailureCategory">Why a failed run failed, one word of <see cref="PlaybookFailureCategories"/>; <c>null</c> unless the run failed (#3615).</param>
 public sealed record PlaybookRunView(
     Guid RunId,
     Guid PlaybookId,
@@ -132,7 +133,8 @@ public sealed record PlaybookRunView(
     string? ReasonCode,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    bool FromDurableRecord);
+    bool FromDurableRecord,
+    string? FailureCategory = null);
 
 /// <summary>How a start ended.</summary>
 public enum PlaybookRunStartOutcome
