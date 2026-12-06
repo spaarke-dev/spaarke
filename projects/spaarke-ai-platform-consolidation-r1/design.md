@@ -65,7 +65,7 @@ It does not take over anyone's product work:
 | #3653 | Dead code: `AnalyzeEmailAsync`, `AnalyzeDocumentFromStreamAsync`, `AttachmentClassificationJobHandler` with no producer | — (goes out with #3652, same files; no hygiene-only PR) | 3 |
 | #3654 | `AutoEnqueueAi` and `AutoIndexToRag` are never read | Turning them off has no effect | 3 |
 | #3656 | Records index never fills organizations or people; `RecordSync` off by default (D6) | Organization and person filters can never match | 4 |
-| #3657 | Post-upload indexing failures are swallowed; catch-up job off by default (D6) | A document can stay out of search indefinitely | 4 |
+| #3657 | Post-upload indexing failures are swallowed; catch-up job off by default (D6). Builds on intake PR #3846 (`IRelocatedFileIndexing.IndexBffUploadedDocumentAsync`: the BFF upload follow-up indexes through the facade) once it merges | A document can stay out of search indefinitely | 4 |
 | #3664 (pairs) | Document search, record lookup and briefing reach different components per surface. Not a pair: the accelerator's skill-side NDA review is the sanctioned standalone edition (D7, §2.2) | Different answers in Copilot and the Console | 5 |
 | #3659 | Runs are not validated at start; validator disagrees with the runtime | A misconfigured playbook fails mid-run | 6 |
 | #3661 | Two playbook seed sets disagree and reuse PB ids | Feeds the node-engine inventory | 6 |
