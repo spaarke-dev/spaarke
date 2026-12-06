@@ -1,18 +1,18 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-05 (post-archive follow-ups, owner-directed)
+> **Last Updated**: 2026-12-05 (D-57 merged; deploy waits on the owner)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). Waiting on the owner: **D-57 #3734** (the Documents tab leaves out service-request documents) — A (BFF, uac-r2 ruling first) or B (SPA only). |
-| **Active PR** | none. **#3733 merged 325c8c8908** (owner 2026-12-05: a listed document whose file has no preview downloads on a name click; `components/previewKind.ts`, `DocumentLibrary.handleRecordOpen`); **not deployed** — next SPA deploy from tag on the owner's go, rollback tag at f610f1e252. Earlier: #3720 (#3713) merged f610f1e252, live on dev (run 47511346728). |
-| **Open owner question** | D-57 fix A or B. Request-only document's Information section: hide the empty Project/Matter/WA rows, show the service request, or leave as is (asked 2026-12-05, unanswered). #3149: which live browser checks to run. #3713 retest 2026-12-05 confirmed the fix; .docx has no preview (owner 2026-11-09); Save-as prompt is a browser setting; External Redline has no comments by design (intake-pipeline-r1, `NdaIntakeHarness.cs:146-158`). |
-| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205b` (notes: #3733 merged, D-57 filed). |
-| **Done 2026-12-04/05** | #3630 merged (608b7b7cb9; #3576 + #3159 closed), live on dev BFF + SPA 95d29b8643. **#3709 merged 1dc4ebb110** (auth architecture doc on master; #2534 closed). |
-| **Next** | #1840 (remove `sprk_communication_send`; repo removal, live removal needs the owner's go), #3149 (owner picks the browser checks), D-56 #3719 (dashboard test flake, next-round), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562). |
+| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). **D-57 #3734 merged and LIVE on dev** (PR #3743, 1d1f0c481e). |
+| **Active PR** | none. **#3743 merged 1d1f0c481e** on the owner's go (uac-r2 gate PASS at ab1607c109; two Opus passes + scoped re-check; size +6,356 B, no CVE): the workspace Documents tab also lists documents on the caller's own service requests (exact parity with `GET /servicerequests/{id}/documents`; request-only rows carry only the route's columns; opened through the request's list). Also the shared DataGrid now shows the "may be incomplete" notice on the FetchXML path. **#3733 merged 325c8c8908** (a listed document with no preview downloads on a name click). **Both LIVE on dev 2026-12-05:** BFF 4890f7f3fb (uac-r2 deploy on the owner's go, 22:01:39Z; includes 1d1f0c481e; BFF rollback 82100e5dfb); SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` on the owner's "Yes, deploy both" (run 47574678057; /, /auth-callback.html 200 with CSP; change in the bundle); SPA rollback tag `external-spa-dev-rollback-f610f1e252`. |
+| **Open owner question** | Owner retest of the Documents tab (Tony Howe's request documents) and the .docx download. Request-only document Information section: hide the empty Project/Matter/WA rows, show the service request, or leave as is. #3149: which live browser checks to run. |
+| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205c` (notes: D-57 merged, D-58 filed). |
+| **Done 2026-12-05** | #3720 (#3713) live on dev SPA f610f1e252 (rollback tag `external-spa-dev-rollback-95d29b8643`). #3733, #3735 (notes, 9b18775b0d) and #3743 merged. D-58 #3744 filed (cross-referenced to D-52 #3433 per uac-r2). |
+| **Next** | uac-r2 post-deploy GATE (~22:33Z); owner retest. Queue: D-58 #3744 / D-52 #3433, #1840, #3149, D-56 #3719, #2960, #1737. |
 
 ## Open owner questions
 - #3149: which of the three live browser checks to run (answer given: Chrome site-data block or simulate in the pane / one email with a remote image / a Windows contrast theme).

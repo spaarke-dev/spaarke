@@ -694,4 +694,14 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 - A (recommended): the documents module also lists what the caller's own request Documents routes would list (same requester rule and withholding), and those rows open through the request's route (the #3713 opener). BFF + grid column + SPA opener; uac-r2 review and dev BFF deploy. About 1 day.
 - B: SPA only, the tab adds the rows from each of the caller's requests' Documents routes. No access change; one call per request. About half a day.
 
-Status: Open (urgency: now), waiting on the owner's choice and uac-r2's ruling. Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug).
+Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with conditions (exact parity with the request route, no per-row bypass, read-only, per-request resolution, fail closed) and gated the PR (PASS at ab1607c109). PR #3743 merged 1d1f0c481e (2026-12-05); **live on dev** 2026-12-05: BFF 4890f7f3fb (uac-r2, owner's go; rollback 82100e5dfb), SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` (run 47574678057; rollback tag `external-spa-dev-rollback-f610f1e252`). Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug).
+
+## D-58 — External SPA: a request's Documents section can offer Delete that answers 403 (https://github.com/spaarke-dev/spaarke/issues/3744)
+
+**Found.** 2026-12-05, by the D-57 gate-fix implementer. Pre-existing.
+
+**What.** A service request's own Documents section (`DocumentLibrary`) offers Delete on the caller's own upload from the list's `canDelete` (creator stamp). When staff have also filed that document under a matter (or project / work assignment) the caller cannot read, `DELETE /api/v1/external/documents/{id}` (`AuthorizeDeleteOwnAsync`, which needs Read on every parent) answers 403. The 403 is the correct fail-closed answer: nothing is exposed, but the UI offers an action it cannot complete.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
