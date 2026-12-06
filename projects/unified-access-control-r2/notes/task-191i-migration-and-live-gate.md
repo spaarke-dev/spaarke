@@ -150,4 +150,32 @@ Result:
 
 Step 8: PASS.
 
-**Next:** step 9 (first-sweep check), step 10 (Office item grants, marker gate first) and step 11 (the AC-1..AC-10 live gate), then 191j. Each needs an owner go.
+**Next (after step 8):** step 9 (done below), step 10 (Office item grants, marker gate first) and step 11 (the AC-1..AC-10 live gate), then 191j. Each needs an owner go.
+
+## Step 9: first-sweep check (dev, 2026-12-06, read-only)
+
+The owner gave the go in uac-r2 on 2026-12-06 ("Yes, run step 9"). No writes. Checked at ~20:20Z.
+
+What this step confirms: internal-only per-user shares that came from the secure mirror and from Direct messages are revoked for flagged users.
+
+- **The share sweeps.** Two full passes ran with share writes on: `sweepPassComplete=True` at 17:40:48Z and at 19:19:01Z. One partial pass ran with re-own writes on (19:41:10Z). Every heartbeat since writes went on reports:
+  - `flaggedUserRevokes=0`
+  - `directOwnedFlaggedShares=0`
+  - `failure=(null)`
+- **The flagged user's per-user shares (Dataverse read-back, mask > 0).** There are 3 rows, the same 3 as in step 1: activitypointer 1, systemuser 1, usersettings 1. None is on a lineage table, a secure-mirror child or a Direct-message record. Step 1 found no such share on dev, so the sweep had nothing to revoke. That is why the revoke count is 0, not a missed revoke.
+- **The External team never holds an internal-only row.** The External Collaborators default team holds 2,054 shares with mask > 0: the 2,051 from step 5 plus 3 analysis grants at 19:18Z. None of them is on a Restricted row (`sprk_accesspermission` = 100000002):
+
+| Table | Restricted rows | Shared with the External team |
+|---|---|---|
+| matter | 2 | 0 |
+| project | 1 | 0 |
+| work assignment | 5 | 0 |
+| document | 35 | 0 |
+| communication | 16 | 0 |
+| event | 18 | 0 |
+
+  Communication threads carry no `sprk_accesspermission` column, so they were not part of this check. Their visibility follows their messages and filing.
+
+Step 9: PASS. On dev the revoke path had no candidates; the live gate (step 11, AC-1..AC-10) exercises it with seeded shares.
+
+**Next:** step 10 (Office item grants, marker gate first), then step 11 (the live gate AC-1..AC-10), then 191j. Each needs an owner go.
