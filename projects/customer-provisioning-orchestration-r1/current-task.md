@@ -46,6 +46,12 @@ ISS-069 #3753, ISS-070 #3754, ISS-071 #3755, ISS-072 #3756, ISS-073 #3758 (Done)
 
 ## Ordering rules (live)
 - Nothing to ACME past a uac-r2-gated SHA (current gated 582fa06fa7). `Ebilling__StoredFileReconcileEnabled` never true. Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots. Never apply intake policies on ACME. No Readers profile on the Ontology Writer unit's default team.
+- **#3777 merged 2026-12-06 as 18c8aa0d1c, with H7b procedure 15** (S28 requires the 9th column `sprk_documentfilingpending`). From that commit on:
+  - (a) Do NOT deploy an L2 Worker built from master ≥ 18c8aa0d1c until SpaarkeMaster 1.3.7.0 is the published `dataverse-solutions-latest.json`. Every stamp's H7b would refuse; this is ISS-077 / #3779.
+  - (b) ACME gets only BFF artifacts published BEFORE 18c8aa0d1c, until ACME has imported 1.3.7.0.
+  - (c) The order per guide §7.6: publish 1.3.7.0 → deploy Worker ≥ 15 → publish a BFF artifact containing 154.
+  - 1.3.7.0 needs #3776 merged first (owner OK).
+- #3785 renumbered to procedure **16** after #3777 merged.
 
 ## Temp worktrees (remove only with `scripts/worktree/Remove-WorktreeSafe.ps1`)
 `C:\tmp\wt-acme-run`, `C:\tmp\wt-3689`, `C:\tmp\wt-sm136`, `C:\tmp\wt-da13`, `C:\tmp\wt066`, `C:\tmp\wt-l2-fd94`; reviewer worktrees `C:\tmp\wt-rev071a`, `wt-rev071b`, `wt-rev073a`, `wt-rev073b`, `wt-rev069a`, `wt-rev069b`.
