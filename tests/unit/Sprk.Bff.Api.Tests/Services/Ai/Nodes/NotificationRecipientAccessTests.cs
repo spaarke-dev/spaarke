@@ -34,6 +34,9 @@ public sealed class NotificationRecipientAccessTests
     private const string Invoice = "sprk_invoice";
     private const string WorkAssignment = "sprk_workassignment";
     private const string Thread = "sprk_communicationthread";
+    private const string Message = "sprk_communication";
+    private const string Signal = "sprk_signal";
+    private const string Organization = "sprk_organization";
     private const int RecordThreadType = 100000000;
     private const int DirectThreadType = 100000001;
 
@@ -47,6 +50,11 @@ public sealed class NotificationRecipientAccessTests
     private static readonly Guid RecordThreadOfSecureMatter = Guid.Parse("15480000-0000-4000-8000-0000000000d1");
     private static readonly Guid DirectThread = Guid.Parse("15480000-0000-4000-8000-0000000000d2");
     private static readonly Guid UnfiledRecordThread = Guid.Parse("15480000-0000-4000-8000-0000000000d3");
+    private static readonly Guid DirectMasterThread = Guid.Parse("15480000-0000-4000-8000-0000000000d4");
+    private static readonly Guid DirectThreadNamingAMatter = Guid.Parse("15480000-0000-4000-8000-0000000000d5");
+    private static readonly Guid MessageInTheSecureMattersThread = Guid.Parse("15480000-0000-4000-8000-0000000000e1");
+    private static readonly Guid SignalAboutTheSecureMatter = Guid.Parse("15480000-0000-4000-8000-0000000000f1");
+    private static readonly Guid AnOrganization = Guid.Parse("15480000-0000-4000-8000-0000000000f2");
 
     // ── Must fire: no notification ──────────────────────────────────────────────────────────────────────────────────
 
@@ -97,6 +105,39 @@ public sealed class NotificationRecipientAccessTests
     }
 
     [Fact]
+    public async Task WalledOnTheSecureMatter_AMessageWithNoStampsOfItsOwn_InItsRecordThread_IsWithheld()
+    {
+        var rig = new Rig();
+        rig.DenyList.DenySystemUserOnRecord(Recipient, SecureMatter);
+
+        var (result, created) = await rig.CreateAsync(Input(Message, MessageInTheSecureMattersThread));
+
+        AssertRefused(result, created);
+        rig.World.QueriedTables.Should().Contain(Thread, "the message took its thread's filing");
+    }
+
+    [Fact]
+    public async Task WalledOnTheSecureMatter_ASignalStampedWithIt_IsWithheld()
+    {
+        var rig = new Rig();
+        rig.DenyList.DenySystemUserOnRecord(Recipient, SecureMatter);
+
+        var (result, created) = await rig.CreateAsync(Input(Signal, SignalAboutTheSecureMatter));
+
+        AssertRefused(result, created);
+    }
+
+    [Fact]
+    public async Task ARecordOfATableTheResolverCannotClassify_IsUnverified_NotGovernedByNothing()
+    {
+        var rig = new Rig();
+
+        var (result, created) = await rig.CreateAsync(Input(Organization, AnOrganization));
+
+        AssertUnverified(result, created);
+    }
+
+    [Fact]
     public async Task FlaggedExternalRecipient_OnARestrictedRecord_IsRefused()
     {
         var rig = new Rig { RecipientIsExternal = true };
@@ -128,6 +169,30 @@ public sealed class NotificationRecipientAccessTests
         rig.Participants[DirectThread] = new[] { OtherRecipient };
 
         var (result, created) = await rig.CreateAsync(Input(Thread, DirectThread));
+
+        AssertRefused(result, created);
+    }
+
+    [Fact]
+    public async Task FlaggedExternalParticipant_OfTheDirectMasterThread_IsWithheld()
+    {
+        var rig = new Rig { RecipientIsExternal = true };
+        rig.Visibility.Set(Thread, DirectMasterThread, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot);
+        rig.Participants[DirectMasterThread] = new[] { Recipient };
+
+        var (result, created) = await rig.CreateAsync(Input(Thread, DirectMasterThread));
+
+        AssertRefused(result, created);
+    }
+
+    [Fact]
+    public async Task FlaggedExternalParticipant_OfADirectThreadThatNamesARegardingRecord_IsWithheld()
+    {
+        var rig = new Rig { RecipientIsExternal = true };
+        rig.Visibility.Set(Thread, DirectThreadNamingAMatter, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot);
+        rig.Participants[DirectThreadNamingAMatter] = new[] { Recipient };
+
+        var (result, created) = await rig.CreateAsync(Input(Thread, DirectThreadNamingAMatter));
 
         AssertRefused(result, created);
     }
@@ -299,6 +364,22 @@ public sealed class NotificationRecipientAccessTests
         AssertWritten(result, created);
     }
 
+    [Theory]
+    [InlineData(Invoice, "15480000-0000-4000-8000-0000000000b1")] // SecureInvoice
+    [InlineData(WorkAssignment, "15480000-0000-4000-8000-0000000000c1")] // WorkAssignmentUnderSecureMatter
+    [InlineData(Thread, "15480000-0000-4000-8000-0000000000d1")] // RecordThreadOfSecureMatter
+    [InlineData(Message, "15480000-0000-4000-8000-0000000000e1")] // MessageInTheSecureMattersThread
+    [InlineData(Signal, "15480000-0000-4000-8000-0000000000f1")] // SignalAboutTheSecureMatter
+    public async Task ReadableRecipient_WithNoEntry_OnARecordUnderTheSecureMatter_GetsTheBell(string table, string id)
+    {
+        var rig = new Rig();
+        rig.DenyList.DenySystemUserOnRecord(OtherRecipient, SecureMatter); // someone else's entry walls only them
+
+        var (result, created) = await rig.CreateAsync(Input(table, Guid.Parse(id)));
+
+        AssertWritten(result, created);
+    }
+
     [Fact]
     public async Task InternalApprover_WithAnEntryOnANonSecureMatter_StillGetsTheInvoiceBell()
     {
@@ -348,27 +429,20 @@ public sealed class NotificationRecipientAccessTests
         rig.Visibility.Calls.Should().BeEmpty();
     }
 
-    // ── Cost (K8): the record's own parts are read once per run, whoever the recipient ──────────────────────────────
+    // ── Cost: within ONE decision (one seam call decides one recipient), a part two steps need is read once ─────────
 
     [Fact]
-    public async Task TwoRecipientsOfOneRecord_TheRecordsGoverningRootsAndVisibility_AreReadOnce()
+    public async Task OneDecision_OnADirectThread_ReadsTheThreadRowOnce_ForItsRootsAndTheParticipantException()
     {
         var rig = new Rig { RecipientIsExternal = true };
-        rig.Identity.AddSystemUser(OtherRecipient, oid: null, email: null);
-        var created = new List<Entity>();
-        var entities = rig.Entities(created);
-        var access = rig.Access(entities.Object);
+        rig.Visibility.Set(Thread, DirectThread, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot);
+        rig.Participants[DirectThread] = new[] { Recipient };
 
-        (await access.CheckAsync(Recipient, Invoice, OrdinaryInvoice, CancellationToken.None))
-            .Should().Be(NotificationRecipientDecision.Allowed);
-        var invoiceReadsForOne = rig.World.Queries.Count(q => q.EntityName == Invoice) + rig.InvoiceRowReads;
-        (await access.CheckAsync(OtherRecipient, Invoice, OrdinaryInvoice, CancellationToken.None))
-            .Should().Be(NotificationRecipientDecision.Allowed);
+        var (result, created) = await rig.CreateAsync(Input(Thread, DirectThread));
 
-        (rig.World.Queries.Count(q => q.EntityName == Invoice) + rig.InvoiceRowReads)
-            .Should().Be(invoiceReadsForOne, "the governing roots were kept for the run");
-        rig.Visibility.Calls.Should().ContainSingle("the record's external visibility was kept for the run");
-        rig.ProbeCalls.Should().Be(2, "Dataverse's answer is per recipient");
+        AssertWritten(result, created);
+        rig.World.Queries.Count(q => q.EntityName == Thread)
+            .Should().Be(1, "the governing roots and the Direct-thread exception share the decision's one thread read");
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -415,8 +489,9 @@ public sealed class NotificationRecipientAccessTests
     };
 
     /// <summary>
-    /// The check's world. A secure matter (an invoice, a work assignment and a record thread filed under it), an ordinary matter
-    /// (an invoice), a Direct thread and a record thread filed under nothing. Defaults: the recipient reads everything, is
+    /// The check's world. A secure matter (an invoice, a work assignment, a record thread with a stampless message in it, and a
+    /// Signal stamped with it), an ordinary matter (an invoice), three Direct threads (plain, the master, one naming a matter), a
+    /// record thread filed under nothing and an organization. Defaults: the recipient reads everything, is
     /// internal, and is walled off nothing.
     /// </summary>
     private sealed class Rig
@@ -436,7 +511,17 @@ public sealed class NotificationRecipientAccessTests
                     ("sprk_threadtype", new OptionSetValue(RecordThreadType)),
                     ("sprk_regardingmatter", new EntityReference(Matter, SecureMatter)))
                 .Add(Thread, DirectThread, ("sprk_threadtype", new OptionSetValue(DirectThreadType)))
-                .Add(Thread, UnfiledRecordThread, ("sprk_threadtype", new OptionSetValue(RecordThreadType)));
+                .Add(Thread, UnfiledRecordThread, ("sprk_threadtype", new OptionSetValue(RecordThreadType)))
+                .Add(Thread, DirectMasterThread,
+                    ("sprk_threadtype", new OptionSetValue(DirectThreadType)), ("sprk_isdefaultthread", true))
+                .Add(Thread, DirectThreadNamingAMatter,
+                    ("sprk_threadtype", new OptionSetValue(DirectThreadType)),
+                    ("sprk_regardingmatter", new EntityReference(Matter, OrdinaryMatter)))
+                // A message with no stamps of its own, in the secure matter's record thread.
+                .Add(Message, MessageInTheSecureMattersThread,
+                    ("sprk_communicationthread", new EntityReference(Thread, RecordThreadOfSecureMatter)))
+                .Add(Signal, SignalAboutTheSecureMatter, ("sprk_regardingmatter", new EntityReference(Matter, SecureMatter)))
+                .Add(Organization, AnOrganization);
             Flags.Flags[SecureMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
         }
 
@@ -451,8 +536,6 @@ public sealed class NotificationRecipientAccessTests
         public bool SeedRecipientIdentity { get; init; } = true;
         public Exception? ProbeThrows { get; init; }
         public ExternalVisibilitySeamStub Visibility { get; } = new();
-        public int ProbeCalls { get; private set; }
-        public int InvoiceRowReads { get; private set; }
 
         public Mock<IGenericEntityService> Entities(List<Entity> created)
         {
@@ -476,7 +559,6 @@ public sealed class NotificationRecipientAccessTests
                     It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Returns((Guid _, string _, Guid id, CancellationToken _) =>
                 {
-                    ProbeCalls++;
                     if (ProbeThrows is not null)
                         return Task.FromException<AccessRights?>(ProbeThrows);
                     if (RightsFor is not null)
@@ -486,18 +568,9 @@ public sealed class NotificationRecipientAccessTests
 
             var guard = new SecureShareNoAccessGuard(Flags, DenyList, Identity, entities, NullLogger<SecureShareNoAccessGuard>.Instance);
 
-            // The real resolver over the same world, counting the invoice row reads it makes (its single-row read path).
-            var resolverEntities = SecureChildShareWorld.EntitiesOver(() => World);
-            resolverEntities
-                .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
-                {
-                    if (table == Invoice)
-                        InvoiceRowReads++;
-                    return Task.FromResult(World.Retrieve(table, id, columns));
-                });
+            // The real resolver over the same world.
             var resolver = new CoreAncestorResolver(
-                resolverEntities.Object, CoreAncestorResolverFixtures.ProbeReturning(CoreAncestorResolverFixtures.AllRootColumns),
+                SecureChildShareWorld.EntitiesOver(() => World).Object, CoreAncestorResolverFixtures.ProbeReturning(CoreAncestorResolverFixtures.AllRootColumns),
                 NullLogger<CoreAncestorResolver>.Instance);
 
             var identities = new Mock<ISystemUserIdentityResolver>();

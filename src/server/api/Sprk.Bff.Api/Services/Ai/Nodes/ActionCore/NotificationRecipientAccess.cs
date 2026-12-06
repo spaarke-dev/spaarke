@@ -39,12 +39,14 @@ public enum NotificationRecipientDecision
 /// to its participants), so this step decides it too; <c>sprk_isprivate</c> is display metadata that never gates a read. A refusal
 /// on an organization-owned table (0x80040800) is not an answer, so it fails closed here.</item>
 /// <item><b>Not walled.</b> Each governing root of the record (the record itself when it is a matter, project or work
-/// assignment; its core-ancestor stamps when it is a child, <see cref="CoreAncestorResolver.ResolveStampsAsync"/>; the record
-/// a RECORD thread is filed under, <see cref="RecordThreadFiling.ParentsOf"/>) is asked through THE write-time No Access decision,
+/// assignment; its core-ancestor stamps when it is a child, <see cref="CoreAncestorResolver.ResolveStampsAsync"/>; the records
+/// a RECORD thread is filed under, <see cref="RecordThreadFiling.ParentsOf"/>, for the thread and for a message in it; a Signal's
+/// or Decision Record's <c>sprk_regarding{core}</c> stamp) is asked through THE write-time No Access decision,
 /// <see cref="SecureShareNoAccessGuard.CheckRecordAndSecureParentsAsync(string, Guid, Guid, SecureWallRecordScope, CancellationToken)"/>
 /// (<see cref="SecureWallRecordScope.AsFlagged"/>), which also walks every secure matter or project the root is filed under
 /// (<c>SecureRootInheritance.ReadSecureParentsAsync</c>). It is secure-only, as access enforcement is (owner Q4 / N3): an entry
-/// vetoes on a secure record or one filed below a secure record, and removes nothing on a non-secure one.</item>
+/// vetoes on a secure record or one filed below a secure record, and removes nothing on a non-secure one. A record whose
+/// governing roots cannot be told (a table the resolver does not classify included) is Unverified, never "walled by nothing".</item>
 /// <item><b>Externally visible, for a flagged-external recipient.</b> When the recipient's stored <c>sprk_isexternal</c> is true
 /// (<see cref="ISystemUserIdentityResolver.IsExternalAsync"/>; a blank flag is internal), THE external visibility predicate
 /// (<see cref="AppOnlyExternalVisibility"/>) must answer Visible. The one exception is task 197b's: a Direct thread filed under
@@ -56,9 +58,11 @@ public enum NotificationRecipientDecision
 /// Information. <see cref="NotificationRecipientDecision.Unverified"/> is a fault (a read that throws or answers nothing, a record
 /// not found, a governing record that cannot be derived, an unverifiable wall), logged at Warning with ids and a reason code only,
 /// never a name, subject, email or UPN. Both withhold the notification. Only the caller's own cancellation propagates.</para>
-/// <para><b>Memo.</b> One instance lives for one run (one seam call). Kept for the run: a settled answer per (record,
-/// recipient); per RECORD (recipient-independent), its governing roots, its thread row and its external visibility; per
-/// recipient, its externality. A fault is never kept, so a later ask re-reads. Nothing is cached across runs.</para>
+/// <para><b>Memo.</b> One instance lives for one seam call, and each caller makes one seam call per recipient, so an instance
+/// decides one (record, recipient) and nothing is shared across recipients. Within that decision a part read twice is read
+/// once (a Direct thread's row serves both its governing roots and the task 197b exception); a repeat ask of the same
+/// instance is answered from its kept settled answer. A fault is never kept, so a later ask re-reads. Nothing is cached
+/// across seam calls.</para>
 /// <para><b>Seams.</b> <see cref="WallAsync"/> and <see cref="DirectThreadParticipantAsync"/> are virtual for tests of the
 /// composition; the tests also run the real guard, resolver and thread filing over a Dataverse-level fake.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>AssignTaskRecipientGate</c> asks a similar question
@@ -91,7 +95,7 @@ public class NotificationRecipientAccess
     // Per recipient.
     private readonly ConcurrentDictionary<Guid, bool> _externality = new();
 
-    // Per record (recipient-independent, K8): what governs it, its thread row, its external visibility, a thread's participants.
+    // Per record, for the instance's lifetime (one seam call): what governs it, its thread row, its external visibility, a thread's participants.
     private readonly ConcurrentDictionary<(string Table, Guid Id), IReadOnlyList<(string Table, Guid Id)>> _governing = new();
     private readonly ConcurrentDictionary<Guid, Entity> _threads = new();
     private readonly ConcurrentDictionary<(string Table, Guid Id), ExternalRowVisibility> _visibilities = new();
@@ -183,11 +187,11 @@ public class NotificationRecipientAccess
 
         // 2. THE No Access decision on every governing root (secure-only; it walks each root's secure parents itself).
         var governing = await GoverningRecordsAsync(table, recordId, ct).ConfigureAwait(false);
-        if (governing is null)
-            return Verdict.Unknown("governing_record_unresolved");
+        if (governing.Roots is null)
+            return Verdict.Unknown(governing.FaultReason);
 
         string? unverifiable = null;
-        foreach (var (rootTable, rootId) in governing)
+        foreach (var (rootTable, rootId) in governing.Roots)
         {
             var wall = await WallAsync(rootTable, rootId, recipientId, ct).ConfigureAwait(false);
             if (wall.Outcome == SecureShareWallOutcome.Walled)
@@ -238,66 +242,138 @@ public class NotificationRecipientAccess
         _noAccessGuard.CheckRecordAndSecureParentsAsync(table, id, recipientId, SecureWallRecordScope.AsFlagged, ct);
 
     /// <summary>
-    /// The roots that govern <paramref name="table"/> <paramref name="recordId"/>: the record itself when it is a matter, project
-    /// or work assignment (CoreTarget); its core-ancestor stamps when it is a child; for a message thread
-    /// (<see cref="RecordThreadFiling.ThreadTable"/>, which the resolver does not classify) the records a RECORD thread files its
-    /// messages under (<see cref="RecordThreadFiling.ParentsOf"/>; a Direct thread files under none), each child among them
-    /// resolved to its own core ancestors. Empty when the record is filed under nothing. <c>null</c> when the derivation failed or
-    /// the record was not found (fail closed). Memoized per record for the run.
+    /// The roots that govern <paramref name="table"/> <paramref name="recordId"/>, or the reason they cannot be told (fail closed):
+    /// <list type="bullet">
+    /// <item>a message thread (<see cref="RecordThreadFiling.ThreadTable"/>, which the resolver does not classify): the records a
+    /// RECORD thread files its messages under (<see cref="RecordThreadFiling.ParentsOf"/>; a Direct thread files under none);</item>
+    /// <item>a Signal or Decision Record (<see cref="CoreAncestorResolver.StampedOutsideAccessTaxonomy"/>, which the resolver does
+    /// not classify either): the records its <c>sprk_regarding{core}</c> stamp names (<see cref="StampedRootsAsync"/>);</item>
+    /// <item>any other table: its core-ancestor answer (the record itself when it is a matter, project, work assignment or service
+    /// request; its stamps when it is a child) and, for a table whose rows sit in threads (<see cref="RecordThreadFiling.AppliesTo"/>:
+    /// a message), ALSO the records its thread files it under (<see cref="RecordThreadFiling.ParentsAsync"/>). A table the resolver
+    /// cannot classify has no known governing record, so it answers a fault, never "governed by nothing".</item>
+    /// </list>
+    /// Each child among the thread's parents is resolved to its own core ancestors. Empty when the record is filed under nothing.
+    /// Memoized per record for the run (a fault is not kept).
     /// </summary>
-    private async Task<IReadOnlyList<(string Table, Guid Id)>?> GoverningRecordsAsync(string table, Guid recordId, CancellationToken ct)
+    private async Task<GoverningRoots> GoverningRecordsAsync(string table, Guid recordId, CancellationToken ct)
     {
         if (_governing.TryGetValue((table, recordId), out var known))
-            return known;
+            return GoverningRoots.Of(known);
 
-        IReadOnlyList<(string Table, Guid Id)>? roots;
+        var collected = new List<(string Table, Guid Id)>();
         if (string.Equals(table, RecordThreadFiling.ThreadTable, StringComparison.Ordinal))
         {
             var thread = await ThreadAsync(recordId, ct).ConfigureAwait(false);
             if (thread is null)
-                return null;
+                return GoverningRoots.Fault("governing_record_unresolved");
 
-            var collected = new List<(string Table, Guid Id)>();
-            foreach (var parent in RecordThreadFiling.ParentsOf(thread))
-            {
-                var parentTable = parent.EntityLogicalName.Trim().ToLowerInvariant();
-                if (CoreAncestorResolver.IsCoreRecordEntity(parentTable))
-                {
-                    collected.Add((parentTable, parent.RecordId));
-                    continue;
-                }
-
-                var above = await ResolvedRootsAsync(parentTable, parent.RecordId, ct).ConfigureAwait(false);
-                if (above is null)
-                    return null;
-                collected.AddRange(above);
-            }
-
-            roots = collected;
+            var filed = await FilingRootsAsync(RecordThreadFiling.ParentsOf(thread), collected, ct).ConfigureAwait(false);
+            if (filed is not null)
+                return GoverningRoots.Fault(filed);
+        }
+        else if (CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(table))
+        {
+            var stamped = await StampedRootsAsync(table, recordId, ct).ConfigureAwait(false);
+            if (stamped.Roots is null)
+                return stamped;
+            collected.AddRange(stamped.Roots);
         }
         else
         {
-            roots = await ResolvedRootsAsync(table, recordId, ct).ConfigureAwait(false);
-            if (roots is null)
-                return null;
+            var own = await ResolvedRootsAsync(table, recordId, ct).ConfigureAwait(false);
+            if (own.Roots is null)
+                return own;
+            collected.AddRange(own.Roots);
+
+            if (RecordThreadFiling.AppliesTo(table))
+            {
+                // A message also takes its thread's filing (the one rule, RecordThreadFiling): a message whose own stamps are
+                // empty still sits under the secure matter its record thread is filed under. A thread that cannot be read
+                // throws (ReadThreadAsync), and the whole decision is Unverified.
+                var message = await _entities
+                    .RetrieveAsync(table, recordId, new[] { RecordThreadFiling.ThreadColumn }, ct).ConfigureAwait(false);
+                if (message is null)
+                    return GoverningRoots.Fault("governing_record_unresolved");
+
+                var threadId = message.GetAttributeValue<EntityReference>(RecordThreadFiling.ThreadColumn)?.Id;
+                var parents = await RecordThreadFiling.ParentsAsync(_entities, table, threadId, ct).ConfigureAwait(false);
+                var filed = await FilingRootsAsync(parents, collected, ct).ConfigureAwait(false);
+                if (filed is not null)
+                    return GoverningRoots.Fault(filed);
+            }
         }
 
-        roots = roots.Where(r => r.Id != Guid.Empty).Distinct().ToList();
+        IReadOnlyList<(string Table, Guid Id)> roots = collected.Where(r => r.Id != Guid.Empty).Distinct().ToList();
         _governing[(table, recordId)] = roots;
-        return roots;
+        return GoverningRoots.Of(roots);
     }
 
-    /// <summary>The core-ancestor answer for one record: its stamps, none, or <c>null</c> on a failed derivation.</summary>
-    private async Task<IReadOnlyList<(string Table, Guid Id)>?> ResolvedRootsAsync(string table, Guid recordId, CancellationToken ct)
+    /// <summary>
+    /// Adds the roots of each record a thread files under (<paramref name="parents"/>) to <paramref name="collected"/>: a core
+    /// record itself, any other its core-ancestor answer. <c>null</c> when all were resolved, else the fault.
+    /// </summary>
+    private async Task<string?> FilingRootsAsync(
+        IReadOnlyList<RecordOwnershipParent> parents, List<(string Table, Guid Id)> collected, CancellationToken ct)
+    {
+        foreach (var parent in parents)
+        {
+            var parentTable = parent.EntityLogicalName.Trim().ToLowerInvariant();
+            if (CoreAncestorResolver.IsCoreRecordEntity(parentTable))
+            {
+                collected.Add((parentTable, parent.RecordId));
+                continue;
+            }
+
+            var above = await ResolvedRootsAsync(parentTable, parent.RecordId, ct).ConfigureAwait(false);
+            if (above.Roots is null)
+                return above.FaultReason;
+            collected.AddRange(above.Roots);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The core-ancestor answer for one record: its stamps, or none; a fault on a failed derivation, and on a table the resolver
+    /// does not classify (<see cref="CoreAncestorStatus.Unclassified"/>): what governs such a record is not known, so no wall
+    /// could be asked (fail closed).
+    /// </summary>
+    private async Task<GoverningRoots> ResolvedRootsAsync(string table, Guid recordId, CancellationToken ct)
     {
         var result = await _coreAncestors.ResolveStampsAsync(table, recordId, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
         return result.Status switch
         {
             CoreAncestorStatus.CoreTarget or CoreAncestorStatus.Derived =>
-                result.Stamps.Select(s => (s.EntityType.Trim().ToLowerInvariant(), s.RecordId)).ToList(),
-            CoreAncestorStatus.NoAncestor or CoreAncestorStatus.Unclassified => Array.Empty<(string, Guid)>(),
-            _ => null,
+                GoverningRoots.Of(result.Stamps.Select(s => (s.EntityType.Trim().ToLowerInvariant(), s.RecordId)).ToList()),
+            CoreAncestorStatus.NoAncestor => GoverningRoots.Of(Array.Empty<(string, Guid)>()),
+            CoreAncestorStatus.Unclassified => GoverningRoots.Fault("governing_record_unclassified"),
+            _ => GoverningRoots.Fault("governing_record_unresolved"),
         };
+    }
+
+    /// <summary>
+    /// The roots a Signal or Decision Record (<see cref="CoreAncestorResolver.StampedOutsideAccessTaxonomy"/>) is stamped with: the
+    /// records its <c>sprk_regarding{core}</c> columns (<see cref="CoreAncestorResolver.CoreAncestorLookups"/>) name, read from the
+    /// row. Only the columns the table has are read (<see cref="CoreAncestorResolver.ProbeColumnsAsync"/>); a table with none of them
+    /// is a fault, as is a row that does not come back. A probe or read fault throws, and the whole decision is Unverified.
+    /// </summary>
+    private async Task<GoverningRoots> StampedRootsAsync(string table, Guid recordId, CancellationToken ct)
+    {
+        var present = await _coreAncestors.ProbeColumnsAsync(table, ct).ConfigureAwait(false);
+        var stampColumns = CoreAncestorResolver.CoreAncestorLookups.Where(l => present.Contains(l.LookupAttribute)).ToList();
+        if (stampColumns.Count == 0)
+            return GoverningRoots.Fault("governing_stamp_columns_missing");
+
+        var row = await _entities
+            .RetrieveAsync(table, recordId, stampColumns.Select(c => c.LookupAttribute).ToArray(), ct).ConfigureAwait(false);
+        if (row is null)
+            return GoverningRoots.Fault("governing_record_unresolved");
+
+        return GoverningRoots.Of(stampColumns
+            .Select(c => (c.EntityType, row.GetAttributeValue<EntityReference>(c.LookupAttribute)?.Id ?? Guid.Empty))
+            .Where(r => r.Item2 != Guid.Empty)
+            .ToList());
     }
 
     /// <summary>
@@ -364,6 +440,14 @@ public class NotificationRecipientAccess
         var external = await _identities.IsExternalAsync(recipientId, ct).ConfigureAwait(false);
         _externality[recipientId] = external;
         return external;
+    }
+
+    /// <summary>The governing roots of a record, or (when <see cref="Roots"/> is <c>null</c>) why they cannot be told.</summary>
+    private readonly record struct GoverningRoots(IReadOnlyList<(string Table, Guid Id)>? Roots, string FaultReason)
+    {
+        public static GoverningRoots Of(IReadOnlyList<(string Table, Guid Id)> roots) => new(roots, string.Empty);
+
+        public static GoverningRoots Fault(string reason) => new(null, reason);
     }
 
     /// <summary>A decision with a reason code for the log.</summary>
