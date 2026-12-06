@@ -1,5 +1,6 @@
 # Specialist Legal Agents — Contracts (`specialist-legal-agents-contracts-r2`)
 
+> **Portfolio**: [Project #2 · Issue #3800](https://github.com/spaarke-dev/spaarke/issues/3800) under [Epic #421](https://github.com/spaarke-dev/spaarke/issues/421) `[Epic]: SPAARKE AI AND AUTOMATION` · [Board #2](https://github.com/users/spaarke-dev/projects/2)
 > **Status**: Phase 1 of the specialist legal agents program. `spec.md` written 2026-12-06; `/project-pipeline` run 2026-12-06 (24 tasks, [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md)). **Start**: 2026-12-06
 > **Worktree**: `C:\code_files\spaarke-wt-specialist-legal-agents-contracts-r2` · **Branch**: `work/specialist-legal-agents-contracts-r2`
 > **Umbrella**: [`specialist-legal-agents-r1`](../specialist-legal-agents-r1/) (branch `work/specialist-legal-agents-r1`). The next child is `specialist-legal-agents-patents-r3`.
