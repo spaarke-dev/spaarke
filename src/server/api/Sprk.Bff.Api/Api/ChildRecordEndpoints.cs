@@ -877,15 +877,20 @@ public static class ChildRecordEndpoints
         {
             // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
             // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
-            var patch = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                    user, lockedFields, entity, entitySet, id, mapped.Item!.JsonBody, logger, httpContext.TraceIdentifier, ct)
+            // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
+            // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
+            // unfinished result are answered below exactly as a re-file's are.
+            var item = mapped.Item!;
+            outcome = await OwnedChildWrite.PlainUpdateAsync(
+                    user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
+                    entity, id, item,
+                    token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                        user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
+                    ct)
                 .ConfigureAwait(false);
-            if (patch.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)
-                return CallerFailure(patch.ClientFailure!, entity);
-            if (patch.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
-                return LockedWriteRefused(patch.Kind, entity);
         }
-        else if (!outcome.Written)
+
+        if (!outcome.NotARefile && !outcome.Written)
         {
             logger.LogWarning(
                 "[CHILD-RECORD] re-file of {Entity} {Id} refused: denied={Denied} forbidden={Forbidden} owner={OwnerCode} " +

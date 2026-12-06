@@ -141,9 +141,12 @@ public sealed class ReconciledEmailFiling
     private readonly CoreAncestorRestamper _restamper;
     private readonly ILogger<ReconciledEmailFiling> _logger;
     private readonly SignalEvaluationTrigger? _signalTrigger;
+    private readonly EmailDocumentFilingMirror? _mirror;
 
     /// <param name="signalTrigger">Ontology D-48 (#1659): queues the matter's Signal re-evaluation once a classified communication
     /// is filed to it. Registered in production; null only where a test builds the filing without it.</param>
+    /// <param name="mirror">Spaarkeai-word-add-in-r1 task 158: the email-document mirror the confirm runs around its status write
+    /// (Scoped, as this class is). Registered in production; null only where a test builds the filing without it.</param>
     public ReconciledEmailFiling(
         IncomingAssociationResolver associationResolver,
         IGenericEntityService dataverse,
@@ -151,8 +154,10 @@ public sealed class ReconciledEmailFiling
         SecureChildReconciler children,
         CoreAncestorRestamper restamper,
         ILogger<ReconciledEmailFiling> logger,
-        SignalEvaluationTrigger? signalTrigger = null)
+        SignalEvaluationTrigger? signalTrigger = null,
+        EmailDocumentFilingMirror? mirror = null)
     {
+        _mirror = mirror;
         _associationResolver = associationResolver ?? throw new ArgumentNullException(nameof(associationResolver));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _accessProbe = accessProbe ?? throw new ArgumentNullException(nameof(accessProbe));
@@ -344,10 +349,55 @@ public sealed class ReconciledEmailFiling
             }
 
             // The review panel's Confirm (advanceAssociationStatus) and a send (MarkFiledBySender): the status, nothing else.
-            await _dataverse.UpdateAsync(
-                CommunicationEntity, communicationId,
-                new Dictionary<string, object> { [StatusColumn] = new OptionSetValue(AssociationStatusCodes.Resolved) },
-                ct).ConfigureAwait(false);
+            var statusOnly = new Dictionary<string, object> { [StatusColumn] = new OptionSetValue(AssociationStatusCodes.Resolved) };
+            if (_mirror is null)
+            {
+                await _dataverse.UpdateAsync(CommunicationEntity, communicationId, statusOnly, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // spaarkeai-word-add-in-r1 task 158 (uac-r2 conditions a, c, d): the person's confirm runs the email-document
+                // mirror around it, from the re-read this write is based on. The person's Read and AppendTo on every record the
+                // documents would be filed to is asked BEFORE the write (the status rides on the request); a "no", or a check that
+                // cannot be made, writes nothing and is answered as this path answers a caller who may not confirm.
+                var mirrored = await _mirror.AroundPlainWriteAsync(
+                    new RecordReparent
+                    {
+                        EntityLogicalName = CommunicationEntity,
+                        RecordId = communicationId,
+                        ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                        AssociationStatusSet = AssociationStatusCodes.Resolved,
+                        WhenUnfiled = UnfiledOwnership.KeepCreator,
+                        SecureExitCaller = SecureRemovalCaller.ForBearerToken(_accessProbe, callerBearerToken),
+                    },
+                    now.Row,
+                    async token =>
+                    {
+                        await _dataverse.UpdateAsync(CommunicationEntity, communicationId, statusOnly, token).ConfigureAwait(false);
+                        return true;
+                    },
+                    ct).ConfigureAwait(false);
+                if (mirrored.IsRefused)
+                {
+                    _logger.LogInformation(
+                        "Office save to the record communication {CommunicationId} is filed to was not confirmed: its email documents "
+                        + "may not be filed by the caller to its records ({Code}); it was left as it was (task 158).",
+                        communicationId, mirrored.RefusalCode);
+                    return mirrored.MirrorTargetUnavailable
+                        ? ReconciledFilingResult.ConfirmNotPermitted
+                        : ReconciledFilingResult.ConfirmFailed;
+                }
+
+                if (mirrored.DocumentFilingUnfinished)
+                {
+                    // As the save's filing of an unfiled communication reports it (IncomingAssociationResolver): the confirm stands,
+                    // C carries the retry marker. Ids only.
+                    _logger.LogCritical(
+                        "Office save confirmed communication {CommunicationId}, but its email documents are not all filed with it "
+                        + "({ReasonCode}); marked for the alignment pass.",
+                        communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+                }
+            }
 
             _logger.LogInformation(
                 "Office save confirmed communication {CommunicationId}, already filed to {EntityType} {EntityId} alone as a " +
@@ -427,7 +477,9 @@ public sealed class ReconciledEmailFiling
         var row = await _dataverse
             .RetrieveAsync(
                 CommunicationEntity, communicationId,
-                FilingColumns.Append(OwningTeamColumn).Append(StatusColumn).Append(PairTypeColumn).ToArray(), ct)
+                FilingColumns.Append(OwningTeamColumn).Append(StatusColumn).Append(PairTypeColumn)
+                    .Concat(_mirror is null ? [] : EmailDocumentFilingMirror.CurrentColumns)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), ct)
             .ConfigureAwait(false);
         if (row is null)
             throw new InvalidOperationException($"Communication {communicationId} could not be read.");
@@ -449,7 +501,7 @@ public sealed class ReconciledEmailFiling
                 typed[column] = reference;
         }
 
-        return new FilingState(filed, owningTeam, status, primary, pairType, typed);
+        return new FilingState(filed, owningTeam, status, primary, pairType, typed) { Row = row };
     }
 
     /// <summary>What the communication is filed under, as read.</summary>
@@ -460,6 +512,9 @@ public sealed class ReconciledEmailFiling
     private sealed record FilingState(
         bool Filed, Guid? OwningTeam, int? Status, Guid? Primary, Guid? PairType, IReadOnlyDictionary<string, EntityReference> Typed)
     {
+        /// <summary>Task 158: the row as read — the read a confirm's write is based on, handed to the email-document mirror.</summary>
+        public Entity? Row { get; init; }
+
         public bool IsResolved => Status == AssociationStatusCodes.Resolved;
 
         public bool IsAmbiguous => Status == AssociationStatusCodes.Ambiguous;

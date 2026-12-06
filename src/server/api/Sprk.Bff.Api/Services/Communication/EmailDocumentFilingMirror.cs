@@ -222,6 +222,130 @@ public sealed class EmailDocumentFilingMirror
         return new Session(this, request);
     }
 
+    /// <summary>
+    /// The columns of C a plain writer's read must hold for <see cref="AroundPlainWriteAsync"/> (its regarding lookups, its pair,
+    /// type and status, and its retry marker).
+    /// </summary>
+    public static IReadOnlyList<string> CurrentColumns { get; } = CommunicationColumns.Append(PendingMarkerColumn).ToArray();
+
+    /// <summary>C as a plain writer reads it before its write (<see cref="CurrentColumns"/>, app-only).</summary>
+    public Task<Entity> ReadCurrentAsync(Guid communicationId, CancellationToken ct) =>
+        _appOnly.RetrieveAsync(CommunicationTable, communicationId, CurrentColumns.ToArray(), ct);
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): a writer that changes C's filing WITHOUT
+    /// <see cref="RecordOwnershipResolver.ReparentAsync"/> — a regarding lookup that is no ownership parent, or C's association
+    /// status — runs the same session around its own write: <see cref="Begin"/>, <see cref="Session.RefuseBeforeWriteAsync"/>
+    /// over <paramref name="current"/> (C as read for the write; <see langword="null"/>: read here, just before it), the write
+    /// (<see cref="Session.ParentMoveAttempted"/> just before it, <see cref="Session.ParentMoveWritten"/> once it returns
+    /// written, attempted cleared when <paramref name="write"/> answers that the caller's own change was not written), then
+    /// <see cref="Session.AlignAsync"/>. Uac-r2 gate F1 applies unchanged (G-1, K-1, <see cref="NoPersonScope"/>,
+    /// <see cref="Follows"/>, <see cref="PriorFiling"/>, the marker).
+    /// </summary>
+    /// <param name="request">C's change: <see cref="RecordReparent.RegardingLinksSet"/>, <see cref="RecordReparent.ParentChanges"/>
+    /// and <see cref="RecordReparent.AssociationStatusSet"/> say what it writes; <see cref="RecordReparent.SecureExitCaller"/> is the
+    /// person (<see langword="null"/>: no person — an inbound or app-context writer).</param>
+    /// <param name="write">The writer's own write: <see langword="true"/> when written, <see langword="false"/> when the caller's
+    /// own change was refused and nothing was written. A throw may have landed: C's documents are aligned to C as re-read (K1),
+    /// and the throw is rethrown.</param>
+    /// <returns>A refusal (nothing was written; <paramref name="write"/> was not called) — <see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>,
+    /// or a check that could not be made — or <see cref="RecordOwnerResolution.Unchanged"/> carrying the alignment's report
+    /// (<see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>: C's change stands and C carries the retry marker). A
+    /// writer whose change names none of C's filing columns, a table other than <c>sprk_communication</c>, or a communication
+    /// that is no email runs <paramref name="write"/> alone.</returns>
+    public async Task<RecordOwnerResolution> AroundPlainWriteAsync(
+        RecordReparent request, Entity? current, Func<CancellationToken, Task<bool>> write, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(write);
+
+        var writesFiling = request.ParentChanges.Count > 0 || request.RegardingLinksSet.Count > 0
+                           || request.AssociationStatusSet is not null;
+        if (!AppliesTo(request.EntityLogicalName) || !writesFiling)
+        {
+            await write(ct).ConfigureAwait(false);
+            return PlainWriteDone;
+        }
+
+        if (current is null)
+        {
+            try
+            {
+                current = await ReadCurrentAsync(request.RecordId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                if (request.SecureExitCaller is not null)
+                {
+                    // A person's write: fail closed, as a listing that cannot be read before a re-file is (nothing written).
+                    _logger.LogWarning(ex,
+                        "Email-document mirror: communication {CommunicationId} could not be read before its change; refused.",
+                        request.RecordId);
+                    return RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUndetermined, TargetUncheckedReason);
+                }
+
+                // Uac-r2 condition b: a writer with no person is never held by the mirror. Its filing before the write is not
+                // known, so no document can be shown to follow it (gate F1 rule A): none moves.
+                _logger.LogCritical(ex,
+                    "Email-document mirror: communication {CommunicationId} could not be read before a change with no person; the "
+                    + "change is written and none of its email documents is moved.", request.RecordId);
+                await write(ct).ConfigureAwait(false);
+                return PlainWriteDone;
+            }
+        }
+
+        if (!IsEmail(current))
+        {
+            await write(ct).ConfigureAwait(false);
+            return PlainWriteDone;
+        }
+
+        var session = Begin(request);
+        if (await session.RefuseBeforeWriteAsync(current, ct).ConfigureAwait(false) is { } refused)
+        {
+            _logger.LogWarning(
+                "Refusing to change {Entity} {RecordId}: {Reason} ({Code}). The change was NOT written.",
+                request.EntityLogicalName, request.RecordId, refused.Reason, refused.RefusalCode);
+            return refused;
+        }
+
+        // As the resolver does (review F2, uac-r2 gate K1): attempted before the write, written after it returns.
+        session.ParentMoveAttempted = true;
+        bool written;
+        try
+        {
+            written = await write(ct).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The write may have landed (a lost response): C's documents follow C as re-read now; K1 aligns nothing when C's
+            // filing is the one read before the write. Never throws; the writer sees its own failure.
+            await session.AlignAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        if (!written)
+        {
+            session.ParentMoveAttempted = false;
+            return PlainWriteDone;
+        }
+
+        session.ParentMoveWritten = true;
+        var aligned = await session.AlignAsync().ConfigureAwait(false);
+        return PlainWriteDone with
+        {
+            DocumentFilingUnfinished = !aligned,
+            EmailDocumentsFiledOnTheirOwn = session.DocumentsFiledOnTheirOwn,
+            EmailDocumentsNotWritable = session.DocumentsNotWritable,
+            EmailDocumentsNotMovedWithoutPerson = session.DocumentsNotMovedWithoutPerson,
+            IndexRefreshPending = session.IndexRefreshesPending > 0,
+        };
+    }
+
+    /// <summary>What <see cref="AroundPlainWriteAsync"/> answers when it refused nothing (no owner decision is made).</summary>
+    private static readonly RecordOwnerResolution PlainWriteDone =
+        RecordOwnerResolution.Unchanged("a change to the communication's filing that is no re-file of its owner");
+
     /// <summary>Whether <paramref name="document"/> already holds <paramref name="targets"/> in every owned column.</summary>
     internal static bool Aligned(Entity document, IReadOnlyDictionary<string, EntityReference?> targets) =>
         ChangesFor(document, targets).Count == 0;
@@ -994,7 +1118,9 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>
     /// One re-file of a communication: the check before C's change is written (<see cref="RefuseBeforeWriteAsync"/>) and the
     /// alignment after it (<see cref="AlignAsync"/>). The resolver sets <see cref="ParentMoveWritten"/> once C's change that moves
-    /// one of its own ownership-parent lookups is written; only then does the alignment run.
+    /// one of its own ownership-parent lookups is written; only then does the alignment run. Task 158: a plain writer of C's
+    /// filing runs it through <see cref="AroundPlainWriteAsync"/>, which sets the same two flags around its own write. Only
+    /// those two run a session (<c>EmailDocumentFilingMirrorSessionGuardTests</c>).
     /// </summary>
     public sealed class Session
     {
@@ -1007,7 +1133,8 @@ public sealed class EmailDocumentFilingMirror
             _request = request;
         }
 
-        /// <summary>Set by the resolver once C's change that moves one of its own ownership-parent lookups is written.</summary>
+        /// <summary>Set by the resolver once C's change that moves one of its own ownership-parent lookups is written (task 158:
+        /// and by <see cref="AroundPlainWriteAsync"/> once a plain writer's change of C's filing is written).</summary>
         public bool ParentMoveWritten { get; internal set; }
 
         /// <summary>
@@ -1075,9 +1202,10 @@ public sealed class EmailDocumentFilingMirror
                 return null;
 
             // Review R1-5: THE rule (TargetsOf) on the row as the change leaves it. A Suggested filing writes no document
-            // (owner Q1), so no right is asked for it. The request does not carry a status the change may write with the filing,
-            // so the row's status as read stands for it; AlignAsync asks the same question of C as re-read if the change
-            // confirmed it (CheckSkippedAsSuggested).
+            // (owner Q1), so no right is asked for it. Task 158 (uac-r2 condition d): a request that carries the status its change
+            // writes (RecordReparent.AssociationStatusSet — a person's confirm) is judged with it, so the question is asked here,
+            // before the write. A request that carries none (the re-file writers through ReparentAsync) keeps the row's status as
+            // read; AlignAsync asks the same question of C as re-read if the change confirmed it (CheckSkippedAsSuggested).
             if (TargetsOf(RowAfterChange(current, _request)) is not { } targets)
             {
                 _checkSkippedAsSuggested = true;
@@ -1349,7 +1477,10 @@ public sealed class EmailDocumentFilingMirror
                     after[column] = held;
             }
 
-            if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
+            // Task 158 (uac-r2 condition d): the status the change writes, when it writes one; else the row's as read.
+            if (request.AssociationStatusSet is { } statusSet)
+                after[AssociationStatusColumn] = new OptionSetValue(statusSet);
+            else if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
                 after[AssociationStatusColumn] = status;
             if (current.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair)
                 after[RegardingRecordIdColumn] = pair;

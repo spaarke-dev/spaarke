@@ -138,11 +138,19 @@ internal sealed class EmailFilingMirrorWorld
         services.AddScoped(_ => new EmailDocumentFilingMirror(
             resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object));
         var provider = services.BuildServiceProvider();
+        Scopes = provider.GetRequiredService<IServiceScopeFactory>();
         resolver = new RecordOwnershipResolver(
             AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
-            scopes: provider.GetRequiredService<IServiceScopeFactory>());
+            scopes: Scopes);
         Resolver = resolver;
     }
+
+    /// <summary>Task 158: the scope factory the host composes the Scoped mirror through (a plain writer resolves it from here).</summary>
+    public IServiceScopeFactory Scopes { get; }
+
+    /// <summary>Task 158: the mirror as a Scoped plain writer is given it (a scope of its own).</summary>
+    public EmailDocumentFilingMirror NewMirror() =>
+        Scopes.CreateScope().ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
 
     /// <summary>The email communication, owned like its ordinary matter, with <paramref name="columns"/>. The same row is in
     /// <see cref="Stamps"/> (its Access Permission is <see cref="Standard"/> until a test sets another).</summary>

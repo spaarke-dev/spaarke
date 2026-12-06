@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
 
@@ -151,7 +153,8 @@ public sealed class InquiryDispositionService(
     IDataverseUserClient user,
     TimeProvider clock,
     ILogger<InquiryDispositionService> logger,
-    SignalEvaluationTrigger signals)
+    SignalEvaluationTrigger signals,
+    EmailDocumentFilingMirror? mirror = null)
 {
     internal const string ServiceRequest = "sprk_servicerequest";
     /// <summary>sprk_communication.sprk_direction: Incoming.</summary>
@@ -563,9 +566,42 @@ public sealed class InquiryDispositionService(
             return;
 
         var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["sprk_associationstatus"] = AssociationResolved });
-        var response = await user.PatchAsync($"sprk_communications({replyCommunicationId:D})", body, ct).ConfigureAwait(false);
-        if (!response.IsSuccess)
-            logger.LogWarning("Reply association not confirmed ({Status}) | CommunicationId: {Id}", response.StatusCode, replyCommunicationId);
+        async Task<bool> ConfirmAsync(CancellationToken token)
+        {
+            var response = await user.PatchAsync($"sprk_communications({replyCommunicationId:D})", body, token).ConfigureAwait(false);
+            if (!response.IsSuccess)
+                logger.LogWarning("Reply association not confirmed ({Status}) | CommunicationId: {Id}", response.StatusCode, replyCommunicationId);
+            return response.IsSuccess;
+        }
+
+        if (mirror is null)
+        {
+            await ConfirmAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        // spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A; uac-r2 conditions b, e): the confirm runs the email-document
+        // mirror around it, with no person (this service holds no rights seam for the caller). C is read for the write by the mirror
+        // just before it. An empty set is never vouched with no person, so documents filed to nothing stay where they are and are
+        // counted; an unfinished alignment is logged and never fails the disposition (the confirm stands; C carries the marker).
+        var mirrored = await mirror.AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = replyCommunicationId,
+                ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                AssociationStatusSet = AssociationResolved,
+                WhenUnfiled = UnfiledOwnership.KeepCreator,
+            },
+            current: null,
+            ConfirmAsync,
+            ct).ConfigureAwait(false);
+        if (mirrored.DocumentFilingUnfinished)
+        {
+            logger.LogWarning(
+                "Reply association confirmed, but its email documents are not all filed with it ({ReasonCode}) | CommunicationId: {Id}",
+                EmailDocumentFilingMirror.UnfinishedReasonCode, replyCommunicationId);
+        }
     }
 
     /// <summary>A read the caller could not do: a missing row and one they may not read get the SAME answer.</summary>

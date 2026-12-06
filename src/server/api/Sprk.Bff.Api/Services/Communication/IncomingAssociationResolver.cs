@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -55,6 +56,13 @@ public sealed class IncomingAssociationResolver
     /// </summary>
     private readonly IThreadResolver? _threadResolver;
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158: where the Scoped email-document mirror is resolved for a plain write of a decision
+    /// (<see cref="WriteWithEmailDocumentMirrorAsync"/>) — from a scope of its own, never through a constructor (this class is a
+    /// Singleton). <c>null</c> only where a test builds the engine without one (no mirror runs).
+    /// </summary>
+    private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? _scopes;
+
     /// <summary>Deterministic rungs (Kind 0–3), evaluated unconditionally, in ascending Order.</summary>
     private readonly IReadOnlyList<IAssociationRung> _deterministicRungs;
 
@@ -84,8 +92,10 @@ public sealed class IncomingAssociationResolver
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver coreAncestors,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         ILogger<IncomingAssociationResolver> logger,
-        IThreadResolver? threadResolver = null)
+        IThreadResolver? threadResolver = null,
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopes = null)
     {
+        _scopes = scopes;
         _communicationService = communicationService;
         _genericEntityService = genericEntityService;
         _statusMapper = statusMapper;
@@ -529,7 +539,8 @@ public sealed class IncomingAssociationResolver
                 throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
             }
 
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+                .ConfigureAwait(false);
         }
         else
         {
@@ -570,6 +581,63 @@ public sealed class IncomingAssociationResolver
             "Applied association to communication {CommunicationId} | Status: {Status}, AutoFiled: {AutoFiled}, FieldCount: {FieldCount}",
             communicationId, AssociationStatusCodes.Name(decision.Status), decision.AutoFiled, fields.Count);
         return refiled;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): the plain write of a decision — regarding lookups that are
+    /// no ownership parent, the resolver pair and the status — runs the email-document mirror's session around it
+    /// (<see cref="EmailDocumentFilingMirror.AroundPlainWriteAsync"/>), so C's email documents that follow it take its filing.
+    /// With no person (the inbound engine) an unfinished alignment is logged CRITICAL and never fails the write (uac-r2
+    /// condition b): C's filing stands and it carries the retry marker. With a person (an Office save that files an unfiled
+    /// communication) a refusal throws before anything is written, as a refused reparent does. The mirror is Scoped and resolved
+    /// from a scope of its own (this class is a Singleton; uac-r2 review R2-S8 N1). Without a scope factory (a unit test of the
+    /// engine alone) the write runs alone.
+    /// </summary>
+    private async Task WriteWithEmailDocumentMirrorAsync(
+        Guid communicationId,
+        Dictionary<string, object> fields,
+        IReadOnlyDictionary<string, EntityReference?> parentChanges,
+        int status,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        CancellationToken ct)
+    {
+        if (_scopes is null)
+        {
+            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            return;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var mirror = scope.ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
+        var answer = await mirror.AroundPlainWriteAsync(
+            new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = communicationId,
+                ParentChanges = parentChanges,
+                RegardingLinksSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn("sprk_communication", fields),
+                AssociationStatusSet = status,
+                WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                SecureExitCaller = secureExitCaller,
+            },
+            current: null,
+            async token =>
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            },
+            ct).ConfigureAwait(false);
+
+        if (answer.IsRefused)
+            throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", answer);
+
+        if (answer.DocumentFilingUnfinished)
+        {
+            _logger.LogCritical(
+                "Filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                + "({ReasonCode}); marked for the alignment pass.",
+                communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+        }
     }
 
     /// <summary>

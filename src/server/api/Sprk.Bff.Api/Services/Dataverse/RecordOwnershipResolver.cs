@@ -1288,6 +1288,15 @@ public sealed record RecordReparent
     public bool ExpectParentsUnchanged { get; init; }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (uac-r2 condition d): the association status (<c>sprk_associationstatus</c>) the change
+    /// writes onto a communication, so the email-document mirror judges the row as the change leaves it — a person's confirm of
+    /// a Suggested filing asks the person's Read and AppendTo on its records BEFORE the write (<c>EmailDocumentFilingMirror</c>).
+    /// Read by the mirror only; <see cref="IRecordOwnershipResolver.ReparentAsync"/> never reads it. <c>null</c>: the change
+    /// writes no status (the row's status as read stands).
+    /// </summary>
+    public int? AssociationStatusSet { get; init; }
+
+    /// <summary>
     /// fm task 054 piece 3b: the typed regarding lookups (<see cref="Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap"/>)
     /// the change SETS onto a table that is no ownership parent (an account, a contact, an organization), read from the payload by
     /// <see cref="RegardingLinksSetIn{TValue}"/>. They decide no owner. The unfile rule
