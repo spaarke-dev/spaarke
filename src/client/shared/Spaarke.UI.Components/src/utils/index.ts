@@ -11,6 +11,7 @@ export * from './parseDataParams';
 export * from './quoteBody';
 export * from './recordSummary';
 export * from './relativeTime';
+export * from './result';
 export * from './safeRegardingRecordUrl';
 export * from './safeRegister';
 export * from './adaptEmailColoursForDark';

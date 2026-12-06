@@ -84,11 +84,16 @@ export {
 // ─── Types (no React dependency) ────────────────────────────────────────────
 export type { MiniGraphNode, MiniGraphEdge } from './types/MiniGraphTypes';
 export type { ILookupItem } from './types/LookupTypes';
+// Minimal Web API types (#3100): import-free; the one copy LegalWorkspace and daily-briefing-components re-export.
+export type { WebApiEntity, WebApiRetrieveMultipleResult, IWebApi } from './types/WebApiLike';
 // DrillInteraction moved to @spaarke/visuals (VHVU-042). Import it from there:
 //   import type { DrillInteraction } from '@spaarke/visuals/types';
 
 // ─── Utilities (no React dependency) ────────────────────────────────────────
 export { createLogger } from './utils/logger';
+// Result pattern (#3100): import-free; the one copy LegalWorkspace and daily-briefing-components re-export.
+export { ok, fail, tryCatch } from './utils/result';
+export type { IResult, IResultError, ISuccessResult, IFailureResult } from './utils/result';
 // OpenAI function-schema + Binding JSON validators (#3094): import-free; the one client copy for
 // PlaybookBuilder and ScopeConfigEditor. The server `OpenAiFunctionSchemaValidator` is the source of truth.
 export {
