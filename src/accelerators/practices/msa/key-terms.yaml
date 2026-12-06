@@ -41,7 +41,7 @@ columns:
     topic: msa.price-changes
   - id: warranty-period
     label: Warranty period
-    capture: How long the performance warranty lasts; add the remedy for a breach of it (re-performance, refund).
+    capture: How long the performance warranty lasts and its standard; add the remedy for a breach of it (re-performance, refund) and any disclaimer of all warranties.
     type: duration
     topic: msa.warranties
   - id: liability-cap
@@ -56,12 +56,12 @@ columns:
     topic: msa.liability-exclusions
   - id: ip-indemnity
     label: IP indemnity
-    capture: What the supplier's infringement indemnity covers (all IP rights or only some, which territories) and its main exclusions.
+    capture: What the supplier's infringement indemnity covers (all IP rights or only some, which territories), its main exclusions, and whether it is capped.
     type: text
     topic: msa.indemnity-ip
   - id: ip-ownership
     label: Deliverables ownership
-    capture: Who owns the deliverables, or the licence the customer gets to them.
+    capture: Who owns the deliverables, or the licence the customer gets to them; add the licence to supplier pre-existing materials and any supplier right to reuse deliverables that hold customer confidential information.
     type: choice
     values:
       - Customer owns
@@ -71,7 +71,7 @@ columns:
     topic: msa.ip-ownership
   - id: confidentiality-period
     label: Confidentiality period
-    capture: How long confidentiality lasts after disclosure or termination; add any longer period for trade secrets.
+    capture: How long confidentiality lasts after disclosure or termination; add any longer period for trade secrets and whether it binds both parties.
     type: duration
     topic: msa.confidentiality
   - id: data-use
@@ -95,7 +95,7 @@ columns:
     topic: msa.insurance
   - id: audit
     label: Audit rights
-    capture: What the customer may audit, how often, on what notice, and whether audit reports replace on-site audits.
+    capture: What the customer may audit, how often, on what notice, whether audit reports replace on-site audits, and any audit right the supplier has over the customer.
     type: text
     topic: msa.audit
   - id: subcontracting

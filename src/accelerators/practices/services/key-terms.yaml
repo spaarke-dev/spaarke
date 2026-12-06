@@ -21,7 +21,7 @@ columns:
     values:
       - Fixed fee
       - Time and materials with a cap
-      - Time and materials
+      - Time and materials, uncapped
       - Mixed
     topic: svc.fees-expenses
   - id: expenses
@@ -30,7 +30,7 @@ columns:
     type: text
   - id: payment-terms
     label: Payment terms
-    capture: Days from invoice (or acceptance) to payment; add whether disputed amounts may be withheld and any right to stop work over unpaid invoices.
+    capture: Days from invoice (or acceptance) to payment; add whether disputed amounts may be withheld, any holdback, any payment in advance, and any right to stop work over unpaid invoices.
     type: duration
     topic: svc.payment-terms
   - id: acceptance
@@ -59,7 +59,7 @@ columns:
     type: text
   - id: indemnities
     label: Indemnities
-    capture: Which third-party claims the provider indemnifies against (infringement, injury, property damage, personnel and employment claims, breach of law).
+    capture: Which third-party claims the provider indemnifies against (infringement, injury, property damage, personnel and employment claims, breach of law), and any indemnity the customer gives for the provider's own negligence.
     type: text
     topic: svc.indemnities
   - id: ip-ownership
@@ -74,7 +74,7 @@ columns:
     topic: svc.ip-deliverables
   - id: data-use
     label: Own use of customer data
-    capture: The widest purpose for which the provider may use customer information for itself; add whether that use is limited to aggregated or de-identified data, the confidentiality period, and whether a data processing agreement applies.
+    capture: The widest purpose for which the provider may use customer information for itself; add whether that use is limited to aggregated or de-identified data, and whether a data processing agreement applies.
     type: choice
     values:
       - No own use
@@ -98,7 +98,7 @@ columns:
     topic: svc.non-solicit
   - id: termination-convenience
     label: Termination for convenience
-    capture: Which party may terminate the agreement or a statement of work for convenience, on how much notice, what is paid, and the cure period for termination for breach.
+    capture: Which party may terminate the agreement or a statement of work for convenience, on how much notice, and what is paid.
     type: text
     topic: svc.term-termination
   - id: insurance

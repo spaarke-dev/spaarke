@@ -37,7 +37,7 @@ shown even when a user's own list leaves them out.
 `data-use`, has the same id, label, type and values in each file. The `capture` text may differ to fit the agreement
 type, but the term and the party it favours do not. For example, the customer's right to audit the supplier is
 `audit`; the licensor's right to audit the licensee is a different column, `licensor-audit`. A compare across
-agreement types lines up its columns by `id`. The test checks label, type and values. Whether the meaning is the
+agreement types lines up its columns by `id`. The test checks label, type, values and `multiple`. Whether the meaning is the
 same is checked by review.
 
 ## Cells
@@ -66,8 +66,9 @@ Each agreement × column cell has:
 - **clause**: the section number, schedule or annex.
 - **rating** (topic columns only): `GREEN`, `YELLOW`, `RED` or `N/A`. It is the rating the review gives the
   column's topic for that agreement, the same rating the library review shows for that topic, and it judges the
-  whole topic. The `capture` text covers what the topic's position judges, so the value explains the rating. A
-  `not-stated` cell is rated as the review rates a missing topic.
+  whole topic. The `capture` text covers the main terms the topic's position judges, including what it prohibits.
+  When the rating rests on something outside the value, a short **note** in the cell names it. A `not-stated` cell
+  is rated as the review rates a missing topic.
 
 ## Free-form columns
 

@@ -80,7 +80,7 @@ def shared_conflicts(files):
     out, first = [], {}
     for practice, data in files.items():
         for c in data["columns"]:
-            sig = (c["label"], c["type"], tuple(c.get("values") or ()))
+            sig = (c["label"], c["type"], tuple(c.get("values") or ()), c.get("multiple", False))
             if c["id"] in first and first[c["id"]][1] != sig:
                 out.append(f"{c['id']}: {first[c['id']][0]} has {first[c['id']][1]}, {practice} has {sig}")
             first.setdefault(c["id"], (practice, sig))

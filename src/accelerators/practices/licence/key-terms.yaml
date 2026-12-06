@@ -51,7 +51,7 @@ columns:
     topic: lic.support-maintenance
   - id: warranty-period
     label: Warranty period
-    capture: How long the conformity warranty lasts; add the remedy for a breach of it (repair, replacement, refund).
+    capture: How long the conformity warranty lasts; add the remedy for a breach of it (repair, replacement, refund), any malicious-code warranty, and any disclaimer of all warranties.
     type: duration
     topic: lic.warranty
   - id: ip-indemnity
@@ -61,7 +61,7 @@ columns:
     topic: lic.ip-indemnity
   - id: liability-cap
     label: Liability cap
-    capture: The general cap, as a fixed sum or a formula such as licence or support fees paid; add whether it is mutual and any uncapped liability of one party only.
+    capture: The general cap, as a fixed sum or a formula such as licence or support fees paid; add whether it is mutual, any uncapped liability of one party only, and what is outside the cap.
     type: amount
     topic: lic.liability
   - id: liability-carve-outs

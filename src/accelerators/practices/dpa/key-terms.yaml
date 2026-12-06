@@ -36,16 +36,17 @@ columns:
     topic: dpa.security
   - id: sub-processors
     label: Sub-processors
-    capture: How sub-processors are authorised (general or specific), the days of notice for a new one, and the controller's right to object.
+    capture: How sub-processors are authorised (general or specific), the days of notice for a new one, the controller's right to object, and whether the processor stays liable for them.
     type: text
     topic: dpa.sub-processors
   - id: transfer-mechanism
     label: Transfer mechanism
-    capture: Every mechanism the DPA relies on for transfers out of the EEA or UK; add the Standard Contractual Clauses module if stated.
+    capture: Every mechanism the DPA relies on for transfers out of the EEA, UK or Switzerland; add the Standard Contractual Clauses module if stated.
     type: choice
     multiple: true
     values:
-      - No transfers outside the EEA or UK
+      - No transfers outside the EEA, UK or Switzerland
+      - Transfers with no mechanism stated
       - Adequacy decision
       - EU Standard Contractual Clauses
       - UK IDTA or Addendum
@@ -59,7 +60,7 @@ columns:
     topic: dpa.breach-notification
   - id: data-subject-requests
     label: Data subject requests
-    capture: How fast the processor passes on data subject requests and whether its help is charged.
+    capture: How fast the processor passes on data subject requests, whether it answers data subjects directly, and whether its help is charged.
     type: text
     topic: dpa.data-subject-rights
   - id: deletion
@@ -74,7 +75,7 @@ columns:
     topic: dpa.audit
   - id: dpa-liability
     label: Liability under the DPA
-    capture: Where liability under the DPA sits; add the amount of a separate cap, or of the main agreement's cap if the DPA states it.
+    capture: Where liability under the DPA sits; add the amount of a separate cap (or of the main agreement's cap if the DPA states it) and whether fines and third-party claims are covered or excluded as consequential loss.
     type: choice
     values:
       - Uncapped
@@ -86,9 +87,9 @@ columns:
     capture: Which document prevails if the DPA, the Standard Contractual Clauses and the main agreement conflict.
     type: choice
     values:
-      - Standard Contractual Clauses, then the DPA
-      - DPA prevails
-      - DPA prevails on data protection
+      - Standard Contractual Clauses, then the DPA, then the main agreement
+      - DPA prevails over the main agreement
+      - DPA prevails on data protection matters only
       - Main agreement prevails
     topic: dpa.precedence
   - id: governing-law
