@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Jobs;
@@ -1980,7 +1981,7 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
         IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Project, id, file, httpContext, dataService,
             modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
@@ -1988,7 +1989,7 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadMatterDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
         IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Matter, id, file, httpContext, dataService,
             modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
@@ -1996,7 +1997,7 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadWorkAssignmentDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
         IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.WorkAssignment, id, file, httpContext, dataService,
             modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
@@ -2004,7 +2005,7 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadServiceRequestDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
         IConfiguration configuration, CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.ServiceRequest, id, file, httpContext, dataService,
@@ -2140,7 +2141,7 @@ public static class ExternalProjectDataEndpoints
         RecordContainerResolver containerResolver,
         ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
         IConfiguration configuration,
         CallerRecordAccessProbe probe,

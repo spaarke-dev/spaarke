@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Ai.Jobs;
@@ -27,7 +28,7 @@ public static class PostUploadFollowUp
     /// <remarks>
     /// <para><b>App-only is correct for both.</b> The bytes were written by <see cref="ISpeFileOperations.UploadSmallAsync"/>
     /// (the BFF's app identity), so this is an MI-written file, the precondition of
-    /// <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/> (<c>.claude/constraints/auth.md</c>). The
+    /// <see cref="IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/> (<c>.claude/constraints/auth.md</c>). The
     /// external plane has no user token to queue, and neither job needs one: the profile job
     /// (<see cref="AppOnlyDocumentAnalysisJobHandler"/>) reads the row and downloads the file app-only.</para>
     /// <para><b>Each queue is independent</b>: the two run side by side, and an indexing failure does not stop the
@@ -50,7 +51,7 @@ public static class PostUploadFollowUp
         string? contentType,
         string source,
         string logTag,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
         IConfiguration configuration,
         string correlationId,
@@ -63,27 +64,27 @@ public static class PostUploadFollowUp
         {
             try
             {
-                var result = await indexing.EnqueueAppOnlyIfApplicableAsync(
-                    new PostUploadIndexingRequest(
-                        TenantId: configuration["TENANT_ID"] ?? configuration["AzureAd:TenantId"] ?? "",
+                // The facade reads the tenant from configuration and passes ParentEntity null (the app-only handler resolves the
+                // governing parent from the document row).
+                var result = await indexing.IndexBffUploadedDocumentAsync(
+                    new UploadedDocumentIndexRequest(
                         DriveId: pointers.DriveId,
                         ItemId: pointers.ItemId,
                         FileName: pointers.FileName,
                         FileSizeBytes: pointers.FileSizeBytes,
                         ContentType: contentType,
                         DocumentId: documentId,
-                        ParentEntity: null, // the app-only handler resolves the governing parent from the document row
                         Source: source,
                         CorrelationId: correlationId),
                     queueCt);
 
-                // The production enqueuer reports its own failure as a result rather than throwing; surface it here with the
+                // The facade reports its own failure as a result rather than throwing; surface it here with the
                 // document and parent ids so a failed enqueue is findable from the route's log. The 201 is unchanged.
-                if (result.FailureReason is not null)
+                if (!result.Settled)
                 {
                     logger.LogWarning(
                         "{LogTag} Queueing indexing for document {DocumentId} ({ParentKind} {ParentId}) failed ({FailureReason}); the upload stands",
-                        logTag, documentId, parentKind, parentId, result.FailureReason);
+                        logTag, documentId, parentKind, parentId, result.Detail);
                 }
             }
             catch (Exception ex)

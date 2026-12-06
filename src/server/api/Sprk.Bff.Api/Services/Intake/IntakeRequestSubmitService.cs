@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -102,7 +103,7 @@ public class IntakeRequestSubmitService
     private readonly RecordContainerResolver _containers;
     private readonly ISpeFileOperations _files;
     private readonly IDocumentDataverseService _documents;
-    private readonly IPostUploadIndexingEnqueuer _indexing;
+    private readonly IRelocatedFileIndexing _indexing;
     private readonly JobSubmissionService _jobs;
     private readonly IConfiguration _configuration;
     private readonly ILogger<IntakeRequestSubmitService> _logger;
@@ -115,7 +116,7 @@ public class IntakeRequestSubmitService
         RecordContainerResolver containers,
         ISpeFileOperations files,
         IDocumentDataverseService documents,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
         IConfiguration configuration,
         ILogger<IntakeRequestSubmitService> logger)

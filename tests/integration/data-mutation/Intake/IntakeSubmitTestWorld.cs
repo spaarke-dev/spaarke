@@ -6,7 +6,7 @@ using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
-using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Jobs;
@@ -39,7 +39,7 @@ internal sealed class IntakeSubmitTestWorld
     public Mock<ISpeFileOperations> Spe { get; } = new();
     public Mock<IDocumentDataverseService> Documents { get; } = new();
     public Mock<ISecurableEntityRegistry> Registry { get; } = new();
-    public Mock<IPostUploadIndexingEnqueuer> Indexing { get; } = new();
+    public Mock<IRelocatedFileIndexing> Indexing { get; } = new();
     public List<RecordOwnershipContext> OwnerQuestions { get; } = new();
     public List<CreateDocumentRequest> DocumentCreates { get; } = new();
     public List<(string Container, string Path, byte[] Bytes, ConflictBehavior Conflict, int WritesBefore)> Uploads { get; } = new();
@@ -54,6 +54,9 @@ internal sealed class IntakeSubmitTestWorld
 
     public IntakeSubmitTestWorld(string? containerOfBusinessUnit = ContainerId)
     {
+        Indexing
+            .Setup(i => i.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RelocatedFileIndexOutcome.Done("enqueued"));
         Owners
             .Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((RecordOwnershipContext question, CancellationToken _) =>
