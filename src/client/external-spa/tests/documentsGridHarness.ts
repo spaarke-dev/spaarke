@@ -28,15 +28,27 @@ export const DOCUMENTS_GRID_FILE = JSON.parse(
   readFileSync(path.resolve(__dirname, '../../../../config/external-record-documents.gridconfiguration.json'), 'utf8')
 ) as { id: string; entity: string; configJson: Record<string, unknown> };
 
+/**
+ * The grid configuration id of the record Invoices list (D-25, #2960; the same value `InvoicesSection` names, a test pins the
+ * two together) and its committed file. The record Invoices list is a host-row-source grid like the Documents list, so this
+ * harness serves it the same way (the name of the file stays: the Documents list came first).
+ */
+export const INVOICES_GRID_ID = '5697ed77-9be7-431d-b786-ee03d2040e7d';
+export const INVOICES_GRID_FILE = JSON.parse(
+  readFileSync(path.resolve(__dirname, '../../../../config/external-record-invoices.gridconfiguration.json'), 'utf8')
+) as { id: string; entity: string; configJson: Record<string, unknown> };
+
 /** FetchXML queries the grid ran: none on a host-row-source grid. */
 export const gridQueries: string[] = [];
+
+/** Every configuration this harness serves, by id. */
+const GRID_FILES = [DOCUMENTS_GRID_FILE, INVOICES_GRID_FILE];
 
 /** A stand-in for the Dataverse client behind the grid: configuration + metadata, and no row query. */
 export const documentsGridClient = {
   async retrieveRecord(entity: string, id: string): Promise<Record<string, unknown>> {
-    if (entity === 'sprk_gridconfiguration' && id === DOCUMENTS_GRID_FILE.id) {
-      return { sprk_configjson: JSON.stringify(DOCUMENTS_GRID_FILE.configJson) };
-    }
+    const file = entity === 'sprk_gridconfiguration' ? GRID_FILES.find(f => f.id === id) : undefined;
+    if (file) return { sprk_configjson: JSON.stringify(file.configJson) };
     throw new Error(`unexpected retrieveRecord ${entity} ${id}`);
   },
   async retrieveSavedQuery(): Promise<never> {
@@ -46,6 +58,23 @@ export const documentsGridClient = {
     return [];
   },
   async retrieveEntityMetadata(entity: string) {
+    if (entity === 'sprk_invoice') {
+      // The primary name is `sprk_name`, as live; the list's first layout cell is `sprk_invoicenumber`, which the grid draws as
+      // the name link whatever the metadata says (the host sets it to the number, or the name when the number is blank).
+      return {
+        primaryIdAttribute: 'sprk_invoiceid',
+        primaryNameAttribute: 'sprk_name',
+        attributes: {
+          sprk_invoiceid: { attributeType: 'Uniqueidentifier', isPrimaryId: true },
+          sprk_name: { attributeType: 'String', isPrimaryName: true, displayName: 'Name' },
+          sprk_invoicenumber: { attributeType: 'String', displayName: 'Invoice Number' },
+          sprk_invoicedate: { attributeType: 'DateTime', displayName: 'Invoice Date' },
+          statuscode: { attributeType: 'Status', displayName: 'Status Reason' },
+          sprk_reviewdetail: { attributeType: 'Picklist', displayName: 'Review Detail' },
+          sprk_totalamount: { attributeType: 'Money', displayName: 'Total Amount' },
+        },
+      };
+    }
     if (entity !== 'sprk_document') throw new Error(`unexpected entity metadata ${entity}`);
     return {
       primaryIdAttribute: 'sprk_documentid',
@@ -90,13 +119,16 @@ export async function documentsGridOr<P extends { configId: string }>(
   const Real = await realExternalDataGrid();
   const R = await import('react');
   const Grid = (props: P) =>
-    props.configId === DOCUMENTS_GRID_ID
+    props.configId === DOCUMENTS_GRID_ID || props.configId === INVOICES_GRID_ID
       ? R.createElement(Real, props as unknown as Record<string, unknown>)
       : R.createElement(Standin, props);
   return Grid;
 }
 
-/** The grid body row of a document, by the name shown in its Name cell (waits for the grid to load and the row to draw). */
+/**
+ * The grid body row of a document, by the name shown in its Name cell (waits for the grid to load and the row to draw). The
+ * same lookup finds an invoice by the label in its Invoice cell (its number, or its name when it has no number).
+ */
 export async function documentRow(name: string): Promise<HTMLElement> {
   const link = await screen.findByRole('button', { name }, { timeout: 15000 });
   const row = link.closest('[role="row"]');

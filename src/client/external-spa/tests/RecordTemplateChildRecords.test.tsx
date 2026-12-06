@@ -215,16 +215,17 @@ const expectFocusOnDocumentName = (name: string): Promise<void> =>
 
 describe('an invoice row opens the invoice record over the matter', () => {
   it(
-    'is a keyboard-operable button named "Open invoice ..." whose name carries the number, status and amount; the invoice opens on top while the matter stays mounted',
+    'the invoice number is a keyboard-operable link-style button in its grid row (with the amount in the row); the invoice opens on top while the matter stays mounted',
     async () => {
       const parent = await openMatter();
-      const row = await within(parent).findByRole('button', { name: /^Open invoice INV-501/ }, WAIT);
+      const row = await within(parent).findByRole('button', { name: 'INV-501' }, WAIT);
       expect(row.tagName).toBe('BUTTON');
-      expect(within(parent).getByRole('button', { name: /^Open invoice INV-502/ })).toBeTruthy();
-      // The content names the button: number, status and amount are all in the accessible name (no aria-label hides them).
-      expect(row.hasAttribute('aria-label')).toBe(false);
-      expect(within(parent).getByRole('button', { name: /^Open invoice INV-501 .*·.*100/ })).toBeTruthy();
-      expect(within(parent).getByRole('button', { name: /^Open invoice INV-502 .*·.*200/ })).toBeTruthy();
+      expect(within(parent).getByRole('button', { name: 'INV-502' })).toBeTruthy();
+      // The grid shows the amount in the same row (its own Total cell), not in the link's name.
+      expect(row.closest('[role="row"]')?.textContent).toContain('100');
+      expect(within(parent).getByRole('button', { name: 'INV-502' }).closest('[role="row"]')?.textContent).toContain(
+        '200'
+      );
 
       const child = await openChild(row, 'Invoice INV-501');
       // The invoice's own record view: its title, its own sections (not the matter's).
@@ -248,7 +249,7 @@ describe('an invoice row opens the invoice record over the matter', () => {
     'Close returns to the matter with focus on the activating row, and re-reads the Invoices section',
     async () => {
       const parent = await openMatter();
-      const row = await within(parent).findByRole('button', { name: /^Open invoice INV-502/ }, WAIT);
+      const row = await within(parent).findByRole('button', { name: 'INV-502' }, WAIT);
       const readsBefore = invoiceListReads;
       const child = await openChild(row, 'Invoice INV-502');
 
@@ -266,7 +267,7 @@ describe('an invoice row opens the invoice record over the matter', () => {
     'Escape closes only the child (the matter stays) and focus returns to the row',
     async () => {
       const parent = await openMatter();
-      const row = await within(parent).findByRole('button', { name: /^Open invoice INV-501/ }, WAIT);
+      const row = await within(parent).findByRole('button', { name: 'INV-501' }, WAIT);
       const child = await openChild(row, 'Invoice INV-501');
 
       // Pressed with focus inside the child, so the key really is pressed there.
@@ -284,7 +285,7 @@ describe('a child record follows the modal Esc standard', () => {
     'invoice child -> New message dialog -> Esc: the message dialog, the child and the matter all stay open',
     async () => {
       const parent = await openMatter();
-      const row = await within(parent).findByRole('button', { name: /^Open invoice INV-501/ }, WAIT);
+      const row = await within(parent).findByRole('button', { name: 'INV-501' }, WAIT);
       const child = await openChild(row, 'Invoice INV-501');
       await within(child).findByTestId('record-template-columns', undefined, WAIT);
 
@@ -421,7 +422,7 @@ describe('rows stay as they were where no child may open', () => {
       render(<Harness nested />);
       const dialog = await screen.findByRole('dialog');
       await within(dialog).findByTestId('record-template-columns', undefined, WAIT);
-      // The rows are drawn (text), but they are not buttons and carry no opener.
+      // The rows are drawn (the grid's name links), but they carry no opener marker and a click on one opens nothing.
       expect(await within(dialog).findByText('INV-501', undefined, WAIT)).toBeTruthy();
       expect(await within(dialog).findByText('Contract.pdf', undefined, WAIT)).toBeTruthy();
       expect(screen.queryByRole('button', { name: /Open (invoice|document)/ })).toBeNull();
@@ -441,7 +442,7 @@ describe('rows stay as they were where no child may open', () => {
     'control: the same matter NOT nested does offer the buttons',
     async () => {
       const parent = await openMatter();
-      expect(await within(parent).findByRole('button', { name: /^Open invoice INV-501/ }, WAIT)).toBeTruthy();
+      expect(await within(parent).findByRole('button', { name: 'INV-501' }, WAIT)).toBeTruthy();
       expect(await within(parent).findByRole('button', { name: 'Contract.pdf' }, WAIT)).toBeTruthy();
       expect(within(parent).getByRole('group', { name: 'Record navigation' })).toBeTruthy();
     },

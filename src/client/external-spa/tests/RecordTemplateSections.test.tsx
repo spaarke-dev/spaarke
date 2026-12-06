@@ -709,7 +709,9 @@ describe('sections', () => {
     const invoices = within(dialog).getByTestId('record-detail-invoices');
     await within(invoices).findByText('INV-77');
     // The invoice's status is its statuscode label (ebilling-r1 task 015, D-41).
-    expect(within(invoices).getByText(/^Paid · /)).toBeTruthy();
+    // (a Status cell of its own in the Invoices grid, since D-25)
+    const invoiceRow = within(invoices).getByRole('button', { name: 'INV-77' }).closest('[role="row"]') as HTMLElement;
+    expect(within(invoiceRow).getByText('Paid')).toBeTruthy();
 
     // Documents are the task 031 route (GET), never the module fetch; invoices are still the module rollup narrowed by
     // this record's lookup.

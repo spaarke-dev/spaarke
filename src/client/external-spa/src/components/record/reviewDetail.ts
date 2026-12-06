@@ -89,6 +89,16 @@ export function reviewDetailCellText(row: Readonly<Record<string, unknown>>): st
   return reviewDetailOfRow(row)?.text ?? '';
 }
 
+/**
+ * The shared grid's host renderer for the Review detail column (`overrides.columnRenderers`): the cell text above. The ONE
+ * renderer both Invoices grids hand the grid (the workspace Invoices widget and the record's Invoices list), so neither
+ * draws the column on its own. A module constant, so a grid's resolved configuration is not rebuilt on every render.
+ */
+export const REVIEW_DETAIL_COLUMN_RENDERERS = {
+  [REVIEW_DETAIL_COLUMN]: (_value: unknown, row: Readonly<Record<string, unknown>>): string =>
+    reviewDetailCellText(row),
+};
+
 /** The header status-fact's secondary line: the label, or `null` (no line). */
 export function reviewDetailSecondaryLine(row: Readonly<Record<string, unknown>>): string | null {
   return reviewDetailOfRow(row)?.text ?? null;

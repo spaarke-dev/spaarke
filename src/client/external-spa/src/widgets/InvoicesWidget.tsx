@@ -20,7 +20,7 @@
 import * as React from 'react';
 import { AddRegular } from '@fluentui/react-icons';
 import { callerMaySubmitInvoices } from '../components/record/recordAccess';
-import { REVIEW_DETAIL_COLUMN, reviewDetailCellText } from '../components/record/reviewDetail';
+import { REVIEW_DETAIL_COLUMN_RENDERERS } from '../components/record/reviewDetail';
 import { useCallerContext } from '../hooks/useCallerContext';
 import { INVOICE_SUBMIT_PATH } from '../pages/invoiceSubmitLink';
 import type { WidgetBodyComponent } from '../registry/PlaceholderWidgetBody';
@@ -35,9 +35,7 @@ const CONFIG_ID = '3ff4102c-1092-f111-b8dc-7ced8ddc4a05';
  * A module constant, so the grid's resolved configuration is not rebuilt on every render.
  */
 export const INVOICE_GRID_OVERRIDES: GridOverrides = {
-  columnRenderers: {
-    [REVIEW_DETAIL_COLUMN]: (_value, row) => reviewDetailCellText(row),
-  },
+  columnRenderers: REVIEW_DETAIL_COLUMN_RENDERERS,
 };
 
 const InvoicesGridBody = createGridWidgetBody(CONFIG_ID, INVOICE_GRID_OVERRIDES);
