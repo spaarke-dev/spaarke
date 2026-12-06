@@ -202,5 +202,89 @@ Result:
 - No exceptions since the restart.
 
 Step 10: PASS. An item grant is first exercised by the live gate (step 11).
+**Next:** step 11 (below), then 191j.
 
-**Next:** step 11 (the AC-1..AC-10 live gate with a test flagged user and an unflagged control), then 191j. Each needs an owner go.
+## Step 11: live gate AC-1..AC-10 (dev, 2026-12-06), part A: Dataverse plane
+
+The owner gave the go in uac-r2 on 2026-12-06 ("Yes, run step 11").
+
+**Identities.**
+- Flagged user: the placed flagged user from step 7 (`e44317a0…`). It is read and written through impersonation (`MSCRMCallerID`) with an administrator token; never WhoAmI (F5).
+- Unflagged control: the internal non-admin test user (`8d7bad7a…`, Spaarke Business Unit 1). It uses its own token.
+
+Part A needs no change to either identity. Part B (AC-7, AC-8, the BFF routes of AC-3, and the chat tools of AC-10) needs a flagged user whose token is available. It waits for its own owner decision (below).
+
+### AC-1: hidden kinds (PASS)
+
+Each row is one sample on dev. "Flagged" is an impersonated GET by id; "control" is the control's own GET. Run at ~21:45Z and again at 22:02Z.
+
+| Kind | Sample | Flagged | Control | External-team share |
+|---|---|---|---|---|
+| Restricted root: matter, project, work assignment | `232852f8…`, `b12496d1…`, `cd7a4c2b…` | 403 `0x80048306` | 200 | 0 |
+| Child of a Restricted root: document, event, to-do | `b01b7ffe…`, `b0278ff6…`, `dc011e7f…` | 403 | 200 | 0 |
+| Internal-only communication | `4243815e…` | 403 | 200 | 0 |
+| Document derived from it, 1 hop | `4843815e…` | 403 (run 1) | 200 | 0 |
+| Derived, 2 and 3 hops (test rows created for the gate: `sprk_parentdocument` chain) | `259bb184…`, `07017688…` | 403 | 200 | 0 |
+| To-do regarding the internal-only communication (test row) | `7f821985…` | 403 | 200 | 0 |
+| Event regarding an internal-only communication | `e57d5105…` | 403 | 200 | 0 |
+| Communication in a Private thread | `1e6db095…` | 403 | 200 | 0 |
+| Procedure, Procedure Version, Stored File tables | entity-set GET | 403 `0x80040220` (no privilege) | 403 (the control's roles hold none either) | — |
+| Legacy Procedure Library document | — | not applicable: retired by ebilling-r1 task 124 (EB-D-163); `ExternalVisibility` has no such step | — | — |
+
+In the 22:02Z run, the 1-hop and 2-hop documents read 200 for the flagged user. That came only from the per-user Write shares seeded for AC-3 (below), which the job had not yet revoked. See "Finding" below.
+
+### AC-2: a visible matter (PASS)
+
+- Matter `3a785f76…` (not secure, team-shared). The flagged user reads the root and every child the External team holds: documents 28 of 28, events 3 of 3, memos 1 of 1, to-dos 0 (none exist). It reads 0 rows that the team does not hold.
+- Spend rows: matter `a95d1835…`, budgets 3 of 3. On dev, 23 of 25 budgets with a matter are team-shared.
+
+### AC-3: no lowering, unlinking or re-filing, Web API (PASS on the Dataverse plane)
+
+Write shares (Read, Write, Append) were seeded to the flagged user at 21:47:19Z on the visible matter, a test document in it (`ede8fc6d…`), the Private-thread communication and its thread, and the 1-hop and 2-hop derived documents. Each control write was restored straight away and read back.
+
+| Attempt | Flagged user | Control |
+|---|---|---|
+| Lower a document's Access Permission, Limited to Standard (test document) | refused 403 `0x8004f507` (field security), value unchanged | OK (test row) |
+| Set the root matter's Access Permission | refused 403 `0x8004f507`, unchanged | not run (real matter); the control path is shown on the document |
+| Clear internal-only (communication in a Private thread) | refused 403 `0x8004f507`, unchanged | OK, then restored to true |
+| Set a Private thread Open | refused 403 `0x80040220` (the external role has no Write on threads) | OK with a Write share given for the test; restored to Private; that share removed (0 left) |
+| Clear `sprk_relatedcommunication` | refused 403 `0x8004f507` | **also refused**, by design: task 188 lets only the BFF app users write the link columns; internal users re-link through the BFF |
+| Clear `sprk_parentdocument` | refused 403 `0x8004f507` | also refused (task 188), as above |
+| Re-file a visible document under a Restricted matter | refused 403 `0x80048306` (no AppendTo on the target) | OK, then moved back |
+| Re-file a document out of a Restricted matter | refused 403 `0x80048306` | not run (real row) |
+
+Not covered in part A: the form (it uses the same Web API, so the same field security applies), the OBO write tool and the BFF re-file route. These need the flagged user's own token (part B).
+
+### AC-4 and AC-5: revoke and regrant (PASS)
+
+Changes made out of product with an administrator token, then polled every 15 s for the External team's share:
+
+| Row | Change (UTC) | Team share | Window |
+|---|---|---|---|
+| Test document `ede8fc6d…` | own Access Permission set to Restricted, 21:54:04 | revoked | 22 s |
+| same | set back to Standard, 21:54:30 | regranted | 108 s |
+| Visible communication `5e87ab6a…` (Open thread) | internal-only set true, 21:56:25 | revoked | 100 s |
+| same | set back to false (its original value), 21:58:28 | regranted | 104 s |
+
+The unrelated visible matter kept its share throughout. Heartbeats: 21:54Z `teamRevokes=1 flaggedUserRevokes=1`, 21:58Z `teamRevokes=2` (the communication and one record about it), and regrants at 21:56Z and 22:00Z. There were no failures.
+
+### Revoke of per-user shares to the flagged user
+
+- The shares seeded on rows that changed afterwards were revoked by the recent-changes pass. The Private-thread communication and thread: `flaggedUserRevokes=2` at 21:48Z. The test document: `flaggedUserRevokes=1` at 21:54Z.
+- **Finding:** a per-user share on a hidden row that does not itself change is not seen by the 2-minute pass. Sharing a row (for example the form's Share) does not change the row. Such a share stays until the hourly sweep: the 1-hop and 2-hop documents were still readable at 22:02Z. The design's windows (§3.7) do not list this case. Result of the 22:0xZ sweep: see below.
+
+### AC-10, Dataverse search part (PASS)
+
+`searchquery` with impersonation; the search term is each row's number or subject.
+
+| Row | Admin | Control | Flagged |
+|---|---|---|---|
+| Restricted matter `232852f8…` | found | found | not found |
+| Visible matter `3a785f76…` | found | found | found |
+| Internal-only communication `4243815e…` | found (13 hits) | found (13) | 0 hits |
+
+The 24-hour search re-check (F3) is due on 2026-12-07 after ~22:00Z.
+
+### Test rows to remove after the gate
+
+Documents `259bb184…`, `07017688…`, `ede8fc6d…` and to-do `7f821985…`, all created for the gate. Remove the flagged user's remaining seeded shares on the visible matter and on any document the sweep leaves.
