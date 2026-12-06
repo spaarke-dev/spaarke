@@ -370,7 +370,8 @@ Consequences for v1, taken from the model's §2 (a chat orchestrator can't be tr
   verified by Spaarke"~~ (dropped by the D7 amendment below): outputs carry only a provenance line naming the playbook
   or standard applied, and its version.
 - Firm floors can't be enforced in v1; the deterministic engines are the only local check. Say so in the README.
-- v1's positions seed (§8.4) is generated from the one NDA standard (decision D2: Mutual v1.2), not a separate copy.
+- v1's positions seed (§8.4) is generated from the one NDA standard (decision D2), not a separate copy. That standard
+  is now **Mutual v1.3** plus the Receiving and Disclosing v1.0 baselines (accelerator RC1, see the notice below).
 - v1 is the on-ramp to v2: the same skill names switch to calling the server once the connector is installed.
 
 **Reply from `specialist-legal-agents-r1` (2026-12-04):** no conflict. v2 as thin clients matches the model's §5, and
@@ -393,7 +394,7 @@ for all AI projects now runs through the AI platform consolidation session (tena
 from there):** the accelerator editions, including r2's v1 get-started kit, are the sanctioned **standalone edition**
 (platform model §5.1, PR #3665). The offline-v1 exception is confirmed; v2 connected mode stays as described above.
 v1 must **single-source five things** with the connected edition:
-1. the NDA standard (Mutual v1.2);
+1. the NDA standard (Mutual v1.2 at the time; v1.3 from accelerator RC1, see below);
 2. the engines (`src/accelerators`);
 3. the positions schema and topic ids;
 4. the review rules (one source, or a drift check);
@@ -403,6 +404,21 @@ v1 must **single-source five things** with the connected edition:
 `64914bb264`):** no disclaimers on standalone-edition outputs: "we do not need/want to constantly provide disclaimers.
 the user knows they are using an AI tool". A provenance line naming the playbook or standard applied is fine; the
 README may describe the edition's limits (e.g. firm minimums aren't enforced).
+
+**Shared-change notice from accelerator-r1, RC1 (2026-12-06; `projects/spaarke-legal-ai-accelerator-r1/notes/shared-change-notice-rc1-2026-12-06.md`
+on `work/spaarke-legal-ai-accelerator-r1`, commit `d7c7984e50`).** The owner asked that AI projects keep shared files
+and processes aligned. What changes in the single-sourced items:
+- **NDA standard:** Mutual v1.2 → **v1.3** (Fable-researched clause text; model language for 20 of 24 topics, 4 are
+  `n/a`), plus new one-sided baselines **Receiving v1.0** and **Disclosing v1.0** (drafts in r1
+  `notes/nda-playbooks-rc1/`). Landing order: r1's content PR (v1.2 kept), then the BFF moves to v1.3, then v1.2 is
+  deleted.
+- **Engines (additive, CLI contract unchanged):** `playbook_parse.py` reads `Model language: n/a` as "no clause by
+  design" (optional `model_language_na`); a new `--check-plan` mode checks that clause text goes in word for word.
+- **Review rules:** model language is inserted word for word, changing only party role names to the agreement's own
+  defined terms; `n/a` means no clause; no disclaimers.
+
+r2 adopts this: the v1 kit seeds from v1.3 (and the side baselines if the kit is side-aware), never from v1.2. Nothing
+in r2 depends on v1.2's wording or the old 3-year baseline (r2 is pre-design; checked 2026-12-06).
 
 **Park or fold, answered (2026-12-04, "Keep it separate"; owner in the specialist-legal-agents-r1 session, recorded in
 its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate project**, not folded into
