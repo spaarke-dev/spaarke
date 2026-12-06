@@ -19,6 +19,11 @@
  * do here). `gridDataverseClient.ts` creates one wrapper per active backend (plane, customer, host and scope), so a
  * different backend never shares an entry, and calls {@link CachingDataverseClient.clear} on sign-out.
  *
+ * Sibling: `XrmDataverseClient` (shared lib, `XrmDataverseClient.ts`, "Entity metadata cache") already keeps a metadata
+ * Promise cache for the model-driven host, with the same key rules (entity + trimmed, de-duplicated, sorted attributes).
+ * This one lives in the SPA adapter instead because it also caches the grid configuration record, which has no sibling,
+ * and so that the change touches no shared-lib file. Keep the two normalisations in step.
+ *
  * §11: Existing — `BffDataverseClient` documents "implementations SHOULD cache aggressively" but caches nothing itself,
  * and the shared DataGrid must not change. Extension — a delegating wrapper in the SPA adapter is the smallest place that
  * owns the session. Cost of doing nothing — about 2 s of every list-tab switch.
@@ -40,9 +45,22 @@ function copyOf<T>(value: T): T {
   return typeof structuredClone === 'function' ? structuredClone(value) : value;
 }
 
-/** `null` and `[]` are different requests (all attributes vs none named), so the list is part of the key as-is. */
+/**
+ * The attribute / column list as a cache-key part: trimmed, blanks dropped, de-duplicated, sorted; `null` when no
+ * attribute is named (a missing list and an empty one are the same request). The same normalisation as
+ * `normalizeRequestedAttributes` in XrmDataverseClient.ts, which is not exported (and the shared lib stays unchanged).
+ */
 function listKey(list: readonly string[] | undefined): string[] | null {
-  return list ? [...list].sort() : null;
+  if (!Array.isArray(list)) return null;
+  const cleaned = Array.from(
+    new Set(list.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).map(n => n.trim()))
+  ).sort();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** Remove `entry` from `store` only if it is still the entry for `key` (a `clear()` plus a newer request may have replaced it). */
+function evict<V>(store: Map<string, Promise<V>>, key: string, entry: Promise<V>): void {
+  if (store.get(key) === entry) store.delete(key);
 }
 
 export class CachingDataverseClient implements IDataverseClient {
@@ -93,11 +111,18 @@ export class CachingDataverseClient implements IDataverseClient {
       const started = load();
       entry = started;
       store.set(key, started);
-      // A failure is never cached. Evict only if the entry is still this one (a `clear()` plus a retry may have replaced it).
-      started.catch(() => {
-        if (store.get(key) === started) store.delete(key);
-      });
+      // A failure is never cached.
+      started.catch(() => evict(store, key, started));
     }
-    return entry.then(copyOf);
+    const current = entry;
+    return current.then(value => {
+      try {
+        return copyOf(value);
+      } catch (err) {
+        // A value that cannot be copied would fail every later caller too: drop it so the next call asks again.
+        evict(store, key, current);
+        throw err;
+      }
+    });
   }
 }

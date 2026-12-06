@@ -44,6 +44,34 @@ describe('CachingDataverseClient — must fire', () => {
     expect(inner.retrieveRecord).toHaveBeenCalledTimes(1);
   });
 
+  it('the entity name is matched case-insensitively (SPRK_GridConfiguration shares one entry)', async () => {
+    const { inner, client } = fakeClient();
+    await client.retrieveRecord('sprk_gridconfiguration', CONFIG_ID, COLS);
+    await client.retrieveRecord('SPRK_GridConfiguration', CONFIG_ID, COLS);
+    expect(inner.retrieveRecord).toHaveBeenCalledTimes(1);
+
+    await client.retrieveEntityMetadata('sprk_matter');
+    await client.retrieveEntityMetadata('SPRK_Matter');
+    expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('the attribute list is normalised like the Xrm client: trimmed, blanks dropped, de-duplicated, sorted', async () => {
+    const { inner, client } = fakeClient();
+    await client.retrieveEntityMetadata('sprk_matter', ['a']);
+    await client.retrieveEntityMetadata('sprk_matter', ['a', 'a']);
+    await client.retrieveEntityMetadata('sprk_matter', [' a ', '', '  ']);
+    expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(1);
+    // An empty list (or one of blanks) names no attribute: the same request as no list.
+    await client.retrieveEntityMetadata('sprk_matter');
+    await client.retrieveEntityMetadata('sprk_matter', []);
+    await client.retrieveEntityMetadata('sprk_matter', [' ']);
+    expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(2);
+
+    await client.retrieveRecord('sprk_gridconfiguration', CONFIG_ID, ['x', 'y']);
+    await client.retrieveRecord('sprk_gridconfiguration', CONFIG_ID, ['y', ' x', 'x', 'y']);
+    expect(inner.retrieveRecord).toHaveBeenCalledTimes(1);
+  });
+
   it('two identical retrieveEntityMetadata calls make one request', async () => {
     const { inner, client } = fakeClient();
     await client.retrieveEntityMetadata('sprk_matter');
@@ -166,7 +194,40 @@ describe('CachingDataverseClient — must not fire', () => {
     expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(2);
   });
 
-  it('two adapters (identities) never share entries', async () => {
+  it('a late rejection of an old request does not evict the newer entry that replaced it', async () => {
+    const { inner, client } = fakeClient();
+    let rejectOld!: (err: Error) => void;
+    inner.retrieveEntityMetadata.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectOld = reject;
+        })
+    );
+    const old = client.retrieveEntityMetadata('sprk_matter'); // in flight
+    client.clear();
+    await client.retrieveEntityMetadata('sprk_matter'); // a new entry, resolved
+    expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(2);
+
+    rejectOld(new Error('late'));
+    await expect(old).rejects.toThrow('late');
+
+    // The new entry survived: this is a hit.
+    await client.retrieveEntityMetadata('sprk_matter');
+    expect(inner.retrieveEntityMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it('a value that cannot be copied is evicted, so a later call retries', async () => {
+    const { inner, client } = fakeClient();
+    // A function cannot be structured-cloned (DataCloneError).
+    inner.retrieveRecord.mockResolvedValueOnce({ sprk_configjson: '{}', bad: () => undefined } as never);
+    await expect(client.retrieveRecord('sprk_gridconfiguration', CONFIG_ID, COLS)).rejects.toThrow();
+    await expect(client.retrieveRecord('sprk_gridconfiguration', CONFIG_ID, COLS)).resolves.toMatchObject({
+      id: CONFIG_ID,
+    });
+    expect(inner.retrieveRecord).toHaveBeenCalledTimes(2);
+  });
+
+  it('separate adapter instances never share entries', async () => {
     const one = fakeClient();
     const two = fakeClient();
     await one.client.retrieveEntityMetadata('sprk_matter');
@@ -233,6 +294,26 @@ describe('gridDataverseClient — the cache is wired into the adapter', () => {
     expect(count('/api/dataverse/record/sprk_gridconfiguration/')).toBe(1);
     expect(count('/api/dataverse/metadata/sprk_matter')).toBe(1);
     expect(count('/api/dataverse/fetch')).toBe(2);
+  });
+
+  it('switching A -> B -> A refetches on each switch (the adapter keeps one backend entry at a time)', async () => {
+    const { gridDataverseClient } = await import('../src/services/gridDataverseClient');
+    const contoso = { ...adapter.backend };
+    const fabrikam = { ...adapter.backend, customerKey: 'fabrikam', bffBaseUrl: 'https://fabrikam-bff.test' };
+    adapter.backend = contoso;
+    await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    adapter.backend = fabrikam;
+    await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    adapter.backend = contoso;
+    await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    expect(adapter.urls.map(u => new URL(u).origin)).toEqual([
+      'https://contoso-bff.test',
+      'https://fabrikam-bff.test',
+      'https://contoso-bff.test',
+    ]);
+    // Back on A and unchanged: a hit.
+    await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+    expect(adapter.urls).toHaveLength(3);
   });
 
   it('a different backend does not share entries, and sign-out (clearGridClientCache) forgets them', async () => {

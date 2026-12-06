@@ -114,6 +114,9 @@ export function clearGridClientCache(): void {
 function clientForActiveBackend(): CachingDataverseClient {
   if (isDevMockEnabled()) return mockModeClient();
   const backend = getActiveBackend();
+  // The key (and so the cache) carries no account. A change of account reloads the page (`loginRedirect` /
+  // `logoutRedirect`), which empties the module state; and what is cached is not caller-specific: the grid
+  // configuration ids are static, allow-listed ones, and entity metadata is read app-only. Row data, which is, is never cached.
   const key = `${backend.plane}|${backend.customerKey}|${backend.bffBaseUrl}|${backend.bffScope}`;
   if (!cached || cached.key !== key) {
     cached = {
