@@ -10,6 +10,11 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <see cref="IRagService.DeleteSupersededFileChunksAsync"/> for the old item's chunks.
 /// </summary>
 /// <remarks>
+/// <para><b>Two callers.</b> <see cref="ReindexRelocatedFileAsync"/> serves the container relocator (the file moved to a new
+/// item). <see cref="RefreshRefiledDocumentIndexAsync"/> serves the email-document filing mirror (word-add-in-r1 task 154):
+/// the item stays, only the document's filing changed, so it queues one app-only job whose handler re-reads the parent
+/// from the document row, and it deletes no chunks. The Order and Indexes notes below apply to the relocator method
+/// only.</para>
 /// <para><b>Order.</b> The old chunks are removed only after the new item's index job is ENQUEUED (durable on Service
 /// Bus). An enqueue that fails or is switched off leaves the old chunks in place and answers pending, so the document is
 /// never made unsearchable by a re-index that will not come; the relocator's repeat call retries both steps (the enqueue
@@ -19,8 +24,8 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// allow-list no longer admits is unreachable for search as well, so it is skipped and logged.</para>
 /// <para><b>Tenant.</b> The same configuration every app-only indexing producer uses (<c>TENANT_ID</c>, else
 /// <c>AzureAd:TenantId</c>); none configured = pending, never a guess.</para>
-/// <para>Scoped (its enqueuer is Scoped) and registered UNCONDITIONALLY with the enqueuer: the relocator that consumes it
-/// serves an unconditionally mapped route (bff-extensions.md §F.1). With AI off, <see cref="NullRagService"/> answers
+/// <para>Scoped (its enqueuer is Scoped) and registered UNCONDITIONALLY with the enqueuer: the relocator and the mirror that
+/// consume it serve unconditionally mapped routes (bff-extensions.md §F.1). With AI off, <see cref="NullRagService"/> answers
 /// "nothing is indexed here", which settles the old-chunk step.</para>
 /// </remarks>
 public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
