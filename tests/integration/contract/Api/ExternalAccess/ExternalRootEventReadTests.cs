@@ -369,6 +369,23 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
     }
 
     [Fact]
+    public async Task GetEventById_TheServedRowCarriesTheRuleInputItWasDecidedOn()
+    {
+        // D-58 review F1: GET /events/{id} and the lists re-decide a row for a narrower delete principal over THIS input; a row
+        // without it (default ChildRowRoots) is withheld, so a missing wiring fails closed and this test catches it.
+        _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, Hidden);
+        var id = Guid.Parse(_fixture.Data.Add("projects", RecordA, "Project and open matter", matter: Hidden));
+
+        var read = await _fixture.Data.NewService().GetEventByIdAsync(
+            id, Principal("projects", ExternalAccessLevel.Collaborate, RecordA), CancellationToken.None);
+
+        var roots = read.Value.Should().ContainSingle().Subject.RuleRoots;
+        roots.IsBuilt.Should().BeTrue();
+        roots.Should().Contain((ExternalGrantRootType.Project, RecordA.ToString("D")))
+            .And.Contain((ExternalGrantRootType.Matter, Hidden.ToString("D")));
+    }
+
+    [Fact]
     public async Task GetEventById_WhenTheSecureFlagsCannotBeRead_IsTruncated_AndServesNothing()
     {
         _fixture.Data.AddOpenRoot(ExternalGrantRootType.Matter, Hidden);

@@ -190,6 +190,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the list decided this row on (GetDocumentsAsync), carried to the DTO so
+        // the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>
@@ -333,6 +337,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the read decided this row on (ReadableEventsAsync), carried to the DTO
+        // so the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>The OData annotation suffix of a column's display label (Prefer <c>odata.include-annotations</c>).</summary>
@@ -643,6 +651,9 @@ public class ExternalDataService
         var links = read.Rows.Select(DocumentLinksOf).ToList();
         var live = await ReadLiveParentRootsAsync(links.Select(l => l.LiveParents), ct);
         var roots = links.Select(l => l.RuleInput(live)).ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < read.Rows.Count; i++)
+            read.Rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         var readable = read.Rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList();
         if (readable.Count != read.Rows.Count)
@@ -2333,6 +2344,9 @@ public class ExternalDataService
         var roots = rows
             .Select(r => ChildRowRoots.Of(EventTable, r.Extra, r.RootStamps(), live))
             .ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         return (rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList(), flags, live);
     }
@@ -5204,6 +5218,8 @@ public class ExternalDataService
             : InvoiceLinksOf(DocumentTable, r.Extra).Concat(ancestorLinks).Distinct().ToList(),
         // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
         DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
 
     /// <summary>
@@ -5284,6 +5300,8 @@ public class ExternalDataService
         InvoiceLinks = InvoiceLinksOf(EventTable, r.Extra).Concat(ancestorLinks ?? Array.Empty<Guid>()).Distinct().ToList(),
         // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
         DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
 
     /// <summary>

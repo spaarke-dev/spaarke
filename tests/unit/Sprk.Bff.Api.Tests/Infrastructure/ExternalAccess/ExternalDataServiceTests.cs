@@ -924,6 +924,106 @@ public class ExternalDataServiceTests
             "this row came back without _sprk_relatedservicerequest_value");
     }
 
+    // D-58 (#3744) review F2 (item 4): the production list mapping (DeleteTargetOf over the typed DocumentRow) is pinned for EVERY
+    // parent column the delete route consults (project, matter, work assignment and their related twins, service request,
+    // invoice), so a test fixture that builds the target by hand cannot drift from it unnoticed.
+    public static TheoryData<string> DocumentDeleteParentColumns()
+    {
+        var data = new TheoryData<string>();
+        foreach (var lookup in ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents)
+            data.Add(lookup.LookupValueAttribute);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(DocumentDeleteParentColumns))]
+    public async Task DocumentList_EachDeleteParentColumn_MapsToTheParentTheDeleteRouteParses(string column)
+    {
+        var (service, handler) = NewOpenRootsService();
+        var id = Guid.NewGuid().ToString();
+        var parent = Guid.NewGuid();
+        var lookup = ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+            .Single(p => p.LookupValueAttribute == column);
+        // Every other delete parent column is an explicit null ("not filed there"); the asked one holds the parent.
+        var rowJson = DocumentRowJson(id, string.Join(",",
+            ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+                .Select(p => p.LookupValueAttribute == column ? $"\"{column}\":\"{parent}\"" : $"\"{p.LookupValueAttribute}\":null")));
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + rowJson + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var target = list.Value.Should().ContainSingle().Subject.DeleteTarget!;
+        target.HasUnreadableParentLink.Should().BeFalse();
+        target.Parents.Should().Contain(new ExternalDataService.DeleteTargetParent(lookup.Parent, parent));
+        var routeParse = ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(rowJson)!);
+        target.Parents.Should().BeEquivalentTo(routeParse.Parents, "the list maps the column exactly as the delete route parses it");
+        target.InvoiceLinks.Should().BeEquivalentTo(routeParse.InvoiceLinks);
+    }
+
+    [Fact]
+    public async Task DocumentList_ANonGuidRootLink_IsNeverOfferedAsNotFiled()
+    {
+        // Fail closed: a parent column holding something that is not a GUID (a root link or a live-parent lookup) withholds the
+        // row from the list altogether, so it never reaches the per-row canDelete as "not filed there". (An ABSENT column is
+        // pinned by DocumentList_ARowWithoutAParentColumnTheDeleteRouteConsults_HasAnUnreadableParentLink.)
+        var (service, handler) = NewOpenRootsService();
+        var invoiceRow = Guid.NewGuid().ToString();
+        var matterRow = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":["
+            + DocumentRowJson(invoiceRow, "\"_sprk_relatedservicerequest_value\":null,\"_sprk_invoice_value\":\"not-a-guid\"") + ","
+            + DocumentRowJson(matterRow, "\"_sprk_relatedservicerequest_value\":null,\"_sprk_matter_value\":\"not-a-guid\"") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        list.Value.Should().BeEmpty();
+        ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+                new Dictionary<string, JsonElement> { ["_sprk_invoice_value"] = JsonSerializer.SerializeToElement("not-a-guid") })
+            .HasUnreadableParentLink.Should().BeTrue("the delete route's own parse reads it as unreadable, never as not filed");
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowCarriesTheRuleInputTheListDecidedItOn_NeverOnTheWire()
+    {
+        // D-58 review F1: the per-row canDelete re-decides the row for a different delete principal over THIS input; a row without
+        // it (default ChildRowRoots) is withheld, so a missing wiring fails closed and this test catches it.
+        var (service, handler) = NewOpenRootsService();
+        var id = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":["
+            + DocumentRowJson(id, "\"_sprk_relatedservicerequest_value\":null") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var row = list.Value.Should().ContainSingle().Subject;
+        row.RuleRoots.IsBuilt.Should().BeTrue();
+        row.RuleRoots.Should().Contain((ExternalGrantRootType.Project, DocumentRoot.ToString()));
+        JsonSerializer.Serialize(list.Value).Should().NotContain("RuleRoots").And.NotContain("ruleRoots");
+    }
+
+    /// <summary>Every root is known not to be secure and every live parent resolves to no roots, so no row is hidden by the
+    /// multi-root rule and the mapping alone is under test.</summary>
+    private static (ExternalDataService Service, CapturingHandler Handler) NewOpenRootsService()
+    {
+        var handler = new CapturingHandler();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://org.test" })
+            .Build();
+        return (new OpenRootsService(new HttpClient(handler), config), handler);
+    }
+
+    private sealed class OpenRootsService(HttpClient http, IConfiguration config)
+        : ExternalDataService(http, config, new StubCredential(), NullLogger<ExternalDataService>.Instance)
+    {
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            Task.FromResult(new NonSecureRootsRead(roots.ToHashSet()));
+
+        public override Task<LiveParentRootsRead> GetLiveParentRootsAsync(
+            IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct = default) =>
+            Task.FromResult(new LiveParentRootsRead(parents.Distinct().ToDictionary(
+                p => p, _ => (IReadOnlyList<(ExternalGrantRootType Root, Guid Id)>)Array.Empty<(ExternalGrantRootType, Guid)>())));
+    }
+
     [Fact]
     public async Task EveryCollectionPage_AsksForServerPaging_AndTheFormattedValueAnnotations()
     {

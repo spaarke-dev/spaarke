@@ -128,7 +128,8 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     /// <summary>Another event under <see cref="Matter"/> (and <paramref name="alsoUnder"/>), numbered <paramref name="n"/> (review
     /// pass 2, F3). <paramref name="unreadableLink"/>: one of its root lookups could not be read (D-58).</summary>
     private static ExternalEventDto Row(
-        int n, Guid? createdByPerson = null, Guid? createdByContact = null, Guid? alsoUnder = null, bool unreadableLink = false)
+        int n, Guid? createdByPerson = null, Guid? createdByContact = null, Guid? alsoUnder = null, bool unreadableLink = false,
+        ChildRowRoots ruleRoots = default)
     {
         var matters = alsoUnder is { } other ? new[] { Matter, other } : new[] { Matter };
         return new()
@@ -143,6 +144,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             Parents = matters.Select(m => new ExternalEventParent(ExternalDataService.TodoRootKind.Matter, m, "Matter name")).ToList(),
             InvoiceLinks = Array.Empty<Guid>(),
             DeleteTarget = TargetOf(createdByPerson, createdByContact, unreadableLink, matters),
+            RuleRoots = ruleRoots, // D-58 review F1: decided on only when the delete principal is narrower (default: withheld)
         };
     }
 
@@ -1737,6 +1739,103 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             "above the limit the caller's own rows cannot be answered, so they offer no Delete; the route decides");
         rows[RowId(notMine)].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == EventSet, "no row is asked above the limit");
+    }
+
+    // ---------------------------------------------------------------------
+    // D-58 review F1 (item 1), events: the delete route's principal can be narrower than the list's (#3154: the Workforce role
+    // lacks Delete on sprk_event, so the linked contact's linked-only rights are dropped). The route then decides its live-parent
+    // step for that principal, so an event the list shows only through the linked contact is not offered for Delete.
+    // ---------------------------------------------------------------------
+
+    private static readonly Guid LinkedOnlyMatter = Guid.Parse("a0140000-0000-4000-8000-00000000e0e1");
+
+    /// <summary>A licensed user on <see cref="Matter"/> by its own grant, reading the secure <see cref="LinkedOnlyMatter"/> only
+    /// through its linked contact; the role lacks Delete on sprk_event.</summary>
+    private CallerPrincipal UserReachingTheMatterOnlyThroughTheLinkedContact()
+    {
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(
+            Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.EventTable, AccessRights.Delete);
+        _fixture.Data.NonSecureRoots = new HashSet<(ExternalGrantRootType, Guid)>(); // every root secure
+        var collaborate = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate);
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = ContactId,
+            SystemUserId = SystemUserId,
+            Email = "caller@outside.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            MatterAccess = new Dictionary<Guid, AccessRights> { [Matter] = collaborate, [LinkedOnlyMatter] = collaborate },
+            WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Matter, LinkedOnlyMatter)] = collaborate,
+            },
+            LinkedContactGrantsOpenRecords = true,
+        };
+    }
+
+    /// <summary>The production multi-root rule input of an event on <see cref="Matter"/>, regarding <paramref name="invoice"/>
+    /// (when given) whose live root is <see cref="LinkedOnlyMatter"/>.</summary>
+    private static ChildRowRoots EventRuleRoots(Guid? invoice)
+    {
+        var nil = JsonSerializer.SerializeToElement<string?>(null);
+        var row = ExternalMultiRootRule.LiveParentSelect("sprk_event").ToDictionary(c => c, _ => nil);
+        var live = new Dictionary<(string, Guid), IReadOnlyList<(ExternalGrantRootType, Guid)>>();
+        if (invoice is { } i)
+        {
+            row["_sprk_regardinginvoice_value"] = JsonSerializer.SerializeToElement(i.ToString("D"));
+            live[("sprk_invoice", i)] = new[] { (ExternalGrantRootType.Matter, LinkedOnlyMatter) };
+        }
+
+        return ChildRowRoots.Of("sprk_event", row, ExternalMultiRootRule.Stamps(null, Matter.ToString("D"), null),
+            new LiveParentRoots(live, isComplete: true, faulted: false));
+    }
+
+    [Fact]
+    public async Task RowCanDelete_ANarrowerDeletePrincipal_AnEventWhoseLiveRootItReachesOnlyThroughTheLinkedContact_IsFalse()
+    {
+        // Must fire: the caller's own event on Matter, regarding an invoice whose live root is the secure matter the caller reads
+        // only through its linked contact. Must not fire: the caller's own event on Matter alone.
+        _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        _fixture.Data.Events.Add(Row(1, SystemUserId, ruleRoots: EventRuleRoots(Invoice)));
+        _fixture.Data.Events.Add(Row(2, SystemUserId, ruleRoots: EventRuleRoots(null)));
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var (envelope, rows) = await EventListCanDeleteAsync(client);
+
+        envelope.Should().BeTrue("the caller's own grant on Matter holds Delete");
+        rows[RowId(1)].Should().BeFalse("its live root is readable only through the linked contact the delete route drops");
+        rows[RowId(2)].Should().BeTrue("filed only on the matter the caller holds by its own grant");
+    }
+
+    [Theory]
+    [InlineData(true, false)]  // must fire: the event's live root is the linked-only secure matter
+    [InlineData(false, true)]  // must not fire: the event is on Matter alone
+    public async Task Get_ANarrowerDeletePrincipal_CanDelete_FollowsTheEventsLiveRoots(bool regardingTheInvoice, bool expected)
+    {
+        _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        _fixture.Data.EventTargets[Event] = new ExternalDataService.DeleteTarget(
+            SystemUserId, null,
+            new[] { new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Matter, Matter) },
+            InvoiceLinks: Array.Empty<Guid>());
+        _fixture.Data.EventsById[Event] = new ExternalEventDto
+        {
+            SprkEventid = Event.ToString(),
+            SprkName = "Hearing",
+            SprkStatus = EventStatusCode.Open,
+            EventTypeId = EventTypeRef.Task.ToString(),
+            EventTypeName = "Task",
+            Parents = new[] { new ExternalEventParent(ExternalDataService.TodoRootKind.Matter, Matter, "Matter name") },
+            InvoiceLinks = Array.Empty<Guid>(),
+            DeleteTarget = TargetOf(SystemUserId, null, false, new[] { Matter }),
+            RuleRoots = EventRuleRoots(regardingTheInvoice ? Invoice : null),
+        };
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var get = await client.GetAsync($"/api/v1/external/events/{Event}");
+
+        get.StatusCode.Should().Be(HttpStatusCode.OK, await get.Content.ReadAsStringAsync());
+        (await Json(get)).GetProperty("canDelete").GetBoolean().Should().Be(expected);
     }
 
     [Theory]

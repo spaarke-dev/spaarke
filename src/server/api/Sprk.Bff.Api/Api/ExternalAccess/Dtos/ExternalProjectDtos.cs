@@ -245,6 +245,16 @@ public sealed class ExternalDocumentDto
     internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.DeleteTarget? DeleteTarget { get; init; }
 
     /// <summary>
+    /// D-58 (#3744) review F1: the multi-root rule input the list decided this row on (its root links and the live roots of its
+    /// other parents, <c>ExternalDataService.GetDocumentsAsync</c>), so the per-row <see cref="CanDelete"/> can decide the same
+    /// rule for the principal the delete route would hand its handler, without reading the row again. Server-side only: internal
+    /// and <see cref="JsonIgnoreAttribute"/>. The default (not set by a list read) is withheld, so the row's answer is <c>false</c>
+    /// whenever that principal differs from the list's (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ChildRowRoots RuleRoots { get; init; }
+
+    /// <summary>
     /// ebilling-r1 task 130-0 fix round 1: the invoices this row links to (<c>InvoiceLinks</c>), so the route can hide a row whose
     /// invoice the caller may not see. Server-side only: internal and <see cref="JsonIgnoreAttribute"/>, never on the wire.
     /// Task 130-0 fix round 2 (K1): null means the links were not read, and the route hides the row (fail closed by type); a row with
@@ -654,6 +664,16 @@ public sealed class ExternalEventDto
     /// </summary>
     [JsonIgnore]
     internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.DeleteTarget? DeleteTarget { get; init; }
+
+    /// <summary>
+    /// D-58 (#3744) review F1: the multi-root rule input the read decided this row on (its three root stamps and the live roots of
+    /// its other parents, <c>ExternalDataService.GetEventsAsync</c> / <c>GetEventByIdAsync</c>), so the per-row
+    /// <see cref="CanDelete"/> can decide the same rule for the principal the delete route would hand its handler. Server-side
+    /// only: internal and <see cref="JsonIgnoreAttribute"/>. The default (not set by a read) is withheld, so the row's answer is
+    /// <c>false</c> whenever that principal differs from the caller's (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ChildRowRoots RuleRoots { get; init; }
 }
 
 /// <summary>A root an event is filed under (server-side only; R4 task 014b).</summary>
