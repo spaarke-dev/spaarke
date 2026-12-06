@@ -1,7 +1,7 @@
 /**
- * Client twin of the server `OpenAiFunctionSchemaValidatorTests` rule matrix
- * (task 053 / FR-P4-04). Pins the shared rules so the client validator and
- * `src/server/api/Sprk.Bff.Api/Services/Ai/Chat/OpenAiFunctionSchemaValidator.cs`
+ * The ONE client rule-matrix test for `openAiSchemaValidator` (#3094; it used to be pinned twice, in
+ * PlaybookBuilder and ScopeConfigEditor). Mirrors the server `OpenAiFunctionSchemaValidatorTests` so the
+ * client validator and `src/server/api/Sprk.Bff.Api/Services/Ai/Chat/OpenAiFunctionSchemaValidator.cs`
  * stay in lock-step — including the EXACT G-P3 round-1 outage payload
  * (property-level `"required": true`), pinned invalid forever.
  *
@@ -12,11 +12,13 @@
 import {
   findFirstSchemaError,
   validateChipTransitionsJson,
-  validateJpsPrompt,
   validateMatchConditionsJson,
   validateOnEventBindingsJson,
   validateSchemaForAuthoring,
-} from '../schemaValidation';
+} from '../openAiSchemaValidator';
+import * as direct from '../openAiSchemaValidator';
+import * as fs from 'fs';
+import * as path from 'path';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The exact UAT outage payload (CREATE-TASK@v1 as authored before the fix)
@@ -176,30 +178,6 @@ describe('validateSchemaForAuthoring — strict layer (BA typos are errors, not 
   });
 });
 
-describe('validateJpsPrompt', () => {
-  it('accepts flat text prompts (pass-through path)', () => {
-    expect(validateJpsPrompt('Summarize the document below.')).toBeNull();
-  });
-
-  it('accepts empty', () => {
-    expect(validateJpsPrompt('')).toBeNull();
-  });
-
-  it('accepts a valid JPS document with an instruction object', () => {
-    expect(
-      validateJpsPrompt(JSON.stringify({ instruction: { role: 'You are…', task: 'Do…' }, output: { fields: [] } }))
-    ).toBeNull();
-  });
-
-  it('rejects a {-prefixed body that is not valid JSON', () => {
-    expect(validateJpsPrompt('{ "instruction": ')).toContain('not valid JSON');
-  });
-
-  it('rejects JPS JSON without an instruction object', () => {
-    expect(validateJpsPrompt('{"output":{"fields":[]}}')).toContain("'instruction' object");
-  });
-});
-
 describe('validateChipTransitionsJson — sprk_chiptransitions pinned shape', () => {
   it('accepts empty (no chips)', () => {
     expect(validateChipTransitionsJson('')).toBeNull();
@@ -276,5 +254,25 @@ describe('validateMatchConditionsJson — flat key → string | string[] predica
     const error = validateMatchConditionsJson(raw);
     expect(error).not.toBeNull();
     expect(error).toContain(fragment);
+  });
+});
+
+describe('pcf-safe entry (static: loading the whole pcf-safe barrel needs @spaarke/auth built)', () => {
+  const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
+
+  it('pcf-safe.ts re-exports every validator from this module', () => {
+    const pcfSafeSource = read('../../pcf-safe.ts');
+    const exportBlock = /export \{([^}]*)\} from '\.\/utils\/openAiSchemaValidator';/.exec(pcfSafeSource);
+    expect(exportBlock).not.toBeNull();
+    const exported = exportBlock![1]
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .sort();
+    expect(exported).toEqual(Object.keys(direct).sort());
+  });
+
+  it('the module imports nothing (no React, no Fluent, no host API), so it is React 16/17-safe', () => {
+    expect(read('../openAiSchemaValidator.ts')).not.toMatch(/^\s*import\s/m);
   });
 });
