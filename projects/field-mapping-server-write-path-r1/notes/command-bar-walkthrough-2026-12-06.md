@@ -24,7 +24,7 @@
 ## Observations to follow up
 
 - **Test Matter MCP-R2-049-TEST** (a95d1835-…) shows a different form bar: Save, Delete, Refresh, Create Event, Create Project, Create To Do, Find Similar, Playbook Library; no New Matter, Push Updates or Access. The ordinary Matter is as expected. Cause unknown (record state or enable rules); check before judging.
-- **Project form**: Upload Documents is before Create; theme r3's decision 11 meant to put it after Create. Tell theme r3.
-- **Navigator** is still on Event, Document, To Do and Communication (removed only from Matter and Project by decision 11).
-- **Document form** shows Refresh twice (bar and overflow).
+- **Project form**: Upload Documents is before Create; theme r3's decision 11 meant to put it after Create. Cause (theme r3): the generated Create menu button had no Sequence of its own, so the bar fell back to file order. Fixed on theme r3's branch (every generated menu and the Dark Mode switch carry their Sequence); it needs one more ThemeSwitch import and a Regenerate, on the owner's go. It touches no NativeCreate node.
+- **Navigator** is still on Event, Document, To Do and Communication (removed only from Matter and Project by decision 11). Not in decision 11, so it is the owner's call.
+- **Document form** shows Refresh twice (bar and overflow). Theme r3 is looking at it.
 - **Report Card list** has Refresh before Show Chart, unlike the other lists.
