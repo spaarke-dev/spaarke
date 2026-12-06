@@ -1,0 +1,494 @@
+using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Communication.Models;
+
+namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>
+/// The manual run of <see cref="EmailDocumentFilingAlignmentJob"/> (spaarkeai-word-add-in-r1 task 158 part 2C2; uac-r2 M8, M9; owner
+/// rulings 2026-12-06): <c>POST /api/admin/jobs/email-document-filing-alignment/runs</c> walks EMAIL communications in id order
+/// after <c>afterId</c>, at most <see cref="ManualMaxPerRunKey"/> per run, and for each runs the parent-only child stamp
+/// (<see cref="EmailDocumentFilingMirror.StampArchiveChildrenAsync"/>) and then the fill-empty backfill
+/// (<see cref="EmailDocumentFilingMirror.BackfillAsync"/>), in report or apply mode.
+/// </summary>
+/// <remarks>
+/// <para><b>Component justification</b> (CLAUDE.md §11). <i>Existing</i> — this job's scheduled tick (the marker retry) and
+/// <c>POST /api/admin/jobs/record-repair-pass/runs</c> (the repair pass's typed manual run). <i>Extension</i> — the generic
+/// <c>/{jobId}/trigger</c> takes no parameters and must not (every other job would receive admin-chosen values it never
+/// validated), so a mode and a resume point need a typed route like the repair pass's; the backfill is the mirror's own entry, so
+/// the job is where its caller already lives and no second job or file surface is made. <i>Cost of doing nothing</i> — the
+/// documents of communications filed before E-1 stay filed to nothing, and nobody can see what a backfill would do (the external
+/// plane, the restamp, the owner and the container) before it is run.</para>
+/// <para><b>Report mode writes nothing.</b> Neither this class nor the mirror entries it calls write a document, a marker or an
+/// index job when <c>apply</c> is false; the run only adds Dataverse READS (the enrichment) to the mirror's. Every id in the result
+/// is an id: no name, address or file name.</para>
+/// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/>): <c>mode</c>, <c>afterId</c>, <c>resumeAfter</c> (the last
+/// communication covered), <c>passComplete</c> (the listing ended before the cap), the C-level <c>skips</c>, the <c>stamp</c> and
+/// <c>backfill</c> totals, the <c>enrichment</c> totals with the definitions they use, and <c>communications</c> with each
+/// document's decision and findings. The caller loops <c>afterId</c> = <c>resumeAfter</c> until <c>passComplete</c>.</para>
+/// <para><b>The emergency stop</b> (<see cref="WritesEnabledKey"/> = false) also refuses an apply: the route answers 409, and the
+/// job fails an apply run that reaches it, so a stopped system is stopped for every writer of this job.</para>
+/// </remarks>
+public sealed partial class EmailDocumentFilingAlignmentJob
+{
+    /// <summary>Communications one manual run covers (<c>EmailDocumentFilingAlignment__ManualMaxPerRun</c>).</summary>
+    public const string ManualMaxPerRunKey = "EmailDocumentFilingAlignment:ManualMaxPerRun";
+
+    internal const int DefaultManualMaxPerRun = 200;
+
+    /// <summary>The most communications one manual run covers, whatever is configured (each pass reads up to 500 documents).</summary>
+    internal const int ManualMaxPerRunCeiling = 1000;
+
+    private const string CommunicationTypeColumn = "sprk_communicationtype";
+
+    /// <summary>The definitions the run's enrichment counts use, written into every result so a report is self-explanatory.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> Definitions = new Dictionary<string, string>
+    {
+        ["externalPath"] = "A document counts as having an external path when ANY record its write sets has one: a matter, project "
+            + "or work assignment with at least one ACTIVE sprk_externalrecordaccess grant, or a service request whose requester "
+            + "(sprk_requestedby) holds at least one active external grant. Contacts store no is-external flag (the flag is on the "
+            + "system user), so holding an active grant is what makes a contact external here.",
+        ["restricted"] = "The code holds NO Restricted veto: the mirror and the document write path write a document whatever its "
+            + "target's Access Permission is. restrictedTarget only counts documents whose written records hold sprk_accesspermission "
+            + "= Restricted (100000002), as information.",
+        ["container"] = "crossSecureContainer counts documents whose new filing resolves (RecordContainerResolver, Dataverse reads "
+            + "only) to a SECURE container other than the drive the file sits in now (sprk_graphdriveid). willRelocate counts every "
+            + "document whose target container differs from that drive, secure or not (it includes crossSecureContainer); the file "
+            + "is moved later by DocumentContainerRelocator, not by the backfill. containerUndecided: the container could not be "
+            + "decided. noFile: the document records no drive.",
+    };
+
+    /// <summary>
+    /// The manual run this context carries, or <see langword="null"/> for the scheduled tick. Only a
+    /// <see cref="JobRunTrigger.ManualAdmin"/> run whose parameters hold a <see cref="EmailDocumentFilingManualRun"/> instance (built
+    /// by the admin route through its validation) under <see cref="EmailDocumentFilingManualRun.ParameterKey"/> is manual.
+    /// </summary>
+    internal static EmailDocumentFilingManualRun? ManualRunOf(JobRunContext context) =>
+        context.Trigger == JobRunTrigger.ManualAdmin
+        && context.Parameters is { } parameters
+        && parameters.TryGetValue(EmailDocumentFilingManualRun.ParameterKey, out var value)
+        && value is EmailDocumentFilingManualRun run
+            ? run
+            : null;
+
+    private async Task<JobRunResult> ExecuteManualAsync(EmailDocumentFilingManualRun run, JobRunContext context, CancellationToken cancellationToken)
+    {
+        var started = _timeProvider.GetTimestamp();
+        var writesAllowed = !bool.TryParse(_configuration[WritesEnabledKey], out var enabled) || enabled;
+        var apply = run.Mode == EmailDocumentFilingRunMode.Apply;
+        var configuredCap = PositiveInt(_configuration[ManualMaxPerRunKey], DefaultManualMaxPerRun);
+        var cap = Math.Min(configuredCap, ManualMaxPerRunCeiling);
+        var report = new ManualReport();
+        var problems = new List<string>();
+        var status = StatusOk;
+
+        if (apply && !writesAllowed)
+        {
+            status = StatusError;
+            problems.Add($"An apply run was refused: {WritesEnabledKey} is false (the emergency stop). Nothing was read or written.");
+            _logger.LogWarning("{Prefix} A manual apply run was refused: the emergency stop is on. runId={RunId} correlationId={CorrelationId}",
+                LogPrefix, context.RunId, context.CorrelationId);
+        }
+        else
+        {
+            try
+            {
+                await RunManualAsync(run, apply, cap, report, problems, context, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                status = StatusCancelled;
+                problems.Add("Cancelled before the run finished.");
+            }
+            catch (Exception ex)
+            {
+                status = StatusError;
+                problems.Add(ex.Message);
+                _logger.LogError(ex, "{Prefix} Manual run failed. correlationId={CorrelationId}", LogPrefix, context.CorrelationId);
+            }
+        }
+
+        if (status == StatusOk)
+        {
+            if (report.EnumerationFailed)
+                status = StatusError;
+            else if (report.Failed.Count > 0 || report.ListingTooLarge > 0 || report.StampListingTooLarge > 0)
+                status = StatusPartial;
+        }
+
+        var duration = _timeProvider.GetElapsedTime(started);
+        var mode = apply ? "apply" : "report";
+        _logger.Log(
+            status != StatusOk ? LogLevel.Warning : LogLevel.Information,
+            "{Prefix} manual heartbeat status={Status} mode={Mode} examined={Examined} failed={Failed} passComplete={PassComplete} "
+            + "filled={Filled} wouldFill={WouldFill} reshaped={Reshaped} wouldReshape={WouldReshape} stamped={Stamped} wouldStamp={WouldStamp} "
+            + "durationMs={DurationMs} runId={RunId} correlationId={CorrelationId}",
+            LogPrefix, status, mode, report.Examined, report.Failed.Count, report.PassComplete,
+            report.Backfill.Filled, report.Backfill.WouldFill, report.Backfill.Reshaped, report.Backfill.WouldReshape,
+            report.Stamp.Stamped, report.Stamp.WouldStamp, (long)duration.TotalMilliseconds, context.RunId, context.CorrelationId);
+
+        return new JobRunResult(
+            Success: status == StatusOk,
+            ErrorMessage: problems.Count > 0 ? string.Join(" ", problems) : null,
+            ProcessedItems: report.Examined,
+            Duration: duration,
+            ResultJson: JsonSerializer.Serialize(
+                new
+                {
+                    status,
+                    mode,
+                    manual = true,
+                    writesEnabled = writesAllowed,
+                    afterId = run.AfterId,
+                    resumeAfter = report.EndAt,
+                    passComplete = report.PassComplete,
+                    enumerationFailed = report.EnumerationFailed,
+                    cap = new { configured = configuredCap, effective = cap, clamped = configuredCap > cap },
+                    examined = report.Examined,
+                    failed = report.Failed.Count,
+                    failedCommunications = report.Failed,
+                    skips = new
+                    {
+                        suggested = report.Suggested,
+                        notEmail = report.NotEmail,
+                        submission = report.Submission,
+                        marker = report.Marker,
+                        listingTooLarge = report.ListingTooLarge,
+                    },
+                    stamp = new
+                    {
+                        stamped = report.Stamp.Stamped,
+                        wouldStamp = report.Stamp.WouldStamp,
+                        conflict = report.Stamp.Conflict,
+                        failed = report.Stamp.Failed,
+                        skippedSubmission = report.StampSkippedSubmission,
+                        listingTooLarge = report.StampListingTooLarge,
+                    },
+                    backfill = new
+                    {
+                        filled = report.Backfill.Filled,
+                        wouldFill = report.Backfill.WouldFill,
+                        reshaped = report.Backfill.Reshaped,
+                        wouldReshape = report.Backfill.WouldReshape,
+                        leftEqual = report.Backfill.LeftEqual,
+                        leftFiled = report.Backfill.LeftFiled,
+                        linkedOnly = report.Backfill.LinkedOnly,
+                        heldSecureExit = report.Backfill.HeldSecureExit,
+                        conflict = report.Backfill.Conflict,
+                        failed = report.Backfill.Failed,
+                        indexRefreshesPending = report.IndexRefreshesPending,
+                    },
+                    enrichment = new
+                    {
+                        external = report.External,
+                        externalUnknown = report.ExternalUnknown,
+                        restrictedTarget = report.RestrictedTarget,
+                        restrictedUnknown = report.RestrictedUnknown,
+                        crossSecureContainer = report.CrossSecureContainer,
+                        willRelocate = report.WillRelocate,
+                        containerUndecided = report.ContainerUndecided,
+                        noFile = report.NoFile,
+                        definitions = Definitions,
+                    },
+                    communications = report.Communications,
+                },
+                ResultJsonOptions));
+    }
+
+    private async Task RunManualAsync(
+        EmailDocumentFilingManualRun run, bool apply, int cap, ManualReport report, List<string> problems, JobRunContext context,
+        CancellationToken ct)
+    {
+        // The run's own scope holds the enrichment (one read per record and contact for the whole run); each communication gets a
+        // scope of its own for the Scoped mirror, as the tick's retry does.
+        using var runScope = _scopeFactory.CreateScope();
+        IReadOnlyList<Entity> listed;
+        EmailDocumentBackfillEnrichment enrichment;
+        try
+        {
+            var entityService = runScope.ServiceProvider.GetRequiredService<IGenericEntityService>();
+            enrichment = runScope.ServiceProvider.GetRequiredService<EmailDocumentBackfillEnrichment>();
+            listed = (await entityService.RetrieveMultipleAsync(BuildEmailQuery(run.AfterId, cap), ct).ConfigureAwait(false)).Entities;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            report.EnumerationFailed = true;
+            problems.Add($"The email communications could not be read ({ex.Message}).");
+            _logger.LogError(ex, "{Prefix} The email communications could not be read; the manual run is FAILED. correlationId={CorrelationId}",
+                LogPrefix, context.CorrelationId);
+            return;
+        }
+
+        foreach (var communication in listed)
+        {
+            ct.ThrowIfCancellationRequested();
+            report.Examined++;
+            report.EndAt = communication.Id;
+            ArchiveChildStampResult? stamp = null;
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var mirror = scope.ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
+                stamp = await mirror.StampArchiveChildrenAsync(communication.Id, apply, ct).ConfigureAwait(false);
+                var backfill = await mirror.BackfillAsync(communication.Id, apply, ct).ConfigureAwait(false);
+                var enriched = await enrichment.EnrichAsync(backfill, ct).ConfigureAwait(false);
+                report.Add(communication.Id, stamp, backfill, enriched);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Counted and named; the next run (or this one's resume) looks again. Nothing is half-reported for C.
+                report.Failed.Add(communication.Id);
+
+                // The stamp may already have written: never lose what was done for C.
+                if (stamp is not null)
+                {
+                    report.Add(communication.Id, stamp, new EmailDocumentBackfillResult { CommunicationId = communication.Id, Applied = apply },
+                        new Dictionary<Guid, EmailDocumentEnrichment>());
+                }
+
+                _logger.LogWarning(ex, "{Prefix} Manual run: communication {CommunicationId} faulted and is counted as failed. correlationId={CorrelationId}",
+                    LogPrefix, communication.Id, context.CorrelationId);
+            }
+        }
+
+        report.PassComplete = listed.Count < cap;
+    }
+
+    /// <summary>The next <paramref name="take"/> EMAIL communications after <paramref name="after"/>, in id order.</summary>
+    internal static QueryExpression BuildEmailQuery(Guid? after, int take)
+    {
+        var query = new QueryExpression(CommunicationTable)
+        {
+            ColumnSet = new ColumnSet(CommunicationTypeColumn),
+            TopCount = take,
+        };
+        query.Criteria.AddCondition(CommunicationTypeColumn, ConditionOperator.Equal, (int)CommunicationType.Email);
+        if (after is { } cursor)
+            query.Criteria.AddCondition(CommunicationPk, ConditionOperator.GreaterThan, cursor);
+
+        query.AddOrder(CommunicationPk, OrderType.Ascending);
+        return query;
+    }
+
+    private static string Camel(Enum value)
+    {
+        var name = value.ToString();
+        return char.ToLowerInvariant(name[0]) + name[1..];
+    }
+
+    /// <summary>One manual run's tallies and per-communication detail (ids and flags only).</summary>
+    private sealed class ManualReport
+    {
+        public Guid? EndAt { get; set; }
+
+        public bool PassComplete { get; set; }
+
+        public bool EnumerationFailed { get; set; }
+
+        public int Examined { get; set; }
+
+        public List<Guid> Failed { get; } = [];
+
+        public int Suggested { get; private set; }
+
+        public int NotEmail { get; private set; }
+
+        public int Submission { get; private set; }
+
+        public int Marker { get; private set; }
+
+        public int ListingTooLarge { get; private set; }
+
+        public int StampSkippedSubmission { get; private set; }
+
+        public int StampListingTooLarge { get; private set; }
+
+        public int IndexRefreshesPending { get; private set; }
+
+        public int External { get; private set; }
+
+        public int ExternalUnknown { get; private set; }
+
+        public int RestrictedTarget { get; private set; }
+
+        public int RestrictedUnknown { get; private set; }
+
+        public int CrossSecureContainer { get; private set; }
+
+        public int WillRelocate { get; private set; }
+
+        public int ContainerUndecided { get; private set; }
+
+        public int NoFile { get; private set; }
+
+        public List<object> Communications { get; } = [];
+
+        /// <summary>The sums of the communications' stamp results (the counts come from each result's own documents).</summary>
+        public StampTotals Stamp { get; } = new();
+
+        public BackfillTotals Backfill { get; } = new();
+
+        public void Add(
+            Guid communicationId, ArchiveChildStampResult stamp, EmailDocumentBackfillResult backfill,
+            IReadOnlyDictionary<Guid, EmailDocumentEnrichment> enriched)
+        {
+            Stamp.Add(stamp);
+            if (stamp.Skipped == BackfillSkipReason.Submission)
+                StampSkippedSubmission++;
+            if (stamp.ListingTooLarge)
+                StampListingTooLarge++;
+
+            switch (backfill.Skipped)
+            {
+                case BackfillSkipReason.Suggested:
+                    Suggested++;
+                    break;
+                case BackfillSkipReason.NotEmail:
+                    NotEmail++;
+                    break;
+                case BackfillSkipReason.Submission:
+                    Submission++;
+                    break;
+                case BackfillSkipReason.Marker:
+                    Marker++;
+                    break;
+            }
+
+            if (backfill.ListingTooLarge)
+                ListingTooLarge++;
+
+            Backfill.Add(backfill);
+            IndexRefreshesPending += backfill.IndexRefreshesPending;
+            foreach (var enrichment in enriched.Values)
+            {
+                if (enrichment.External == true)
+                    External++;
+                else if (enrichment.External is null)
+                    ExternalUnknown++;
+
+                if (enrichment.RestrictedTarget == true)
+                    RestrictedTarget++;
+                else if (enrichment.RestrictedTarget is null)
+                    RestrictedUnknown++;
+
+                switch (enrichment.Container)
+                {
+                    case DocumentContainerFinding.RelocatesToSecure:
+                        CrossSecureContainer++;
+                        WillRelocate++;
+                        break;
+                    case DocumentContainerFinding.Relocates:
+                        WillRelocate++;
+                        break;
+                    case DocumentContainerFinding.Undecided:
+                        ContainerUndecided++;
+                        break;
+                    case DocumentContainerFinding.NoFile:
+                        NoFile++;
+                        break;
+                }
+            }
+
+            // A communication with nothing to say (no skip, no document, no stamp) is not listed: its id is in no list.
+            if (stamp.Documents.Count == 0 && backfill.Documents.Count == 0 && stamp.Skipped == BackfillSkipReason.None
+                && backfill.Skipped == BackfillSkipReason.None && !backfill.ListingTooLarge && !stamp.ListingTooLarge)
+            {
+                return;
+            }
+
+            Communications.Add(new
+            {
+                id = communicationId,
+                skipped = backfill.Skipped == BackfillSkipReason.None ? null : Camel(backfill.Skipped),
+                stampSkipped = stamp.Skipped == BackfillSkipReason.None ? null : Camel(stamp.Skipped),
+                listingTooLarge = backfill.ListingTooLarge || stamp.ListingTooLarge ? true : (bool?)null,
+                targets = backfill.Targets.Select(t => new { column = t.Column, table = t.Table, record = t.RecordId }).ToArray(),
+                stamp = stamp.Documents.Select(d => new { id = d.DocumentId, outcome = Camel(d.Outcome) }).ToArray(),
+                documents = backfill.Documents.Select(d => DocumentJson(d, enriched.GetValueOrDefault(d.DocumentId))).ToArray(),
+            });
+        }
+
+        private static object DocumentJson(EmailDocumentBackfillFact d, EmailDocumentEnrichment? e)
+        {
+            if (d.ColumnsChanged.Count == 0 && e is null)
+                return new { id = d.DocumentId, @class = Camel(d.Class), outcome = Camel(d.Outcome) };
+
+            return new
+            {
+                id = d.DocumentId,
+                @class = Camel(d.Class),
+                outcome = Camel(d.Outcome),
+                eml = d.IsEml,
+                table = d.TargetTable,
+                record = d.TargetRecordId,
+                column = d.TargetColumn,
+                columns = d.ColumnsChanged,
+                setsRelatedServiceRequest = d.SetsRelatedServiceRequest,
+                owner = Camel(d.OwnerChange),
+                externalColumns = e?.ExternalColumns,
+                external = e?.External,
+                restrictedTarget = e?.RestrictedTarget,
+                container = e is null ? null : Camel(e.Container),
+            };
+        }
+    }
+
+    private sealed class StampTotals
+    {
+        public int Stamped { get; private set; }
+
+        public int WouldStamp { get; private set; }
+
+        public int Conflict { get; private set; }
+
+        public int Failed { get; private set; }
+
+        public void Add(ArchiveChildStampResult result)
+        {
+            Stamped += result.Stamped;
+            WouldStamp += result.WouldStamp;
+            Conflict += result.Conflict;
+            Failed += result.Failed;
+        }
+    }
+
+    private sealed class BackfillTotals
+    {
+        public int Filled { get; private set; }
+
+        public int WouldFill { get; private set; }
+
+        public int Reshaped { get; private set; }
+
+        public int WouldReshape { get; private set; }
+
+        public int LeftEqual { get; private set; }
+
+        public int LeftFiled { get; private set; }
+
+        public int LinkedOnly { get; private set; }
+
+        public int HeldSecureExit { get; private set; }
+
+        public int Conflict { get; private set; }
+
+        public int Failed { get; private set; }
+
+        public void Add(EmailDocumentBackfillResult result)
+        {
+            Filled += result.Filled;
+            WouldFill += result.WouldFill;
+            Reshaped += result.Reshaped;
+            WouldReshape += result.WouldReshape;
+            LeftEqual += result.LeftEqual;
+            LeftFiled += result.LeftFiled;
+            LinkedOnly += result.LinkedOnly;
+            HeldSecureExit += result.HeldSecureExit;
+            Conflict += result.Conflict;
+            Failed += result.Failed;
+        }
+    }
+}

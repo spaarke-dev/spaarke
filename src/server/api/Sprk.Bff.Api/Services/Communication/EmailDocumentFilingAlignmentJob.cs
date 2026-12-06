@@ -37,7 +37,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <see cref="MaxListedIds"/> in the log and the report): the retry has not cleared it in that long, so a person should look.</para>
 /// <para><b>Emergency stop.</b> <see cref="WritesEnabledKey"/> (default <c>true</c>): when it is <c>false</c> the run only
 /// reports — it lists and classifies the markers by reading them and calls nothing that writes.</para>
-/// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/>, ids and counts only): <c>examined</c>, <c>retried</c> (the mirror
+/// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/> of the scheduled tick, ids and counts only): <c>examined</c>, <c>retried</c> (the mirror
 /// was run), <c>aligned</c> (no marker left on C), <c>stillPending</c> (the marker stays, valid), <c>invalid</c> (invalid or
 /// overflow marker), <c>stale</c> (an old marker the run did not clear), and <c>failed</c> (the retry threw, so C's state is unknown; counted apart from
 /// <c>stillPending</c> so a fault is never read as an ordinary pending marker). In report mode <c>retried</c> and
@@ -50,11 +50,11 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// is the retry. Rule 5: one heartbeat per attempt. Rule 6: <c>AddScheduledJob</c> in <c>CommunicationModule</c>, beside the
 /// mirror.</para>
 /// <para><b>Placement</b> (ADR-052; CLAUDE.md §10): in the BFF on the in-process scheduler — a BFF-owned marker on a BFF-owned
-/// column, written by the BFF identity, low volume (markers exist only after an unfinished re-file). No new package, store,
-/// host or endpoint (the manual run route is task 158's later part). It lists through the app-only
+/// column, written by the BFF identity, low volume (markers exist only after an unfinished re-file). No new package, store
+/// or host; the manual run route is described with the manual run (<c>EmailDocumentFilingAlignmentJob.ManualRun.cs</c>). It lists through the app-only
 /// <see cref="IGenericEntityService"/> and takes the mirror from a scope of its own per communication (the mirror is Scoped).</para>
 /// </remarks>
-public sealed class EmailDocumentFilingAlignmentJob : IScheduledJob
+public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
 {
     /// <summary>Stable job id — the admin trigger, status and history routes (and task 158's manual run route) key off it.</summary>
     public const string JobIdConstant = "email-document-filing-alignment";
@@ -133,6 +133,18 @@ public sealed class EmailDocumentFilingAlignmentJob : IScheduledJob
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+
+        // Task 158 part 2C2: an administrator's manual run (the typed route's value) is the backfill pass, not the marker retry.
+        if (ManualRunOf(context) is { } manual)
+            return await ExecuteManualAsync(manual, context, cancellationToken).ConfigureAwait(false);
+
+        if (context.Parameters?.ContainsKey(EmailDocumentFilingManualRun.ParameterKey) == true)
+        {
+            _logger.LogWarning(
+                "{Prefix} The run's {Key} parameter was not used: a manual run starts only from the admin route, as a manual run. "
+                + "This run is the scheduled retry. trigger={Trigger} correlationId={CorrelationId}",
+                LogPrefix, EmailDocumentFilingManualRun.ParameterKey, context.Trigger, context.CorrelationId);
+        }
 
         var started = _timeProvider.GetTimestamp();
         var writes = !bool.TryParse(_configuration[WritesEnabledKey], out var enabled) || enabled;

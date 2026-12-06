@@ -1,0 +1,319 @@
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse;
+
+namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>Where a backfilled document's file sits against the container its new filing belongs in (task 158 part 2C2).</summary>
+internal enum DocumentContainerFinding
+{
+    /// <summary>The target container is the drive the file sits in now: nothing moves.</summary>
+    Stays,
+
+    /// <summary>The target container is another, non-secure container: the relocator will move the file after the write.</summary>
+    Relocates,
+
+    /// <summary>The target resolves to a SECURE container other than the drive the file sits in: the file will cross into it. The
+    /// task's escalation trigger.</summary>
+    RelocatesToSecure,
+
+    /// <summary>The target container could not be decided (two different secure containers, a refusal, or a read that failed).</summary>
+    Undecided,
+
+    /// <summary>The document records no drive: there is no file to move.</summary>
+    NoFile,
+}
+
+/// <summary>What one filled or reshaped document's new filing means for the external plane, Access Permission and its file
+/// (ids and flags only).</summary>
+/// <param name="ExternalColumns">The columns the write sets whose record has an external path today.</param>
+/// <param name="External"><see langword="true"/>: at least one such record. <see langword="null"/>: a record's path could not be
+/// read, so it is not known.</param>
+/// <param name="RestrictedTarget">A record the write files the document to is Restricted (<see langword="null"/>: not readable).</param>
+/// <param name="Container">Where the file stands against the target container.</param>
+internal sealed record EmailDocumentEnrichment(
+    IReadOnlyList<string> ExternalColumns,
+    bool? External,
+    bool? RestrictedTarget,
+    DocumentContainerFinding Container);
+
+/// <summary>The Dataverse reads the enrichment makes, as delegates so a test stands its own records behind them.</summary>
+internal sealed record EmailDocumentEnrichmentSources(
+    Func<ExternalGrantRootType, Guid, CancellationToken, Task<bool>> HasActiveGrantOnRoot,
+    Func<Guid, CancellationToken, Task<Guid?>> RequesterOfServiceRequest,
+    Func<Guid, CancellationToken, Task<bool>> ContactHasActiveGrant,
+    Func<string, Guid, CancellationToken, Task<ContainerDecision>> ContainerOf,
+    Func<string, Guid, CancellationToken, Task<int?>> AccessPermissionOf);
+
+/// <summary>
+/// spaarkeai-word-add-in-r1 task 158 part 2C2 (spa-r4 items b and c, the POML's escalation trigger): what the records a backfill
+/// would file documents to mean — an external path, a Restricted Access Permission, a secure container — computed in the BFF,
+/// read-only, ids and flags only. One instance serves one run: each record and each contact is read once.
+/// </summary>
+/// <remarks>
+/// <para><b>External path</b> (one definition, written into every report). A record has an external path when (a) it is a matter,
+/// project or work assignment with at least one ACTIVE <c>sprk_externalrecordaccess</c> grant
+/// (<c>ExternalGrantLifecycle.QueryActiveRowsForRootAsync</c>, top 1), or (b) it is a service request whose requester
+/// (<c>ExternalDataService.GetServiceRequestRequesterAsync</c>, <c>sprk_requestedby</c>) holds at least one active external grant
+/// (<c>ExternalGrantLifecycle.QueryActiveRowsForContactAsync</c>, top 1). A contact stores no "is external" flag (the flag is on the
+/// system user), so holding an active grant IS what makes a contact external here. A document counts when ANY record its write sets
+/// — its governing record in the direct column or a record in a <c>sprk_related*</c> column — has such a path. An invoice, an event,
+/// an organization or a contact is no grant root and has none.</para>
+/// <para><b>Restricted.</b> The mirror and the document write path hold NO Restricted veto (a document filed to a Restricted record
+/// is written like any other; only <c>Follows</c> decides which documents move). The report only COUNTS the documents whose written
+/// records hold <c>sprk_accesspermission</c> = Restricted, as information.</para>
+/// <para><b>Container.</b> The container the new filing belongs in is <c>RecordContainerResolver.ResolveForRecordAsync</c> over the
+/// records the write sets that are ownership parents (a secure one wins; two different secure ones are undecided; with none secure,
+/// the governing record's fallback container). It is compared with the document's current <c>sprk_graphdriveid</c>. The file itself is
+/// moved later by <c>DocumentContainerRelocator</c>, not by the backfill. Dataverse reads only; a resolution that cannot be decided is
+/// <see cref="DocumentContainerFinding.Undecided"/>.</para>
+/// <para>Component Justification (CLAUDE.md §11): (1) Existing — <c>ExternalGrantLifecycle</c>, <c>ExternalDataService</c> and
+/// <c>RecordContainerResolver</c> each answer one of the questions for one record. (2) Extension — none of them takes a document, a
+/// run or a cache, and putting a run-shaped reader in any of them would give an external-access or resolver file a mirror-report
+/// concern; this class only asks them, once per record, and adds no read of its own except the Restricted flag. (3) Cost of doing
+/// nothing — spa-r4 cannot size the external plane's exposure and uac-r2's escalation trigger (a file crossing into a secure
+/// container) is invisible before an Apply.</para>
+/// </remarks>
+internal sealed class EmailDocumentBackfillEnrichment
+{
+    private readonly EmailDocumentEnrichmentSources _sources;
+    private readonly ILogger<EmailDocumentBackfillEnrichment> _logger;
+    private readonly Dictionary<(string Table, Guid Id), Task<Read<bool?>>> _externalByRecord = new();
+    private readonly Dictionary<Guid, Task<Read<bool>>> _externalByContact = new();
+    private readonly Dictionary<(string Table, Guid Id), Task<Read<int?>>> _accessByRecord = new();
+    private readonly Dictionary<(string Table, Guid Id), Task<Read<ContainerDecision>>> _containerByRecord = new();
+
+    /// <summary>What one read answered: <paramref name="Known"/> false = it threw (logged), so nothing is known.</summary>
+    private readonly record struct Read<T>(bool Known, T Value);
+
+    internal EmailDocumentBackfillEnrichment(EmailDocumentEnrichmentSources sources, ILogger<EmailDocumentBackfillEnrichment> logger)
+    {
+        _sources = sources ?? throw new ArgumentNullException(nameof(sources));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>The production reads: the external grant table, the service request's requester, the container resolver and the
+    /// record's stored Access Permission.</summary>
+    public EmailDocumentBackfillEnrichment(
+        DataverseWebApiClient dataverse,
+        ExternalDataService external,
+        RecordContainerResolver containers,
+        IGenericEntityService appOnly,
+        ILogger<EmailDocumentBackfillEnrichment> logger)
+        : this(Production(dataverse, external, containers, appOnly), logger)
+    {
+    }
+
+    private static EmailDocumentEnrichmentSources Production(
+        DataverseWebApiClient dataverse, ExternalDataService external, RecordContainerResolver containers, IGenericEntityService appOnly)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(external);
+        ArgumentNullException.ThrowIfNull(containers);
+        ArgumentNullException.ThrowIfNull(appOnly);
+        return new EmailDocumentEnrichmentSources(
+            async (root, id, ct) => (await ExternalGrantLifecycle.QueryActiveRowsForRootAsync(dataverse, root, id, top: 1, ct).ConfigureAwait(false)).Count > 0,
+            (serviceRequest, ct) => external.GetServiceRequestRequesterAsync(serviceRequest, ct),
+            async (contact, ct) => (await ExternalGrantLifecycle.QueryActiveRowsForContactAsync(dataverse, contact, top: 1, ct).ConfigureAwait(false)).Count > 0,
+            (table, id, ct) => containers.ResolveForRecordAsync(table, id, ct),
+            async (table, id, ct) =>
+            {
+                var row = await appOnly.RetrieveAsync(table, id, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+                return row.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+            });
+    }
+
+    /// <summary>
+    /// What the written records of every document that the backfill filled or reshaped (applied or would) mean. A document the
+    /// backfill left, skipped or could not write is not enriched.
+    /// </summary>
+    internal async Task<IReadOnlyDictionary<Guid, EmailDocumentEnrichment>> EnrichAsync(
+        EmailDocumentBackfillResult backfill, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(backfill);
+        var result = new Dictionary<Guid, EmailDocumentEnrichment>();
+        foreach (var document in backfill.Documents.Where(d => IsFillOrReshape(d.Outcome)))
+        {
+            ct.ThrowIfCancellationRequested();
+            var written = backfill.Targets.Where(t => document.ColumnsChanged.Contains(t.Column, StringComparer.Ordinal)).ToArray();
+            result[document.DocumentId] = await EnrichOneAsync(document, written, ct).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private static bool IsFillOrReshape(BackfillDocumentOutcome outcome) =>
+        outcome is BackfillDocumentOutcome.Filled or BackfillDocumentOutcome.WouldFill
+            or BackfillDocumentOutcome.Reshaped or BackfillDocumentOutcome.WouldReshape;
+
+    private async Task<EmailDocumentEnrichment> EnrichOneAsync(
+        EmailDocumentBackfillFact document, IReadOnlyList<BackfillTargetRecord> written, CancellationToken ct)
+    {
+        var externalColumns = new List<string>();
+        var externalUnknown = false;
+        var restricted = false;
+        var restrictedUnknown = false;
+        foreach (var target in written)
+        {
+            switch (await HasExternalPathAsync(target.Table, target.RecordId, ct).ConfigureAwait(false))
+            {
+                case true:
+                    externalColumns.Add(target.Column);
+                    break;
+                case null:
+                    externalUnknown = true;
+                    break;
+            }
+
+            switch (await AccessPermissionOfAsync(target.Table, target.RecordId, ct).ConfigureAwait(false))
+            {
+                case InheritedAccessPermission.Restricted:
+                    restricted = true;
+                    break;
+                case null:
+                    restrictedUnknown = true;
+                    break;
+            }
+        }
+
+        return new EmailDocumentEnrichment(
+            externalColumns,
+            External: externalColumns.Count > 0 ? true : externalUnknown ? null : false,
+            RestrictedTarget: restricted ? true : restrictedUnknown ? null : false,
+            await ContainerFindingAsync(document, written, ct).ConfigureAwait(false));
+    }
+
+    private async Task<bool?> HasExternalPathAsync(string table, Guid id, CancellationToken ct)
+    {
+        var read = await Cached(_externalByRecord, (table.Trim().ToLowerInvariant(), id), async () =>
+        {
+            if (TryRootType(table, out var root))
+                return (bool?)await _sources.HasActiveGrantOnRoot(root, id, ct).ConfigureAwait(false);
+
+            if (!string.Equals(table, "sprk_servicerequest", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var requester = await _sources.RequesterOfServiceRequest(id, ct).ConfigureAwait(false);
+            if (requester is not { } contact || contact == Guid.Empty)
+                return false;
+
+            // A requester whose grants could not be read leaves the request's path unknown, never "none".
+            var grants = await Cached(_externalByContact, contact, () => _sources.ContactHasActiveGrant(contact, ct), "contact grants", contact)
+                .ConfigureAwait(false);
+            return grants.Known ? grants.Value : null;
+        }, "external path", id).ConfigureAwait(false);
+        return read.Known ? read.Value : null;
+    }
+
+    private async Task<int?> AccessPermissionOfAsync(string table, Guid id, CancellationToken ct)
+    {
+        var read = await Cached(_accessByRecord, (table.Trim().ToLowerInvariant(), id), () => _sources.AccessPermissionOf(table, id, ct),
+            "access permission", id).ConfigureAwait(false);
+
+        // A record that holds no value is Standard (the stored column is empty until a narrowing is set); only a failed read is "not known".
+        return read.Known ? read.Value ?? InheritedAccessPermission.Standard : null;
+    }
+
+    private async Task<ContainerDecision?> ContainerOfAsync(string table, Guid id, CancellationToken ct)
+    {
+        var read = await Cached(_containerByRecord, (table.Trim().ToLowerInvariant(), id), () => _sources.ContainerOf(table, id, ct),
+            "container", id).ConfigureAwait(false);
+        return read.Known ? read.Value : null;
+    }
+
+    /// <summary>One read per key per run; a read that throws is logged (the id only) and answers "not known".</summary>
+    private Task<Read<TValue>> Cached<TKey, TValue>(
+        Dictionary<TKey, Task<Read<TValue>>> cache, TKey key, Func<Task<TValue>> read, string what, Guid id)
+        where TKey : notnull
+    {
+        if (cache.TryGetValue(key, out var held))
+            return held;
+
+        return cache[key] = ReadAsync(read, what, id);
+    }
+
+    private async Task<Read<TValue>> ReadAsync<TValue>(Func<Task<TValue>> read, string what, Guid id)
+    {
+        try
+        {
+            return new Read<TValue>(true, await read().ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Email-document backfill report: the {What} of record or contact {Id} could not be read; reported as not known.",
+                what, id);
+            return new Read<TValue>(false, default!);
+        }
+    }
+
+    private static bool TryRootType(string table, out ExternalGrantRootType root)
+    {
+        switch (table.Trim().ToLowerInvariant())
+        {
+            case "sprk_matter":
+                root = ExternalGrantRootType.Matter;
+                return true;
+            case "sprk_project":
+                root = ExternalGrantRootType.Project;
+                return true;
+            case "sprk_workassignment":
+                root = ExternalGrantRootType.WorkAssignment;
+                return true;
+            default:
+                root = default;
+                return false;
+        }
+    }
+
+    private async Task<DocumentContainerFinding> ContainerFindingAsync(
+        EmailDocumentBackfillFact document, IReadOnlyList<BackfillTargetRecord> written, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(document.GraphDriveId))
+            return DocumentContainerFinding.NoFile;
+
+        var secure = new HashSet<string>(StringComparer.Ordinal);
+        string? fallback = null;
+        foreach (var target in written)
+        {
+            var governing = target.RecordId == document.TargetRecordId
+                            && string.Equals(target.Table, document.TargetTable, StringComparison.OrdinalIgnoreCase);
+            if (!governing && !RecordOwnershipResolver.IsOwnershipParent(target.Table))
+                continue;
+
+            if (await ContainerOfAsync(target.Table, target.RecordId, ct).ConfigureAwait(false) is not { } decision)
+                return DocumentContainerFinding.Undecided;
+
+            switch (decision.Outcome)
+            {
+                case ContainerDecisionOutcome.ResolvedSecure when !string.IsNullOrWhiteSpace(decision.ContainerId):
+                    secure.Add(decision.ContainerId.Trim());
+                    break;
+                case ContainerDecisionOutcome.ResolvedFallback when governing && !string.IsNullOrWhiteSpace(decision.ContainerId):
+                    fallback = decision.ContainerId.Trim();
+                    break;
+                default:
+                    // A refusal, or no container for a record that has to have one: never guessed.
+                    if (governing || decision.Outcome == ContainerDecisionOutcome.FailClosed)
+                        return DocumentContainerFinding.Undecided;
+                    break;
+            }
+        }
+
+        if (secure.Count > 1)
+            return DocumentContainerFinding.Undecided;
+
+        var current = document.GraphDriveId.Trim();
+        if (secure.Count == 1)
+        {
+            return string.Equals(secure.Single(), current, StringComparison.Ordinal)
+                ? DocumentContainerFinding.Stays
+                : DocumentContainerFinding.RelocatesToSecure;
+        }
+
+        if (fallback is null)
+            return DocumentContainerFinding.Undecided;
+
+        return string.Equals(fallback, current, StringComparison.Ordinal) ? DocumentContainerFinding.Stays : DocumentContainerFinding.Relocates;
+    }
+}

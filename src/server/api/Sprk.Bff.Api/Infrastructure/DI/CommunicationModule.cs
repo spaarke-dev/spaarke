@@ -612,6 +612,12 @@ public static class CommunicationModule
         // (bff-extensions.md §F.1); it takes the Scoped mirror from a scope of its own per communication.
         services.AddScheduledJob<EmailDocumentFilingAlignmentJob>(
             EmailDocumentFilingAlignmentJob.DefaultCronSchedule, enabled: true);
+
+        // Task 158 part 2C2 — the manual run's report reads (an external path, Restricted, a secure container) over the records a
+        // backfill would file documents to. SCOPED: it composes the scoped RecordContainerResolver and app-only entity service; the job
+        // takes one per run from a scope of its own. Concrete (ADR-010); its dependencies are registered unconditionally elsewhere
+        // (DataverseWebApiClient in SpeAdminModule, ExternalDataService in ExternalAccessModule).
+        services.AddScoped<EmailDocumentBackfillEnrichment>();
     }
 
     /// <summary>

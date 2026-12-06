@@ -1960,7 +1960,9 @@ public partial class RouteAuthorizationGuardTests
         new AdminOnlyGroup("Api/Admin/JobsEndpoints.cs", SystemAdminPolicy,
             "Background-job inspection, history, trigger and enable/disable: the scheduler is an operator control "
             + "plane, behind SystemAdmin by owner decision Q6 (R3 task 020). The record repair pass's on-demand run (fm task "
-            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs.",
+            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs. So is the "
+            + "email-document filing job's manual run (spaarkeai-word-add-in-r1 task 158 part 2C2): 401/403/202 proven by "
+            + "tests/integration/auth/Admin/EmailDocumentFilingRunRouteTests.cs.",
             new[]
             {
                 "GET /api/admin/jobs",
@@ -1970,6 +1972,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/enable",
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
+                "POST /api/admin/jobs/email-document-filing-alignment/runs",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
