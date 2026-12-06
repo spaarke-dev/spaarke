@@ -198,6 +198,7 @@ public class AiCompletionNodeExecutorTests
             "NodeOutput.OutputVariable must match the node's OutputVariable for downstream {{var}} lookup");
         result.TextContent.Should().Be(rawJson,
             "TextContent must carry the raw JSON for callers that prefer string handling");
+        result.IsAiOutput.Should().BeTrue("a run's save takes the last AI node's output when nothing streamed (#3757)");
         result.StructuredData.Should().NotBeNull();
         result.StructuredData!.Value.ValueKind.Should().Be(JsonValueKind.Object);
         result.StructuredData.Value.GetProperty("summary").GetString().Should().Be("Matter resolved");
