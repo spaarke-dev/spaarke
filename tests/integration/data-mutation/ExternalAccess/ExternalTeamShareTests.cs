@@ -775,6 +775,22 @@ public class ExternalTeamShareTests
         result.Detail.Should().Contain("revokes only").And.Contain(role.ToString());
     }
 
+    [Theory]
+    [InlineData(ReadAppendTo)] // the level normal mode wants
+    [InlineData(Read)]         // a level normal mode would change
+    public async Task Sync_WhenTheUnitsDefaultTeamHoldsARole_AVisibleRowKeepsTheExternalTeamShareItHolds(int held)
+    {
+        var world = World().Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", Guid.NewGuid()));
+        _shares.Seed("sprk_event", EventA, Team(ExternalTeam), held);
+
+        var result = await Engine(world, Config()).SyncRowsAsync([("sprk_event", EventA)], "test", CancellationToken.None);
+
+        _shares.MaskOf("sprk_event", EventA, Team(ExternalTeam)).Should().Be(held, "revokes only never revokes or changes a share normal mode keeps");
+        _shares.WriteLog.Should().BeEmpty();
+        result.Status.Should().Be(ExternalTeamShareStatus.Incomplete);
+        result.Detail.Should().Contain("revokes only");
+    }
+
     [Fact]
     public async Task Sync_WhenTheUnitHasTwoDefaultTeams_RevokesFlaggedUsersSharesOnly()
     {

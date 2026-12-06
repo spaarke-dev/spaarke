@@ -75,12 +75,12 @@ public class DecisionAccessWindowGuardTests
     private static readonly IReadOnlyDictionary<string, string> LookupPins = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         // Reads only (ResolveUnitAsync): business units, the unit's default team and that team's roles (team, teamroles); writes
-        // nothing. uac-r2 approved the business-unit read 2026-11-26; the team and teamroles reads were added by 191e on
-        // 2026-12-06 (defence in depth; fail closed) and need the same approval.
+        // nothing. uac-r2 approved the business-unit read 2026-11-26; team and teamroles reads approved by uac-r2 main session,
+        // 2026-12-06 (191e defence in depth).
         ["Services/Dataverse/RecordOwnershipResolver.cs"] = "IsInExternalCollaboratorsUnitAsync",
         // Reads only (ResolveUnitAsync): business units, the unit's default team and that team's roles (team, teamroles); writes
-        // nothing. uac-r2 approved the business-unit read 2026-11-26; the team and teamroles reads were added by 191e on
-        // 2026-12-06 (defence in depth; fail closed) and need the same approval.
+        // nothing. uac-r2 approved the business-unit read 2026-11-26; team and teamroles reads approved by uac-r2 main session,
+        // 2026-12-06 (191e defence in depth).
         ["Services/Access/ExternalTeamShareSynchronizer.cs"] = "ResolveExternalTeamAsync",
     };
 

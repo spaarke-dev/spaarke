@@ -113,6 +113,10 @@ public sealed record ExternalTeamShareResult(ExternalTeamShareStatus Status, str
     /// refused) rather than for an Undecided answer: the job is not successful while any remain (pass-2 F2).</summary>
     public int Failures { get; init; }
 
+    /// <summary>Set when the pass ran revokes only (the unit is ambiguous; defence in depth; fail closed): the reason. The job
+    /// reports such a pass as incomplete with this reason.</summary>
+    public string? RevokesOnly { get; init; }
+
     /// <summary>One result from the passes of one call (disjoint rows): the worst status, the sums, the tables merged.</summary>
     internal static ExternalTeamShareResult Combine(IReadOnlyList<ExternalTeamShareResult> parts)
     {
@@ -140,6 +144,7 @@ public sealed record ExternalTeamShareResult(ExternalTeamShareStatus Status, str
             FlaggedRevokesWithheld = parts.Sum(p => p.FlaggedRevokesWithheld),
             DirectOwnedFlaggedShares = parts.Sum(p => p.DirectOwnedFlaggedShares),
             Failures = parts.Sum(p => p.Failures),
+            RevokesOnly = parts.Select(p => p.RevokesOnly).FirstOrDefault(r => r is not null),
             Tables = parts.SelectMany(p => p.Tables)
                 .GroupBy(t => t.Table, StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
@@ -284,6 +289,9 @@ public sealed class ExternalTeamShareSynchronizer
     private readonly IDataverseRecordShareService _shares;
     private readonly ExternalVisibilityDecider _visibility;
     private readonly IConfiguration _configuration;
+
+    /// <summary>1 once this instance (one per scope: one per job run) has logged a revokes-only pass.</summary>
+    private int _revokesOnlyLogged;
     private readonly ILogger<ExternalTeamShareSynchronizer> _logger;
     private readonly IRecordOwnershipResolver? _ownership;
     private readonly CoreAncestorResolver? _coreAncestors;
@@ -740,8 +748,8 @@ public sealed class ExternalTeamShareSynchronizer
                 return externalRefusal;
             _externalTeam = external.TeamId;
             _revokesOnly = external.RevokesOnly;
-            if (_revokesOnly is not null)
-                Log.LogError("{Tag} revokes only this pass ({Trigger}): {Reason}.", LogTag, trigger, _revokesOnly);
+            if (_revokesOnly is not null && Interlocked.Exchange(ref owner._revokesOnlyLogged, 1) == 0)
+                Log.LogError("{Tag} revokes only ({Trigger}; logged once per scope): {Reason}.", LogTag, trigger, _revokesOnly);
 
             var identity = owner.DirectTeamIdentity is { } seam
                 ? await seam(ct).ConfigureAwait(false)
@@ -839,7 +847,9 @@ public sealed class ExternalTeamShareSynchronizer
                 {
                     plan.TeamHave = held.Where(p => p.Principal == DataversePrincipalRef.Team(team)).Select(p => p.AccessRightsMask)
                         .DefaultIfEmpty(0).Max();
-                    plan.TeamWant = shareableRow && _revokesOnly is null ? rights!.Value.AccessRightsMask : 0;
+                    // Revokes only (defence in depth; fail closed): a row normal mode would share keeps what it holds (no grant,
+                    // no change, no revoke); a row normal mode would not share is revoked as normal mode revokes it.
+                    plan.TeamWant = !shareableRow ? 0 : _revokesOnly is null ? rights!.Value.AccessRightsMask : plan.TeamHave;
                     plan.TeamRightsCsv = shareableRow && _revokesOnly is null ? rights!.Value.AccessRightsCsv : null;
                 }
 
@@ -1339,6 +1349,7 @@ public sealed class ExternalTeamShareSynchronizer
                 Tables = tables,
                 Carried = carried,
                 Failures = _faults.Count,
+                RevokesOnly = _revokesOnly,
             };
         }
     }

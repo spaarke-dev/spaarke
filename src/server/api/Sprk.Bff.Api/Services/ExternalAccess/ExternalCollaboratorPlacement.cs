@@ -276,9 +276,10 @@ internal static class ExternalCollaboratorPlacement
         var findings = new List<PlacementFinding>();
         if (unit.State == UnitState.Ambiguous)
         {
-            if (unit.CandidateUnitId is null)
+            if (unit.CandidateUnitId is null || unit.Ambiguity == UnitAmbiguity.CustomerUnit)
             {
-                // Several units of the name, or one not under the root: there is no one unit to grade against.
+                // Several units of the name, or one not under the root: there is no one unit to grade against. The configured
+                // customer unit is not graded as the isolation unit either.
                 return new PlacementCensusOutcome(PlacementCensusStatus.Findings,
                 [
                     new PlacementFinding(PlacementDriftKind.UnitAmbiguous, Guid.Empty,

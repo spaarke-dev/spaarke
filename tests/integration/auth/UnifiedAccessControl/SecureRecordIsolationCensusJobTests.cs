@@ -641,18 +641,18 @@ public class SecureRecordIsolationCensusJobTests
     }
 
     [Fact]
-    public async Task Placement_TheUnitIsTheConfiguredCustomerUnit_IsCritical_AndTheRestIsStillGraded()
+    public async Task Placement_TheUnitIsTheConfiguredCustomerUnit_IsOneUnitAmbiguousFinding_AndNothingElseIsGraded()
     {
+        // 191e: the customer's own unit is not graded as the isolation unit (defence in depth; fail closed).
         ProvisionExternalUnitWithAPlacedUser();
-        var outside = OutsideFlaggedUser();
+        OutsideFlaggedUser();
 
         var result = await RunAsync(customerBusinessUnit: ExternalBu);
 
         result.Success.Should().BeFalse();
         Placement(PlacementDriftKind.UnitAmbiguous).Should().ContainSingle()
             .Which.Message.Should().Contain("ExternalAccess:CustomerBusinessUnitId");
-        Placement(PlacementDriftKind.FlaggedUserOutsideExternalUnit).Should().ContainSingle()
-            .Which.Message.Should().Contain(outside.ToString());
+        Placement(PlacementDriftKind.FlaggedUserOutsideExternalUnit).Should().BeEmpty();
     }
 
     private Guid OutsideFlaggedUser()
