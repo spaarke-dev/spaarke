@@ -7,8 +7,11 @@
 
 .DESCRIPTION
     The marker is written by the BFF (EmailDocumentFilingMirror) when a communication's email documents could not all be
-    re-filed with it after a re-file; only the alignment pass (task 158) clears it. The BFF FAILS CLOSED when the column is
-    missing, so every environment needs it.
+    re-filed with it after a re-file; only the alignment pass (task 158) clears it. While it is set the BFF hides that
+    communication's email documents from every external caller, so it is an access-model column. WITHOUT THE COLUMN the
+    external document narrowing's read of the communication (it selects the marker) throws: external callers lose every
+    communication-linked document, and the BFF's marker write fails CRITICAL. Every environment that runs a BFF build
+    containing task 154 therefore needs it first.
 
     WHERE IT COMES FROM
       customer stamp  SpaarkeMaster 1.3.7.0 or later creates it (Entity.xml, secured, with both BFF-managed profiles' rows).

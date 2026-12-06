@@ -256,7 +256,8 @@ public sealed class SecureRecordSetupProcedure
     /// <summary>
     /// S28 (task 270; field-mapping-server-write-path-r1 tasks 054b, 056b; spaarkeai-word-add-in-r1 task 154): the nine
     /// message-access columns that decide who may read a message (or, for the three private-context references, where its
-    /// participants see it; for the document-filing retry marker, which messages the alignment pass re-files), as (table,
+    /// participants see it; for the document-filing retry marker, whether the email documents of that communication are shown to
+    /// external callers: while it is set CommunicationOpenThreadGate hides them), as (table,
     /// column) — field-secured with the BFF-managed Readers/Writers grants in SpaarkeMaster: the first four from 1.3.1.0, the
     /// direct recipient and the three private-context references from 1.3.6.0 (#3729), which also creates those four columns,
     /// and the retry marker from 1.3.7.0, which also creates that column. S28 requires every one: an absent column or an
@@ -290,7 +291,9 @@ public sealed class SecureRecordSetupProcedure
         "completed H6. So: (1) this environment holds SpaarkeMaster older than 1.3.7.0 (older than 1.3.6.0 for the other " +
         "eight): once 1.3.7.0 or later is published, " +
         "import it by hand with " + SpaarkeMasterImportScript + " -EnvironmentUrl <org> -PackageType managed with the " +
-        "owner's OK, then RESUME this run; (2) it already holds 1.3.7.0 or later: an unmanaged layer overrides the shipped " +
+        "owner's OK, then RESUME this run (or, where this Worker's procedure 15 was deployed before that release is " +
+        "published, roll the Worker back below procedure 15 until it is published, then RESUME this run); (2) it already " +
+        "holds 1.3.7.0 or later: an unmanaged layer overrides the shipped " +
         "lock (H6 skips an import at the installed version): with the owner's OK remove that layer (maker portal: the column's " +
         "and the two BFF-managed field security profiles' Solution layers > remove the active customization), or, only where " +
         "H7b has completed on this environment before (on a stamp's first H7b run the profiles have no members and the script " +

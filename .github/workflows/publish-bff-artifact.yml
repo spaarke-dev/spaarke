@@ -28,6 +28,20 @@
 # can be published. The resolved commit is SOURCE_SHA, used for the checkout, the manifest `sha`, the blob metadata
 # `sourcesha`, the re-run check and the summary. Note: THIS workflow file always comes from the dispatched master
 # (GitHub's behaviour), while the sources, widgets, gates and scripts it runs come from `sha`.
+#
+# PUBLISH ORDER FOR A BFF THAT CONTAINS spaarkeai-word-add-in-r1 TASK 154 (the email-document filing retry marker
+# `sprk_communication.sprk_documentfilingunfinishedon`; PR #3777; deployment guide section 7.6, with 7.4 and 7.11).
+# A BFF built from a master that contains task 154 must not be published (publish: true) until:
+#   (1) the SpaarkeMaster release containing the marker (1.3.7.0) is published as dataverse-solutions-latest.json;
+#   (2) only then an L2 Worker with H7b procedure 15 is deployed (its S28 requires the marker, so a stamp without the column
+#       stops at H7b and H9 is unreachable there);
+#   (3) only then this workflow publishes a BFF artifact built from such a master.
+# Why: without the column the external document narrowing's read of a communication (it selects the marker) throws, so external
+# callers lose every communication-linked document, and the BFF's marker write fails CRITICAL. Scenario: after #3777 merges, an
+# unrelated publish from master (the `sha` input empty = master's head) while dataverse-solutions-latest.json still names 1.3.6.0
+# and the Worker is still on procedure 14 publishes a task 154 BFF; procedure 14's S28 checks eight columns and passes on
+# stamps without the marker, and H9 deploys that BFF onto them. Until (1) and (2) are done, set `sha` to a master commit that
+# does not contain task 154. Comment only: nothing here enforces it.
 # ============================================================================
 
 name: Publish BFF Artifact (H9)

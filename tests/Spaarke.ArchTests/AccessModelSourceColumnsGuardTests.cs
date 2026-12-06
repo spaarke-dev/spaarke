@@ -60,7 +60,6 @@ public class AccessModelSourceColumnsGuardTests
         ["sprk_communication.sprk_privatecontextmatter"] = "the matter a private message is about (a display reference, never a filing; PrivateContextColumns)",
         ["sprk_communication.sprk_privatecontextproject"] = "the project a private message is about (a display reference, never a filing; PrivateContextColumns)",
         ["sprk_communication.sprk_privatecontextworkassignment"] = "the work assignment a private message is about (a display reference, never a filing; PrivateContextColumns)",
-        ["sprk_communication.sprk_documentfilingunfinishedon"] = "the email-document filing retry marker (a BFF-owned timestamp that says which messages the alignment pass re-files; no access decision; EmailDocumentFilingMirror)",
     };
 
     /// <summary>The access-model list as UAC-r2 condition C3 states it. A change to <see cref="AccessModelSourceColumns"/> must
@@ -68,7 +67,7 @@ public class AccessModelSourceColumnsGuardTests
     private static readonly string[] PinnedAccessModelColumns =
     [
         "adx_identity_logonenabled", "adx_identity_passwordhash", "sprk_accessinheritance", "sprk_accesspermissiongrant",
-        "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
+        "sprk_documentfilingunfinishedon", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
         "sprk_externalinvitedtenantid", "sprk_externalobjectid", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
         "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_hometenantid", "sprk_identityplane", "sprk_issecure",
         "sprk_primarycontact", "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
@@ -191,6 +190,11 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(AccessModelSourceColumns.Contains("sprk_vendororg"));
         Assert.True(AccessModelSourceColumns.Contains(" SPRK_FirmHold "));
         Assert.True(AccessModelSourceColumns.Contains("sprk_primarycontact"));
+
+        // Must fire (word-add-in-r1 task 154, uac-r2 ruling 2026-12-06): the email-document filing retry marker. While it is set
+        // CommunicationOpenThreadGate hides that communication's email documents from every external caller, so it gates their
+        // external view and field mapping keeps the caller's view of it, never lifting it app-only from a filing parent.
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_DocumentFilingUnfinishedOn "));
 
         // Must not fire (owner 2026-11-27: a mapped business column is copied whatever the caller can read): the invoice amounts
         // and review label, a business column, a name that only contains an access-model name, nothing.

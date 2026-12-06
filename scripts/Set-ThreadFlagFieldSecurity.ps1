@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Locks the nine columns that decide who may read a message (or, for the private-context references, where its two
-    participants see it; for the document-filing retry marker, which messages the alignment pass re-files) with
+    participants see it; for the document-filing retry marker, whether the email documents of that communication are shown to
+    external callers: while it is set CommunicationOpenThreadGate hides them from every external caller) with
     field-level security, so ONLY the BFF writes them while EVERY user still reads their true values
     (field-mapping-server-write-path-r1 tasks 054b and 056b; spaarkeai-word-add-in-r1 task 154):
       sprk_communicationthread : sprk_threadtype, sprk_isdefaultthread
@@ -68,8 +69,12 @@
     later, which creates it. Only on an environment not on SpaarkeMaster 1.3.7.0 or later (dev, which is unmanaged and never
     imports SpaarkeMaster) use scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply instead; on a stamp it would add an
     unmanaged column under the managed import. The BFF writes the marker when a communication's email documents could not all
-    be re-filed with it, and only the alignment pass (task 158) clears it. Its absence does not touch the DirectMessage:*
-    binding rule below.
+    be re-filed with it, and only the alignment pass (task 158) clears it; while it is set the BFF hides that communication's
+    email documents from every external caller (an access-model column). Its absence does not touch the DirectMessage:*
+    binding rule below, but a BFF build that contains task 154 must not run where the column is absent: the external document
+    narrowing's read of the communication selects it and throws, so external callers lose every communication-linked document,
+    and the BFF's marker write fails CRITICAL (deployment guide §7.6 gives the publish order: SpaarkeMaster 1.3.7.0, then the
+    Worker with procedure 15, then the BFF artifact).
 
     A NEW ENVIRONMENT (not a customer stamp): run this script after the SpaarkeMaster import and
     scripts/Set-RecordCreatorPersonSchema.ps1 -Apply: dry run, then -Apply, then -Verify (each must exit 0). The import alone

@@ -1472,7 +1472,8 @@ Field-mapping task 056b added three more, the private-message context references
 `.sprk_privatecontextproject` and `.sprk_privatecontextworkassignment`. Spaarke Word add-in r1 task 154 added a ninth, the
 email-document filing retry marker `sprk_communication.sprk_documentfilingunfinishedon` (DateTime, nullable, time zone
 independent): the BFF sets it when an email's documents could not all be re-filed with it, and only the alignment pass clears
-it. `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all nine, next to `Set-SecureFlagFieldSecurity.ps1` ([SECURE-PROJECT-ENVIRONMENT-SETUP.md](SECURE-PROJECT-ENVIRONMENT-SETUP.md)
+it; while it is set the BFF hides that communication's email documents from every external caller
+(`CommunicationOpenThreadGate`), so it is an access-model column (uac-r2). `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all nine, next to `Set-SecureFlagFieldSecurity.ps1` ([SECURE-PROJECT-ENVIRONMENT-SETUP.md](SECURE-PROJECT-ENVIRONMENT-SETUP.md)
 §7d) and `Set-DocumentPointerFieldSecurity.ps1` (the BFF settings list above).
 - The SpaarkeMaster solution source marks all nine `IsSecured` and carries both BFF-managed profiles' permissions on
   them (readers: Read; writers: Read, Create, Update): the first four from 1.3.1.0; the direct recipient and the three
@@ -1492,8 +1493,10 @@ it. `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all nine, next to `Set-Sec
   customer** (H6's idempotency key is per customer and package type, so a resume never re-imports; a new run would also
   let H8 create a second container):
   (a) a run that has not reached H6 imports the release the published `dataverse-solutions-latest.json` names, so 1.3.7.0
-  or later must be published there before the run;
-  (b) a run already past H6 on an older SpaarkeMaster: with the owner's OK import 1.3.7.0 or later by hand
+  or later must be published there before the run (where a Worker with procedure 15 was deployed before that release, either
+  publish the release, or roll the Worker back below procedure 15 until it is published, then resume the same run);
+  (b) a run already past H6 on an older SpaarkeMaster: with the owner's OK import 1.3.7.0 or later by hand (until it is
+  published, roll a Worker with procedure 15 back below procedure 15)
   (`scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1 -EnvironmentUrl <org> -PackageType managed`), then
   resume. Known limit: H13 then records the version the run's H6 imported, not the hand-imported one, in
   `sprk_solutionversion` (H13 writes it from the run's own H6 output);
@@ -1502,11 +1505,15 @@ it. `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all nine, next to `Set-Sec
   customization from the column's and the two BFF-managed profiles' solution layers, or, only where H7b has completed
   on this environment before (on a stamp's first H7b run the profiles have no members and this script refuses), run this
   script (dry run, `-Apply`, `-Verify`); then resume.
-  **A BFF build that contains task 154 must not deploy to an environment before the marker column exists there** (without
-  the column the BFF's marker write fails and is logged CRITICAL, so nothing would bring the alignment pass back to a
-  communication whose documents could not all be re-filed). On
-  a stamp that means after the SpaarkeMaster 1.3.7.0 import; on dev, after `scripts/Set-DocumentFilingMarkerSchema.ps1
-  -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and `-Verify`.
+  **A BFF build that contains task 154 must not deploy to an environment before the marker column exists there.** Without
+  the column the external document narrowing's read of a communication (it selects the marker;
+  `CommunicationOpenThreadGate`) throws, so external callers lose every communication-linked document (on the external
+  routes the batch's read fails closed: none of that batch is shown, a list says truncated and the error is logged; on the
+  assistant's tools and the internal routes' app-only narrowing the request fails with no data), and the BFF's marker write
+  fails and is logged CRITICAL, so nothing would bring the alignment pass back to a communication whose documents could not
+  all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
+  `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
+  `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
   The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
   settings (binding rule below), which provisioning does not set. To turn the feature on for a stamp: this script's
   `-Verify` must exit 0 there first, then the owner's Direct setup.
@@ -1770,6 +1777,24 @@ in Dataverse today, so the person behind each later version is in the BFF logs, 
 7. Swap staging → production, production `/healthz` smoke test, re-swap rollback on failure.
 
 **Blue-green** via staging slot in upgrade mode; rollback via re-swap.
+
+**Release order for a BFF that contains spaarkeai-word-add-in-r1 task 154 (the email-document filing retry marker).**
+Publishing a BFF artifact (`publish-bff-artifact.yml` with `publish: true`, which moves `latest.json`) is what puts a BFF
+build on every later H9 run, so the order is:
+
+1. publish the SpaarkeMaster release containing the marker (1.3.7.0) as `dataverse-solutions-latest.json`;
+2. only then deploy an L2 Worker with H7b procedure 15 (S28 requires the marker, §7.11);
+3. only then publish a BFF artifact built from a master that contains task 154.
+
+Why: Worker 15 makes H9 unreachable without the column (a stamp without it stops at H7b with
+`secure_setup.message_access_lock_incomplete`, and H9 waits for H7b), so once steps 1 and 2 are done a task 154 BFF cannot
+reach a stamp that lacks the column. Before step 2 nothing stops it. **Scenario:** after #3777 merges, an unrelated BFF
+publish from master (the `sha` input empty, so master's head) while `dataverse-solutions-latest.json` still names 1.3.6.0
+and the Worker is still on procedure 14 publishes a task 154 BFF; procedure 14's S28 checks eight columns and passes on
+stamps that have no marker, and H9 deploys that BFF onto them: external callers lose every communication-linked document
+and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publish only with `sha` set to a master commit that
+does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
+for the Worker.
 
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
@@ -2285,15 +2310,19 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   them), plus the email-document filing retry marker `sprk_communication.sprk_documentfilingunfinishedon` (SpaarkeMaster
   **1.3.7.0** on, which creates it) — an absent column or an incomplete lock refuses `secure_setup.message_access_lock_incomplete` (Resumable), another
   writer `secure_setup.message_access_lock_other_writer` (QuarantineRequired). The remedy is in §7.4: resume the same
-  run after a by-hand import of 1.3.7.0 or later with the owner's OK (a resume never re-runs a completed H6), or after
-  removing an unmanaged layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
+  run after a by-hand import of 1.3.7.0 or later with the owner's OK (a resume never re-runs a completed H6; where the Worker
+  with procedure 15 was deployed before that release is published, instead roll the Worker back below procedure 15 until it
+  is), or after removing an unmanaged layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
   `DirectMessage:*` settings (§7.4), which provisioning does not set. **Release ordering:** do not deploy an L2 Worker
   with procedure version 15 anywhere before the SpaarkeMaster release containing the retry marker (1.3.7.0) is published
   as `dataverse-solutions-latest.json` (the manifest H6 imports from), or every new run, and every re-run of an existing
   stamp, stops at H7b. The same holds in reverse: rolling `dataverse-solutions-latest.json` back below 1.3.7.0 requires
   rolling the Worker back below procedure 15 too. (Procedure 14 had the same rule for 1.3.6.0; 1.3.7.0 includes 1.3.6.0.)
-  **Also:** a BFF build that contains task 154 must not deploy to an environment before the marker column exists there
-  (§7.4);
+  **Order, in full in §7.6:** (1) publish the release containing the marker (1.3.7.0) as `dataverse-solutions-latest.json`,
+  (2) only then deploy the Worker with procedure 15, (3) only then publish a BFF artifact built from a master that contains
+  task 154. A task 154 BFF on an environment without the column makes external callers lose every communication-linked
+  document (the narrowing's read of the communication throws) and fails the marker write CRITICAL (§7.4); Worker 15 makes H9
+  unreachable without the column, but only once it is deployed;
 - a check that `sprk_noaccessentry` is readable, and that the `Spaarke Access Administrator` role holds Read on it at
   Global while `Spaarke Core User` holds none (unified-access-control-r2 task 154; verified, never repaired — H7b
   refuses `secure_setup.no_access_entry_roles_incomplete` and names `scripts/Set-NoAccessEntryRolePrivileges.ps1`);
@@ -3374,7 +3403,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-01 | §5 H12b row, §7.8 and §7.11: H12b's new `search-index-catalog` scope creates the four Semantic Search picker rows (`sprk_aisearchindex`: Files/Document on `spaarke-files-index`, the default unless another active row is; Matters, Projects and Invoices on `spaarke-records-index`), owned by `Spaarke Customer Configuration Owners` with the field-mapping scope's rules (including the re-own of an existing row of a seeded key with another owner). The BFF's index allow-list becomes `AiSearch__AllowedIndexes` plus the active rows (rows never narrow it); a stamp's BFF must carry that change before a Worker with the new scope runs against it. In both scopes, any created row that does not read back as written (another owner, another column value, a failed read-back) deletes the rows that run created before the scope fails. A stamp whose run already completed H12b gets the rows only from a new L2 run or by hand (§7.8); §5's H12b key corrected to `h12b-{customerId}-{manifestHash}`. | #3515 |
 | 2026-12-03 | §5 H12b row, §7.8 "External record Documents grid configuration" and §7.10: H12b's `external-record-documents` scope creates the external record Documents row on a new stamp (lint, create or update, read-back; the generic worklist seeder registered a second time), and H13 step 7g checks it is IN SYNC (`h13-external-record-documents-configuration`); closes D-51. | `customer-provisioning-orchestration-r1` D-51 (#3426) |
 | 2026-12-05 | §5 H7b row, §7.4 (message-access columns) and §7.11 S28: H7b procedure 14 requires all eight message-access columns and their lock. SpaarkeMaster 1.3.6.0 (#3729, ISS-055) creates and locks `sprk_communication.sprk_directrecipient` and the three private-context references, so S28 no longer notes their absence and passes: an absent one refuses `secure_setup.message_access_lock_incomplete` (Resumable; remedy: a by-hand import of 1.3.6.0 or later, or the unmanaged layer removed, then a resume of the same run — never a new run; H6 key `solimport-{customerId}-{packageType}` means a resume never re-imports). The Direct-message feature stays governed by the `DirectMessage:*` settings. Release ordering: no L2 Worker with procedure 14 before 1.3.6.0 is what H6 imports, and rolling the manifest back below 1.3.6.0 rolls the Worker back too. Also §5 H6 row: the key is `{packageType}`, not `{solutionVer}`. | `customer-provisioning-orchestration-r1` (fix of `BffManagedLinkColumnLockListTests` after #3729) |
-| 2026-12-05 | §5 H7b row, §7.4 (message-access columns) and §7.11 S28: H7b procedure 15 requires a ninth message-access column, the email-document filing retry marker `sprk_communication.sprk_documentfilingunfinishedon` (DateTime, nullable, time zone independent; BFF-owned and locked like the other eight), which SpaarkeMaster **1.3.7.0** creates and locks (Entity.xml `IsSecured` 1; Readers 4/0/0, Writers 4/4/4). An absent or unlocked marker refuses `secure_setup.message_access_lock_incomplete` (Resumable; remedy unchanged: a by-hand import of 1.3.7.0 or later with the owner's OK, or the unmanaged layer removed, then a resume of the same run — never a new run). Release ordering: no L2 Worker with procedure 15 anywhere before 1.3.7.0 is published as `dataverse-solutions-latest.json`, or every run stops at H7b; and a BFF build containing task 154 must not deploy to an environment before the marker column exists there (the marker write fails and is logged CRITICAL). Dev (unmanaged, never imports SpaarkeMaster) creates the column with the new `scripts/Set-DocumentFilingMarkerSchema.ps1`, which refuses an environment with the managed SpaarkeMaster installed. | `spaarkeai-word-add-in-r1` task 154 (S28 edited here with the release owner's agreement; provisioning-r1 cuts 1.3.7.0) |
+| 2026-12-05 | §5 H7b row, §7.4 (message-access columns) and §7.11 S28: H7b procedure 15 requires a ninth message-access column, the email-document filing retry marker `sprk_communication.sprk_documentfilingunfinishedon` (DateTime, nullable, time zone independent; BFF-owned and locked like the other eight), which SpaarkeMaster **1.3.7.0** creates and locks (Entity.xml `IsSecured` 1; Readers 4/0/0, Writers 4/4/4). An absent or unlocked marker refuses `secure_setup.message_access_lock_incomplete` (Resumable; remedy: a by-hand import of 1.3.7.0 or later with the owner's OK, or, where the Worker with procedure 15 was deployed before that release is published, a roll-back of the Worker below procedure 15 until it is, or the unmanaged layer removed, then a resume of the same run — never a new run). Release ordering (§7.6): (1) publish 1.3.7.0 as `dataverse-solutions-latest.json`, (2) only then deploy a Worker with procedure 15 (before 1.3.7.0 is published, every run stops at H7b), (3) only then publish a BFF artifact built from a master that contains task 154; a task 154 BFF on an environment without the column makes external callers lose every communication-linked document (the narrowing's read throws) and fails the marker write CRITICAL, and an unrelated BFF publish after #3777 merges, while `dataverse-solutions-latest.json` is 1.3.6.0 and the Worker is on procedure 14, would deploy it onto stamps without the column. Dev (unmanaged, never imports SpaarkeMaster) creates the column with the new `scripts/Set-DocumentFilingMarkerSchema.ps1`, which refuses an environment with the managed SpaarkeMaster installed. | `spaarkeai-word-add-in-r1` task 154 (S28 edited here with the release owner's agreement; provisioning-r1 cuts 1.3.7.0) |
 
 ---
 
