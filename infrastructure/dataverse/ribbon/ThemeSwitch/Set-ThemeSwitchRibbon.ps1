@@ -5,8 +5,9 @@
 
 .DESCRIPTION
     spaarke-mda-darkmode-theme-r3 task 040 (FR-18). Spike B showed that a template-location action in the application ribbon
-    never reaches the app, so the switch is merged into each table's own entity ribbon, at the two locations the earlier
-    per-table menus already used (Mscrm.HomepageGrid.<table>.MainTab.Actions, Mscrm.Form.<table>.MainTab.Actions).
+    never reaches the app, so the switch is merged into each table's own entity ribbon. It sits last on each bar: in
+    Mscrm.HomepageGrid.<table>.MainTab.ExportData and Mscrm.Form.<table>.MainTab.ExportData at Sequence 1000, after Word
+    Templates and Reports (owner decision 11, 2026-12-06; before that it was in the MainTab.Actions groups at 900).
 
       theme-switch.template.xml      the one definition ({table} placeholder)
       theme-switch.tables.json       the tables that get it (adding a table is one line)
@@ -227,7 +228,7 @@ function Test-ThemeSwitchFragment([xml] $Fragment, [string] $Table) {
 
     $actions = @($root.SelectNodes("*[local-name()='CustomActions']/*[local-name()='CustomAction']"))
     $locations = @($actions | ForEach-Object { $_.GetAttribute('Location') })
-    $expected = @("Mscrm.HomepageGrid.$Table.MainTab.Actions.Controls._children", "Mscrm.Form.$Table.MainTab.Actions.Controls._children")
+    $expected = @("Mscrm.HomepageGrid.$Table.MainTab.ExportData.Controls._children", "Mscrm.Form.$Table.MainTab.ExportData.Controls._children")
     if ($actions.Count -ne 2 -or @($expected | Where-Object { $locations -notcontains $_ }).Count -gt 0) {
         $failures.Add("must define exactly the HomepageGrid and Form Actions locations of $Table (found: $($locations -join ', '))")
     }
@@ -843,7 +844,7 @@ function Get-ControlBar([System.Xml.XmlNode] $Control) {
 
 # The two command-bar groups the switch is placed in. A table whose live ribbon lacks one cannot take the switch there.
 function Get-MissingActionGroups([System.Xml.XmlNode] $Ribbon, [string] $Table) {
-    foreach ($id in "Mscrm.HomepageGrid.$Table.MainTab.Actions", "Mscrm.Form.$Table.MainTab.Actions") {
+    foreach ($id in "Mscrm.HomepageGrid.$Table.MainTab.ExportData", "Mscrm.Form.$Table.MainTab.ExportData") {
         if (-not $Ribbon.SelectSingleNode("//*[@Id='$id']")) { $id }
     }
 }

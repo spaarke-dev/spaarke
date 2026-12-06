@@ -63,13 +63,13 @@ BeforeAll {
         $subXml = if ($SubGrid -gt 0) { & $repeat $flyouts[0] 'Grid' $SubGrid } else { '' }
         $old = if ($OldRow) { "<Button Id=`"sprk.ThemeMenu.$Table.SetAuto`" Command=`"sprk.ThemeMenu.$Table.SetAuto.Command`" />" } else { '' }
         $extra = (-join ($Controls | ForEach-Object { "<Button Id=`"$_`" />" })) + $ExtraGridXml
-        $gridGroup = if ($DropGroups -contains 'Grid') { "Mscrm.HomepageGrid.$Table.MainTab.Other" } else { "Mscrm.HomepageGrid.$Table.MainTab.Actions" }
-        $formGroup = if ($DropGroups -contains 'Form') { "Mscrm.Form.$Table.MainTab.Other" } else { "Mscrm.Form.$Table.MainTab.Actions" }
+        $gridGroup = if ($DropGroups -contains 'Grid') { "Mscrm.HomepageGrid.$Table.MainTab.Other" } else { "Mscrm.HomepageGrid.$Table.MainTab.ExportData" }
+        $formGroup = if ($DropGroups -contains 'Form') { "Mscrm.Form.$Table.MainTab.Other" } else { "Mscrm.Form.$Table.MainTab.ExportData" }
         $commandsXml = (-join @($fragment.SelectSingleNode("*[local-name()='CommandDefinitions']").InnerXml)) + (-join ($Commands | ForEach-Object { "<CommandDefinition Id=`"$_`"><EnableRules /><DisplayRules /><Actions /></CommandDefinition>" }))
         $rules = $fragment.SelectSingleNode("*[local-name()='RuleDefinitions']").OuterXml
         [xml] ('<RibbonDefinitions><UI><Ribbon><Tabs>' +
-            "<Tab Id=`"Mscrm.HomepageGrid.$Table.MainTab`"><Groups><Group Id=`"$gridGroup`"><Controls Id=`"Mscrm.HomepageGrid.$Table.MainTab.Actions.Controls`">$gridXml$old$extra</Controls></Group>$ExtraGridGroupsXml</Groups></Tab>" +
-            "<Tab Id=`"Mscrm.Form.$Table.MainTab`"><Groups><Group Id=`"$formGroup`"><Controls Id=`"Mscrm.Form.$Table.MainTab.Actions.Controls`">$formXml$ExtraFormXml</Controls></Group></Groups></Tab>" +
+            "<Tab Id=`"Mscrm.HomepageGrid.$Table.MainTab`"><Groups><Group Id=`"$gridGroup`"><Controls Id=`"Mscrm.HomepageGrid.$Table.MainTab.ExportData.Controls`">$gridXml$old$extra</Controls></Group>$ExtraGridGroupsXml</Groups></Tab>" +
+            "<Tab Id=`"Mscrm.Form.$Table.MainTab`"><Groups><Group Id=`"$formGroup`"><Controls Id=`"Mscrm.Form.$Table.MainTab.ExportData.Controls`">$formXml$ExtraFormXml</Controls></Group></Groups></Tab>" +
             "<Tab Id=`"Mscrm.SubGrid.$Table.MainTab`"><Groups><Group Id=`"Mscrm.SubGrid.$Table.MainTab.Actions`"><Controls Id=`"Mscrm.SubGrid.$Table.MainTab.Actions.Controls`">$subXml</Controls></Group></Groups></Tab>" +
             "</Tabs></Ribbon></UI><CommandDefinitions>$commandsXml</CommandDefinitions>$rules</RibbonDefinitions>")
     }
@@ -92,11 +92,11 @@ Describe 'the Theme switch definition (acceptance: two locations, Light and Dark
         $script:FragmentText = $script:Fragment.OuterXml
     }
 
-    It 'defines exactly the HomepageGrid and Form Actions locations of the table' {
+    It 'defines exactly the HomepageGrid and Form ExportData locations of the table' {
         $locations = @($script:Fragment.SelectNodes('//*[local-name()="CustomAction"]') | ForEach-Object { $_.GetAttribute('Location') })
         $locations | Should -HaveCount 2
-        $locations | Should -Contain 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children'
-        $locations | Should -Contain 'Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children'
+        $locations | Should -Contain 'Mscrm.HomepageGrid.sprk_matter.MainTab.ExportData.Controls._children'
+        $locations | Should -Contain 'Mscrm.Form.sprk_matter.MainTab.ExportData.Controls._children'
     }
 
     It 'offers exactly Light and Dark in each flyout, with no SubGrid location, no leftover placeholder and no Auto' {
@@ -138,7 +138,7 @@ Describe 'the Theme switch definition (acceptance: two locations, Light and Dark
     }
 
     It 'fails its own check when the template gains a SubGrid location, an Auto choice or a new function' -ForEach @(
-        @{ Name = 'a SubGrid location'; Old = 'Mscrm.Form.{table}.MainTab.Actions.Controls._children'; New = 'Mscrm.SubGrid.{table}.MainTab.Actions.Controls._children'; Expect = 'SubGrid' }
+        @{ Name = 'a SubGrid location'; Old = 'Mscrm.Form.{table}.MainTab.ExportData.Controls._children'; New = 'Mscrm.SubGrid.{table}.MainTab.ExportData.Controls._children'; Expect = 'SubGrid' }
         @{ Name = 'an Auto choice'; Old = '"Dark Mode"'; New = '"Auto Dark Mode"'; Expect = 'Auto' }
         @{ Name = 'a new function'; Old = 'FunctionName="Spaarke.Theme.setTheme"'; New = 'FunctionName="Spaarke.Theme.somethingNew"'; Expect = 'only Spaarke.Theme.setTheme' }
         @{ Name = 'a new web resource'; Old = 'sprk_ThemeDark16.svg'; New = 'sprk_ThemeBrandNew16.svg'; Expect = 'not an existing Theme asset' }
@@ -944,7 +944,7 @@ Describe 'command-bar move (a CustomAction changes group on the SAME bar and get
             (Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraGridGroupsXml $group) -Changes @($script:Row)).Count | Should -Be 0
             $failures = Test-LiveTable 'sprk_matter' (New-LiveRibbon 'sprk_matter' -ExtraGridXml '<Button Id="sprk.Matter.NewWizard.Grid.Button" Sequence="3" />') -Changes @($script:Row)
             @($failures) | Should -HaveCount 1
-            $failures[0] | Should -BeLike "*sprk.Matter.NewWizard.Grid.Button is in 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls'*"
+            $failures[0] | Should -BeLike "*sprk.Matter.NewWizard.Grid.Button is in 'Mscrm.HomepageGrid.sprk_matter.MainTab.ExportData.Controls'*"
         }
     }
 }
@@ -1215,7 +1215,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
 
     It 'covers the 32 customized tables, and its entries are hide plus add, set, move, group and remove (each agreed by its owner)' {
         @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
-        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'add=16,group=3,hide=338,move=4,remove=3,set=29'
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'add=16,group=3,hide=342,move=6,remove=7,set=29'
         foreach ($e in $script:Entries) { $e.Entry.kind -in 'add', 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
     }
 
@@ -1260,7 +1260,8 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         foreach ($name in 'Image16by16', 'Image32by32') { $d10.attributes.$name | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
         $d10.attributes.ModernImage | Should -BeExactly 'Add'
         @($d10.attributes.PSObject.Properties.Name) | Should -HaveCount 3 -Because 'icons only: label, command and placement stay'
-        $decision.Count | Should -Be 75
+        @($decision | Where-Object { $_ -like 'd11:*' }) | Should -HaveCount 10
+        $decision.Count | Should -Be 85
         # each entry is tied to its review row's target and approved change, not only to its code string
         $byCode = @{}
         foreach ($t in $tables) { foreach ($bar in 'HomepageGrid', 'Form', 'SubGrid') { foreach ($row in @($t.bars.$bar.proposed | Where-Object { $_ })) { $byCode["$($t.table)/$bar/$($row.id)"] = $row } } }
@@ -1324,13 +1325,13 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
         @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
         $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
-        $owned | Should -HaveCount 55
+        $owned | Should -HaveCount 61
         @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
         # #3643 (native-create New label, icon and placement) left the standard 2026-12-04: field-mapping-server-write-path-r1's generator emits it
-        $owners = $owned | Group-Object { if ($_.row -like 'd10:*') { '#3644 d10' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } elseif ($_.ownedBy -like '*#3375*') { '#3375' } else { 'unknown' } }
-        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3375=1,#3641=21,#3642=27,#3642+#3641=3,#3644=2,#3644 d10=1'
+        $owners = $owned | Group-Object { if ($_.row -like 'd10:*') { '#3644 d10' } elseif ($_.row -like 'd11:*') { '#3642 d11' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } elseif ($_.ownedBy -like '*#3375*') { '#3375' } else { 'unknown' } }
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3375=1,#3641=21,#3642=27,#3642 d11=6,#3642+#3641=3,#3644=2,#3644 d10=1'
         # 2026-12-05: every owner agreed in an issue comment; a row naming both #3642 and #3641 uses the #3642 comment
-        $urls = @{ '#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847'; '#3642' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3642+#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3644' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401'; '#3644 d10' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7451379884'; '#3375' = 'https://github.com/spaarke-dev/spaarke/issues/3375#issuecomment-7445897628' }
+        $urls = @{ '#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847'; '#3642' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3642+#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3644' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401'; '#3644 d10' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7451379884'; '#3642 d11' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7460395630'; '#3375' = 'https://github.com/spaarke-dev/spaarke/issues/3375#issuecomment-7445897628' }
         foreach ($g in $owners) { foreach ($row in $g.Group) { $row.agreement | Should -Be $urls[$g.Name] -Because $row.row } }
         $waiting | Should -HaveCount 0
         # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
@@ -1877,8 +1878,8 @@ Describe 'the default invocation (dry run)' {
     }
 
     It 'with a live read, fails and names a table whose ribbon lacks the Actions group the switch goes in: <Name>' -ForEach @(
-        @{ Name = 'no HomepageGrid Actions group'; Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.Actions' }
-        @{ Name = 'no Form Actions group'; Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.Actions' }
+        @{ Name = 'no HomepageGrid ExportData group'; Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.ExportData' }
+        @{ Name = 'no Form ExportData group'; Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.ExportData' }
     ) {
         $dir = New-LiveDir @{ sprk_matter = (New-LiveRibbon 'sprk_matter').OuterXml; sprk_project = (New-LiveRibbon 'sprk_project' -DropGroups $Drop).OuterXml } $script:CleanApplication
         $r = Get-ChildProcessResult @('-LiveRibbonDir', $dir, '-TablesPath', (Join-Path $script:Fx 'tables-two.json'))
@@ -2185,14 +2186,14 @@ Describe '-Apply (every outside call mocked; pac prints noise and its export, un
         $before = Get-Content -Raw (Join-Path $work 'before.json') | ConvertFrom-Json
         @($before.sprk_matter.commands) | Should -Contain 'sprk.matter.wizard.Command'
         @($before.sprk_matter.controls.PSObject.Properties.Name) | Should -Contain 'sprk.ThemeSwitch.sprk_matter.Grid1.Flyout'
-        @($before.sprk_matter.ancestors.'sprk.ThemeSwitch.sprk_matter.Grid1.Flyout') | Should -Contain 'Mscrm.HomepageGrid.sprk_matter.MainTab.Actions'
+        @($before.sprk_matter.ancestors.'sprk.ThemeSwitch.sprk_matter.Grid1.Flyout') | Should -Contain 'Mscrm.HomepageGrid.sprk_matter.MainTab.ExportData'
         $before.PSObject.Properties.Name | Should -Contain '(application)'
         @($before.'(application)') | Should -Not -BeNullOrEmpty
     }
 
     It 'REFUSES, importing nothing, when a listed table''s live ribbon lacks the Actions group the switch goes in, before any export' -ForEach @(
-        @{ Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.Actions' }
-        @{ Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.Actions' }
+        @{ Drop = @('Form'); Group = 'Mscrm.Form.sprk_project.MainTab.ExportData' }
+        @{ Drop = @('Grid'); Group = 'Mscrm.HomepageGrid.sprk_project.MainTab.ExportData' }
     ) {
         $work = New-WorkDir "apply-nogroup-$($Drop[0])"
         $script:DropGroups = $Drop
