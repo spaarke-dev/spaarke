@@ -2,7 +2,7 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Older detail: `notes/handoff-history/current-task-archive-2026-12-05.md` and git history.
 
-> **Last Updated**: 2026-12-06 ~01:30Z (checkpoint at 85% context).
+> **Last Updated**: 2026-12-06 ~06:20Z (ACME run da05e524 completed; post-run steps done).
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
@@ -10,8 +10,8 @@
 |-------|-------|
 | **Task** | Keep the ACME demo current with dev (owner 2026-12-05). Close the dev→new-stamp parity gaps (owner "Yes, run the audit" / "Yes, start both"). |
 | **Session** | Desktop session; main worktree here (branch `work/customer-provisioning-orchestration-r1`). Master worktree for runs/reads: `C:\tmp\wt-acme-run` (detached at origin/master). |
-| **ACME RUN IN FLIGHT** | Owner typed "proceed with provisioning" 2026-12-06. Run **`da05e524-57cd-4278-bbd2-a953fff13712`** (customerId acme), BFF buildId `2026.12.05-159` (sha 582fa06fa7), SpaarkeMaster latest 1.3.6.0, upgradeOfProvisionedOn 2026-12-04T04:04:48Z, ebilling on. Phrase REMOVED from `runs/acme-intake.json` after submit. Background poll: scratchpad `poll-run.ps1` (75 min), state JSON `scratchpad/run-da05e524.json`. NEVER auto-retry; a resume needs the owner's OK. |
-| **NEXT ACTION** | When the poll ends: if Completed → (a) `scratchpad/Check-BffFieldProfiles.ps1` (expect Readers on 3 of 4 default teams — NOT the Ontology Writer unit; Writers = BFF app b4882848 + UAMI c21420a8; 0 humans) → send counts to uac-r2; (b) remove ACME's unmanaged layer on Message form {b58ec3d8-0982-f111-8076-7ced8ddc4cc6} + Thread form {de9ae67b-ee81-f111-8076-7ced8ddc4a05} (owner approved); (c) browser hand checks; (d) check the 4 message columns on ACME then close #3512; (e) write `runs/da05e524-….md` handoff. If Failed/gate → report to owner, no retry. |
+| **ACME run DONE** | Run `da05e524` **Completed** 2026-12-06 05:42Z: BFF 2026.12.05-159, SpaarkeMaster 1.3.6.0, H7b procedure 14. Report: `runs/da05e524-57cd-4278-bbd2-a953fff13712.md`. Post-run steps all done: profile counts sent to uac-r2; form Active layers removed and published (owner-approved); browser check; #3512 closed and ISS-055 Done. The registry reads Ready / 1.3.6.0. |
+| **NEXT ACTION** | (1) The #3780 fix round: the agent is applying the 6 review findings on `fix/h7b-external-collaborators-no-profile`. Then open the PR, but only after uac-r2's `fix/uac-191-external-team-no-reader-profile` (c379a0b4d8, merging first) merges: merge master in, DELETE its "H7b does not skip it yet; #3780" clauses, and send the PR to uac-r2 to gate. (2) Owner question pending: merge #3765, #3766, #3768 and #3776 (all CI green)? (3) After #3776, cut SpaarkeMaster 1.3.7.0. |
 
 ## Open PRs (label customer-provisioning-orchestration-r1; merge only when EVERY check green AND owner OK)
 

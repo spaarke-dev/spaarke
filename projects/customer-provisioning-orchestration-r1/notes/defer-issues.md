@@ -1073,7 +1073,7 @@ Declare the shared library's runtime dependencies in each consuming page (or a s
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (2026-12-06: SpaarkeMaster 1.3.6.0, PR #3729; verified on ACME after run da05e524; #3512 closed) |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-01 |
 | **Source** | ACME after-import checks on SpaarkeMaster 1.3.4.0 (`Set-ThreadFlagFieldSecurity.ps1 -Verify` refused at p0); reported to uac-r2, which asked for this issue |
