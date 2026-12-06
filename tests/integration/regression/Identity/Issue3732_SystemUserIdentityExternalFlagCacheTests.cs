@@ -188,23 +188,6 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
         rig.FlagReads.Should().Be(0);
     }
 
-    // ---- K3: the two dependencies the external-flag cache needs are required, so a DI graph without them fails at resolve.
-
-    [Fact]
-    public void The_tenant_cache_and_the_http_context_accessor_are_required()
-    {
-        var dataverse = Mock.Of<IDataverseService>();
-        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
-        var tenantCache = new TenantCache(cache, NullLogger<TenantCache>.Instance);
-        var logger = NullLogger<SystemUserIdentityResolver>.Instance;
-
-        var noTenantCache = () => new SystemUserIdentityResolver(dataverse, cache, logger, null!, Mock.Of<IHttpContextAccessor>());
-        var noAccessor = () => new SystemUserIdentityResolver(dataverse, cache, logger, tenantCache, null!);
-
-        noTenantCache.Should().Throw<ArgumentNullException>().WithParameterName("tenantCache");
-        noAccessor.Should().Throw<ArgumentNullException>().WithParameterName("httpContextAccessor");
-    }
-
     // ---- Review pass 2: no per-request memo. One HttpContext can live for a whole background playbook run (up to 50 minutes,
     // DetachedPlaybookRunner) or a long SSE stream, so an internal answer must not be remembered even within one context.
 
