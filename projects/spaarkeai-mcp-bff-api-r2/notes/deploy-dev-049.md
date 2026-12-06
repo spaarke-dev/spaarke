@@ -220,3 +220,11 @@ Test data: task `8c31a495-…`, created and then completed. Analyses `8c903ff1-�
 - The Binding run `cd39b901-…` (matter summary, no playbook id) answers 404 on that REST route, before and after the restart. The route is keyed to a playbook, so it does not serve Binding runs; MCP reads the run.
 
 **Routing eval runs A and B:** the owner delegated the open question ("you can proceed with these"). mcp-r2 counts A and B as covered by run C, which ran with every tool listed, a superset of A's and B's tool sets. Run D re-runs the misses. `notes/routing-eval-A.md` and `-B.md` are not written.
+
+### Candidate 64 (`4ade5f9186`, LIVE 2026-12-06 14:01:26Z): checks
+
+uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which carries #3730, #3731, #3732 and #3767. These calls were made over MCP from mcp-r2's workstation; times include one network round trip.
+- **#3767 / #3757: PASS.** Three `spaarke_run_playbook` runs (summarize-document-for-chat@v1) completed, and `spaarke_get_playbook_run_results` returned `available` with 1 section each. Their `sprk_analysis` rows have `sprk_analysisstatus` Completed and `sprk_completedon` set, and `statuscode` stays 1 (Active). Known limit: the record's Status Reason column still reads "Draft"; the workflow status column reads Completed.
+- **#3716 start:** 6,702 ms on the cold first call, then 2,926 and 2,878 ms; before the fixes, 6.3–6.5 s. Warm starts meet the 5 s bound.
+- **#3714 search:** 1.3–4.9 s at limits 20/50; indemnity at 50 (43 hits) dropped from 7,306 to 2,181 ms. All under 5 s, with agreement close to it (4.9 / 4.2 s).
+- Posted on #3716, #3714 and #3757 (closed by the PR). #3716 and #3714 stay open for one more sample at a later point.
