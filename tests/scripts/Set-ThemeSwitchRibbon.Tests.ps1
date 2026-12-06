@@ -1335,7 +1335,9 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
             $e.Entry.attributes.LabelText | Should -Match '^[A-Z][a-z]+ \S' -Because $e.Entry.row
             $e.Entry.attributes.LabelText | Should -Not -Match '^\+'
             $e.Entry.attributes.Alt | Should -Be $e.Entry.attributes.LabelText
-            foreach ($name in 'Image16by16', 'Image32by32', 'ModernImage') { $e.Entry.attributes.$name | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
+            foreach ($name in 'Image16by16', 'Image32by32') { $e.Entry.attributes.$name | Should -Be '$webresource:sprk_/icons/cmd/add.svg' }
+            # The modern bar's named Add icon, as on the form New buttons: the add.svg web resource drew a plain glyph that did not follow the dark theme (owner, 2026-12-05).
+            $e.Entry.attributes.ModernImage | Should -BeExactly 'Add' -Because $e.Entry.row
         }
     }
 
