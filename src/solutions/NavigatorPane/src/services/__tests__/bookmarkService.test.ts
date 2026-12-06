@@ -76,7 +76,7 @@ interface FakePageContextInput {
 interface BuildFakeXrmOptions {
   pageContext?: FakePageContextInput;
   seed?: FakeNavItemRow[];
-  /** Primary-name field per entity, for `resolveRecordDisplayName` coverage. */
+  /** Primary-name field per entity, for `resolveDisplayName` coverage. */
   primaryNameField?: Record<string, string>;
   /** `{entity}:{id}` -> record data, for `retrieveRecord` coverage. */
   recordsById?: Record<string, Record<string, unknown>>;

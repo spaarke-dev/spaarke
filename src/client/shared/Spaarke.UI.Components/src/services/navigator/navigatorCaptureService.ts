@@ -260,9 +260,10 @@ function safeHostname(url: string): string {
  */
 function currentTopWindowUrl(): string {
   try {
-    if (typeof window !== 'undefined' && window.top?.location?.href) {
+    if (typeof window !== 'undefined' && window.top?.location.href) {
       return window.top.location.href;
     }
+    // eslint-disable-next-line no-restricted-syntax -- a cross-origin top window throws on access; the fallback below is the handling
   } catch {
     // Cross-origin access denied — fall back to this frame's own URL below.
   }
@@ -281,7 +282,7 @@ function deriveWeblinkName(input: PageContextInput | undefined, url: string): st
   const customPageName = input?.pageType === 'custom' ? input.name?.trim() : undefined;
   if (customPageName) return customPageName;
 
-  const title = typeof document !== 'undefined' ? cleanDocumentTitle(document.title ?? '') : null;
+  const title = typeof document !== 'undefined' ? cleanDocumentTitle(document.title) : null;
   if (title) return title;
 
   return safeHostname(url);
@@ -305,7 +306,7 @@ function deriveWeblinkName(input: PageContextInput | undefined, url: string): st
  */
 export function deriveCapturedPage(xrm: XrmContext | undefined): CapturedPage | null {
   const utility = xrm?.Utility as (XrmUtility & XrmUtilityWithPageContext) | undefined;
-  const input = utility?.getPageContext?.()?.input;
+  const input = utility?.getPageContext?.().input;
 
   const target = input ? deriveTargetFromInput(input) : null;
   if (target) return target;

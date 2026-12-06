@@ -60,8 +60,6 @@ src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspa
 src/client/shared/Spaarke.DailyBriefing.Components/src/types/notifications.ts | src/solutions/LegalWorkspace/src/types/xrm.ts | #3100 | Re-declared result and Web API types; one shared copy planned.
 src/client/shared/Spaarke.DailyBriefing.Components/src/types/notifications.ts | src/solutions/LegalWorkspace/src/types/result.ts | #3100 | Re-declared result and Web API types; one shared copy planned.
 
-# --- Tracked: navigator page-context derivation (#3101) ---
-
 # --- Deliberate: two SecureRecordOwnerRoleSet readers (#3103, closed as a record) ---
 src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/SecureRecordOwnerRoleSet.cs | src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordOwnerRoleSet.cs | #3103 | Two readers by design (control plane has no BFF reference); SecureRecordOwnerRoleSetParityTests keeps them in step.
 
