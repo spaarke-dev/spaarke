@@ -60,7 +60,9 @@ Every deliverable states, on page 1 and in chat, exactly one of:
   for word (it already names the version once, for example `Spaarke NDA – Mutual v1.2 (customer
   playbook)`; never add the version again). For a `.docx` playbook: `<playbook title> (customer
   playbook)`, adding ` v<version>` only if the title does not already end with it
-- `Standards: Spaarke baseline positions (not tailored) v<version>`
+- `Standards: Spaarke baseline positions (not tailored) v<version>` (with no customer playbook, even though
+  `references/baseline-mutual.md` also parses with a `standards_line` that calls it a "customer playbook":
+  never copy that one; `<version>` is the baseline's `meta.version`)
 - `Standards: Spaarke baseline positions (not tailored) v<version>, applied to a <side> review` when
   the baseline's side differs from the review side
 

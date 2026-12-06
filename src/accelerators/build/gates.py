@@ -55,8 +55,62 @@ def _files(root):
             yield os.path.join(dp, f), False
 
 
-def lint_skill(folder, topic_ids):
-    """Return a list of (rule, message) for one assembled skill folder."""
+VERSION_TOKEN = "{{version}}"  # in a skill's source text: the build writes the accelerator's version there
+ENGINE_VERSION_RE = re.compile(r'^VERSION = "([^"]*)"', re.M)  # review_visuals.py: shown in dashboard footers
+STAMPED_EXT = {".md", ".html", ".txt"}
+
+
+def _version_problems(folder, fm, version):
+    """version-stamp: the built skill shows the accelerator's version and no other (one version stamp per release)."""
+    out = []
+    shown = (fm.get("metadata") or {}).get("version") if isinstance(fm.get("metadata"), dict) else None
+    if str(shown) != version:
+        out.append(("version-stamp", f"SKILL.md metadata.version is {shown!r}, the accelerator version is {version!r}"))
+    for path, is_dir in _files(folder):
+        if is_dir:
+            continue
+        rel = os.path.relpath(path, folder)
+        ext = os.path.splitext(path)[1].lower()
+        if ext in STAMPED_EXT and VERSION_TOKEN in _read(path):
+            out.append(("version-stamp", f"{rel} still holds the unreplaced token {VERSION_TOKEN}"))
+        if os.path.basename(path) == "review_visuals.py":
+            m = ENGINE_VERSION_RE.search(_read(path))
+            if m and m.group(1) != version:
+                out.append(("version-stamp", f"{rel} shows VERSION {m.group(1)!r}, the accelerator version is "
+                                             f"{version!r}"))
+    return out
+
+
+def stamp_version(folder, version):
+    """Write the accelerator's version into an assembled skill: the {{version}} token in its text files, the SKILL.md
+    metadata.version line, and the VERSION constant of a copied review_visuals.py. accelerator.yaml `version` is the
+    only place a version is written by hand."""
+    for path, is_dir in _files(folder):
+        if is_dir:
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        name = os.path.basename(path)
+        if ext not in STAMPED_EXT and name != "review_visuals.py":
+            continue
+        with open(path, encoding="utf-8", newline="") as f:  # newline="": keep the file's line endings
+            text = f.read()
+        new = text.replace(VERSION_TOKEN, version)
+        if name == "review_visuals.py":
+            new = ENGINE_VERSION_RE.sub(lambda m: f'VERSION = "{version}"', new, count=1)
+        elif name == "SKILL.md":
+            m = re.match(r"^(---\r?\n)(.*?)(\r?\n---\r?\n.*)$", new, re.S)
+            if m:
+                head = re.sub(r"(?m)^([ \t]+version:)[ \t]*[^\r\n]*", lambda mm: f"{mm.group(1)} {version}", m.group(2), count=1)
+                new = m.group(1) + head + m.group(3)
+        if new != text:
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+
+
+def lint_skill(folder, topic_ids, version=None):
+    """Return a list of (rule, message) for one assembled skill folder.
+
+    version = the accelerator's version: when given, the built skill must show exactly that (rule version-stamp)."""
     out = []
     add = lambda rule, msg: out.append((rule, msg))  # noqa: E731
     skill_md = os.path.join(folder, "SKILL.md")
@@ -143,8 +197,10 @@ def lint_skill(folder, topic_ids):
         add("guardrails", "references/guardrails.md missing")
     if "guardrails.md" not in body:
         add("guardrails", "SKILL.md does not point to references/guardrails.md")
-    if "not legal advice" not in (body + desc).lower():
-        add("disclaimer", "SKILL.md has no 'not legal advice' line")
+    # No disclaimer rule: the owner rejected disclaimers in outputs (the user knows they are using an AI tool).
+
+    if version is not None:
+        out.extend(_version_problems(folder, fm, version))
 
     for src, text in md_texts.items():
         for ref in sorted(set(REF_RE.findall(text))):
@@ -211,6 +267,31 @@ def lint_plugin(manifest_path):
     if len(m.get("description", {}).get("full", "")) > 4000:
         out.append(("plugin-manifest", "description.full exceeds 4000 chars"))
     return out
+
+
+# ---------------------------------------------------------------- model-language completeness (release gate)
+RELEASE_STATUS = "release"  # accelerator.yaml status; every other status (mvp-test, release-candidate) only warns
+
+
+def model_language_gaps(parsed):
+    """Topic ids of a parsed playbook (playbook_parse.parse output) with no model language that are not marked
+    'Model language: n/a' on purpose. Catalogue topics the playbook is silent on have none either, so they count."""
+    gaps = [t["id"] for t in parsed["topics"] if not t.get("model_language") and not t.get("model_language_na")]
+    return gaps + list(parsed.get("silent_topics", []))  # silent topics are never among the playbook's topics
+
+
+def model_language_gate(parsed, status, label):
+    """Design rule 5.7-14 needs wording to quote: every non-retired topic has model language or says n/a.
+
+    Returns (level, message): level 'ok' (message None), 'warn' (the build continues) or 'fail'. A playbook of an
+    accelerator whose status is 'release' fails the build; any other status prints the warning and goes on."""
+    gaps = model_language_gaps(parsed)
+    if not gaps:
+        return "ok", None
+    total = len(parsed["topics"]) + len(parsed.get("silent_topics", []))
+    msg = (f"{label}: model language missing on {len(gaps)} of {total} topics "
+           f"(write it, or 'Model language: n/a' where none is meant): {', '.join(gaps)}")
+    return ("fail" if status == RELEASE_STATUS else "warn"), msg
 
 
 # ---------------------------------------------------------------- package gates (build_package.py)

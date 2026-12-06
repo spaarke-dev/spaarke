@@ -86,7 +86,18 @@ def generate_topic_files(practice_dir, gen_dir):
 
 
 # ---------- skills ----------
-def assemble_skill(spec, gen_dir, out_dir):
+def check_model_language(parsed, status, label):
+    """Model-language completeness (design 5.7-14): fails a release build, warns on any other status."""
+    level, msg = gates.model_language_gate(parsed, status, label)
+    if level == "fail":
+        raise GateFailure(f"model language ({status}): {msg}")
+    if level == "warn":
+        log(f"  WARNING: {msg}")
+    return level
+
+
+def assemble_skill(spec, gen_dir, out_dir, version=None):
+    """Copy one skill and its engines/references/assets; version = the accelerator's version, stamped into it."""
     dst = os.path.join(out_dir, spec["name"])
     if os.path.exists(dst):
         shutil.rmtree(dst)
@@ -103,6 +114,8 @@ def assemble_skill(spec, gen_dir, out_dir):
                 else os.path.join(ROOT, src)
             os.makedirs(os.path.join(dst, kind), exist_ok=True)
             shutil.copy2(src_path, os.path.join(dst, kind, name))
+    if version is not None:
+        gates.stamp_version(dst, version)
     return dst
 
 
@@ -155,7 +168,8 @@ def make_icons(folder):
 # ---------- plugin ----------
 def build_plugins(acc, skill_dirs, t0, topic_ids):
     # lint again: tests ran in between, and what ships is what must pass
-    problems = [f"{os.path.basename(d)}: {r}: {m}" for d in skill_dirs for r, m in gates.lint_skill(d, topic_ids)]
+    problems = [f"{os.path.basename(d)}: {r}: {m}" for d in skill_dirs
+                for r, m in gates.lint_skill(d, topic_ids, str(acc["version"]))]
     if problems:
         raise GateFailure("lint before packaging:\n    " + "\n    ".join(problems))
     p = acc["plugin"]
@@ -202,6 +216,9 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
 
 REPO = os.path.dirname(os.path.dirname(ROOT))
 COPILOT_GUARD = os.path.join(REPO, "scripts", "quality", "check-copilot-packages.py")
+
+
+PRODUCT_STATUSES = ("release-candidate", gates.RELEASE_STATUS)  # accelerator.yaml status: named and checked as product
 
 
 def copilot_guard(package, product=False, register=None):
@@ -262,15 +279,15 @@ def main(argv=None):
             except playbook_parse.FormatError as ex:
                 raise GateFailure(f"{pb['source']}: " + "; ".join(ex.args[0])) from None
             log(f"  - {pb['source']}: {len(parsed['topics'])} topics, silent {parsed['silent_topics']}")
-            # Primary Word copy: Microsoft's four-column shape (design §5.3, OD-39), checked like
-            # create-playbook's verify-playbook.py. The heading layout stays until the Word tests settle X3.
+            if not pb.get("sample"):  # a sample customer playbook is not a standard we ship
+                check_model_language(parsed, acc.get("status"), pb["source"])
+            # Word copy: Microsoft's four-column shape (design §5.3, OD-39), checked like
+            # create-playbook's verify-playbook.py.
             word_path = render_word_playbook.render_table(parsed, cat, os.path.join(wp_dir, pb["word"]))
             problems = render_word_playbook.check_table(word_path, parsed, cat)
             if problems:
                 raise GateFailure(f"{pb['word']}: " + "; ".join(problems))
             rendered.append(word_path)
-            stem, ext = os.path.splitext(pb["word"])
-            rendered.append(render_word_playbook.render(parsed, cat, os.path.join(wp_dir, f"{stem} (headings){ext}")))
         results["gates"]["topic-alignment"] = "ok"
 
         log("[3/8] eval corpus")
@@ -281,12 +298,13 @@ def main(argv=None):
         log("[4/8] assemble skills")
         skills_out = os.path.join(t0, "skills")
         os.makedirs(skills_out, exist_ok=True)
-        skill_dirs = [assemble_skill(s, gen, skills_out) for s in acc["skills"]]
+        version = str(acc["version"])
+        skill_dirs = [assemble_skill(s, gen, skills_out, version) for s in acc["skills"]]
 
         log("[5/8] lint gates")
         all_problems = []
         for d in skill_dirs:
-            probs = gates.lint_skill(d, topic_ids)
+            probs = gates.lint_skill(d, topic_ids, version)
             files = sum(len(fn) for _, _, fn in os.walk(d)) - 1
             log(f"  - {os.path.basename(d)}: {files} companion files, {len(probs)} problem(s)")
             all_problems += [f"{os.path.basename(d)}: {r}: {m}" for r, m in probs]
@@ -316,10 +334,10 @@ def main(argv=None):
         manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
         skill_zips = [zip_dir(d, d + ".zip", arc_prefix=os.path.basename(d) + "/") for d in skill_dirs]
 
-        # Copilot registration guard on the plugin zip (zips[0]). An accelerator build is a test build: its name
-        # carries "test" (R3). Recorded on every build; it stops only a build for upload, because R4 asks for the
+        # Copilot registration guard on the plugin zip (zips[0]). A build whose status is mvp-test is a test build: its
+        # name carries "test" (R3); release-candidate and release are product and carry none. Recorded on every build; it stops only a build for upload, because R4 asks for the
         # register row before the upload, not before the build.
-        passed, lines = copilot_guard(zips[0])
+        passed, lines = copilot_guard(zips[0], product=acc.get("status") in PRODUCT_STATUSES)
         results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
         log(f"  - Copilot registration guard: {'pass' if passed else 'FAIL'}"
             + ("" if passed or a.for_upload else " (recorded; not uploadable until it passes)"))
