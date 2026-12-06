@@ -48,8 +48,8 @@ const COMPLETED = 100000002;
 
 const jobRoute = (id: string) => `/api/office/jobs/${id}`;
 const documentRoute = `/api/v1/documents/${DOC}`;
-const doc = (summaryStatus: number, summary = '') => ({
-  data: { summaryStatus, summary, tldr: '', keywords: '', documentType: '' },
+const doc = (summaryStatus: number, summary = '', searchIndexed: boolean | null = null) => ({
+  data: { summaryStatus, summary, tldr: '', keywords: '', documentType: '', searchIndexed },
 });
 
 async function advance(ms: number) {
@@ -241,8 +241,9 @@ describe('useDocumentProfile — the wait ends only on the job this click starte
     expect(view.result.current.outcome).toMatchObject({ kind: 'completed', summary: 'The new summary.' });
   });
 
-  // must-fire for the stale rule: a read requested AFTER the wait began is the current state and is shown
-  it('still shows a refetch requested after the click began (Refresh during the wait is a current read)', async () => {
+  // A read requested after the wait began is current, but it is not this job's result: while the wait is on it may refresh the
+  // search-index fields, and it never decides the outcome (C4).
+  it('a refetch during the wait refreshes searchIndexed and leaves the outcome Pending when it reads Pending', async () => {
     const world: World = { jobs: { [THIS_JOB]: 'Running' }, document: doc(FAILED) };
     const view = await renderOnAFailedDocument(world);
     mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: THIS_JOB });
@@ -250,11 +251,68 @@ describe('useDocumentProfile — the wait ends only on the job this click starte
       await view.result.current.generateProfile();
     });
 
-    world.document = doc(COMPLETED, 'Read during the wait.');
+    world.document = doc(PENDING, '', true);
     act(() => view.result.current.refetch());
     await settle();
 
-    expect(view.result.current.outcome).toMatchObject({ kind: 'completed', summary: 'Read during the wait.' }); // applied, not dropped
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Pending' });
+    expect(view.result.current.searchIndexed).toBe(true); // the index state was still refreshed
     expect(mockGet).toHaveBeenLastCalledWith(documentRoute);
+  });
+
+  // must-not-fire: an earlier job's Completed, read during the wait, does not end it
+  it('a refetch during the wait that reads an EARLIER job’s Completed does not end the wait or show its fields', async () => {
+    const world: World = { jobs: { [THIS_JOB]: 'Running' }, document: doc(FAILED) };
+    const view = await renderOnAFailedDocument(world);
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: THIS_JOB });
+    await act(async () => {
+      await view.result.current.generateProfile();
+    });
+
+    world.document = doc(COMPLETED, 'The earlier job’s summary.', true);
+    act(() => view.result.current.refetch());
+    await settle();
+
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Pending' });
+    expect(view.result.current.searchIndexed).toBe(true);
+
+    // And this job's own Completed still ends it, with the document as it reads then.
+    world.jobs[THIS_JOB] = 'Completed';
+    world.document = doc(COMPLETED, 'This job’s summary.');
+    await advance(PROFILE_POLL_INTERVAL_MS);
+    expect(view.result.current.outcome).toMatchObject({ kind: 'completed', summary: 'This job’s summary.' });
+  });
+
+  it('a refetch during the wait that reads an earlier job’s Failed does not end the wait either', async () => {
+    const world: World = { jobs: { [THIS_JOB]: 'Running' }, document: doc(FAILED) };
+    const view = await renderOnAFailedDocument(world);
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: THIS_JOB });
+    await act(async () => {
+      await view.result.current.generateProfile();
+    });
+
+    act(() => view.result.current.refetch()); // the document still reads Failed (the status from before the click)
+    await settle();
+
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Pending' });
+  });
+
+  // must-fire: once this job's row ended the wait, a read is shown as the document says
+  it('a refetch AFTER the job ended shows the document as it reads', async () => {
+    const world: World = { jobs: { [THIS_JOB]: 'Running' }, document: doc(FAILED) };
+    const view = await renderOnAFailedDocument(world);
+    mockPost.mockResolvedValueOnce({ documentId: DOC, jobId: THIS_JOB });
+    await act(async () => {
+      await view.result.current.generateProfile();
+    });
+    world.jobs[THIS_JOB] = 'Completed';
+    world.document = doc(COMPLETED, 'This job’s summary.');
+    await advance(PROFILE_POLL_INTERVAL_MS);
+
+    world.document = doc(COMPLETED, 'Edited elsewhere.');
+    act(() => view.result.current.refetch());
+    await settle();
+
+    expect(view.result.current.outcome).toMatchObject({ kind: 'completed', summary: 'Edited elsewhere.' });
   });
 });

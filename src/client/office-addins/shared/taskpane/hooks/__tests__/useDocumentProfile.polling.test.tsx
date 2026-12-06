@@ -161,26 +161,73 @@ describe('useDocumentProfile — following a Generate Profile job (task 137, #10
     expect(view.result.current.waitTimedOut).toBe(false);
   });
 
-  it('a job that vanished (404) or is not this caller’s (403) ends the wait with Failed', async () => {
-    for (const status of [404, 403]) {
-      mockGet.mockReset();
-      mockPost.mockReset();
-      const view = await renderOnAFailedDocument();
-      mockPost.mockResolvedValueOnce(accepted);
-      answer(
-        [new ApiClientError({ type: 'about:blank', title: 'Gone', status, detail: 'Job not found.' })],
-        [read(PENDING)]
-      );
+  it('a job that is not this caller’s (403) ends the wait with Failed, and stops', async () => {
+    const view = await renderOnAFailedDocument();
+    mockPost.mockResolvedValueOnce(accepted);
+    answer(
+      [new ApiClientError({ type: 'about:blank', title: 'Forbidden', status: 403, detail: 'Not your job.' })],
+      [read(PENDING)]
+    );
 
-      await click(view);
-      await advance(PROFILE_POLL_INTERVAL_MS);
+    await click(view);
+    await advance(PROFILE_POLL_INTERVAL_MS);
 
-      expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Failed' });
-      const reads = mockGet.mock.calls.length;
-      await advance(PROFILE_POLL_CAP_MS);
-      expect(mockGet).toHaveBeenCalledTimes(reads); // it stopped
-      view.unmount();
-    }
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Failed' });
+    const reads = mockGet.mock.calls.length;
+    await advance(PROFILE_POLL_CAP_MS);
+    expect(mockGet).toHaveBeenCalledTimes(reads); // it stopped
+  });
+
+  // A new pane can meet an old BFF that records no row for the job it names.
+  it('a job with no row (404) is not a failure: stops following, keeps Pending, and says it is taking longer', async () => {
+    const view = await renderOnAFailedDocument();
+    mockPost.mockResolvedValueOnce(accepted);
+    answer(
+      [new ApiClientError({ type: 'about:blank', title: 'Not Found', status: 404, detail: 'Job not found.' })],
+      [read(PENDING)]
+    );
+
+    await click(view);
+    await advance(PROFILE_POLL_INTERVAL_MS);
+
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Pending' }); // not Failed
+    expect(view.result.current.waitTimedOut).toBe(true);
+    const reads = mockGet.mock.calls.length;
+    await advance(PROFILE_POLL_CAP_MS);
+    expect(mockGet).toHaveBeenCalledTimes(reads); // it stopped
+  });
+
+  it('a 404 on the job leaves a later Refresh free to show what the document says', async () => {
+    const view = await renderOnAFailedDocument();
+    mockPost.mockResolvedValueOnce(accepted);
+    answer(
+      [new ApiClientError({ type: 'about:blank', title: 'Not Found', status: 404, detail: 'Job not found.' })],
+      [completedRead()]
+    );
+    await click(view);
+    await advance(PROFILE_POLL_INTERVAL_MS);
+
+    act(() => view.result.current.refetch());
+    await settle();
+
+    expect(view.result.current.outcome).toMatchObject({ kind: 'completed', summary: 'The new summary.' });
+    expect(view.result.current.waitTimedOut).toBe(false);
+  });
+
+  // The job said Completed, but another job started after it and the document is Pending again.
+  it('when the job completed but the document reads Pending (another job started), keeps Pending and says it is taking longer', async () => {
+    const view = await renderOnAFailedDocument();
+    mockPost.mockResolvedValueOnce(accepted);
+    answer([job('Completed')], [read(PENDING)]);
+
+    await click(view);
+    await advance(PROFILE_POLL_INTERVAL_MS);
+
+    expect(view.result.current.outcome).toEqual({ kind: 'status', status: 'Pending' });
+    expect(view.result.current.waitTimedOut).toBe(true);
+    const reads = mockGet.mock.calls.length;
+    await advance(PROFILE_POLL_CAP_MS);
+    expect(mockGet).toHaveBeenCalledTimes(reads); // it stopped
   });
 
   it('gives up at the cap, leaves the last status (Pending) on screen, and never shows Completed without a Completed job', async () => {
