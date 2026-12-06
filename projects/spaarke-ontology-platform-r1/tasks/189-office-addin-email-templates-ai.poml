@@ -31,6 +31,7 @@
       - Tests also prove the handler never touches the app-only client (strict mock with no setups) (uac-r2 change 4), and one contract test proves POST /api/communications/draft makes zero Dataverse reads (uac-r2: /draft has no grounding; any future grounding goes through the 191h seam with an access review).
       - Ledger: extend the GovernedFile reason for Api/CommunicationTemplateEndpoints.cs; add a HandlerDecision with seam IImpersonatedCommunicationQuery, "takes no id (CallerScopedOnly)", modelled on the GET /api/communications/threads entry (RouteAuthorizationGuardTests.Ledger.cs ~2285-2313).
       - Client: new pure createBffEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }) in Spaarke.UI.Components/src/components/EmailComposer/ (no Xrm); createXrmEmailComposeHandlers reuses its render and draft (no duplicate fetch code) and keeps its Xrm listing; re-export the new factory from wrappers/SendEmailPane.tsx (the add-in imports that file by exact alias, never the barrel) and from the EmailComposer index.
+      - word-add-in-r1 review (2026-12-06): the pane's authenticatedFetch (paneEmailService.ts ~190, createPaneAuthenticatedFetch) calls onNotSent / onTransportError for ANY url, so a failed template/render/draft call would show a false "email not sent / may have been sent" banner. Fix option (a): call those observers only when isSendRoute(url); for other urls rethrow (word-add-in-r1 allows this edit). Test: a failed template-list call raises no send banner. Guests (B2B) without template read get 403: the list handler returns an empty list (picker hidden/empty), never an error banner, and never blocks Send. A new add-in test file must be added to ci-gated-suites.txt.
       - Add-in: EmailView.tsx builds the handlers once (useMemo) from its existing authenticatedFetch and bffBaseUrl and passes them to SendEmailPane. App.tsx is NOT changed (shared with word-add-in-r1).
     </background>
     <relevant-files>
@@ -42,6 +43,7 @@
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/index.ts</file>
       <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.tsx (truncation notice) and EmailComposer.types.ts</file>
       <file role="modify">src/client/office-addins/shared/taskpane/components/views/EmailView.tsx</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/services/paneEmailService.ts (send-banner observers limited to the send route)</file>
       <file role="modify">src/client/office-addins/shared/taskpane/components/views/__tests__/EmailView.test.tsx</file>
       <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationThreadReadService.cs (impersonated list read)</file>
       <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationContractTests.cs</file>
@@ -90,6 +92,7 @@
     <criterion testable="true">The route ledger declares the route; RouteAuthorizationGuardTests pass.</criterion>
     <criterion testable="true">createXrmEmailComposeHandlers render and draft behave as before (existing tests pass) and use the shared factory; its Xrm listing is unchanged.</criterion>
     <criterion testable="true">EmailView passes all three handlers; EmailView.test.tsx proves picker and sparkle render and the list URL; it fails without the wiring.</criterion>
+    <criterion testable="true">Negative: a failed template-list, render or draft call in the add-in raises no send banner (paneEmailService observers fire only for the send route); a 403 list (guest) yields no templates and no error, and Send still works.</criterion>
     <criterion testable="true">Negative: App.tsx, the render route and the draft route are unchanged.</criterion>
     <criterion testable="true">BFF builds; publish-size delta recorded; filtered tests, ArchTests, jest, tsc and ESLint in touched packages pass.</criterion>
   </acceptance-criteria>
