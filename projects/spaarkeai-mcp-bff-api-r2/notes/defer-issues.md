@@ -481,3 +481,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Failure:** a REST cancel while a node runs stores `playbook_node_failed:CANCELLED` and status Failed (not Cancelled); with #3615 it also reads "transient".
 - **Fix:** store a user-requested cancel as Cancelled; a regression test that reads Cancelled through REST and MCP.
 - **Status:** filed as #3816 (https://github.com/spaarke-dev/spaarke/issues/3816).
+
+## D-2158-1 — 4 BFF ActivitySources are never registered, so their spans are never recorded → #3824
+- **Found:** 2026-12-06, while building the request-first sampler (#2158/#3801). Pre-existing on master 6fe1bc196d.
+- **Failure:** `TelemetryModule` registers only Ai, Rag, Finance and Insight Widgets. Communication, Document, `Services.Ai.Chat` (chat-tool spans) and JobStatus produce no spans.
+- **Fix:** register the four by their name constants; add a guard test that every declared `ActivitySource` is registered. Check background-root volume (JobStatus) before enabling.
+- **Status:** filed as #3824 (https://github.com/spaarke-dev/spaarke/issues/3824). Not in the sampler PR (different change).
