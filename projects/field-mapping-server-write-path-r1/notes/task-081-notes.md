@@ -130,3 +130,26 @@ For the post-import verify, use the fixed script: `C:\tmp\fm081\fixed-verify.ps1
 - **Confirmed by intake-pipeline-r1:** our import caused it. The live copy is exactly our 21:10Z export copy (6,581,077 bytes). The order was: CI uploaded at 21:21Z, our import (ending 22:16Z) put the older copy back, and intake's own 22:50Z publish pushed that copy live. intake-pipeline-r1 is redeploying from master; nothing is needed from us.
 - But our 21:13–22:16Z import carried `sprk_spaarkeai` from the 21:10Z export (6,581,077 bytes, the pre-21:21Z build). It was still running at 21:21Z, so it may have rewritten that content after CI's upload. It published no web resources. Facts sent to intake-pipeline-r1.
 - **Rule for later imports:** before a SpaarkeMaster import on dev, tell the sessions that deploy web resources (intake-pipeline-r1, CI's `deploy-spaarke-ai.yml`). Or import a narrower solution that holds only the tables' ribbons.
+
+## New after Refresh (owner 2026-12-06: "After Refresh on all"; import go "Yes, import it")
+
+- **Decision:** after the live walk-through (`command-bar-walkthrough-2026-12-06.md`), the form New moves from `MainTab.Save` at 11 (after Save) to `MainTab.ModernClient` at 18 (after Refresh), on the 8 redirected tables. The grid New is unchanged. Evidence: RetrieveEntityRibbon, all 23 tables; `RefreshModernButton` sits at 17, alone in `MainTab.ModernClient`, the group right after `MainTab.Save`.
+- **PR #3820** (`task/fm-081-new-after-refresh`, 2ac530c2e3): generator, `-Verify` (ModernClient 18–99), Pester 57/57, ArchTests 3031/3031. Reverting the generator to Save/11 fails both checks.
+- **Command-bar ownership:** agreed with theme r3 (`decisions.md`, 2026-12-06). Theme r3 now owns layout questions and walk-throughs; this project stays the only writer of `sprk.NativeCreate.*`.
+- **Route:** the two ribbon-only solutions that hold the 8 tables, not SpaarkeMaster, so no web resource is carried:
+  - `SpaarkeAccessRibbons`: matter, project, workassignment;
+  - `SpaarkeSecureChildRibbons`: event, communication, invoice, reportcard, document, budget, kpiassessment, todo, billingevent.
+
+  Both hold entities with no subcomponents.
+- **Dev import (after theme r3's ts8, whose -Verify passed at 21:59Z):**
+  - Export at 22:00:49Z; `Test-RibbonExportCurrent` OK on both. Rollback copies: `C:\tmp\fm081c\live\*.pre.zip`.
+  - Merge with `C:\tmp\fm081c\Apply-081c.ps1`, using the generator at 2ac530c2e3 (hash checked). Normalised node check: only `sprk.NativeCreate.<t>.Form.New`'s CustomAction and Button changed. The raw diff also shows empty elements written as `/>` (formatting only).
+  - Import: SpaarkeAccessRibbons, async op f9df21f9-c0f1-f111-a5ed-000d3a9c9c16, 22:04–22:06Z; SpaarkeSecureChildRibbons, async op 4fb4c758-c1f1-f111-a5ed-7c1e528151de, 22:06–22:08Z.
+  - `PublishXml` for the 8 tables with a fresh token (theme r3's lesson: a long import can outlast the token), 22:09:19–22:09:50Z.
+  - `-Verify` (#3820 script): PASS, 23 tables, 22:10–22:11Z.
+- **Next:**
+  1. Theme r3 asks the owner for ONE Regenerate.
+  2. Re-run `-Verify` and read the bars.
+  3. uac-r2's Access verify.
+  4. Theme r3's re-export commits the RibbonDiffs.
+  5. Merge #3820.
