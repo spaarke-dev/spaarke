@@ -276,8 +276,9 @@ public class InvoiceComplianceEvaluatorTests
     [InlineData("100000099")]
     public void AnUnknownRawRuleType_IsRefusedByTheGate_LoggedOnce_NoFinding_EvenWithReject_TheOtherRulesStillRun_D1(string rawType)
     {
-        // The body is a valid TimeIncrement that WOULD fire on 0.3 hours, so only the unknown type can explain the silence.
-        var unknown = Increment("CD-UNKNOWN", "0.5") with { RuleType = rawType, Consequence = (int)BillingConsequence.Reject };
+        // The row with its real type (InvoiceAge, which may carry Reject) fires on the 29-day-old line and rejects: see the control below. The
+        // two rows differ in the raw type alone, so only the unknown type can explain the silence.
+        var unknown = AgeReject() with { RuleType = rawType };
         var good = Version("CD-NONBILLABLE", RuleType.NonBillableActivity, """{"type":"NonBillableActivity","codes":["A102"]}""");
         var gateLog = new CapturingLogger<PolicyVersionValidator>();
         var evaluator = Evaluator(gate: Gate(gateLog));
@@ -285,21 +286,19 @@ public class InvoiceComplianceEvaluatorTests
         var result = evaluator.Evaluate(Request(Line(0, EarlyLine)), Loaded(unknown, good));
 
         result.Findings.Should().ContainSingle("only the known rule judges the line").Which.PolicyCode.Should().Be("CD-NONBILLABLE");
-        result.Findings.Should().NotContain(f => f.PolicyVersionId == unknown.PolicyVersionId);
         result.Refusals.Should().ContainSingle().Which.Should().Be(new BillingRuleRefusal(
-            unknown.PolicyId, "CD-UNKNOWN", unknown.PolicyVersionId, BillingEvaluationReasons.GateRefused));
+            unknown.PolicyId, "CD-AGE", unknown.PolicyVersionId, BillingEvaluationReasons.GateRefused));
+        result.RefusalScopes.Should().ContainSingle().Which.RuleType.Should().BeNull("an unknown type is never named as a known one");
         gateLog.Entries.Should().ContainSingle("one refusal, logged once by the gate")
             .Which.EventId.Id.Should().Be(OntologyWriterEvents.PolicyVersionInvalid.Id);
-
-        var subjects = new BillingSignalSubjects(Id("invoice-row"), "INV-100", new Dictionary<int, Guid> { [0] = Id("line-row:0") });
-        BillingFindingSignalMapper.MapAll(result, subjects).Should().NotContain(m => m.Consequence == BillingConsequence.Reject,
-            "the unknown rule's Reject can never reach a Signal");
+        BillingFindingSignalMapper.MapAll(result, AgeSubjects()).Should().NotContain(m => m.Consequence == BillingConsequence.Reject,
+            "the unknown rule's Reject never reaches a Signal (the control shows the same row with its real type does)");
     }
 
-    [Fact(DisplayName = "160 D1 must-not-fire control: the same row with its real type fires and is not refused")]
-    public void TheSameRow_WithAKnownRuleType_FiresItsFinding_AndIsNotRefused_D1Control()
+    [Fact(DisplayName = "160 D1 must-not-fire control: the same row with its real type fires, maps to a Reject Signal and is not refused")]
+    public void TheSameRow_WithAKnownRuleType_FiresAndRejects_AndIsNotRefused_D1Control()
     {
-        var known = Increment("CD-UNKNOWN", "0.5") with { Consequence = (int)BillingConsequence.Flag };
+        var known = AgeReject();
         var gateLog = new CapturingLogger<PolicyVersionValidator>();
 
         var result = Evaluator(gate: Gate(gateLog)).Evaluate(Request(Line(0, EarlyLine)), Loaded(known));
@@ -307,7 +306,15 @@ public class InvoiceComplianceEvaluatorTests
         result.Findings.Should().ContainSingle().Which.PolicyVersionId.Should().Be(known.PolicyVersionId);
         result.Refusals.Should().BeEmpty();
         gateLog.Entries.Should().BeEmpty();
+        BillingFindingSignalMapper.MapAll(result, AgeSubjects()).Should().Contain(m => m.Consequence == BillingConsequence.Reject);
     }
+
+    /// <summary>160 D1: an InvoiceAge client default with Reject, at 10 days: a line dated <see cref="EarlyLine"/> (29 days before the invoice) fails it.</summary>
+    private static BillingRuleCandidate AgeReject() =>
+        Version("CD-AGE", RuleType.InvoiceAge, """{"type":"InvoiceAge","maxAgeDays":10}""") with { Consequence = (int)BillingConsequence.Reject };
+
+    private static BillingSignalSubjects AgeSubjects() =>
+        new(Id("invoice-row"), "INV-100", new Dictionary<int, Guid> { [0] = Id("line-row:0") });
 
     // ── 101 B2a F2 review (ontology-r1): a refused version's scope drops a subject a same-key version judged (D-39) ──
 

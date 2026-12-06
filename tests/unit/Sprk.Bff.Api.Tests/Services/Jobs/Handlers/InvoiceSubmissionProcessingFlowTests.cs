@@ -565,7 +565,8 @@ public sealed class InvoiceSubmissionProcessingFlowTests
             .AsArray().OfType<JsonObject>().Where(e => e["code"]!.GetValue<string>() == InvoiceSubmissionPersister.LineFindingRulesNotChecked).ToList();
         notChecked.Should().ContainSingle().Which["message"]!.GetValue<string>().Should().NotContain(rawType).And.NotContain(unknown.PolicyCode,
             "the firm-facing message names no internal code");
-        flow.SignalWrites.Should().NotContain(s => s.PolicyVersionId == unknown.PolicyVersionId, "a refused version raises no Signal");
+        flow.LastOutcome.Evaluation!.Refusals.Should().ContainSingle().Which.PolicyVersionId.Should().Be(unknown.PolicyVersionId);
+        flow.SignalWrites.Should().BeEmpty("the only rule was refused, so no Signal is raised");
         flow.RecordCreates.Should().Be(0, "nothing was rejected");
     }
 

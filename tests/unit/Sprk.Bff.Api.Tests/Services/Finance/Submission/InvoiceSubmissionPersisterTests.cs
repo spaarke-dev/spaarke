@@ -953,9 +953,10 @@ public partial class InvoiceSubmissionPersisterTests
     }
 
     [Theory(DisplayName = "160 A2 (FR-20): a fault AFTER the lines - at the approval request or at the closing submission update - persists nothing; the submission is left for retry, never Accepted")]
-    [InlineData("Create sprk_invoiceapproval")]
-    [InlineData("Update sprk_invoicesubmission")]
-    public async Task AFaultAfterTheLines_PersistsNothing_Retry(string failingRequest)
+    [InlineData("Create sprk_invoiceapproval", InvoiceSubmissionPersister.TransactionFailedCode)]
+    // A fault at the closing update is read as "the submission may have changed": the row is re-read (task 095c-4) and, unchanged, retried.
+    [InlineData("Update sprk_invoicesubmission", InvoiceSubmissionPersister.SubmissionChangedCode)]
+    public async Task AFaultAfterTheLines_PersistsNothing_Retry(string failingRequest, string expectedReason)
     {
         var outcome = await new ProcessorHarness().RunAsync();
         // Where the request sits in this outcome's transaction, read from a clean commit of the same outcome (the last one, for the update).
@@ -969,6 +970,7 @@ public partial class InvoiceSubmissionPersisterTests
         var result = await store.Build().PersistAsync(outcome, null);
 
         result.Status.Should().Be(SubmissionPersistStatus.Retry);
+        result.ReasonCode.Should().Be(expectedReason, "the failed index decides the branch the persister takes");
         result.InvoiceId.Should().BeNull("nothing was committed");
         store.InvoiceExists.Should().BeFalse("no sprk_invoice");
         store.StoredLines.Should().BeEmpty("no sprk_billingevent");

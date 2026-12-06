@@ -1,6 +1,6 @@
-# Task 160 - coverage matrix (step 0 inventory, draft)
+# Task 160 - coverage matrix
 
-Date: 2026-12-06. Branch `work/ebilling-r1`. Inventory by reading and grepping the tests only; **no test was run** in this step, so "passing" is not yet established for any row (step 5 runs them).
+Date: 2026-12-06. Branch `work/ebilling-r1`. The table below is the step 0 inventory (read and grepped, not run). The runs, the tests added and the review are in "Resolution" at the end.
 
 Path key (all under `tests/`): `UF` = `unit/Sprk.Bff.Api.Tests/Services/Finance`, `UJ` = `unit/Sprk.Bff.Api.Tests/Services/Jobs/Handlers`, `CF` = `integration/contract/Api/Finance`, `AF` = `integration/auth/Finance`, `SF` = `integration/seam/Finance`, `DB` = `unit/domain/Signals/Billing`. `UF` and `UJ` are grandfathered (not KEEP folders, still compiled in `Sprk.Bff.Api.Tests`); about 155 eBilling files sit under `unit/Sprk.Bff.Api.Tests/{Services,Api}/Finance`. Everything else above is a KEEP path.
 
@@ -47,5 +47,9 @@ No BFF change is implied by any gap above. Step 5 (running the guards and the af
 | A1 | **Closed, no test.** The route (`InvoiceSubmissionService.cs:1543`, `:2238`, and the from-email operation) and the flow test's `Job()` (`InvoiceSubmissionProcessingJobHandlerTests.Job` → `InvoiceSubmissionService.BuildJob`) build the job with the same production method, so the handler is driven with exactly the payload the route enqueues. |
 | C3 (guidelines), C7 | **Deviation, no test.** By contract these answer 200-filtered / 404 (EB-D-178), not 403; the existing tests prove no data and no write with positive controls. |
 | B1 | Not changed (optional, low value). |
+
+**Runs (2026-12-06):** `Sprk.Bff.Api.Tests` filtered to InvoiceComplianceEvaluator, InvoiceSubmissionProcessingFlow, InvoiceSubmissionPersister, InvoiceSubmissionProcessor, BillingRuleCatalogue, BillingRuleHandlersDispatch and SignalPairTypeSchemaAgreement (E1): 848 passed, 0 failed. `Spaarke.ArchTests` filtered to RecordOwnerAssignmentCensusTests and SecureFamilyConsistencyTests (E2, E3): 77 passed. After the review fixes, the 7 new cases: 7 passed.
+
+**Step 9.5 review (one adversarial pass, sonnet):** no production defect; no banned mock; A1 closure confirmed for every producer. Fixed (F4): A2 now pins the reason per failed index (`transaction_failed` at the approval, `submission.changed` at the closing update, which takes the 095c-4 re-read branch); the D1 evaluator pair now uses InvoiceAge (Reject allowed) so the unknown and known rows differ in type alone, and the control proves the same row maps to a Reject Signal; the D1 end-to-end asserts the refusal and that no Signal is written. Known limits: K1, the A2 and D1 end-to-end cases extend grandfathered classes under `unit/Sprk.Bff.Api.Tests/Services` (their `Store` / `Harness` live there; moving them is a separate refactor); K4, a non-concurrency fault at the closing submission update is retried under the reason `submission.changed` (outcome correct, label generic; internal only); K4, the Service Bus serialisation round trip of the job is not covered (pre-existing). The planned handler-level mirror of A2 was not added: the persister Theory pins both branches, and `TransactionFault_CommitsNothing_NeverAccepted` already drives a transaction fault through the handler.
 
 **Deviations from the POML:** (1) deps 079/112/136/153 are not done; the tests exercise master code, so 160 ran on the owner's Phase 3 go (2026-12-06). (2) "Full suite" = the PR's CI; locally only filtered runs (`-- xUnit.MaxParallelThreads=4`), per the standing rule. (3) C3/C7 above. **No BFF change** (tests only), so no publish-size delta.
