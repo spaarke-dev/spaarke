@@ -341,14 +341,14 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         _creates.Should().BeEmpty();
     }
 
-    // ── Fix round 6, K4: an adapter default whose column a mapped value filled, after the strip removes that value ────
+    // ── DI-024 (#2648; fix round 6, K4): an adapter default whose column a mapped value filled, after the strip removes that value ─
 
     [Fact]
-    public async Task MappingSourceRule_Strip_AnAdapterDefaultAMappedValueShadowed_IsNotReapplied_KnownLimitK4()
+    public async Task MappingSourceRule_Strip_AnAdapterDefaultAMappedValueShadowed_IsFilledAgain_OverTheStrippedColumn()
     {
         // The profile maps the matter's description into the work assignment's notes; the adapter also defaults the notes.
         // Step 3½ fills a default only where the row leaves its column unset, so the mapped value shadows the default. The
-        // strip then removes the mapped value. This pins what the create writes today: neither (a stated limit, reported).
+        // strip then removes the mapped value, and the defaults fill runs again over the stripped column: the default is written.
         SecureMatterToWorkAssignment_OwnedByAnOrdinaryTeam(Rule("sprk_matterdescription", "sprk_notes", Memo));
 
         var outcome = await Service().CreateAsync(
@@ -357,8 +357,87 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var fields = _creates.Should().ContainSingle().Subject.Fields;
-        fields.Should().NotContainKey("sprk_notes",
-            "the mapped value is removed, and the default it shadowed at step 3½ is not re-applied after the strip (K4)");
+        StringOf(fields, "sprk_notes").Should().Be("The adapter's own default",
+            "the mapped value is removed, and the default it shadowed at step 3½ is filled again after the strip");
+        fields.Should().NotContainKey(WaAssignedToInternalBind).And.NotContainKey("sprk_AssignedTo@odata.bind")
+            .And.NotContainKey("sprk_description", "the values from the source stay removed");
+        outcome.MappingWarnings.Should().ContainSingle().Which.Detail.Should().Be(RecordCreationService.MappingSourceSecureStripped);
+    }
+
+    [Fact]
+    public async Task MappingSourceRule_Strip_TheMakersContactDefaultAMappedAssigneeShadowed_IsFilledAgain_AfterTheCallersChecks()
+    {
+        // The Office To Do's shape: the matter maps an assignee, the adapter defaults the maker's own contact. The strip removes
+        // the mapped assignee; the default is filled again, and asked AppendTo as the caller like any adapter default.
+        MatterToEventProfile();
+        _forcedOwnerTeam = Directory.ChildTeam;
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter) with { PostMappingDefaults = MakersContactDefault() }, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        StringOf(fields, "sprk_AssignedTo@odata.bind").Should().Be($"/contacts({CallersContact:D})",
+            "the maker's contact the mapped assignee displaced is filled again after the strip");
+        fields.Should().NotContainKey("sprk_description").And.NotContainKey("sprk_location");
+        StringOf(fields, "sprk_eventname").Should().Be("Hearing");
+        Owner(fields).Should().Be(Directory.ChildTeam, "the re-fill never changes the owner");
+        outcome.MappingWarnings.Should().ContainSingle().Which.Detail.Should().Be(RecordCreationService.MappingSourceSecureStripped);
+        _user.Paths.Should().Contain(p => p.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)
+                                          && p.Contains(CallersContact.ToString("D"), StringComparison.Ordinal),
+            "the re-filled default keeps the caller's AppendTo");
+    }
+
+    [Fact]
+    public async Task MappingSourceRule_Strip_AReFilledDefaultTheCallerMayNotAppendTo_IsDroppedWithADefaultWarning_NotWritten()
+    {
+        // Negative control: the re-filled default keeps the caller's checks. AppendTo it fails: dropped with a warning naming it
+        // as a default, never written, and never a refusal.
+        MatterToEventProfile();
+        _forcedOwnerTeam = Directory.ChildTeam;
+        _scripted.NoAppendToIn.Add(("contacts", CallersContact));
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter) with { PostMappingDefaults = MakersContactDefault() }, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields.Should().NotContainKey("sprk_AssignedTo@odata.bind", "a re-filled default is never written past a check it failed");
+        fields.Should().NotContainKey("sprk_description").And.NotContainKey("sprk_location");
+        StringOf(fields, "sprk_eventname").Should().Be("Hearing");
+        outcome.MappingWarnings.Should().Contain(w => w.Detail == RecordCreationService.MappingSourceSecureStripped);
+        var dropped = outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.DefaultValueDroppedCode).Subject;
+        dropped.Column.Should().Be("sprk_assignedto");
+        dropped.Detail.Should().StartWith("The default value for 'sprk_assignedto' was not written: ")
+            .And.NotContain(CallersContact.ToString("D"), "ADR-019: nothing of the value");
+        outcome.MappingWarnings.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task MappingSourceRule_Strip_ACallerSuppliedValue_IsNeverReplacedByTheReFill()
+    {
+        // The caller names the assignee; the profile maps the description and location (stripped), and the adapter defaults
+        // both the assignee and the description. The caller's assignee stands; only the stripped description is filled again.
+        MatterToEventProfile();
+        _forcedOwnerTeam = Directory.ChildTeam;
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter, assignedTo: NamedContact) with
+            {
+                PostMappingDefaults = new Dictionary<string, object?>
+                {
+                    ["sprk_assignedto"] = new Microsoft.Xrm.Sdk.EntityReference("contact", CallersContact),
+                    ["sprk_description"] = "The adapter's own description",
+                },
+            },
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        StringOf(fields, "sprk_AssignedTo@odata.bind").Should().Be($"/contacts({NamedContact:D})",
+            "the caller's own value is never overwritten, by the defaults fill or its re-run");
+        StringOf(fields, "sprk_description").Should().Be("The adapter's own description");
+        fields.Should().NotContainKey("sprk_location");
         outcome.MappingWarnings.Should().ContainSingle().Which.Detail.Should().Be(RecordCreationService.MappingSourceSecureStripped);
     }
 
