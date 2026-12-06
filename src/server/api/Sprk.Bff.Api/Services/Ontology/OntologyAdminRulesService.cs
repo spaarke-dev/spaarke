@@ -116,6 +116,34 @@ public sealed class OntologyAdminRulesService
         [100000006] = "Review intake requests",
     };
 
+    /// <summary>
+    /// Work types reserved for named policies (issue #3451): work type option value -> the policy codes allowed to use it. The authoring
+    /// catalog does not offer a reserved work type and the save refuses it for any other code, so an unrelated rule cannot be authored
+    /// into the intake group. <see cref="WorkTypeLabels"/> still lists every work type, so the rules read view shows a reserved one.
+    /// A future reserved work type is one more entry.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, IReadOnlySet<string>> ReservedWorkTypePolicyCodes = new Dictionary<int, IReadOnlySet<string>>
+    {
+        // Review intake requests: the two seeded intake policies (config/intake-approval.policies.json).
+        [100000006] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "POL-INTAKE-APPROVAL", "POL-INTAKE-TRIAGE" },
+    };
+
+    /// <summary>
+    /// The refusal message when <paramref name="workType"/> is reserved and <paramref name="policyCode"/> (trimmed, compared without
+    /// regard to case) is not one of the policies allowed to use it; null when the pair is allowed.
+    /// </summary>
+    internal static string? ReservedWorkTypeRefusal(int workType, string? policyCode)
+    {
+        if (!ReservedWorkTypePolicyCodes.TryGetValue(workType, out var allowed)
+            || (policyCode is not null && allowed.Contains(policyCode.Trim())))
+        {
+            return null;
+        }
+
+        var label = WorkTypeLabels.TryGetValue(workType, out var name) ? name : "This work type";
+        return $"{label} is reserved for the intake policies.";
+    }
+
     private readonly IDataverseUserClient _user;
     private readonly PolicyActionRateService _rates;
     private readonly RuleBodyDescriber _describer;
