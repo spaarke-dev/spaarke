@@ -15,17 +15,18 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import { readByRegarding, cleanGuid, type IRegardingReadResultDto, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   createHostContext,
+  PcfShellFrame,
+  resolveRegardingContext,
   type IHostFormPage,
+  type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveRegardingContext } from './hostContext';
 import { buildPreviewModel } from './previewModel';
 import { ConversationPreview } from './ConversationPreview';
 import { ConversationModal } from './ConversationModal';
@@ -38,11 +39,6 @@ const PCF_ENV = { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId };
 const getClientUrl = (): unknown => getXrm('clientUrl')?.Utility?.getGlobalContext().getClientUrl();
 
 const POLL_INTERVAL_MS = 5000;
-
-const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
-});
 
 // Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
 const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
@@ -102,8 +98,6 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
   context,
   version,
 }) => {
-  const s = useStyles();
-
   const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
   const title = (context.parameters.title?.raw ?? '').trim() || 'MESSAGES';
 
@@ -262,80 +256,54 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
     openRecordViaXrm(entityType, id);
   }, []);
 
+  // The frame (loading / error / unavailable notice) is shared with the other PCFs (#3096). The preview draws its own
+  // version text, so the frame gets none.
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!regardingContext) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Conversation panel unavailable — place this control on a supported record form (Matter, Project, Invoice,
-            Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
-  }
-
-  if (readError && !previewModel) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{readError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!previewModel) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!regardingContext) {
+    notice = {
+      kind: 'info',
+      message:
+        'Conversation panel unavailable — place this control on a supported record form (Matter, Project, Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).',
+    };
+  } else if (!authReady) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
+  } else if (readError && !previewModel) {
+    notice = { kind: 'error', message: readError };
+  } else if (!previewModel) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
   }
 
   return (
-    <div className={s.root}>
-      <ConversationPreview
-        model={previewModel}
-        version={version}
-        showVersionFooter={showVersionFooter}
-        title={title}
-        newThreadIds={newThreadIds}
-        onOpen={openModalDefault}
-        onOpenThread={openModalOnThread}
-      />
-      {modalOpen && (
-        <ConversationModal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          entityType={regardingContext.entityType}
-          id={regardingContext.id}
-          authenticatedFetch={authenticatedFetch}
-          bffBaseUrl={bffBaseUrl}
-          currentUserSystemUserId={currentUserSystemUserId}
-          threadNames={threadNames}
-          onOpenRecord={handleOpenRecord}
-          initialThreadId={targetThreadId}
-        />
+    <PcfShellFrame notice={notice}>
+      {regardingContext && previewModel && (
+        <>
+          <ConversationPreview
+            model={previewModel}
+            version={version}
+            showVersionFooter={showVersionFooter}
+            title={title}
+            newThreadIds={newThreadIds}
+            onOpen={openModalDefault}
+            onOpenThread={openModalOnThread}
+          />
+          {modalOpen && (
+            <ConversationModal
+              open={modalOpen}
+              onClose={() => setModalOpen(false)}
+              entityType={regardingContext.entityType}
+              id={regardingContext.id}
+              authenticatedFetch={authenticatedFetch}
+              bffBaseUrl={bffBaseUrl}
+              currentUserSystemUserId={currentUserSystemUserId}
+              threadNames={threadNames}
+              onOpenRecord={handleOpenRecord}
+              initialThreadId={targetThreadId}
+            />
+          )}
+        </>
       )}
-    </div>
+    </PcfShellFrame>
   );
 };

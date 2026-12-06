@@ -24,8 +24,13 @@ vi.mock('../src/api/web-api-client', async () => {
   };
 });
 
-vi.mock('../src/hooks/useExternalContext', () => ({
-  useExternalContext: () => ({
+// The context object is ONE stable value, as the real hook returns (its `context` is React state, so its identity only
+// changes when a fetch lands). The page's three data effects depend on `[context]`: a mock that built a fresh object on
+// every render made every render re-run them (the dashboard fetched 5 times instead of once), cancelling the in-flight
+// load each time, so a case settled only if the re-render loop happened to quiesce in time. Under a loaded runner it
+// did not, and the case waited out its timeout (D-56, #3719).
+const { externalContext } = vi.hoisted(() => ({
+  externalContext: {
     context: {
       contactId: 'c-1',
       email: 'counsel@firm-a.example',
@@ -33,8 +38,12 @@ vi.mock('../src/hooks/useExternalContext', () => ({
     },
     isLoading: false,
     error: null,
-    refresh: vi.fn(),
-  }),
+    refresh: () => undefined,
+  },
+}));
+
+vi.mock('../src/hooks/useExternalContext', () => ({
+  useExternalContext: () => externalContext,
 }));
 
 import { OutsideCounselDashboard } from '../src/pages/OutsideCounselDashboard';
@@ -88,6 +97,9 @@ describe('OutsideCounselDashboard — cut-short and unreadable lists', { timeout
     expect(await screen.findByText(/No documents found across your projects/, undefined, WAIT)).toBeTruthy();
     expect(await screen.findByText(/No recent activity found/, undefined, WAIT)).toBeTruthy();
     expect(screen.queryByTestId('truncated-list-notice')).toBeNull();
+    // One load per list: a re-render loop that re-ran the fetch effects (see `externalContext` above) shows up here.
+    expect(getDocuments).toHaveBeenCalledTimes(1);
+    expect(getEvents).toHaveBeenCalledTimes(1);
   });
 
   it('a cut-short document list shows its count as a lower bound ("N+")', async () => {
