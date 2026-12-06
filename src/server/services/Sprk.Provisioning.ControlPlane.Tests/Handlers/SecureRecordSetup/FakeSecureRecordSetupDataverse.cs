@@ -231,8 +231,8 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
             dv.SecuredColumns[ColumnKey(SecureRecordSetupProcedure.InvoiceMoneyTable, column)] = true;
         }
 
-        // Task 270: the invoice-family links (#2799) and the eight message-access columns (field-mapping 054b, 056b) as a
-        // release carrying both locks ships them (SpaarkeMaster 1.3.6.0 on, #3729). RemoveColumn shapes an older release.
+        // Task 270: the invoice-family links (#2799) and the nine message-access columns (field-mapping 054b, 056b; word-add-in-r1 154) as a
+        // release carrying all the locks ships them (SpaarkeMaster 1.3.7.0 on; 1.3.6.0 lacks the retry marker). RemoveColumn shapes an older release.
         foreach (var (table, column) in SecureRecordSetupProcedure.InvoiceFamilyLinkColumns.Concat(SecureRecordSetupProcedure.MessageAccessColumns))
         {
             dv.SeedBffManagedLock(table, column);

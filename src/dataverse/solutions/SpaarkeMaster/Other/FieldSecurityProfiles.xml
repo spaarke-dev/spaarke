@@ -915,6 +915,14 @@
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
       <FieldPermission>
+        <EntityName>sprk_communication</EntityName>
+        <AttributeName>sprk_documentfilingpending</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
         <EntityName>sprk_communicationthread</EntityName>
         <AttributeName>sprk_threadtype</AttributeName>
         <CanRead>4</CanRead>
@@ -2105,6 +2113,14 @@
       <FieldPermission>
         <EntityName>sprk_communication</EntityName>
         <AttributeName>sprk_privatecontextworkassignment</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_communication</EntityName>
+        <AttributeName>sprk_documentfilingpending</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
         <CanCreate>4</CanCreate>

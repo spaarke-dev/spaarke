@@ -9,9 +9,9 @@
 //     exactly S27's pass condition: IsSecured=1, Readers 4/0/0, Writers 4/4/4, no other profile. So this file pins H7b's
 //     list to the psd1 only and does not repeat that package check (the S28 rows below have no such guard to rely on).
 //   - S28 SecureRecordSetupProcedure.MessageAccessColumns = scripts/Set-ThreadFlagFieldSecurity.ps1 $Targets (field-mapping
-//     tasks 054b, 056b), and all eight are what SpaarkeMaster ships: Entity.xml IsSecured=1, Other/FieldSecurityProfiles.xml
+//     tasks 054b, 056b; word-add-in-r1 task 154), and all nine are what SpaarkeMaster ships: Entity.xml IsSecured=1, Other/FieldSecurityProfiles.xml
 //     Readers 4/0/0, Writers 4/4/4, no other profile (the first four from 1.3.1.0; the direct recipient and the three
-//     private-context references from 1.3.6.0, #3729). H7b S28 requires every one of them.
+//     private-context references from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0). H7b S28 requires every one of them.
 //
 // Maintenance: a column joins or leaves a lock → change the owning list (psd1 / the thread-flag script / the package) and
 // H7b's list together; these tests fail until they agree. A new profile granting one of the columns is a change to the
@@ -48,7 +48,7 @@ public sealed class BffManagedLinkColumnLockListTests
         var script = File.ReadAllText(Path.Combine(RepoRoot(), ThreadFlagScriptPath));
 
         ScriptTargetPairs(script).Should().BeEquivalentTo(SecureRecordSetupProcedure.MessageAccessColumns,
-            $"H7b S28 checks exactly the columns {ThreadFlagScriptPath} secures (field-mapping tasks 054b, 056b)");
+            $"H7b S28 checks exactly the columns {ThreadFlagScriptPath} secures (field-mapping tasks 054b, 056b; word-add-in-r1 task 154)");
     }
 
     [Fact]

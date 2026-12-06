@@ -759,7 +759,11 @@ internal static class InheritedAccessPermission
     /// the thread participants from it). Written by the create paths' typed stamps and the one thread filing write
     /// (<c>DirectMessageRecipient.WriteThreadFilingAsync</c>). Also the three private-context references
     /// (<c>PrivateContextColumns.All</c>, fm task 056): the core record a private message is about. They only decide where the
-    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.</item>
+    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.
+    /// And the retry marker <c>sprk_documentfilingpending</c> (spaarkeai-word-add-in-r1 task 154,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>): set by the email-document mirror when the communication's email
+    /// documents could not all be re-filed with it, cleared only by task 158's alignment pass; no person, mapping or playbook
+    /// clears it.</item>
     /// </list>
     /// <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> field-secures exactly these columns for the BFF's writer profile, so a
     /// person's own write of one fails at Dataverse; the BFF's generic writers run as the BFF or carry a payload a person,
@@ -783,6 +787,7 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
             },
         };
 

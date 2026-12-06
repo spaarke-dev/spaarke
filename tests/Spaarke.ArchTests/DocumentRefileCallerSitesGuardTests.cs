@@ -13,7 +13,7 @@ namespace Spaarke.ArchTests;
 /// spaarkeai-word-add-in-r1 task 159, uac-r2 access review of #3708 (K3): no server code builds a
 /// <see cref="DocumentRefileCaller"/> of the kinds <see cref="DocumentRefileCaller.None"/> or
 /// <see cref="DocumentRefileCaller.ForImpersonatedUser"/> unless its file is registered in <see cref="RegisteredCallers"/>.
-/// The registry is EMPTY: neither kind has a caller yet.
+/// One caller is registered: task 154's email-document filing mirror (<c>None</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>Why.</b> These two kinds re-file a document with no HTTP caller, so the core cannot check everything for them:</para>
@@ -52,11 +52,19 @@ public class DocumentRefileCallerSitesGuardTests
     private sealed record RegisteredCaller(string File, string Factory, string Reason);
 
     /// <summary>
-    /// Code allowed to build a <see cref="DocumentRefileCaller"/> with no HTTP caller. EMPTY on purpose. Task 154 (the email
-    /// filing mirror, <c>None</c>) and task 156 (the delegated document re-file, <c>ForImpersonatedUser</c>) add their entry in
-    /// the PR that adds the caller, citing uac-r2's K1 conditions.
+    /// Code allowed to build a <see cref="DocumentRefileCaller"/> with no HTTP caller. Task 154 (the email filing mirror,
+    /// <c>None</c>) is registered; task 156 (the delegated document re-file, <c>ForImpersonatedUser</c>) adds its entry in the
+    /// PR that adds the caller, citing uac-r2's K1 conditions.
     /// </summary>
-    private static readonly IReadOnlyList<RegisteredCaller> RegisteredCallers = [];
+    private static readonly IReadOnlyList<RegisteredCaller> RegisteredCallers =
+    [
+        new(
+            "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs",
+            nameof(DocumentRefileCaller.None),
+            "Task 154 email filing mirror: K1 refuses unmapped columns and parent-document clears; a direct column only for the "
+            + "communication's stored governing record (option A, EmailDocumentFilingMap.GoverningOf); stored filing only; "
+            + "app-only reader."),
+    ];
 
     private static readonly Regex GuardedReference =
         new(@"\bDocumentRefileCaller\s*\.\s*(?<factory>None|ForImpersonatedUser)\b", RegexOptions.Compiled);
@@ -250,7 +258,8 @@ internal static class DocumentRefileCallerCallSeed
 /// <summary>Seeded compiled caller: a guarded factory as a method group. Never run.</summary>
 internal static class DocumentRefileCallerMethodGroupSeed
 {
-    internal static Func<Guid, IGenericEntityService, DocumentRefileCaller> Seed() => DocumentRefileCaller.None;
+    internal static Func<Guid, IGenericEntityService, Microsoft.Xrm.Sdk.EntityReference?, DocumentRefileCaller> Seed() =>
+        DocumentRefileCaller.None;
 }
 
 /// <summary>Seeded compiled reference to the request factory only: must not fire. Never run.</summary>
