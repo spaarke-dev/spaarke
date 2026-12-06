@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-05 (D-57 merged; deploy waits on the owner)
+> **Last Updated**: 2026-12-06 (D-57 retest passed; status report and completion plan written)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,10 +9,11 @@
 |-------|-------|
 | **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). **D-57 #3734 merged and LIVE on dev** (PR #3743, 1d1f0c481e). |
 | **Active PR** | none. **#3743 merged 1d1f0c481e** on the owner's go (uac-r2 gate PASS at ab1607c109; two Opus passes + scoped re-check; size +6,356 B, no CVE): the workspace Documents tab also lists documents on the caller's own service requests (exact parity with `GET /servicerequests/{id}/documents`; request-only rows carry only the route's columns; opened through the request's list). Also the shared DataGrid now shows the "may be incomplete" notice on the FetchXML path. **#3733 merged 325c8c8908** (a listed document with no preview downloads on a name click). **Both LIVE on dev 2026-12-05:** BFF 4890f7f3fb (uac-r2 deploy on the owner's go, 22:01:39Z; includes 1d1f0c481e; BFF rollback 82100e5dfb); SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` on the owner's "Yes, deploy both" (run 47574678057; /, /auth-callback.html 200 with CSP; change in the bundle); SPA rollback tag `external-spa-dev-rollback-f610f1e252`. |
-| **Open owner question** | Owner retest of the Documents tab (Tony Howe's request documents) and the .docx download. Request-only document Information section: hide the empty Project/Matter/WA rows, show the service request, or leave as is. #3149: which live browser checks to run. |
+| **Plan** | `notes/status-report-2026-12-06.md` is the completion plan and the owner action list (A1–A7). D-57 owner retest PASSED 2026-12-06 (on BFF candidate 64, 4ade5f9186). |
+| **Open owner question** | See the status report §6 (A1 portal deploy, A2 request-only Information rows, A3 #3149 checks, A4 #1840, A5 #1562, A6 word-add-in backfill OK, A7 merge #3745). |
 | **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205c` (notes: D-57 merged, D-58 filed). |
 | **Done 2026-12-05** | #3720 (#3713) live on dev SPA f610f1e252 (rollback tag `external-spa-dev-rollback-95d29b8643`). #3733, #3735 (notes, 9b18775b0d) and #3743 merged. D-58 #3744 filed (cross-referenced to D-52 #3433 per uac-r2). |
-| **Next** | uac-r2 post-deploy GATE (~22:33Z); owner retest. Queue: D-58 #3744 / D-52 #3433, #1840, #3149, D-56 #3719, #2960, #1737. |
+| **Next** | Status report §5: D-56 #3719 (fix now), D-58 #3744 (after uac-r2 confirms ownership; D-52 #3433 closed via #3606 without the request list), D-25 #2960 (unblocked: DataGrid PRs #3612/#3627 merged). Then #1840 (owner A4), D-39 (uac-r2 shape), #1737 (owner A5 / #1562), #3149 (owner A3). |
 
 ## Open owner questions
 - #3149: which of the three live browser checks to run (answer given: Chrome site-data block or simulate in the pane / one email with a remote image / a Windows contrast theme).
