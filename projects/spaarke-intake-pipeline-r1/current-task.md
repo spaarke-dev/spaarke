@@ -19,7 +19,7 @@
 
 ## Open owner questions
 1. **Door switch go** (pending owner). 3. Copilot-door default for send-email-updates (now OFF).
-2. Read-only dev check that the claimer column is unsecured (025 guard).
+2. DONE 2026-12-06: claimer column `sprk_assignedtointernal` unsecured on dev (read-only check). **Full owner list: `notes/owner-action-items-2026-12-06.md`; status: `notes/status-report-2026-12-06.md`.** Fixes in progress on the branch (after master merge b278e1676f): #3688, then ADR-013 facade, #3519, #3451, #3449; one review; one PR.
 3. Go for each dev step above.
 4. Older: staging retention on stamps; 006 live threaded-reply test send.
 
