@@ -149,6 +149,8 @@ public sealed class EmailDocumentFilingMirror
     /// name the email itself (task 143's identity links): <c>sprk_relatedcommunication</c> (C) and <c>sprk_email</c> (its email
     /// activity); nor <c>sprk_parentdocument</c> (the .eml an attachment was saved under; not in that list).
     /// </summary>
+    // Known limit (uac-r2 K-4): sprk_relatedvendororg and sprk_relatedorganization both target sprk_organization, so they compare
+    // as one record by (table, id).
     private static readonly IReadOnlyList<(string Column, string Table)> FilingLinks = DocumentLinkFields.All
         // sprk_email names the email's own activity, not a filing: task 143's EmailIdentityLinkColumns is the precedent.
         .Where(f => f.LogicalName is not (RelatedCommunicationColumn or EmailActivityColumn))
@@ -348,11 +350,16 @@ public sealed class EmailDocumentFilingMirror
     /// subset or a superset is not vouched, and an empty set on either side never is — or one a valid marker lists
     /// (<see cref="Pending"/>). The column shape does not matter (a legacy attachment holding C's governing matter in its related
     /// column is vouched, and its write puts it in the create-path columns). Every candidate is still re-checked to follow C.
+    /// Uac-r2 gate G-1: the vouching holds only while C is filed as THIS write left it (<see cref="FilingOfThisWrite"/>); once
+    /// another re-file of C lands, only the marker's pending documents may move (<see cref="Vouches"/>).
     /// </summary>
     internal sealed class NoPersonScope
     {
-        internal NoPersonScope(IReadOnlyDictionary<string, EntityReference?>? targetsBefore, IEnumerable<Guid> pending)
+        internal NoPersonScope(
+            IReadOnlyDictionary<string, EntityReference?>? targetsBefore, IEnumerable<Guid> pending,
+            IReadOnlyList<EntityReference>? filingOfThisWrite)
         {
+            FilingOfThisWrite = filingOfThisWrite;
             RecordsBefore = (targetsBefore?.Values ?? [])
                 .OfType<EntityReference>()
                 .Where(t => t.Id != Guid.Empty)
@@ -367,6 +374,18 @@ public sealed class EmailDocumentFilingMirror
 
         /// <summary>The marker's pending ids (empty when C carries no marker).</summary>
         internal IReadOnlySet<Guid> Pending { get; }
+
+        /// <summary>C's filing as this write leaves it (<see langword="null"/>: not known, so nothing is vouched).</summary>
+        internal IReadOnlyList<EntityReference>? FilingOfThisWrite { get; }
+
+        /// <summary>
+        /// Uac-r2 gate G-1: whether the vouching still holds for C as re-read now — its filing (as a record set) is the one THIS
+        /// write left. Another re-file landed otherwise (a person's, perhaps refused a document), and a vouched document would take
+        /// records no one vouched for.
+        /// </summary>
+        internal bool Vouches(Entity communication) =>
+            FilingOfThisWrite is { } expected
+            && SameRecords(expected, EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All));
 
         /// <summary>The ids among <paramref name="documents"/> this pass may move, plus every pending id.</summary>
         internal IReadOnlySet<Guid> DocumentsVouchedFor(IEnumerable<Entity> documents) =>
@@ -385,6 +404,11 @@ public sealed class EmailDocumentFilingMirror
             return records.Count > 0 && records.SetEquals(RecordsBefore);
         }
     }
+
+    /// <summary>Whether two filings name the same records, as (lower-case table, id) sets (order and column do not matter).</summary>
+    private static bool SameRecords(IReadOnlyList<EntityReference> before, IReadOnlyList<EntityReference> after) =>
+        before.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
+            .SetEquals(after.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)));
 
     /// <summary>A marker's <c>prior</c> when it is valid (overflow included); nothing otherwise.</summary>
     private static IEnumerable<EntityReference> PriorOfMarker(EmailDocumentFilingPendingMarker.ParsedMarker marker) =>
@@ -464,6 +488,7 @@ public sealed class EmailDocumentFilingMirror
         Dictionary<Guid, Entity> changed, PassState pass)
     {
         IReadOnlySet<Guid>? only = null;
+        var narrowed = false;
         var writable = new Dictionary<Guid, bool>();
         var written = new Dictionary<Guid, IReadOnlySet<(string Table, Guid Id)>>();
         for (var attempt = 0; ; attempt++)
@@ -491,7 +516,19 @@ public sealed class EmailDocumentFilingMirror
 
             // Uac-r2 gate F-2/F-3: a pass with no person moves only the documents vouched for, as its FIRST listing shows them
             // (a document this pass itself moves no longer holds C's earlier records on a later attempt, but stays in the set).
+            // Gate G-1: on EVERY attempt, once C's filing is no longer the one this write left (another re-file of C landed), only
+            // the marker's pending documents may move; the vouched-only ones are left, never written, never pending.
+            if (scope is not null && !narrowed && !scope.Vouches(communication))
+            {
+                narrowed = true;
+                only = scope.Pending;
+                _logger.LogWarning(
+                    "Email-document mirror: communication {CommunicationId} was re-filed again while a pass with no person ran; only "
+                    + "the documents its retry marker lists may move.", communicationId);
+            }
+
             only ??= scope?.DocumentsVouchedFor(documents);
+            pass.TargetedFiling = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All);
 
             // Uac-r2 gate F1: only a document that follows C moves. One that is filed on its own (rule C), whose person may not
             // write it (rule D, option b), or that no person vouched for (F-2/F-3), is left where it is: no write, never pending.
@@ -740,7 +777,10 @@ public sealed class EmailDocumentFilingMirror
     /// move again after a concurrent re-file of C still follows C on the retry); the pending ids), conditional on C's row version.
     /// Uac-r2 gate F-4: a SET that meets a newer version re-reads C's marker and version and MERGES — prior unioned, pending
     /// unioned, an overflow on either side stays overflow — and tries again, at most <see cref="MaxMarkerSetAttempts"/> times
-    /// (the last failure is CRITICAL). A marker written meanwhile that this mirror cannot read is never overwritten (an Error).
+    /// (the last failure is CRITICAL). A marker written meanwhile that this mirror cannot read is never overwritten (CRITICAL,
+    /// naming the pending ids; gate K-2). When C's filing (as a record set) is no longer the one this pass targeted, another
+    /// re-file of C landed and decided its documents itself: this pass's pending ids are NOT merged (a Warning naming them;
+    /// gate K-1), and the re-file is answered unfinished.
     /// Always <see langword="false"/>: something is pending.
     /// </summary>
     private async Task<bool> SetMarkerAsync(Guid communicationId, PassState pass)
@@ -785,12 +825,14 @@ public sealed class EmailDocumentFilingMirror
 
                 // F-4: another writer changed C (it may have written a marker of its own): merge with what C holds now.
                 EmailDocumentFilingPendingMarker.ParsedMarker current;
+                IReadOnlyList<EntityReference> filingNow;
                 try
                 {
                     var row = await _appOnly
-                        .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
+                        .RetrieveAsync(CommunicationTable, communicationId, MarkerMergeColumns, CancellationToken.None)
                         .ConfigureAwait(false);
                     current = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
+                    filingNow = EmailDocumentFilingMap.FilingOf(row, RegardingFieldMap.All);
                     version = VersionOf(row);
                 }
                 catch (Exception readFault)
@@ -803,9 +845,22 @@ public sealed class EmailDocumentFilingMirror
 
                 if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
                 {
-                    _logger.LogError(
+                    // Uac-r2 gate K-2: CRITICAL — the documents this pass left pending are named nowhere else.
+                    _logger.LogCritical(
                         "Email-document mirror: communication {CommunicationId} now carries a retry marker this mirror cannot read; it is "
-                        + "not overwritten, and the re-file is answered unfinished.", communicationId);
+                        + "not overwritten, the re-file is answered unfinished, and the documents this pass left pending are not "
+                        + "marked: {PendingDocumentIds}.", communicationId, PendingIdsOf(pass.Pending));
+                    return false;
+                }
+
+                // Uac-r2 gate K-1: another re-file of C landed (its own pass decided C's documents against the new filing, and may
+                // have cleared the marker): this pass's pending ids, decided against the filing it targeted, are not revived.
+                if (pass.TargetedFiling is not { } targeted || !SameRecords(targeted, filingNow))
+                {
+                    _logger.LogWarning(
+                        "Email-document mirror: communication {CommunicationId} was re-filed again before this pass could mark it; its "
+                        + "pending documents are not merged into the marker, and the re-file is answered unfinished: "
+                        + "{PendingDocumentIds}.", communicationId, PendingIdsOf(pass.Pending));
                     return false;
                 }
 
@@ -838,6 +893,13 @@ public sealed class EmailDocumentFilingMirror
         }
     }
 
+    /// <summary>The columns the F-4 merge re-reads: the marker, the row version, and C's filing (gate K-1).</summary>
+    private static readonly string[] MarkerMergeColumns =
+        RegardingFieldMap.AllRegardingFields.Append(PendingMarkerColumn).Append(VersionNumberColumn).ToArray();
+
+    private static string PendingIdsOf(IReadOnlyList<Guid>? pending) =>
+        pending is null ? "(not known)" : string.Join(",", pending);
+
     /// <summary>One conditional write of C's marker (<see langword="null"/>: clear) at <paramref name="version"/>.</summary>
     private Task WriteMarkerAsync(Guid communicationId, string version, string? value) =>
         _appOnly.UpdateIfRowVersionMatchesAsync(
@@ -863,6 +925,10 @@ public sealed class EmailDocumentFilingMirror
         internal PriorFiling? Prior { get; set; }
 
         internal IReadOnlyList<Guid>? Pending { get; set; }
+
+        /// <summary>Uac-r2 gate K-1: C's filing as this alignment's last attempt read it (the filing its pending ids were decided
+        /// against); <see langword="null"/>: no attempt read C.</summary>
+        internal IReadOnlyList<EntityReference>? TargetedFiling { get; set; }
 
         /// <summary>Uac-r2 gate K-a: every record this alignment wrote a document to (unioned into the marker's prior).</summary>
         internal List<EntityReference> WrittenRecords { get; } = new();
@@ -980,6 +1046,10 @@ public sealed class EmailDocumentFilingMirror
         /// <summary><see cref="TargetsOf"/> of C as read BEFORE the write (<see langword="null"/>: Suggested).</summary>
         private IReadOnlyDictionary<string, EntityReference?>? _targetsBefore;
 
+        /// <summary>C's filing as this write leaves it (gate G-1); <see langword="null"/> until
+        /// <see cref="RefuseBeforeWriteAsync"/> runs.</summary>
+        private IReadOnlyList<EntityReference>? _filingOfThisWrite;
+
         /// <summary>
         /// Review M5, asked by the resolver as its last step before C's change is written: the caller's Read and AppendTo on every
         /// record C's email documents would be filed to (C's filing after the change), when a document that follows C (uac-r2 gate
@@ -997,6 +1067,9 @@ public sealed class EmailDocumentFilingMirror
             // status, for a person and an app-only pass alike. Never C's filing after the write.
             _lookupsBefore = EmailDocumentFilingMap.FilingOf(current, RegardingFieldMap.All);
             _targetsBefore = TargetsOf(current);
+
+            // Uac-r2 gate G-1: C's filing as THIS write leaves it — a pass with no person vouches only while C is still filed so.
+            _filingOfThisWrite = EmailDocumentFilingMap.FilingOf(RowAfterChange(current, _request), RegardingFieldMap.All);
 
             if (_request.SecureExitCaller is not { } caller || !IsEmail(current))
                 return null;
@@ -1205,7 +1278,8 @@ public sealed class EmailDocumentFilingMirror
 
                 scope = new NoPersonScope(
                     _targetsBefore,
-                    pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Pending : []);
+                    pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Pending : [],
+                    _filingOfThisWrite);
             }
             else if (pass.MarkerRead && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
             {
@@ -1249,10 +1323,6 @@ public sealed class EmailDocumentFilingMirror
                     DocumentsNotMovedWithoutPerson.Count, communicationId, string.Join(",", DocumentsNotMovedWithoutPerson));
             }
         }
-
-        private static bool SameRecords(IReadOnlyList<EntityReference> before, IReadOnlyList<EntityReference> after) =>
-            before.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
-                .SetEquals(after.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)));
 
         private static bool SameTargets(
             IReadOnlyDictionary<string, EntityReference?>? before, IReadOnlyDictionary<string, EntityReference?>? after)

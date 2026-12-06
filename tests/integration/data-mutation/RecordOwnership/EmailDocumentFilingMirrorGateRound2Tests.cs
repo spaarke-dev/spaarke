@@ -5,7 +5,8 @@
 //     of a document, not only the columns the mapping owns (F-1); a re-file with no person moves only the documents that held
 //     exactly C's records before the write (the record-set ruling: equal, never empty) and those its marker lists (F-2, F-3); a marker SET that meets a newer version of C merges
 //     with the marker C holds then, at most three times (F-4); the marker's prior keeps every record the pass itself wrote a
-//     document to (K-a).
+//     document to (K-a). Gate round 3: a pass with no person vouches only while C is filed as its own write left it (G-1); the
+//     F-4 merge never revives pending ids after another re-file of C (K-1); a malformed marker met there is Critical (K-2).
 //
 // The REAL resolver, mirror, restamper and reconciler over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's
 // rights are the only doubles, ADR-038 §4).
@@ -229,7 +230,7 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
     }
 
     [Fact]
-    public async Task AMarkerSetThatMeetsAMalformedMarkerWrittenMeanwhile_NeverOverwritesIt_AndLogsAnError()
+    public async Task AMarkerSetThatMeetsAMalformedMarkerWrittenMeanwhile_NeverOverwritesIt_AndLogsCriticalWithThePendingIds()
     {
         const string malformed = "{\"since\":\"not a time\"";
         var world = new EmailFilingMirrorWorld().StandardDocuments();
@@ -246,7 +247,9 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         answer.DocumentFilingUnfinished.Should().BeTrue();
         MarkerSets(world).Should().ContainSingle().Which.Applied.Should().BeFalse();
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(malformed);
-        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("not overwritten"));
+        // Uac-r2 gate K-2: CRITICAL, naming the documents this pass left pending (named nowhere else).
+        world.MirrorLog.Entries.Should().Contain(e =>
+            e.Level == LogLevel.Critical && e.Message.Contains("not overwritten") && e.Message.Contains(Attachment.ToString()));
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -415,5 +418,101 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         answer.EmailDocumentsNotMovedWithoutPerson.Should().Equal(AlsoElsewhere);
         world.Row(AlsoElsewhere).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
         world.Directory.Version("sprk_document", AlsoElsewhere).Should().Be(version);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // G-1: a concurrent re-file of C ends the vouching of a pass with no person
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// An inbound writer N (no person) moves C from the old matter to the new one. Before N's write lands, person P's re-file
+    /// adds project X (<paramref name="interleaved"/>); P could not write the attachment, so it stayed on the old matter.
+    /// </summary>
+    private static Task<RecordOwnerResolution> InboundMoveAsync(EmailFilingMirrorWorld world, bool interleaved) =>
+        world.Resolver.ReparentAsync(
+            MoveTo(NewMatter),
+            _ =>
+            {
+                var fields = new Dictionary<string, object?> { ["sprk_regardingmatter"] = MatterRef(NewMatter) };
+                if (interleaved)
+                    fields["sprk_regardingproject"] = ProjectRef(Project);
+                world.Directory.Write("sprk_communication", CommunicationId, fields);
+                foreach (var (column, value) in fields)
+                {
+                    world.Stamps.Set("sprk_communication", CommunicationId, column, value);
+                    world.Shares.Set("sprk_communication", CommunicationId, column, value);
+                }
+
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+    [Fact]
+    public async Task AnInterleavedReFileOfC_EndsTheVouching_TheDocumentStays_WithNoWrite()
+    {
+        // Must fire: N's before-records are {A}, and D is on {A}; but C is now {B, X} — not the {B} N's own write left. D would
+        // gain X, which P was refused. Nothing vouched-only moves; D keeps its version and is reported, never pending.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        var version = world.Directory.Version("sprk_document", Attachment);
+
+        var answer = await InboundMoveAsync(world, interleaved: true);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse("nothing is pending: the documents are left, not unfinished");
+        world.Directory.Version("sprk_document", Attachment).Should().Be(version, "no write of any kind reaches the document");
+        Held(world.Row(Attachment), "sprk_matter").Should().Be(OldMatter);
+        world.Row(Attachment).Attributes.ContainsKey("sprk_relatedproject").Should().BeFalse();
+        world.DocumentWrites.Should().BeEmpty();
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().BeEquivalentTo(EmailDocuments);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("re-filed again"));
+    }
+
+    [Fact]
+    public async Task Control_WithNoInterleavedReFile_TheVouchedDocumentsMove()
+    {
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+
+        var answer = await InboundMoveAsync(world, interleaved: false);
+
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().BeEmpty();
+        foreach (var document in EmailDocuments)
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // K-1: the F-4 merge never revives pending ids after another re-file of C decided
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task AMarkerSetThatMeetsAnotherReFileThatClearedTheMarker_DoesNotReviveIt_AndIsUnfinished()
+    {
+        // Our pass leaves the attachment pending; just before its marker set lands, a person's re-file of C (adding project X)
+        // lands and its pass clears the marker. Our retry re-reads C: its filing is not the one our pass targeted, so our pending
+        // ids are not merged — the marker stays absent.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        CannotBeFiled(world, Attachment);
+        var otherReFile = false;
+        world.BeforeMarkerWrite = () =>
+        {
+            if (otherReFile)
+                return;
+            otherReFile = true;
+            world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+            {
+                ["sprk_regardingproject"] = ProjectRef(Project),
+                [Marker] = null,
+            });
+        };
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.DocumentFilingUnfinished.Should().BeTrue();
+        MarkerSets(world).Should().ContainSingle().Which.Applied.Should().BeFalse("the retry writes nothing");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("the other pass's decision stands");
+        world.MirrorLog.Entries.Should().Contain(e =>
+            e.Level == LogLevel.Warning && e.Message.Contains("not merged") && e.Message.Contains(Attachment.ToString())
+            && e.Message.Contains(CommunicationId.ToString()));
     }
 }
