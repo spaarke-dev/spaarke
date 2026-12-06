@@ -491,3 +491,14 @@ Conditions:
 ## #3732 external-flag cache: option (a) (owner, 2026-12-05 ~23:10Z, in the uac-r2 session)
 
 The owner chose **(a)**: `SystemUserIdentityResolver.IsExternalAsync` caches only a `true` (external) answer. A user who is not flagged is re-read from Dataverse on every check, so a newly flagged external user is never treated as internal by the BFF. The cost is one read per check for internal users. The cache moves from raw `IDistributedCache` to `ITenantCache`, with the tenant in the key (ADR-009). Rejected: (b) a 60 s TTL, which shrinks the window but keeps it; (c) accept 10 minutes.
+
+## 191d OQ-1: the External Collaborators default team holds NO field-security profile (owner, 2026-12-06 ~01:50Z, in the uac-r2 session)
+
+The owner chose **(a)**. The External Collaborators unit's default team is on no field-security profile, not even "Spaarke BFF-Managed Field Readers".
+
+**Why.** That reader profile is one profile on dev: about 180 locked columns, 15 of them `sprk_storedfile` (ebilling 088: never for this team). The owner's deciding fact: flagged external users do not use the model-driven app, only the partner SPA, and the SPA reads through the BFF (app-only), so a reader profile changes nothing they see there. A reader profile matters only to a flagged user who goes around the SPA (a licensed user can open the app URL or call the Web API); there, fewer readable columns is safer. Option (b), a second reader list without the Stored File columns, was rejected: it adds a second list to keep in step and shows about 49 more locked columns to direct access, for no SPA benefit. Option (c), the shared profile, was rejected: it overrides ebilling's rule.
+
+**Consequences.**
+- 191i step 3 is a no-op on dev: the team holds no profile today (`Set-ExternalCollaboratorRole.ps1 -Verify` PASS, 2026-12-06 00:26Z and 00:28Z).
+- Code: every script that puts "every default team" on a reader profile must skip this unit, as it skips the ontology writer unit (one shared helper, `scripts/common/OntologyWriterUnit.ps1`, extended to a reserved set). The access-marker target's (p2) must expect this team OFF the reader profile. Until that change merges, nobody runs `Set-RecordCreatorPersonSchema.ps1 -Apply` (or another every-default-team `-Apply`) on dev without first checking it skips this unit.
+- OQ-2 (the role's model-driven-app metadata privileges) is still open; the owner's SPA-only fact bears on it.
