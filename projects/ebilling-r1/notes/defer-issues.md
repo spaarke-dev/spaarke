@@ -578,7 +578,7 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 | Field | Value |
 |---|---|
-| **Status** | **Resolved 2026-11-22 (task 124)** - the eBilling SPE containers no longer exist; see Resolution below |
+| **Status** | **Done** (GitHub #1968 closed 2026-12-06, owner-approved triage). **Resolved 2026-11-22 (task 124)** - the eBilling SPE containers no longer exist; see Resolution below |
 | **Urgency** | before 075 / 078 create Procedure Library documents; also 133 / 150 |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 028 (CIAM trace) |
@@ -598,7 +598,7 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 | Field | Value |
 |---|---|
-| **Status** | **Narrowed 2026-11-22 (task 124)** - the eBilling-specific exposure is gone; the general limit stays recorded in the two deny tests; see Resolution below |
+| **Status** | **Done** (GitHub #1975 closed 2026-12-06, owner-approved triage). **Narrowed 2026-11-22 (task 124)** - the eBilling-specific exposure is gone; the general limit stays recorded in the two deny tests; see Resolution below |
 | **Urgency** | before 075 / 078 create Procedure Library `sprk_document` rows linked to matters or projects |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 028 (adversarial review pass 1) |
@@ -707,7 +707,7 @@ Owner choice: (1) separate batches for secure invoices, owned by the Secure Reco
 
 | Field | Value |
 |---|---|
-| **Status** | Open: known limit of task 094 (addendum K4) |
+| **Status** | Open: known limit of task 094 (addendum K4). Moved to R2 (owner-approved triage 2026-12-06; GitHub label next-round) |
 | **Urgency** | someday |
 | **Filed** | 2026-10-28 |
 | **Source** | ebilling-r1 task 094 adversarial review |
@@ -1063,7 +1063,7 @@ Settle the spend definition with the line writers (exclude or sign Adjustment li
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Open. Moved to R2 (owner-approved triage 2026-12-06; GitHub label next-round) |
 | **Urgency** | before IP (patent / trademark) or eDiscovery customers' invoices are coded |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 018 (UTBMS code sets) |
@@ -1723,7 +1723,7 @@ The BFF routes (`/review`, `/blocked`) are covered by 119.
 
 | Field | Value |
 |---|---|
-| **Status** | Open: do it with the first consumer of RuleSetService.GetFirmClauseAsync |
+| **Status** | Open: FIX-R1 (owner-approved triage 2026-12-06). The first consumer of RuleSetService.GetFirmClauseAsync exists (FinanceModule wiring), so the trigger has fired |
 | **Urgency** | medium |
 | **Filed** | 2026-10-22 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2274 |

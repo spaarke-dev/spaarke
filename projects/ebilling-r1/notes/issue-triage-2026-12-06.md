@@ -32,3 +32,14 @@
 2. CLOSE-RESOLVED: close #1968, #1975, #1829 (and #1923 with #2641) with a pointer comment; flip `defer-issues.md`.
 3. R2: relabel #2454, #1929, #2375 for the R2 design.
 4. HAND-OFF: swap labels on #1973 (unified-access-control-r2) and note #2901 as a release item.
+
+## Owner decision (2026-12-06)
+
+The owner approved the classes as proposed ("Yes, as proposed"). Applied the same day:
+
+- CLOSE-RESOLVED: closed #1968, #1975 and #1829 with pointer comments; `defer-issues.md` DEF-014 and DEF-015 flipped to Done. #1923 closes with the #2641 fix.
+- R2: #2454, #1929 and #2375 labelled next-round with a comment; their `defer-issues.md` rows say "Moved to R2".
+- #2901: commented as a release item.
+- #1973: still pending. It is relabelled only after the owner says yes in uac-r2's session AND uac-r2 confirms.
+- ISS-009: still an owner Azure check.
+- FIX-R1 (#1957, #2641 + #1923, #2274): one PR after task 121's PR. Not started.
