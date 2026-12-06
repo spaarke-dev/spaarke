@@ -1916,7 +1916,11 @@ public class ExternalDataService
     /// <summary>An app-only Dataverse read could not be completed (not a 404): the caller reports it as a 503.</summary>
     public sealed class DataverseUnavailableException : Exception
     {
-        public DataverseUnavailableException(string message, Exception? inner = null) : base(message, inner) { }
+        public DataverseUnavailableException(string message, Exception? inner = null, int? statusCode = null)
+            : base(message, inner) => StatusCode = statusCode;
+
+        /// <summary>The HTTP status Dataverse answered, when it answered; null for a transport failure or timeout.</summary>
+        public int? StatusCode { get; }
     }
 
     /// <summary>A GUID-valued column of a dictionary row, or null when it is absent, null or not a GUID.</summary>
@@ -4144,13 +4148,31 @@ public class ExternalDataService
     {
         // The root's reference number rides on this same read (ADR-024's fifth resolver field): its column is the one the
         // type's catalog row names, so no second round trip and no per-root column table kept here.
+        // The column is read app-only and copied into a row external users can read, so the catalog must never name a
+        // field-secured column (UAC-r2 note).
         var select = numberField is null ? binding.DisplayNameAttribute : $"{binding.DisplayNameAttribute},{numberField}";
         var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={select}";
 
         Dictionary<string, JsonElement>? row;
         try
         {
-            row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+            try
+            {
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+            }
+            catch (DataverseUnavailableException bad) when (numberField is not null && bad.StatusCode == StatusCodes.Status400BadRequest)
+            {
+                // Dataverse answered 400: the catalog names a number column the root table does not have. The number is
+                // display-only, so degrade to the name alone (the same app-only read, after the access gate) instead of
+                // refusing the create. A timeout, a 5xx or any other failure is not this case and gets no second read.
+                _logger.LogWarning(
+                    "[EXT-DATA] The number column '{NumberField}' named by the catalog for '{Entity}' was refused (HTTP 400); "
+                    + "the regarding number is left unset and the display name is read alone.",
+                    numberField, binding.EntityLogicalName);
+                numberField = null;
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+                    $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}", ct);
+            }
         }
         catch (DataverseUnavailableException ex)
         {
@@ -4220,10 +4242,19 @@ public class ExternalDataService
     /// A number column the catalog names, or null when it names none or something that is not a Dataverse logical name
     /// (it goes into a <c>$select</c>, so only a plain logical name is used).
     /// </summary>
-    private static string? UsableNumberColumn(string? column)
+    private string? UsableNumberColumn(string? column, string entityLogicalName)
     {
         var trimmed = column?.Trim();
-        return !string.IsNullOrEmpty(trimmed) && LookupNamePattern.IsMatch(trimmed) ? trimmed : null;
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+        if (LookupNamePattern.IsMatch(trimmed))
+            return trimmed;
+
+        _logger.LogWarning(
+            "[EXT-DATA] The number column the catalog names for '{Entity}' is not a plain logical name and is not used; "
+            + "the regarding number is left unset.",
+            entityLogicalName);
+        return null;
     }
 
     /// <summary>
@@ -4881,7 +4912,7 @@ public class ExternalDataService
                 var entry = (
                     Id: refId,
                     DisplayName: row.DisplayName ?? entityLogicalName,
-                    NumberField: UsableNumberColumn(row.NumberField)
+                    NumberField: UsableNumberColumn(row.NumberField, entityLogicalName)
                 );
                 _recordTypeRefCache[entityLogicalName] = entry;
                 return entry;
@@ -5152,7 +5183,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("[EXT-DATA] GET single failed: {Status} — {Url}", response.StatusCode, url);
-                throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode}.");
+                throw new DataverseUnavailableException(
+                    $"Dataverse answered {(int)response.StatusCode}.", statusCode: (int)response.StatusCode);
             }
 
             return await response.Content.ReadFromJsonAsync<TRow>(ct);

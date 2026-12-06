@@ -268,6 +268,108 @@ public sealed class ExternalEventResolverFieldsWriteTests
         wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
     }
 
+    // ── The number is display-only: only a 400 on the combined read degrades; everything else keeps the 503 ──────
+
+    [Theory]
+    [InlineData("event")]
+    [InlineData("todo")]
+    public async Task Create_WhenTheCatalogNamesAColumnTheRootLacks_RetriesTheNameAlone_AndCreatesWithoutTheNumber(string row)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, log) = NewService(
+            binding, RecordTypeAnswer.Row, RootAnswer.NumberColumnRefused, numberField: "sprk_missingnumber", number: "REF-1");
+
+        if (row == "event")
+            await service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+        else
+            await service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        var body = Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!);
+        body["sprk_regardingrecordname"].Should().Be("The Root", "the name is read on its own after the 400");
+        body.Should().NotContainKey("sprk_regardingrecordnumber");
+        var reads = RootReads(wire, binding);
+        reads.Should().HaveCount(2);
+        reads[0].Should().Contain("sprk_missingnumber");
+        reads[1].Should().EndWith($"$select={binding.DisplayNameAttribute}");
+        log.Warnings.Should().ContainSingle(w => w.Contains("regarding number is left unset") && w.Contains("sprk_missingnumber") && w.Contains("sprk_matter"))
+            .Which.Should().NotContain("REF-1", "the warning names the column and table, never a value");
+    }
+
+    [Theory]
+    [InlineData("event", "event_root_unreadable")]
+    [InlineData("todo", "todo_root_unreadable")]
+    public async Task Create_WhenTheNameAloneRetryAlsoFails_Is503WithTheRootCode(string row, string code)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(
+            binding, RecordTypeAnswer.Row, RootAnswer.BadRequest, numberField: "sprk_matternumber", number: "REF-1");
+
+        var act = row == "event"
+            ? (Func<Task>)(() => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator()))
+            : () => service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(code);
+        RootReads(wire, binding).Should().HaveCount(2, "the one retry, then refuse");
+        wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    [Theory]
+    [InlineData("event", RootAnswer.Fault)]
+    [InlineData("event", RootAnswer.Transport)]
+    [InlineData("todo", RootAnswer.Fault)]
+    [InlineData("todo", RootAnswer.Transport)]
+    public async Task Create_WhenTheCombinedReadFailsWithA5xxOrATimeout_Is503_AfterExactlyOneRootRead(string row, RootAnswer failure)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(
+            binding, RecordTypeAnswer.Row, failure, numberField: "sprk_matternumber", number: "REF-1");
+
+        var act = row == "event"
+            ? (Func<Task>)(() => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator()))
+            : () => service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(503);
+        RootReads(wire, binding).Should().ContainSingle("only a 400 earns the name-alone retry");
+        wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    [Theory]
+    [InlineData("event", "event_root_unreadable")]
+    [InlineData("todo", "todo_root_unreadable")]
+    public async Task Create_WhenBothTheTypeReadAndTheRootReadFail_TheRootCodeWins(string row, string code)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, _) = NewService(binding, RecordTypeAnswer.Fault, RootAnswer.Fault);
+
+        var act = row == "event"
+            ? (Func<Task>)(() => service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator()))
+            : () => service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(code);
+        wire.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    [Theory]
+    [InlineData("event", "sprk_matternumber),sprk_secret")]
+    [InlineData("event", "sprk_matternumber,sprk_secret")]
+    [InlineData("todo", "sprk_matternumber)")]
+    [InlineData("todo", "sprk_matternumber&$expand=sprk_secret")]
+    public async Task Create_WhenTheCatalogValueIsNotAPlainLogicalName_IsRejected_NothingIsAddedToTheSelect(string row, string hostile)
+    {
+        var binding = ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Matter)!;
+        var (service, wire, log) = NewService(
+            binding, RecordTypeAnswer.Row, numberField: hostile, number: "REF-1");
+
+        if (row == "event")
+            await service.CreateEventAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidRequest(), Team, Creator());
+        else
+            await service.CreateTodoAsync(ExternalDataService.TodoRootKind.Matter, RootId, ValidTodo(), Team, null, Creator());
+
+        RootReads(wire, binding).Should().ContainSingle().Which.Should().EndWith($"$select={binding.DisplayNameAttribute}");
+        Parse(wire.Requests.Single(r => r.Method == HttpMethod.Post).Body!).Should().NotContainKey("sprk_regardingrecordnumber");
+        log.Warnings.Should().ContainSingle(w => w.Contains("not a plain logical name"));
+    }
+
     private static List<string> RootReads(RecordingHandler wire, ExternalDataService.TodoRootBinding binding) =>
         wire.Requests
             .Where(r => r.Method == HttpMethod.Get && Uri.UnescapeDataString(r.Url).Contains($"/{binding.EntitySet}({RootId})"))
@@ -324,7 +426,7 @@ public sealed class ExternalEventResolverFieldsWriteTests
 
     private enum RecordTypeAnswer { Row, None, Fault }
 
-    public enum RootAnswer { Name, NotFound, Fault, Transport }
+    public enum RootAnswer { Name, NotFound, Fault, Transport, NumberColumnRefused, BadRequest }
 
     private static Dictionary<string, string?> Parse(string json)
     {
@@ -364,6 +466,10 @@ public sealed class ExternalEventResolverFieldsWriteTests
                     RootAnswer.NotFound => Json(HttpStatusCode.NotFound, "{}"),
                     RootAnswer.Fault => Json(HttpStatusCode.InternalServerError, "{}"),
                     RootAnswer.Transport => throw new HttpRequestException("connection reset"),
+                    RootAnswer.BadRequest => Json(HttpStatusCode.BadRequest, "{}"),
+                    // Dataverse refuses a $select naming a column the table lacks (0x80060888): any read that asks for one.
+                    RootAnswer.NumberColumnRefused when url.Contains("$select=") && url.Split("$select=")[1].Contains(',')
+                        => Json(HttpStatusCode.BadRequest, "{}"),
                     _ => Json(HttpStatusCode.OK,
                         // Like Dataverse, answer a column only when the read selected it.
                         number is not null && numberField is not null && url.Contains($"$select={binding.DisplayNameAttribute},{numberField}")
