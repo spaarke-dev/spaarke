@@ -59,9 +59,36 @@
       "role": "Spaarke Billing Administrator",
       "table": "sprk_procedure",
       "privilege": "prvReadsprk_procedure",
-      "depth": "Deep",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e added it at Deep; ebilling-r1 task 121 raised it to Global with the D-76 Procedure grants, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvCreatesprk_procedure",
+      "depth": "Global",
       "from": "None",
-      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e adds the same line)"
+      "feature": "Billing: Procedure create (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvWritesprk_procedure",
+      "depth": "Global",
+      "from": "None",
+      "feature": "Billing: Procedure edit, publish and retire (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedureversion",
+      "privilege": "prvReadsprk_procedureversion",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure version read (ebilling-r1 084f added it at Deep; task 121 raised it to Global, D-76, uac-r2 agreement e876f5b6ff)"
     },
     {
       "gap": "G6",
