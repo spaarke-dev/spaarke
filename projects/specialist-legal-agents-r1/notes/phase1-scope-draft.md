@@ -84,6 +84,8 @@ Phase 1 gives an attorney a Spaarke specialist in Copilot that reviews (and, for
 | 27 *(D-A13)* | **Document checks** (defined terms, cross-references, execution readiness) as deterministic BFF engines, called by the review functions and on their own | Seeded defects are all found; 0 false positives on clean documents | D-A13; design §3.10 "Document checks" | — |
 | 28 *(D-A13)* | Adapted Microsoft (MIT) or Anthropic (Apache 2.0) skill texts keep their licence notices. Spaarke descriptions do not use Microsoft's skill names | A licence/notice check runs in the package build. The name and trigger gate runs against the Microsoft catalogue snapshot | D-A13; design §3.10 rule 2 | accelerator (shared gate; reuse its `description-handoff` lint in `src/accelerators/build/gates.py`, PR #3741) |
 
+> **Golden sets on master (accelerator task 3, PR #3759, 2026-12-05):** `src/accelerators/practices/{msa,services,licence,dpa}/evals/golden-01.yaml`. Each holds one synthetic contract with expected rows for every topic, judged on the **clean** text, plus a `markup` list (c1–c5, k1) that is the expected reader output. The corpus is in `evals/corpus/` (clean .docx, redline .docx with real revisions, and text markup). One set per type is a starting point; the Phase 1 acceptance bar will need more cases per type.
+
 ## 4. Delivery shape (D-A12 as it applies to Phase 1)
 
 **Functions run in the BFF.** Copilot routes and renders; it does not apply positions. The same function serves the automated door (intake, events, schedules) with no Copilot model in the path.
