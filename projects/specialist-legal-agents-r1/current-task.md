@@ -22,6 +22,8 @@
 
 ## Next action (exact)
 
+0. **Q1 / OD-2 decided 2026-12-06 (owner): Phase 1 finishes NDA (commercial-contracts area) first, then patents.** Next: `/design-to-spec` for Phase 1 after the owner settles rows 23–24 placement and Q2–Q4 (`notes/phase1-scope-draft.md` §9). Markup reader PR #3781 merged (f8b8764cc7); accelerator-r1 is fixing #3783 and sends the PR number.
+
 1. **Task 023 ✅ closed 2026-12-05.** Nothing owed on it.
 2. **Task 024 ✅ closed 2026-12-05.** G6 fails both directions, which led to D-A13 (Legal for Cowork off). P2 is settled by accelerator W-1 for Word, and the Cowork half is moot. X6 left a draft in demo@'s Outlook Drafts; deleting it needs the owner's go.
 3. **Task 025** waits on the owner's upload of `phase0/patents/spaarke-legal-pat-cowork-test-1.0.0.zip` (admin center › Agents › Tools › Registry; never Cowork first; R4 row PAT-cw already PLANNED). Then SP-1-A (owner), SP-2-B (demo), controls C1–C3 (`phase0/patents/README.md`).

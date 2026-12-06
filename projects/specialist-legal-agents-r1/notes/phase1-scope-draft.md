@@ -1,6 +1,6 @@
 # Phase 1 scope draft (input to `/design-to-spec`)
 
-> **Status:** draft, 2026-12-05 (Q5 resolved by D-A13 the same day). Not a spec and not a task list. Nothing here is decided unless a source says so.
+> **Status:** draft, 2026-12-05 (Q5 resolved by D-A13 the same day; Q1 decided 2026-12-06: NDA first, then patents). Not a spec and not a task list. Nothing here is decided unless a source says so.
 > **Sources:** `phase0/G1-decision.md` v2; `design.md` §0–§4, §11, §12; `notes/decisions.md` (2026-12-04/05); `notes/ai-platform-plan-2026-12-04.md`; `notes/phase0-desk-items.md`; project `CLAUDE.md`, `spec.md`, `current-task.md`; root `CLAUDE.md` §10–§11; `CAPABILITY-INDEX.md`.
 > **Code citations** are against `origin/master` at `846f383f63` (read with `git show` / `git grep`), because this worktree's branch is behind master. Paths are repo-relative.
 > **"Mine"** marks a requirement or remark the draft author added; it is not in a source.
@@ -10,7 +10,7 @@
 - `G1-decision.md` §2–§3, D-A12 and the 2026-12-04 platform decisions D1–D4: the inputs are framed around the **NDA review** (intake's `IAgreementAi`, Mutual v1.2, the one Spaarke plugin), with *Spaarke Contracts* as the example area. D-A12 says "Phase 1 has one practice area" without naming it.
 - `notes/ai-platform-plan-2026-12-04.md` Wave C: "Re-plan with the platform model: the positions reader and override schema, the layered profile, role skills in the one plugin, personal agents as data". No area is named.
 
-This draft does not choose. Items common to both readings are in scope. Area-specific items are marked **[patents]** or **[contracts/NDA]**. Open question Q1 (§9) asks the owner to settle it.
+**Settled 2026-12-06 (Q1): contracts/NDA first; [patents] items move to the next phase.** This draft does not choose. Items common to both readings are in scope. Area-specific items are marked **[patents]** or **[contracts/NDA]**. Open question Q1 (§9) asks the owner to settle it.
 
 ---
 
@@ -187,7 +187,7 @@ Waves 3 and 4 can overlap where files do not collide.
 ## 9. Open decisions and questions for the owner
 
 **Top five:**
-1. **Q1. Which practice area is Phase 1?** Patents (OD-2, design §4 child `specialist-legal-agents-patents-r1`) or contracts/NDA (the framing of G1 §3, D-A12 and D1–D4)? Also: does Phase 1 run as that child project (OD-3) or here?
+1. ~~**Q1. Which practice area is Phase 1?**~~ **Decided 2026-12-06 (owner): NDA first, then patents** ("finish delivering NDA; and then we will move to patents"). Phase 1 = the commercial-contracts area with NDA review finished; **[patents]** items move to the next phase. Still open: whether rows 23–24 ride in Phase 1 or follow it. Original question: Patents (OD-2, design §4 child `specialist-legal-agents-patents-r1`) or contracts/NDA (the framing of G1 §3, D-A12 and D1–D4)? Also: does Phase 1 run as that child project (OD-3) or here?
 2. **Q2. How does the area agent get into the one plugin?** The plugin is skills-only and relies on the tenant connector. An agent needs its own MCP action and a per-user sign-in (G8). Who owns the agent's instructions and starters: us, or mcp-r2's successor (not yet named)?
 3. **Q3. Who builds the positions input to the edit plan?** ai-platform-plan Wave C gives it to intake-r1 Phase 2. G1 §3 #1 and `current-task.md` have us writing the `IAgreementAi` extension for intake to review.
 4. **Q4. Are the profile tables, layer compiler and profile Code Page Phase 1?** Design §4 says yes. G1 §3 lists none of them, and Wave C says "the layered profile".
