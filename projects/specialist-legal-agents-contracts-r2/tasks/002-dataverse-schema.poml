@@ -4,7 +4,7 @@
     <title>Dataverse schema: profile tables, run columns, agreement types</title>
     <phase>1 Foundations</phase>
     <gate>wave 1</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new solution files; no .cs/.ts code</rigor-reason>
     <model-tier>sonnet</model-tier>

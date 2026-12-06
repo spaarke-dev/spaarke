@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -21,14 +22,21 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 ///   narrowing, would leave the default outside them has its model-tier change refused as a whole: the compiler
 ///   never picks a tier itself (FR-03).</item>
 ///   <item><b>Positions</b>, keyed by topic id and side: a <i>locked</i> firm position cannot be overridden; an unlocked
-///   one is replaced in place; a lower layer may add positions for keys not yet in force. Only the firm layer can
-///   lock, and a position's authority comes from the layer it sits in, not from its own Source field.</item>
+///   one is replaced in place (and listed in <see cref="CompiledAgentProfile.Overrides"/>); a lower layer may add
+///   positions for keys not yet in force. Only the firm layer can lock, and a position's authority comes from the
+///   layer it sits in, not from its own Source field.</item>
 /// </list>
+///
+/// <para>
+/// Input validity matches <c>src/accelerators/core/schemas/agent-positions.schema.json</c>: topic id pattern, the ten
+/// sides, the one-line text rule and its 1500-character limit, and well-formed UTF-16 in every string.
+/// </para>
 ///
 /// <para>
 /// A refused change never throws and never fails the compile: it is returned in
 /// <see cref="AgentProfileCompileResult.Violations"/> and the higher-layer value stays. What does refuse the whole
-/// compile is a missing, incomplete or invalid <i>firm</i> layer — there is never a default profile.
+/// compile is a missing, incomplete or invalid <i>firm</i> layer — there is never a default profile. No input,
+/// however malformed, makes <see cref="Compile"/> throw.
 /// </para>
 ///
 /// <para>
@@ -49,7 +57,22 @@ public sealed partial class AgentProfileCompiler
     /// Part of every version hash. Change it whenever the compile rules or the canonical form change, so a stored
     /// version never names a profile the current compiler would build differently.
     /// </summary>
-    internal const string CompilerVersion = "agent-profile-compiler/1";
+    internal const string CompilerVersion = "agent-profile-compiler/2";
+
+    /// <summary>The schema's <c>text</c> maxLength, in Unicode code points (JSON Schema counts characters, not UTF-16 units).</summary>
+    internal const int MaxTextLength = 1500;
+
+    /// <summary>
+    /// The sides a position may be held for: the agent-positions schema's <c>onBehalfOf</c> enum (playbook_parse
+    /// SIDES plus the contract catalogues' party sides). A test pins this set to the schema file.
+    /// </summary>
+    internal static readonly FrozenSet<string> Sides = FrozenSet.ToFrozenSet(
+        [
+            "mutual", "disclosing", "receiving",
+            "customer", "supplier", "provider",
+            "licensor", "licensee", "controller", "processor",
+        ],
+        StringComparer.Ordinal);
 
     /// <summary>Compile order; also the order layers appear in the canonical form.</summary>
     private static readonly ProfileLayerKind[] LayerOrder =
@@ -60,11 +83,12 @@ public sealed partial class AgentProfileCompiler
     private static partial Regex TopicIdPattern();
 
     /// <summary>
-    /// A side token: lowercase, so "Mutual" cannot sit beside "mutual" as a second key and dodge a lock.
-    /// The accelerator's sides (<c>playbook_parse.SIDES</c> and one-sided playbook sides) are all lowercase.
+    /// The schema's <c>text</c> pattern: one line, no control characters, no leading or trailing whitespace. The first
+    /// and last characters also exclude control characters, which a bare <c>\S</c> would let through; <c>\z</c> so a
+    /// trailing newline fails (.NET's <c>$</c> matches before one).
     /// </summary>
-    [GeneratedRegex(@"^[a-z][a-z0-9-]*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex SidePattern();
+    [GeneratedRegex(@"^[^\s\u0000-\u001f](?:[^\u0000-\u001f]*[^\s\u0000-\u001f])?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TextPattern();
 
     /// <summary>The layer name used in <see cref="AgentPosition.Source"/>.</summary>
     public static string LayerName(ProfileLayerKind kind) => kind switch
@@ -78,14 +102,13 @@ public sealed partial class AgentProfileCompiler
 
     /// <summary>
     /// Compiles the layers. Input order does not matter; each kind may appear once and the firm layer is required.
+    /// A null list is treated as no layers (a refusal, never an exception).
     /// </summary>
-    public AgentProfileCompileResult Compile(IReadOnlyList<ProfileLayer> layers)
+    public AgentProfileCompileResult Compile(IReadOnlyList<ProfileLayer>? layers)
     {
-        ArgumentNullException.ThrowIfNull(layers);
-
         // ---- Structure: known kinds, each once, firm present. -------------------------------------------------
         var byKind = new Dictionary<ProfileLayerKind, ProfileLayer>();
-        foreach (var layer in layers)
+        foreach (var layer in layers ?? [])
         {
             if (layer is null || !Enum.IsDefined(layer.Kind))
             {
@@ -119,7 +142,8 @@ public sealed partial class AgentProfileCompiler
             firm.DefaultModelTier!.Value);
 
         var violations = new List<RatchetViolation>();
-        ApplyPositions(state, firm, violations);
+        var overrides = new List<PositionOverride>();
+        ApplyPositions(state, firm, violations, overrides);
 
         // ---- Lower layers: each can only tighten what is in force above it. --------------------------------------
         foreach (var layer in ordered.Skip(1))
@@ -127,7 +151,7 @@ public sealed partial class AgentProfileCompiler
             ApplyGateFloor(state, layer, violations);
             ApplyTools(state, layer, violations);
             ApplyModelTiers(state, layer, violations);
-            ApplyPositions(state, layer, violations);
+            ApplyPositions(state, layer, violations, overrides);
         }
 
         var profile = new CompiledAgentProfile
@@ -138,6 +162,7 @@ public sealed partial class AgentProfileCompiler
             AllowedModelTiers = state.ModelTiers.ToList(),
             DefaultModelTier = state.DefaultModelTier,
             Layers = ordered.Select(l => l.Kind).ToList(),
+            Overrides = overrides,
             VersionHash = ComputeVersionHash(ordered),
         };
 
@@ -167,14 +192,19 @@ public sealed partial class AgentProfileCompiler
             return FirmInvalid("its gate floor is not a defined tier");
         }
 
-        if (firm.AllowedTools!.Any(string.IsNullOrWhiteSpace))
+        if (firm.AllowedTools!.Any(t => !IsValidToolName(t)))
         {
-            return FirmInvalid("a tool name is blank");
+            return FirmInvalid("a tool name is blank or not well-formed UTF-16");
         }
 
         if (firm.AllowedModelTiers!.Any(t => !Enum.IsDefined(t)))
         {
             return FirmInvalid("a model tier is not a defined tier");
+        }
+
+        if (!Enum.IsDefined(firm.DefaultModelTier!.Value))
+        {
+            return FirmInvalid("its default model tier is not a defined tier");
         }
 
         if (!firm.AllowedModelTiers!.Contains(firm.DefaultModelTier!.Value))
@@ -191,9 +221,9 @@ public sealed partial class AgentProfileCompiler
                 return FirmInvalid($"a position is invalid ({problem})");
             }
 
-            if (!seen.Add(Key(position)))
+            if (!seen.Add(Key(position!)))
             {
-                return FirmInvalid($"it states {Subject(position)} more than once");
+                return FirmInvalid($"it states {Subject(position!)} more than once");
             }
         }
 
@@ -238,13 +268,13 @@ public sealed partial class AgentProfileCompiler
             return;
         }
 
-        if (listed.Any(string.IsNullOrWhiteSpace))
+        if (listed.Any(t => !IsValidToolName(t)))
         {
             violations.Add(new(RatchetViolationKind.InvalidValue, layer.Kind, "allowedTools",
-                "A blank tool name is ignored."));
+                "A blank or malformed tool name is ignored."));
         }
 
-        var named = new SortedSet<string>(listed.Where(t => !string.IsNullOrWhiteSpace(t)), StringComparer.Ordinal);
+        var named = new SortedSet<string>(listed.Where(IsValidToolName).Select(t => t!), StringComparer.Ordinal);
         var widened = named.Where(t => !state.Tools.Contains(t)).ToList();
         if (widened.Count > 0)
         {
@@ -259,6 +289,22 @@ public sealed partial class AgentProfileCompiler
     {
         if (layer.AllowedModelTiers is null && layer.DefaultModelTier is null)
         {
+            return;
+        }
+
+        // An undefined tier makes the layer's model-tier statement meaningless: refuse it as a whole, as InvalidValue
+        // (not as a widening or a default outside the set, which would misdescribe it).
+        if (layer.DefaultModelTier is { } statedDefault && !Enum.IsDefined(statedDefault))
+        {
+            violations.Add(new(RatchetViolationKind.InvalidValue, layer.Kind, "defaultModelTier",
+                $"Default model tier {statedDefault} is not a defined tier; the layer's model-tier change is not applied."));
+            return;
+        }
+
+        if (layer.AllowedModelTiers is { } stated && stated.Any(t => !Enum.IsDefined(t)))
+        {
+            violations.Add(new(RatchetViolationKind.InvalidValue, layer.Kind, "allowedModelTiers",
+                "A model tier is not a defined tier; the layer's model-tier change is not applied."));
             return;
         }
 
@@ -278,8 +324,8 @@ public sealed partial class AgentProfileCompiler
         var candidateDefault = layer.DefaultModelTier ?? state.DefaultModelTier;
         if (!candidate.Contains(candidateDefault))
         {
-            var why = layer.DefaultModelTier is { } stated
-                ? $"Default model tier {stated} is outside the allowed tiers"
+            var why = layer.DefaultModelTier is { } layerDefault
+                ? $"Default model tier {layerDefault} is outside the allowed tiers"
                 : $"The narrowed tiers leave the default {state.DefaultModelTier} outside them and the layer states no default inside them";
             violations.Add(new(RatchetViolationKind.DefaultModelTierOutsideAllowed, layer.Kind, "defaultModelTier",
                 $"{why}; the layer's model-tier change is not applied."));
@@ -290,7 +336,8 @@ public sealed partial class AgentProfileCompiler
         state.DefaultModelTier = candidateDefault;
     }
 
-    private static void ApplyPositions(State state, ProfileLayer layer, List<RatchetViolation> violations)
+    private static void ApplyPositions(
+        State state, ProfileLayer layer, List<RatchetViolation> violations, List<PositionOverride> overrides)
     {
         var isFirm = layer.Kind == ProfileLayerKind.Firm;
         var layerName = LayerName(layer.Kind);
@@ -298,8 +345,8 @@ public sealed partial class AgentProfileCompiler
 
         // A key stated twice in one layer is ambiguous: none of them applies (the firm layer was refused for this already).
         var duplicated = positions
-            .Where(p => p is not null && PositionProblem(p) is null)
-            .GroupBy(Key)
+            .Where(p => PositionProblem(p) is null)
+            .GroupBy(p => Key(p!))
             .Where(g => g.Count() > 1)
             .Select(g => g.Key)
             .ToHashSet();
@@ -307,11 +354,18 @@ public sealed partial class AgentProfileCompiler
         {
             violations.Add(new(RatchetViolationKind.DuplicatePosition, layer.Kind, Subject(key),
                 "The layer states this topic and side more than once; none of them applies."));
+
+            // Ambiguity does not hide the attempt: stating a locked key at all is an override attempt.
+            if (state.Positions.TryGetValue(key, out var lockedInForce) && lockedInForce.Locked)
+            {
+                violations.Add(new(RatchetViolationKind.LockedPositionOverride, layer.Kind, Subject(key),
+                    $"The {lockedInForce.Source} position is locked; it stays."));
+            }
         }
 
         foreach (var position in positions)
         {
-            var problem = position is null ? "the position is null" : PositionProblem(position);
+            var problem = PositionProblem(position);
             if (problem is not null)
             {
                 violations.Add(new(RatchetViolationKind.InvalidPosition, layer.Kind,
@@ -347,39 +401,107 @@ public sealed partial class AgentProfileCompiler
                         $"The {inForce.Source} position is locked; it stays."));
                     continue;
                 }
+
+                if (state.FirmKeys.Contains(key))
+                {
+                    // Allowed (the firm did not lock it), but visible: the firm's default no longer applies here.
+                    overrides.Add(new PositionOverride(key.TopicId, key.OnBehalfOf, layer.Kind, state.PositionLayers[key]));
+                }
             }
             else
             {
                 state.PositionOrder.Add(key);
+                if (isFirm)
+                {
+                    state.FirmKeys.Add(key);
+                }
             }
 
             state.Positions[key] = position with { Locked = locked, Source = layerName };
+            state.PositionLayers[key] = layer.Kind;
         }
     }
 
     // =============================================================================================================
-    // Positions
+    // Input validity (parity with agent-positions.schema.json)
     // =============================================================================================================
 
-    /// <summary>Why a position is malformed, or null when it is well formed. Never quotes the position text.</summary>
-    private static string? PositionProblem(AgentPosition position)
+    /// <summary>Why a position is null or malformed, or null when it is well formed. Never quotes the position text.</summary>
+    private static string? PositionProblem(AgentPosition? position)
     {
-        if (position.TopicId is null || !TopicIdPattern().IsMatch(position.TopicId))
+        if (position is null)
+        {
+            return "the position is null";
+        }
+
+        if (position.TopicId is null || !IsWellFormedUtf16(position.TopicId) || !TopicIdPattern().IsMatch(position.TopicId))
         {
             return "the topic id is not a catalogue id (^[a-z]+\\.[a-z0-9-]+$)";
         }
 
-        if (position.OnBehalfOf is null || !SidePattern().IsMatch(position.OnBehalfOf))
+        if (position.OnBehalfOf is null || !IsWellFormedUtf16(position.OnBehalfOf) || !Sides.Contains(position.OnBehalfOf))
         {
-            return "onBehalfOf is not a lowercase side token";
+            return "onBehalfOf is not one of the schema's sides";
         }
 
-        if (string.IsNullOrWhiteSpace(position.Text))
+        if (position.Text is null || !IsWellFormedUtf16(position.Text))
         {
-            return "the text is empty";
+            return "the text is missing or not well-formed UTF-16";
+        }
+
+        if (!TextPattern().IsMatch(position.Text))
+        {
+            return "the text is not one plain line (empty, a line break, a control character, or leading or trailing space)";
+        }
+
+        if (CodePointCount(position.Text) > MaxTextLength)
+        {
+            return $"the text is longer than {MaxTextLength} characters";
         }
 
         return null;
+    }
+
+    private static bool IsValidToolName(string? tool) => !string.IsNullOrWhiteSpace(tool) && IsWellFormedUtf16(tool);
+
+    /// <summary>False when the string holds a lone (unpaired) surrogate, which no UTF-8 store or JSON text can carry.</summary>
+    internal static bool IsWellFormedUtf16(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= value.Length || !char.IsLowSurrogate(value[i + 1]))
+                {
+                    return false;
+                }
+
+                i++;
+            }
+            else if (char.IsLowSurrogate(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Unicode code points in well-formed UTF-16 (a surrogate pair counts once, as JSON Schema's maxLength does).</summary>
+    private static int CodePointCount(string value)
+    {
+        var count = value.Length;
+        for (var i = 0; i < value.Length - 1; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && char.IsLowSurrogate(value[i + 1]))
+            {
+                count--;
+                i++;
+            }
+        }
+
+        return count;
     }
 
     private static (string TopicId, string OnBehalfOf) Key(AgentPosition position) => (position.TopicId, position.OnBehalfOf);
@@ -397,17 +519,33 @@ public sealed partial class AgentProfileCompiler
     // =============================================================================================================
 
     /// <summary>
-    /// SHA-256 over the canonical JSON of the inputs: the compiler version, then the layers in compile order, each
-    /// with its authority members (null kept distinct from empty; tool and tier lists de-duplicated and sorted, since
-    /// they are sets) and its positions in authoring order (order is kept, because it is the compiled order).
+    /// SHA-256 over the canonical JSON of the inputs: the compiler version, the gate tier severity table the floor
+    /// ratchet compares on (<see cref="RiskTierResolver.Severity"/>), then the layers in compile order, each with its
+    /// authority members (null kept distinct from empty; tool and tier lists de-duplicated and sorted, since they are
+    /// sets) and its positions in authoring order (order is kept, because it is the compiled order). A string that is
+    /// not well-formed UTF-16 is written as an object of its UTF-16 code units, never as a JSON string, so it cannot
+    /// collide with the replacement-character string a JSON writer would make of it.
     /// </summary>
-    internal static string ComputeVersionHash(IReadOnlyList<ProfileLayer> orderedLayers)
+    internal static string ComputeVersionHash(IReadOnlyList<ProfileLayer> orderedLayers) =>
+        ComputeVersionHash(orderedLayers, RiskTierResolver.Severity);
+
+    /// <summary>Test seam: the same canonical form with a given severity table.</summary>
+    internal static string ComputeVersionHash(IReadOnlyList<ProfileLayer> orderedLayers, Func<GateRiskTier, int> severity)
     {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = false }))
         {
             json.WriteStartObject();
             json.WriteString("compiler", CompilerVersion);
+
+            json.WriteStartObject("tierSeverity");
+            foreach (var tier in Enum.GetValues<GateRiskTier>())
+            {
+                json.WriteNumber(tier.ToString(), severity(tier));
+            }
+
+            json.WriteEndObject();
+
             json.WriteStartArray("layers");
             foreach (var layer in orderedLayers)
             {
@@ -420,9 +558,9 @@ public sealed partial class AgentProfileCompiler
                 if (layer.AllowedTools is { } tools)
                 {
                     json.WriteStartArray("allowedTools");
-                    foreach (var tool in tools.Select(t => t ?? string.Empty).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+                    foreach (var tool in tools.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
                     {
-                        json.WriteStringValue(tool);
+                        WriteCanonicalString(json, tool);
                     }
 
                     json.WriteEndArray();
@@ -460,11 +598,15 @@ public sealed partial class AgentProfileCompiler
                     }
 
                     json.WriteStartObject();
-                    json.WriteString("topicId", position.TopicId);
-                    json.WriteString("onBehalfOf", position.OnBehalfOf);
-                    json.WriteString("text", position.Text);
+                    json.WritePropertyName("topicId");
+                    WriteCanonicalString(json, position.TopicId);
+                    json.WritePropertyName("onBehalfOf");
+                    WriteCanonicalString(json, position.OnBehalfOf);
+                    json.WritePropertyName("text");
+                    WriteCanonicalString(json, position.Text);
                     json.WriteBoolean("locked", position.Locked);
-                    json.WriteString("source", position.Source);
+                    json.WritePropertyName("source");
+                    WriteCanonicalString(json, position.Source);
                     json.WriteEndObject();
                 }
 
@@ -477,6 +619,29 @@ public sealed partial class AgentProfileCompiler
         }
 
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(buffer.ToArray()));
+    }
+
+    /// <summary>
+    /// A string value in the canonical form, injectively: null as JSON null, well-formed UTF-16 as a JSON string, and
+    /// anything else as <c>{"utf16":"&lt;hex code units&gt;"}</c>.
+    /// </summary>
+    private static void WriteCanonicalString(Utf8JsonWriter json, string? value)
+    {
+        if (value is null)
+        {
+            json.WriteNullValue();
+            return;
+        }
+
+        if (IsWellFormedUtf16(value))
+        {
+            json.WriteStringValue(value);
+            return;
+        }
+
+        json.WriteStartObject();
+        json.WriteString("utf16", string.Concat(value.Select(c => ((int)c).ToString("x4", System.Globalization.CultureInfo.InvariantCulture))));
+        json.WriteEndObject();
     }
 
     // =============================================================================================================
@@ -502,5 +667,11 @@ public sealed partial class AgentProfileCompiler
         public Dictionary<(string TopicId, string OnBehalfOf), AgentPosition> Positions { get; } = new();
 
         public List<(string TopicId, string OnBehalfOf)> PositionOrder { get; } = new();
+
+        /// <summary>The layer each position in force came from.</summary>
+        public Dictionary<(string TopicId, string OnBehalfOf), ProfileLayerKind> PositionLayers { get; } = new();
+
+        /// <summary>The keys the firm layer stated (whose replacement is recorded as an override).</summary>
+        public HashSet<(string TopicId, string OnBehalfOf)> FirmKeys { get; } = new();
     }
 }

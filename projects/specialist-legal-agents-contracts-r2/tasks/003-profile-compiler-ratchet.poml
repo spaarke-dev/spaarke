@@ -4,7 +4,7 @@
     <title>Profile layer compiler with the escalate-only ratchet</title>
     <phase>1 Foundations</phase>
     <gate>wave 1</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>

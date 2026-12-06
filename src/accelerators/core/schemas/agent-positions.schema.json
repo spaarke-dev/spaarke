@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spaarke.com/schemas/accelerators/agent-positions/0.1.json",
   "title": "Spaarke agent positions (one profile layer)",
-  "description": "One layer of an attorney's positions: overrides on catalogue topic ids (practices/<type>/topics.yaml), each with an explicit 'on behalf of' side and one plain-text position. Shared by the accelerator, intake and the Spaarke agent profile (sprk_agentprofileversion keeps one body per layer: firm, role, person, matter). The accelerator's Markdown positions (playbook baselines and the profile's '## House positions' section) map onto it: topic id -> topicId, playbook Side -> onBehalfOf, Preferred / the house line -> text. A position states ONE thing; scripts/legal-agents/positions_seed_lint.py flags joined ones. The AgentPosition fields are mirrored by the C# model in the Spaarke BFF; change both together.",
+  "description": "One layer of an attorney's positions: overrides on catalogue topic ids (practices/<type>/topics.yaml), each with an explicit 'on behalf of' side and one plain-text position. Shared by the accelerator, intake and the Spaarke agent profile (sprk_agentprofileversion keeps one body per layer: firm, role, person, matter). The accelerator's Markdown positions (playbook baselines and the profile's '## House positions' section) map onto it: topic id -> topicId, playbook Side -> onBehalfOf, Preferred / the house line -> text. A position states ONE thing; scripts/legal-agents/positions_seed_lint.py flags joined ones. topicId + onBehalfOf must be unique within a layer (the seed lint reports a duplicate; the BFF compiler refuses a firm layer with one and ignores a lower layer's duplicates). A layer body may also carry its authority settings (gateFloor, allowedTools, allowedModelTiers, defaultModelTier); a lower layer can only tighten them. They are optional here because a positions seed carries none, but the firm layer must state all four for a profile to compile: the BFF compiler (AgentProfileCompiler) refuses a firm layer without them and never falls back to a default. The layer body and AgentPosition fields are mirrored by the C# ProfileLayer and AgentPosition records in the Spaarke BFF (a parity test reads this file); change both together.",
   "type": "object",
   "required": ["layer", "positions"],
   "additionalProperties": false,
@@ -16,7 +16,26 @@
       "type": "integer",
       "minimum": 1
     },
+    "gateFloor": {
+      "description": "Authority setting: the minimum gate tier for the caller (the BFF GateRiskTier names). A lower layer may only raise it. Required on the firm layer (enforced by the compiler).",
+      "enum": ["Tier0", "Tier1", "Tier2a", "Tier2b", "Tier2c", "Tier3", "Tier4"]
+    },
+    "allowedTools": {
+      "description": "Authority setting: the MCP tool names the caller may see (compared exactly, case-sensitive). A lower layer may only narrow it; an empty list allows none. Required on the firm layer (enforced by the compiler).",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
+    },
+    "allowedModelTiers": {
+      "description": "Authority setting: the model tiers a run may use (the BFF AiModelTier names). A lower layer may only narrow it. Required on the firm layer (enforced by the compiler).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/modelTier" }
+    },
+    "defaultModelTier": {
+      "description": "Authority setting: the model tier a run uses; must be one of the allowed model tiers in force. Required on the firm layer (enforced by the compiler); a missing tier refuses, never defaults.",
+      "$ref": "#/$defs/modelTier"
+    },
     "positions": {
+      "description": "The layer's positions in authoring order. topicId + onBehalfOf must be unique within the layer.",
       "type": "array",
       "items": { "$ref": "#/$defs/agentPosition" }
     }
@@ -33,6 +52,9 @@
     }
   ],
   "$defs": {
+    "modelTier": {
+      "enum": ["Fast", "Standard", "Reasoning"]
+    },
     "agentPosition": {
       "type": "object",
       "required": ["topicId", "onBehalfOf", "text", "source"],
@@ -59,11 +81,11 @@
           ]
         },
         "text": {
-          "description": "Plain text, one thing: a single line with no leading or trailing space and no control characters.",
+          "description": "Plain text, one thing: a single line with no leading or trailing space and no control characters (U+0000-U+001F), at most 1500 characters. The BFF compiler applies the same pattern.",
           "type": "string",
           "minLength": 1,
           "maxLength": 1500,
-          "pattern": "^\\S(?:[^\\u0000-\\u001f]*\\S)?$"
+          "pattern": "^[^\\s\\u0000-\\u001f](?:[^\\u0000-\\u001f]*[^\\s\\u0000-\\u001f])?$"
         },
         "locked": {
           "description": "Firm layer only: a locked position cannot be loosened by a lower layer. Absent means false.",

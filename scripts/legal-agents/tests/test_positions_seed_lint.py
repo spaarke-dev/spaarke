@@ -155,6 +155,21 @@ class SchemaTests(unittest.TestCase):
     def test_a_locked_position_must_come_from_the_firm(self):
         self.assertFalse(self.valid(doc(pos(source="person", locked=True), layer="firm")))
 
+    def test_a_layer_body_may_carry_its_authority_settings(self):
+        # The same names and enum strings the BFF ProfileLayer serialises (AgentProfileCompilerTests pins the C# side).
+        authority = {"gateFloor": "Tier2a", "allowedTools": ["review_nda", "review_contract"],
+                     "allowedModelTiers": ["Fast", "Standard"], "defaultModelTier": "Standard"}
+        self.assertTrue(self.valid({**doc(pos(locked=True)), **authority}))
+        self.assertTrue(self.valid({**doc(pos(source="person"), layer="person"), "gateFloor": "Tier3"}))
+        for bad in ({"gateFloor": "tier2a"}, {"gateFloor": 2}, {"allowedModelTiers": ["standard"]},
+                    {"defaultModelTier": 100000001}, {"allowedTools": [""]}, {"allowedTools": ["  "]},
+                    {"allowedTools": "review_nda"}):
+            self.assertFalse(self.valid({**doc(), **bad}), bad)
+
+    def test_text_edges_exclude_control_characters(self):
+        for bad in ("\x01start", "end\x1f"):
+            self.assertFalse(self.valid(doc(pos(text=bad))), repr(bad))
+
     def test_a_layer_and_a_profile_version_are_checked(self):
         self.assertFalse(self.valid({"positions": []}))
         self.assertFalse(self.valid({"layer": "team", "positions": []}))

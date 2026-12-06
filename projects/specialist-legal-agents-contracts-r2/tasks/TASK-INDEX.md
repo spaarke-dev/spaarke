@@ -11,7 +11,7 @@
 |-----|-------|-------|--------|--------------|----------|----------------|-------|
 | 001 | Positions schema, validator and seed lint | 1 | 🔄 [wip] | none | W1 | sonnet / high | FULL |
 | 002 | Dataverse schema: profile tables, run columns, agreement types | 1 | 🔄 [wip] | none | W1 | sonnet / high | STANDARD |
-| 003 | Profile layer compiler with the escalate-only ratchet | 1 | 🔄 [wip] | none | W1 | opus / high | FULL |
+| 003 | Profile layer compiler with the escalate-only ratchet | 1 | ✅ [done] | none | W1 | opus / high | FULL |
 | 010 | IAgreementAi additive extension: type, side, positions, outcomes, tier | 2 | 🔲 [open] | 001, 003 | W2a | opus / high | FULL |
 | 011 | Caller profile resolution (fail-closed) and per-caller MCP narrowing | 2 | 🔲 [open] | 002, 003 | W2a | sonnet / xhigh | FULL |
 | 013 | Ratchet input to RiskTierResolver; grounding trim and caller-Read loading | 2 | 🔲 [open] | 003 | W2a | opus / high | FULL |

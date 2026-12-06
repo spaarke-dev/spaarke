@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -17,20 +18,26 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 /// <summary>
 /// The four profile layers, in compile order (firm → role → person → matter). The firm layer
 /// is required; the others are optional. Each lower layer can only tighten what is above it.
+/// Serialised lowercase (<c>firm</c>, <c>role</c>, <c>person</c>, <c>matter</c>), the agent-positions
+/// schema's <c>layer</c> enum and the <see cref="AgentPosition.Source"/> names.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ProfileLayerKind>))]
 public enum ProfileLayerKind
 {
     /// <summary>The firm's layer: the authority every other layer is checked against. Required.</summary>
+    [JsonStringEnumMemberName("firm")]
     Firm,
 
     /// <summary>A role's layer (for example "commercial associate").</summary>
+    [JsonStringEnumMemberName("role")]
     Role,
 
     /// <summary>The attorney's own layer.</summary>
+    [JsonStringEnumMemberName("person")]
     Person,
 
     /// <summary>A matter's layer.</summary>
+    [JsonStringEnumMemberName("matter")]
     Matter,
 }
 
@@ -44,11 +51,15 @@ public sealed record AgentPosition
     [JsonPropertyName("topicId")]
     public required string TopicId { get; init; }
 
-    /// <summary>The side the position is taken for, a lowercase side token (for example <c>mutual</c>, <c>customer</c>).</summary>
+    /// <summary>
+    /// The side the position is taken for: one of the schema's ten sides (<c>mutual</c>, <c>disclosing</c>,
+    /// <c>receiving</c>, <c>customer</c>, <c>supplier</c>, <c>provider</c>, <c>licensor</c>, <c>licensee</c>,
+    /// <c>controller</c>, <c>processor</c>).
+    /// </summary>
     [JsonPropertyName("onBehalfOf")]
     public required string OnBehalfOf { get; init; }
 
-    /// <summary>The position, plain text, one thing.</summary>
+    /// <summary>The position, plain text, one thing: one line, no leading or trailing space, no control characters, at most 1500 characters.</summary>
     [JsonPropertyName("text")]
     public required string Text { get; init; }
 
@@ -67,27 +78,57 @@ public sealed record AgentPosition
 /// <summary>
 /// One layer's input to the compiler. A null authority member means "this layer says nothing about it"
 /// and the value from above stands. The firm layer must state every authority member.
+/// <para>
+/// Its JSON form is a layer body of <c>src/accelerators/core/schemas/agent-positions.schema.json</c>
+/// (<c>layer</c>, <c>gateFloor</c>, <c>allowedTools</c>, <c>allowedModelTiers</c>, <c>defaultModelTier</c>,
+/// <c>positions</c>): enums as their C# names, the layer lowercase, unstated authority members omitted.
+/// The schema's optional <c>profileVersion</c> is storage metadata and is not part of the compiler input.
+/// Change the schema and this record together.
+/// </para>
 /// </summary>
 public sealed record ProfileLayer
 {
     /// <summary>Which layer this is.</summary>
+    [JsonPropertyName("layer")]
     public required ProfileLayerKind Kind { get; init; }
 
     /// <summary>The minimum gate tier for this caller. Lower layers may only raise it.</summary>
+    [JsonPropertyName("gateFloor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(EnumNameJsonConverter<GateRiskTier>))]
     public GateRiskTier? GateFloor { get; init; }
 
     /// <summary>The MCP tool names the caller may see. Lower layers may only narrow it.</summary>
+    [JsonPropertyName("allowedTools")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? AllowedTools { get; init; }
 
     /// <summary>The model tiers a run may use. Lower layers may only narrow it.</summary>
+    [JsonPropertyName("allowedModelTiers")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(EnumNameListJsonConverter<AiModelTier>))]
     public IReadOnlyList<AiModelTier>? AllowedModelTiers { get; init; }
 
     /// <summary>The model tier a run uses. Must be inside the allowed tiers in force.</summary>
+    [JsonPropertyName("defaultModelTier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(EnumNameJsonConverter<AiModelTier>))]
     public AiModelTier? DefaultModelTier { get; init; }
 
-    /// <summary>This layer's positions, in authoring order.</summary>
+    /// <summary>This layer's positions, in authoring order. A topic id and side may appear once.</summary>
+    [JsonPropertyName("positions")]
     public IReadOnlyList<AgentPosition> Positions { get; init; } = [];
 }
+
+/// <summary>
+/// A lower layer replaced an unlocked firm position (non-blocking: the ratchet allows it). Listed so the profile
+/// page can show where the firm's default no longer applies. Ids only; never the position text.
+/// </summary>
+/// <param name="TopicId">The topic id of the replaced position.</param>
+/// <param name="OnBehalfOf">The side of the replaced position.</param>
+/// <param name="Layer">The layer whose position replaced it.</param>
+/// <param name="ReplacedLayer">The layer whose position was in force before (the firm, or a layer between).</param>
+public sealed record PositionOverride(string TopicId, string OnBehalfOf, ProfileLayerKind Layer, ProfileLayerKind ReplacedLayer);
 
 /// <summary>
 /// The compiled profile: what is in force for one caller after the ratchet. Every member is set;
@@ -118,6 +159,12 @@ public sealed record CompiledAgentProfile
     public required IReadOnlyList<ProfileLayerKind> Layers { get; init; }
 
     /// <summary>
+    /// Every replacement of an unlocked firm position by a lower layer, in compile order. Informational, not a
+    /// violation: the ratchet allows it. Derived from the layers, so it is not part of <see cref="VersionHash"/>'s input.
+    /// </summary>
+    public IReadOnlyList<PositionOverride> Overrides { get; init; } = [];
+
+    /// <summary>
     /// <c>sha256:</c> plus 64 lowercase hex digits over the canonical JSON of the input layers and the
     /// compiler version. Same layers in, same hash out; any change to an input changes it.
     /// </summary>
@@ -143,7 +190,7 @@ public enum RatchetViolationKind
     /// </summary>
     DefaultModelTierOutsideAllowed,
 
-    /// <summary>The layer tried to override a locked firm position. The firm position stays.</summary>
+    /// <summary>The layer tried to override a locked firm position (also when it states that key twice). The firm position stays.</summary>
     LockedPositionOverride,
 
     /// <summary>A position below the firm layer was marked locked. The lock is ignored; the position applies unlocked.</summary>
@@ -152,13 +199,19 @@ public enum RatchetViolationKind
     /// <summary>A position's Source names a different layer from the one it sits in. It is treated as its real layer.</summary>
     SourceMismatch,
 
-    /// <summary>A position is malformed (topic id, side or text). It is ignored; the value from above stays.</summary>
+    /// <summary>
+    /// A position is null or malformed (topic id, side, text, or a string that is not well-formed UTF-16). It is
+    /// ignored; the value from above stays.
+    /// </summary>
     InvalidPosition,
 
     /// <summary>The layer states the same topic and side more than once. All of them are ignored; the value from above stays.</summary>
     DuplicatePosition,
 
-    /// <summary>The layer carries an undefined gate tier, or a blank tool name. It is ignored.</summary>
+    /// <summary>
+    /// The layer carries an undefined gate tier (ignored), a blank or malformed tool name (ignored, the rest of the
+    /// list still narrows) or an undefined model tier (the layer's whole model-tier change is not applied).
+    /// </summary>
     InvalidValue,
 }
 
@@ -209,4 +262,61 @@ public sealed record AgentProfileCompileResult
     /// <summary>True when a profile was compiled.</summary>
     [MemberNotNullWhen(true, nameof(Profile))]
     public bool IsCompiled => Profile is not null;
+}
+
+/// <summary>
+/// Reads and writes an enum as its exact C# member name (the agent-positions schema enums). Numbers, other casing
+/// and comma lists are refused on read, so a body that would fail the schema does not deserialise either.
+/// </summary>
+internal sealed class EnumNameJsonConverter<TEnum> : JsonConverter<TEnum>
+    where TEnum : struct, Enum
+{
+    public override TEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        ReadName(ref reader);
+
+    public override void Write(Utf8JsonWriter writer, TEnum value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
+
+    internal static TEnum ReadName(ref Utf8JsonReader reader)
+    {
+        var name = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        if (name is null || !Enum.GetNames<TEnum>().Contains(name, StringComparer.Ordinal))
+        {
+            throw new JsonException($"Expected one of the {typeof(TEnum).Name} names.");
+        }
+
+        return Enum.Parse<TEnum>(name, ignoreCase: false);
+    }
+}
+
+/// <summary>A list of enums written and read as their exact C# member names (see <see cref="EnumNameJsonConverter{TEnum}"/>).</summary>
+internal sealed class EnumNameListJsonConverter<TEnum> : JsonConverter<IReadOnlyList<TEnum>>
+    where TEnum : struct, Enum
+{
+    public override IReadOnlyList<TEnum> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            throw new JsonException($"Expected an array of {typeof(TEnum).Name} names.");
+        }
+
+        var items = new List<TEnum>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            items.Add(EnumNameJsonConverter<TEnum>.ReadName(ref reader));
+        }
+
+        return items;
+    }
+
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<TEnum> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        foreach (var item in value)
+        {
+            writer.WriteStringValue(item.ToString());
+        }
+
+        writer.WriteEndArray();
+    }
 }
