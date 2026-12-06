@@ -68,6 +68,12 @@ public static class ExternalAccessModule
         // config/external-record-documents.gridconfiguration.json, created by scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1.
         // Its rows come from the record route, not this module's fetch, so no scope, column or route change goes with it.
         Guid.Parse("286be8b4-f96f-4d5a-b1d5-82fd83ca9693"), // External record documents
+        // spaarke-SPA-external-access-platform-r4 D-25 (#2960): the record template's Invoices list (Project and Matter), a NEW grid
+        // configuration row (not 3ff4102c, which also backs the workspace Invoices widget). Defined in
+        // config/external-record-invoices.gridconfiguration.json, created by scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1.
+        // Its rows come from the same module read the list always used (POST /fetch on sprk_invoice, filtered by the record's
+        // lookup), not from this configuration's FetchXML, so no scope, column or route change goes with it.
+        Guid.Parse("5697ed77-9be7-431d-b786-ee03d2040e7d"), // External record invoices
     };
 
     /// <summary>

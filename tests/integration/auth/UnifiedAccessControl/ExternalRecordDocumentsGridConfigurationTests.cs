@@ -45,6 +45,10 @@ public sealed class ExternalRecordDocumentsGridConfigurationTests : IClassFixtur
     /// <summary>The new row's fixed id (config/external-record-documents.gridconfiguration.json; the SPA's constant in task 023c).</summary>
     private static readonly Guid RecordDocumentsGridId = Guid.Parse("286be8b4-f96f-4d5a-b1d5-82fd83ca9693");
 
+    /// <summary>D-25 (#2960): the record Invoices list's row (config/external-record-invoices.gridconfiguration.json). It is pinned in
+    /// full by <c>ExternalRecordInvoicesGridConfigurationTests</c>; it is named here only so the exact admitted set can be asserted.</summary>
+    private static readonly Guid RecordInvoicesGridId = Guid.Parse("5697ed77-9be7-431d-b786-ee03d2040e7d");
+
     /// <summary>The six outside-counsel grid configurations admitted before task 023b. They must stay admitted.</summary>
     public static TheoryData<string> ExistingGridConfigurationIds => new()
     {
@@ -169,15 +173,17 @@ public sealed class ExternalRecordDocumentsGridConfigurationTests : IClassFixtur
     }
 
     [Fact]
-    public void ProductionModule_GridConfiguration_AdmitsExactlyTheSevenOutsideCounselIds()
+    public void ProductionModule_GridConfiguration_AdmitsExactlyTheEightOutsideCounselIds()
     {
         var module = ProductionRegistry().FindByEntity(GridConfigurationEntity)!;
 
         var admitted = module.AccessibleRecordIds!(CallerWithNoGrants());
 
         admitted.Should().BeEquivalentTo(
-            ExistingGridConfigurationIds.Select(row => Guid.Parse((string)row[0])).Append(RecordDocumentsGridId),
-            "task 023b adds ONE id and no other; a wider set would expose other grid configurations");
+            ExistingGridConfigurationIds.Select(row => Guid.Parse((string)row[0]))
+                .Append(RecordDocumentsGridId)
+                .Append(RecordInvoicesGridId),
+            "task 023b and D-25 (#2960) add ONE id each and no other; a wider set would expose other grid configurations");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════

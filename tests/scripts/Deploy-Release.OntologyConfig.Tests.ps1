@@ -228,7 +228,7 @@ $body
 "@
         . ([scriptblock]::Create($wrapper))
 
-        function New-FakeScripts([string]$Dir, [int]$BffExit = 0, [int]$ApplyExit = 0, [int]$VerifyExit = 0, [switch]$ApplyThrows, [int]$DocsApplyExit = 0, [int]$DocsVerifyExit = 0, [switch]$DocsApplyThrows) {
+        function New-FakeScripts([string]$Dir, [int]$BffExit = 0, [int]$ApplyExit = 0, [int]$VerifyExit = 0, [switch]$ApplyThrows, [int]$DocsApplyExit = 0, [int]$DocsVerifyExit = 0, [switch]$DocsApplyThrows, [int]$InvApplyExit = 0, [int]$InvVerifyExit = 0, [switch]$InvApplyThrows) {
             New-Item -ItemType Directory -Path (Join-Path $Dir 'solution-authoring') -Force | Out-Null
             $log = Join-Path $Dir 'calls.log'
             @"
@@ -254,6 +254,15 @@ if (`$Verify) { exit $DocsVerifyExit }
 if ($docsThrows) { throw 'docs apply blew up' }
 exit $DocsApplyExit
 "@ | Set-Content -LiteralPath (Join-Path $Dir 'Apply-ExternalRecordDocumentsGridConfiguration.ps1') -Encoding utf8
+            $invThrows = if ($InvApplyThrows) { '$true' } else { '$false' }
+            @"
+[CmdletBinding(SupportsShouldProcess)]
+param([string]`$DataverseUrl, [switch]`$Verify, [switch]`$RequireRow)
+Add-Content -WhatIf:`$false -LiteralPath '$log' -Value ("inv url={0};verify={1};requireRow={2};whatIf={3}" -f `$DataverseUrl, [bool]`$Verify, [bool]`$RequireRow, [bool]`$WhatIfPreference)
+if (`$Verify) { exit $InvVerifyExit }
+if ($invThrows) { throw 'invoices apply blew up' }
+exit $InvApplyExit
+"@ | Set-Content -LiteralPath (Join-Path $Dir 'Apply-ExternalRecordInvoicesGridConfiguration.ps1') -Encoding utf8
             @"
 [CmdletBinding(SupportsShouldProcess)]
 param([string]`$EnvironmentUrl, [string]`$PackageType)
@@ -275,7 +284,7 @@ Add-Content -WhatIf:`$false -LiteralPath '$log' -Value ("import url={0};whatIf={
     It 'happy path: bff, apply, verify, import, in that order' {
         New-FakeScripts $script:Dir
         Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $true
-        Get-Calls $script:Dir | Should -Be @('bff', 'apply url=https://a.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://a.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://a.crm.dynamics.com;whatIf=False')
+        Get-Calls $script:Dir | Should -Be @('bff', 'apply url=https://a.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://a.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'inv url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'inv url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://a.crm.dynamics.com;whatIf=False')
         $script:EnvFailedLog | Should -Be @($false)
     }
 
@@ -307,14 +316,14 @@ Add-Content -WhatIf:`$false -LiteralPath '$log' -Value ("import url={0};whatIf={
     It '-SkipPhase BffApi does not set the BFF flag: 2b and 3 run (must-not-fire)' {
         New-FakeScripts $script:Dir -BffExit 1
         Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -SkipPhase 'BffApi' -StopOnFailure $false
-        Get-Calls $script:Dir | Should -Be @('apply url=https://a.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://a.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://a.crm.dynamics.com;whatIf=False')
+        Get-Calls $script:Dir | Should -Be @('apply url=https://a.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://a.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'inv url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'inv url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://a.crm.dynamics.com;whatIf=False')
         $script:EnvFailedLog | Should -Be @($false)
     }
 
     It 'a Phase 2 that -WhatIf declines does not set the BFF flag: apply and import both run in WhatIf mode (must-not-fire, and M2)' {
         New-FakeScripts $script:Dir -BffExit 1
         Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $false -WhatIf
-        Get-Calls $script:Dir | Should -Be @('apply url=https://a.crm.dynamics.com;verify=False;whatIf=True', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=True', 'import url=https://a.crm.dynamics.com;whatIf=True')
+        Get-Calls $script:Dir | Should -Be @('apply url=https://a.crm.dynamics.com;verify=False;whatIf=True', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=True', 'inv url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=True', 'import url=https://a.crm.dynamics.com;whatIf=True')
         $script:EnvFailedLog | Should -Be @($false)
     }
 
@@ -412,12 +421,57 @@ Add-Content -WhatIf:`$false -LiteralPath '$log' -Value ("import url={0};whatIf={
         @(Get-Calls $script:Dir | Where-Object { $_ -like 'docs*' }).Count | Should -Be 0
     }
 
-    It 'F2: the -SkipPhase OntologyConfig warning says it skips both the worklist and the Documents grid configuration rows' {
+    It 'D-25: a failing Invoices apply blocks Phase 3 even with -StopOnFailure $false; the worklist and Documents steps ran first' {
+        New-FakeScripts $script:Dir -InvApplyExit 1
+        Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $false
+        Get-Calls $script:Dir | Should -Be @('bff', 'apply url=https://a.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://a.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://a.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'inv url=https://a.crm.dynamics.com;verify=False;requireRow=False;whatIf=False')
+        ($script:FailMessages -join "`n") | Should -Match 'External record invoices grid configuration failed'
+        ($script:FailMessages -join "`n") | Should -Match 'gate: config-failed, step: invoices'
+        # the Phase 3 message names the Invoices step and neither of the other two
+        $p3 = @($script:FailMessages | Where-Object { $_ -like 'Phase 3 did not run*' })
+        $p3.Count | Should -Be 1
+        $p3[0] | Should -Match 'the external record Invoices grid configuration \(apply or -Verify -RequireRow\) failed'
+        $p3[0] | Should -Not -Match -RegularExpression '(?i)worklist'
+        $p3[0] | Should -Not -Match 'Documents'
+        $script:EnvFailedLog | Should -Be @($true)
+    }
+
+    It 'D-25: a failing Invoices verify (-Verify -RequireRow: ABSENT, DRIFT) blocks Phase 3 and marks the environment failed with -StopOnFailure $true too' {
+        New-FakeScripts $script:Dir -InvVerifyExit 1
+        Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $true
+        @(Get-Calls $script:Dir | Where-Object { $_ -like 'import*' }).Count | Should -Be 0
+        @(Get-Calls $script:Dir | Where-Object { $_ -like 'inv url=*;verify=True;requireRow=True*' }).Count | Should -Be 1
+        $script:EnvFailedLog | Should -Be @($true)
+    }
+
+    It 'D-25: a throwing Invoices apply, or a missing Invoices script, fails closed (Phase 3 blocked)' {
+        New-FakeScripts $script:Dir -InvApplyThrows
+        Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $false
+        @(Get-Calls $script:Dir | Where-Object { $_ -like 'import*' }).Count | Should -Be 0
+        $script:EnvFailedLog | Should -Be @($true)
+
+        $script:EnvFailedLog = @()
+        $dir2 = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dir2 | Out-Null
+        New-FakeScripts $dir2
+        Remove-Item -LiteralPath (Join-Path $dir2 'Apply-ExternalRecordInvoicesGridConfiguration.ps1')
+        Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $dir2 -StopOnFailure $false
+        @(Get-Calls $dir2 | Where-Object { $_ -like 'import*' }).Count | Should -Be 0
+        $script:EnvFailedLog | Should -Be @($true)
+    }
+
+    It 'D-25: a failed Documents step does not run the Invoices step (must-not-fire)' {
+        New-FakeScripts $script:Dir -DocsApplyExit 1
+        Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -StopOnFailure $false
+        @(Get-Calls $script:Dir | Where-Object { $_ -like 'inv*' }).Count | Should -Be 0
+    }
+
+    It 'F2: the -SkipPhase OntologyConfig warning says it skips the worklist, Documents and Invoices grid configuration rows' {
         New-FakeScripts $script:Dir
         Invoke-LoopUnderTest -targetEnvironments @(New-Env a) -ScriptDir $script:Dir -SkipPhase 'OntologyConfig' -StopOnFailure $false
         $w = @($script:WarnMessages | Where-Object { $_ -like '*-SkipPhase OntologyConfig*' })
         $w.Count | Should -Be 1
-        $w[0] | Should -Match 'skips BOTH the worklist and the external record Documents grid configuration rows'
+        $w[0] | Should -Match 'skips the worklist, the external record Documents and the external record Invoices grid configuration rows'
     }
 
     It 'F2: no skip warning when the phase runs (must-not-fire)' {
@@ -442,7 +496,7 @@ Add-Content -LiteralPath '$(Join-Path $script:Dir 'calls.log')' -Value "bff `$Ap
 if (`$AppServiceName -eq 'app-a') { exit 1 } else { exit 0 }
 "@ | Set-Content -LiteralPath (Join-Path $script:Dir 'Deploy-BffApi.ps1') -Encoding utf8
         Invoke-LoopUnderTest -targetEnvironments @((New-Env a), (New-Env b)) -ScriptDir $script:Dir -StopOnFailure $false
-        Get-Calls $script:Dir | Should -Be @('bff app-a', 'bff app-b', 'apply url=https://b.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://b.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://b.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://b.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://b.crm.dynamics.com;whatIf=False')
+        Get-Calls $script:Dir | Should -Be @('bff app-a', 'bff app-b', 'apply url=https://b.crm.dynamics.com;verify=False;whatIf=False', 'apply url=https://b.crm.dynamics.com;verify=True;whatIf=False', 'docs url=https://b.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'docs url=https://b.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'inv url=https://b.crm.dynamics.com;verify=False;requireRow=False;whatIf=False', 'inv url=https://b.crm.dynamics.com;verify=True;requireRow=True;whatIf=False', 'import url=https://b.crm.dynamics.com;whatIf=False')
         $script:EnvFailedLog | Should -Be @($true, $false)   # the flag is reset per environment
     }
 }
@@ -543,6 +597,39 @@ Describe 'Invoke-OntologyConfigPhase (run against a fake Apply script)' {
         $step | Should -Be ''
     }
 
+    It 'D-25: with Documents and Invoices scripts, the steps run worklist, Documents, Invoices (each apply then -Verify -RequireRow); -FailedStep names invoices when it fails' {
+        $apply = New-FakeApply $script:Dir
+        $docs = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordDocumentsGridConfiguration.ps1' -Prefix 'docs '
+        $inv = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordInvoicesGridConfiguration.ps1' -Prefix 'inv '
+        $step = 'stale'
+        Invoke-OntologyConfigPhase -ApplyScript $apply -DocumentsApplyScript $docs -InvoicesApplyScript $inv -DataverseUrl 'https://x.crm.dynamics.com' -WhatIfMode:$false -FailedStep ([ref]$step) | Should -BeTrue
+        $step | Should -Be ''
+        Get-Calls $script:Dir | Should -Be @(
+            'url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=False',
+            'url=https://x.crm.dynamics.com;verify=True;requireRow=True;whatIf=False',
+            'docs url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=False',
+            'docs url=https://x.crm.dynamics.com;verify=True;requireRow=True;whatIf=False',
+            'inv url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=False',
+            'inv url=https://x.crm.dynamics.com;verify=True;requireRow=True;whatIf=False')
+
+        $badInv = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordInvoicesGridConfiguration.ps1' -Prefix 'inv ' -VerifyExit 1
+        Invoke-OntologyConfigPhase -ApplyScript $apply -DocumentsApplyScript $docs -InvoicesApplyScript $badInv -DataverseUrl 'https://x.crm.dynamics.com' -WhatIfMode:$false -FailedStep ([ref]$step) | Should -BeFalse
+        $step | Should -Be 'invoices'
+    }
+
+    It 'D-25: under -WhatIf the Invoices apply runs in WhatIf mode and its verify is skipped; a failed Documents step never reaches Invoices' {
+        $apply = New-FakeApply $script:Dir
+        $docs = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordDocumentsGridConfiguration.ps1' -Prefix 'docs '
+        $inv = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordInvoicesGridConfiguration.ps1' -Prefix 'inv '
+        Invoke-OntologyConfigPhase -ApplyScript $apply -DocumentsApplyScript $docs -InvoicesApplyScript $inv -DataverseUrl 'https://x.crm.dynamics.com' -WhatIfMode:$true | Should -BeTrue
+        Get-Calls $script:Dir | Should -Be @('url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=True', 'docs url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=True', 'inv url=https://x.crm.dynamics.com;verify=False;requireRow=False;whatIf=True')
+
+        Remove-Item -LiteralPath (Join-Path $script:Dir 'calls.log')
+        $badDocs = New-FakeApply $script:Dir -Name 'Apply-ExternalRecordDocumentsGridConfiguration.ps1' -Prefix 'docs ' -ApplyExit 1
+        Invoke-OntologyConfigPhase -ApplyScript $apply -DocumentsApplyScript $badDocs -InvoicesApplyScript $inv -DataverseUrl 'https://x.crm.dynamics.com' -WhatIfMode:$false | Should -BeFalse
+        @(Get-Calls $script:Dir | Where-Object { $_ -like 'inv*' }).Count | Should -Be 0
+    }
+
     It 'D-28: a missing Documents script fails the phase (fail closed) after a good worklist step' {
         $apply = New-FakeApply $script:Dir
         Invoke-OntologyConfigPhase -ApplyScript $apply -DocumentsApplyScript (Join-Path $script:Dir 'nope.ps1') -DataverseUrl 'https://x.crm.dynamics.com' -WhatIfMode:$false | Should -BeFalse
@@ -591,5 +678,44 @@ Describe 'Apply-ExternalRecordDocumentsGridConfiguration.ps1 is drivable by Phas
     It 'the offline lint (-LintOnly) of the repo definition succeeds' {
         $out = & pwsh -NoProfile -File $script:DocsScript -LintOnly 2>&1
         $LASTEXITCODE | Should -Be 0
+    }
+}
+
+Describe 'Apply-ExternalRecordInvoicesGridConfiguration.ps1 is drivable by Phase 2b (D-25)' {
+    BeforeAll {
+        $script:InvScript = Join-Path $script:RepoRoot 'scripts' 'Apply-ExternalRecordInvoicesGridConfiguration.ps1'
+        $script:DocsScript2 = Join-Path $script:RepoRoot 'scripts' 'Apply-ExternalRecordDocumentsGridConfiguration.ps1'
+        function Get-InvParamNames([string]$Path) {
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errs)
+            if ($errs.Count -gt 0) { throw "$Path does not parse: $($errs[0].Message)" }
+            @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        }
+    }
+
+    It 'the Phase 2b call passes the Invoices apply script, resolved beside the others' {
+        $script:ScriptText | Should -Match "Join-Path \`$ScriptDir 'Apply-ExternalRecordInvoicesGridConfiguration\.ps1'"
+        $script:ScriptText | Should -Match '-InvoicesApplyScript \$invoicesApplyScript\b'
+    }
+
+    It 'takes every parameter the Documents script takes (so Phase 2b can drive it the same way) and supports -WhatIf' {
+        $names = Get-InvParamNames $script:InvScript
+        foreach ($p in 'DataverseUrl', 'Verify', 'RequireRow') { $names | Should -Contain $p }
+        (Get-Content -LiteralPath $script:InvScript -Raw) | Should -Match '\[CmdletBinding\(SupportsShouldProcess\)\]'
+        foreach ($p in (Get-InvParamNames $script:DocsScript2)) { $names | Should -Contain $p }
+    }
+
+    It 'the offline lint (-LintOnly) of the repo definition succeeds' {
+        $out = & pwsh -NoProfile -File $script:InvScript -LintOnly 2>&1
+        $LASTEXITCODE | Should -Be 0
+    }
+
+    It 'the offline lint FAILS (must-fire) on a definition whose FetchXML selects a column the list does not read' {
+        $def = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'external-record-invoices.gridconfiguration.json') -Raw | ConvertFrom-Json -Depth 32
+        $def.configJson.source.fetchXml = $def.configJson.source.fetchXml.Replace('<order', "<attribute name='sprk_notonthelist' /><order")
+        $bad = Join-Path $TestDrive 'bad-invoices.gridconfiguration.json'
+        $def | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $bad -Encoding utf8
+        $null = & pwsh -NoProfile -File $script:InvScript -LintOnly -DefinitionPath $bad 2>&1
+        $LASTEXITCODE | Should -Not -Be 0
     }
 }
