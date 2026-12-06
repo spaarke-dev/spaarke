@@ -5192,7 +5192,37 @@ public class ExternalDataService
         InvoiceLinks = ancestorLinks is null
             ? InvoiceLinksOf(DocumentTable, r.Extra)
             : InvoiceLinksOf(DocumentTable, r.Extra).Concat(ancestorLinks).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of a document row a list read returned, parsed by the delete
+    /// route's own <see cref="ParseDeleteTarget"/> so the list's per-row <c>canDelete</c> and <c>DELETE /documents/{id}</c> decide on
+    /// the same parents. The six root links are typed columns of <see cref="DocumentRow"/> (a column the read did not return is
+    /// <see cref="DocumentRootLinks.Unreadable"/>, which the parse reports as an unreadable parent link: fail closed); every other
+    /// parent lookup comes from the row's other selected columns. Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(DocumentRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        var links = DocumentLinksOf(r);
+        var values = new[]
+        {
+            links.Project, links.RelatedProject, links.Matter, links.RelatedMatter, links.WorkAssignment, links.RelatedWorkAssignment,
+        };
+        for (var i = 0; i < values.Length; i++)
+            row[DocumentRootLinks.SelectColumns[i]] = JsonSerializer.SerializeToElement(values[i]);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Document, row);
+    }
 
     private static ExternalTodoDto MapTodo(TodoRow r, IReadOnlyList<Guid>? ancestorLinks = null) => new()
     {

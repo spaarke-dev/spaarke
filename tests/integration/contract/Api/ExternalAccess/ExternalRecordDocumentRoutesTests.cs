@@ -510,7 +510,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     // #3433: the privilege's depth is judged against each row's owner, so the list-level answer can say yes where the delete
     // route's own row check (Dataverse's Delete on the ROW, delete-own step 2b) says no. For a Dataverse-decided caller each row
-    // the caller created carries that row answer; every other row is false; a contact's rows carry nothing.
+    // the caller created carries that row answer; every other row is false. D-58 (#3744): every caller's rows carry an answer.
     private const string DocumentSet = "sprk_documents";
 
     /// <summary>A Dataverse-decided systemuser whose list-level <c>canDelete</c> is true on <paramref name="segment"/>'s RecordA.</summary>
@@ -581,10 +581,11 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     [Theory]
     [MemberData(nameof(RootParents))]
-    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsCarryNoCanDelete_WithoutAskingAnyRow(string segment)
+    public async Task Fr20_List_AboveTheRowLimit_TheCallersRowsAreFalse_WithoutAskingAnyRow(string segment)
     {
-        // Above the limit the caller's own rows carry no canDelete (the client falls back to the list-level answer and the stamp;
-        // the route decides), so a caller with many documents of their own keeps Delete. A row they did not create stays false.
+        // D-58 (#3744): above the limit the caller's own rows cannot be answered (Dataverse's Delete on each row is not asked), so
+        // they are false: the client offers Delete only on an explicit true, never on the creator stamp alone. A row they did not
+        // create stays false too.
         var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
         var ids = Enumerable.Range(1, Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.RowDeleteAffordanceRowLimit + 1)
             .Select(n => _fixture.Data.Seed(KindOf(segment), RecordA, $"mine-{n}.pdf", "d", $"i{n}", caller))
@@ -599,8 +600,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
         envelope.Should().BeTrue();
         rows.Should().HaveCount(ids.Count + 1);
-        ids.Select(id => rows[id]).Should().OnlyContain(v => v == null,
-            "above the limit the caller's own rows carry no canDelete: the list-level answer and the stamp stand, the route decides");
+        ids.Select(id => rows[id]).Should().OnlyContain(v => v == false,
+            "above the limit the caller's own rows are not answered, so they offer no Delete (the route decides)");
         rows[notMine].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "no row is asked above the limit");
     }
@@ -628,19 +629,165 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
 
     [Theory]
     [MemberData(nameof(AllParents))]
-    public async Task List_ForAContact_RowsCarryNoCanDelete_AndDataverseIsAskedNothing(string segment)
+    public async Task List_ForAContact_ItsOwnRowFiledOnlyHere_IsTrue_ARowItDidNotCreateIsFalse_AndDataverseIsAskedNothing(string segment)
     {
-        // Must not fire: a contact's per-row rule is the creator stamp, which the client reads; nothing is asked of Dataverse.
+        // Must not fire (D-58, #3744): the caller's own upload, filed only under this record, is the route's yes; a contact's row
+        // question asks Dataverse nothing (its rights decide). Must fire: a row someone else created is false.
         var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
         var mine = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i1", caller);
+        var theirs = _fixture.Data.Seed(KindOf(segment), RecordA, "staff.pdf", "d", "i2");
 
         using var client = _fixture.CreateAuthenticatedClient();
         using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
         var (envelope, rows) = await CanDeleteOfListAsync(response);
 
-        envelope.Should().NotBeNull();
-        rows[mine].Should().BeNull("a contact's row carries no canDelete");
+        envelope.Should().BeTrue();
+        rows[mine].Should().BeTrue("the caller created it and holds Read on its only parent");
+        rows[theirs].Should().BeFalse("a row the caller did not create is never theirs to delete");
         _fixture.Probe.AppOnlyCalls.Should().BeEmpty();
+    }
+
+    // =====================================================================
+    // D-58 (#3744): each row's canDelete is the delete route's OWN row decision (DeleteOwnRowDecisionAsync): the creator stamp,
+    // Read on EVERY parent the row is filed under, and the row's own Delete. A document the caller uploaded that staff also filed
+    // under a record the caller cannot read is refused by DELETE /documents/{id} (403), so the list must not offer it.
+    // =====================================================================
+
+    /// <summary>A parent of another type than <paramref name="segment"/>'s, which the callers of these tests hold nothing on.</summary>
+    private static ExternalDataService.DocumentParentKind OtherRootKind(string segment) =>
+        segment == "matters" ? ExternalDataService.DocumentParentKind.Project : ExternalDataService.DocumentParentKind.Matter;
+
+    [Fact]
+    public async Task List_ServiceRequest_TheCallersOwnUpload_AlsoFiledUnderAMatterItCannotRead_IsFalse()
+    {
+        // Must fire: the requester's own upload on their own request, also filed (by staff) under a matter the requester holds
+        // nothing on. The delete route refuses it (no Read on the matter), so the request's list offers no Delete on it.
+        // Must not fire: the requester's other upload, filed only on the request, stays true.
+        var caller = _fixture.Principal = CollaborateOn("servicerequests", RecordA);
+        var alsoUnderMatter = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.ServiceRequest, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoUnderMatter, ExternalDataService.DocumentParentKind.Matter, OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.ServiceRequest, RecordA, "mine.pdf", "d", "i2", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/servicerequests/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoUnderMatter].Should().BeFalse("the caller holds no Read on the matter it is also filed under: the route would answer 403");
+        rows[onlyHere].Should().BeTrue("filed only on the caller's own request");
+        _fixture.Data.RequesterReads.Should().Be(1, "the list's own parent is decided once per request, not again per row");
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task List_TheCallersOwnUpload_AlsoFiledUnderARecordItCannotRead_IsFalse(string segment)
+    {
+        // Must fire (uac-r2's case): on a project (matter, work assignment) list, the creator lacks Read on one of the row's
+        // parents. Must not fire: the creator's row filed only here is true.
+        var caller = _fixture.Principal = CollaborateOn(segment, RecordA);
+        var alsoElsewhere = _fixture.Data.Seed(KindOf(segment), RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoElsewhere, OtherRootKind(segment), OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(KindOf(segment), RecordA, "mine.pdf", "d", "i2", caller);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoElsewhere].Should().BeFalse("no Read on the other record the row is filed under: the route would answer 403");
+        rows[onlyHere].Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task List_TheCallersOwnUpload_AlsoFiledUnderARecordItCanRead_IsTrue()
+    {
+        // Must not fire (control for the test above): Read on EVERY parent holds, so the second parent changes nothing.
+        var caller = _fixture.Principal = CiamOn(matter: RecordA, workAssignment: RecordB);
+        var both = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(both, ExternalDataService.DocumentParentKind.WorkAssignment, RecordB);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[both].Should().BeTrue("the caller holds Read on both records the row is filed under");
+    }
+
+    [Fact]
+    public async Task List_AParentReadThatFaults_MakesOnlyThatRowFalse_AndTheListIs200()
+    {
+        // Must fire: a row also filed under the caller's own request, whose requester read FAILS, cannot be decided, so it is
+        // false (the route would answer that read's 503). The list itself still answers, and a row that needs no such read keeps
+        // its true. (Without the fault the same row is true: List_EachDistinctParent_IsDecidedOnce_ForEveryRowFiledUnderIt.)
+        var caller = _fixture.Principal = MatterCollaboratorWhoRequested(OutsideRecord);
+        var underRequest = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(underRequest, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+        var onlyHere = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "mine.pdf", "d", "i2", caller);
+        _fixture.Data.RequesterFaults[OutsideRecord] = new ExternalDataService.DataverseUnavailableException("requester read throttled");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[underRequest].Should().BeFalse("a parent whose Read could not be decided offers no Delete");
+        rows[onlyHere].Should().BeTrue("the fault decides only the rows filed under that parent");
+    }
+
+    [Fact]
+    public async Task List_EachDistinctParent_IsDecidedOnce_ForEveryRowFiledUnderIt()
+    {
+        // Must not fire, and the read cost: two of the caller's rows also filed under the caller's own request are both true; that
+        // request's requester is read once for the two.
+        var caller = _fixture.Principal = MatterCollaboratorWhoRequested(OutsideRecord);
+        var first = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "one.pdf", "d", "i1", caller);
+        var second = _fixture.Data.Seed(ExternalDataService.DocumentParentKind.Matter, RecordA, "two.pdf", "d", "i2", caller);
+        _fixture.Data.AlsoFile(first, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+        _fixture.Data.AlsoFile(second, ExternalDataService.DocumentParentKind.ServiceRequest, OutsideRecord);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/matters/{RecordA}/documents");
+        var (_, rows) = await CanDeleteOfListAsync(response);
+
+        rows[first].Should().BeTrue();
+        rows[second].Should().BeTrue();
+        _fixture.Data.RequesterReads.Should().Be(1, "one read for the one distinct request, whatever the number of rows under it");
+    }
+
+    /// <summary>A workforce contact (the requester kind) holding Collaborate on matter RecordA, who requested
+    /// <paramref name="request"/>.</summary>
+    private CallerPrincipal MatterCollaboratorWhoRequested(Guid request)
+    {
+        _fixture.Data.Requesters[request] = CallerContact;
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = CallerContact,
+            Email = "staff@customer.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            MatterAccess = new Dictionary<Guid, AccessRights> { [RecordA] = Collaborate },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(RootParents))]
+    public async Task Fr20_List_ADataverseDecidedCallersOwnRow_AlsoFiledUnderARecordItCannotRead_IsFalse_WithoutAskingTheRow(string segment)
+    {
+        // Must fire: Dataverse would grant Delete on the row, but the route refuses it first for the parent it cannot read
+        // (step 2 before step 2b), so the row is false and its Delete is never asked.
+        var caller = _fixture.Principal = DataverseDecidedDeleter(segment);
+        var alsoElsewhere = _fixture.Data.Seed(KindOf(segment), RecordA, "both.pdf", "d", "i1", caller);
+        _fixture.Data.AlsoFile(alsoElsewhere, OtherRootKind(segment), OutsideRecord);
+        _fixture.Probe.AnswerAppOnly(CallerUser, DocumentSet, alsoElsewhere, AccessRights.Read | AccessRights.Delete);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents");
+        var (envelope, rows) = await CanDeleteOfListAsync(response);
+
+        envelope.Should().BeTrue();
+        rows[alsoElsewhere].Should().BeFalse("no Read on the other record it is filed under");
+        _fixture.Probe.AppOnlyCalls.Should().NotContain(c => c.EntitySet == DocumentSet, "the parent decides before the row is asked");
     }
 
     // =====================================================================
@@ -2255,6 +2402,9 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
         /// <summary>Set to make the requester read fail the way a throttled or unreachable Dataverse does.</summary>
         public Exception? RequesterFault { get; set; }
 
+        /// <summary>D-58 (#3744): service request id → the fault its requester read fails with (only that request's read).</summary>
+        public ConcurrentDictionary<Guid, Exception> RequesterFaults { get; } = new();
+
         /// <summary>How many times a service request's requester was read.</summary>
         public int RequesterReads;
 
@@ -2316,6 +2466,7 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             Requesters.Clear();
             DocumentReads.Clear();
             RequesterFault = null;
+            RequesterFaults.Clear();
             Interlocked.Exchange(ref RequesterReads, 0);
             ServiceRequestInvoices.Clear();
             ServiceRequestInvoiceFault = null;
@@ -2428,6 +2579,34 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             return id;
         }
 
+        /// <summary>D-58 (#3744): files an already-seeded document under one more parent too, through that parent type's own bind
+        /// (as staff filing it under another record would), so it lists under both.</summary>
+        public void AlsoFile(Guid documentId, DocumentParentKind kind, Guid parentId)
+        {
+            var binding = GetDocumentParentBinding(kind);
+            lock (_documents)
+            {
+                var index = _documents.FindIndex(d => d.Id == documentId);
+                var payload = new Dictionary<string, object?>(_documents[index].Payload)
+                {
+                    [binding.BindKey] = $"/{binding.EntitySet}({parentId})",
+                };
+                _documents[index] = _documents[index] with { Payload = payload };
+            }
+        }
+
+        /// <summary>D-58 (#3744): the delete-own facts of a stored row, as the real list read parses them from its own columns: its
+        /// creator stamps and every parent it is filed under.</summary>
+        private static DeleteTarget DeleteTargetOf(StoredDocument d) => new(
+            d.Creator?.SystemUserId,
+            d.Creator is { SystemUserId: null } contact ? contact.ContactId : null,
+            Enum.GetValues<DocumentParentKind>()
+                .Select(kind => (kind, parent: ParentOf(d, kind)))
+                .Where(p => p.parent is not null)
+                .Select(p => new DeleteTargetParent(p.kind, p.parent!.Value))
+                .ToList(),
+            InvoiceLinks: Array.Empty<Guid>());
+
         public (string DriveId, string ItemId) PointersOf(Guid documentId)
         {
             var row = Documents.Single(d => d.Id == documentId);
@@ -2464,6 +2643,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                             // stamp, else the contact's).
                             SprkCreatedbypersonValue = d.Creator?.SystemUserId?.ToString(),
                             SprkCreatedbycontactValue = d.Creator is { SystemUserId: null } contact ? contact.ContactId.ToString() : null,
+                            // D-58 (#3744): the delete-own facts the real read parses from the same columns.
+                            DeleteTarget = DeleteTargetOf(d),
                         })
                     .ToList(),
             });
@@ -2520,6 +2701,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             Interlocked.Increment(ref RequesterReads);
             if (RequesterFault is { } fault)
                 throw fault;
+            if (RequesterFaults.TryGetValue(serviceRequestId, out var oneFault))
+                throw oneFault;
             return Task.FromResult(Requesters.TryGetValue(serviceRequestId, out var requester) ? requester : (Guid?)null);
         }
 

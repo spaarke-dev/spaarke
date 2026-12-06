@@ -863,6 +863,67 @@ public class ExternalDataServiceTests
         select.Should().Contain(new[] { "sprk_graphdriveid", "sprk_graphitemid" });
     }
 
+    // =========================================================================
+    // D-58 (#3744): each list row carries the delete-own facts (its stamps and every parent the delete route consults), parsed
+    // from the columns the list read already selected by the route's own ParseDeleteTarget, so the list's per-row canDelete asks
+    // the route's decision without reading the row again. Never on the wire.
+    // =========================================================================
+
+    [Fact]
+    public void BuildDocumentListUrl_SelectsEveryParentAndStampTheDeleteRouteConsults()
+    {
+        var select = Uri.UnescapeDataString(ExternalDataService.BuildDocumentListUrl(
+            "https://org.test/api/data/v9.2", ExternalDataService.DocumentParentKind.ServiceRequest, DocumentRoot))
+            .Split("$select=")[1].Split('&')[0].Split(',');
+
+        select.Should().Contain(ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+            .Select(p => p.LookupValueAttribute));
+        select.Should().Contain(new[] { "_sprk_createdbyperson_value", "_sprk_createdbycontact_value" });
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowsDeleteTarget_IsItsStampsAndEveryParent_AsTheDeleteRouteParsesThem()
+    {
+        var (service, handler) = NewService();
+        var id = Guid.NewGuid().ToString();
+        var request = Guid.Parse("06400000-0000-0000-0000-0000000000d1");
+        var person = Guid.Parse("06400000-0000-0000-0000-0000000000e1");
+        var extra = $"\"_sprk_relatedservicerequest_value\":\"{request}\",\"_sprk_createdbyperson_value\":\"{person}\",\"_sprk_createdbycontact_value\":null";
+        var rowJson = DocumentRowJson(id, extra);
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + rowJson + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var target = list.Value.Should().ContainSingle().Subject.DeleteTarget;
+        target.Should().NotBeNull();
+        target!.CreatedByPerson.Should().Be(person);
+        target.CreatedByContact.Should().BeNull();
+        target.HasUnreadableParentLink.Should().BeFalse();
+        target.Parents.Should().BeEquivalentTo(new[]
+        {
+            new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Project, DocumentRoot),
+            new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.ServiceRequest, request),
+        }, "the list's own parent AND the request staff also filed it under");
+        var routeParse = ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(rowJson)!);
+        target.Parents.Should().Equal(routeParse.Parents, "the same parse as the delete route's own row read");
+        JsonSerializer.Serialize(list.Value).Should().NotContain(request.ToString(), "the delete-own facts never reach the client");
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowWithoutAParentColumnTheDeleteRouteConsults_HasAnUnreadableParentLink()
+    {
+        // Fail closed: a parent column the read did not return is never "not filed there" (the list's per-row canDelete is false).
+        var (service, handler) = NewService();
+        var id = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + DocumentRowJson(id, "") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        list.Value.Should().ContainSingle().Which.DeleteTarget!.HasUnreadableParentLink.Should().BeTrue(
+            "this row came back without _sprk_relatedservicerequest_value");
+    }
+
     [Fact]
     public async Task EveryCollectionPage_AsksForServerPaging_AndTheFormattedValueAnnotations()
     {
