@@ -32,7 +32,14 @@ Rules (closed sets; ambiguous input is rejected, never guessed):
     disclosing or receiving for NDAs; customer/supplier, customer/provider, licensor/licensee or controller/processor
     for other contract types). A catalogue whose topics declare no sides falls back to the NDA sides.
 Catalogue topics the playbook does not cover are reported as "silent" (the skill must say so).
-Exit codes: 0 ok, 2 bad input, 3 playbook violates the format.
+A field that holds only "n/a", "none" or "-" (any case) is empty. For Model language the topic then also carries
+"model_language_na": true (set on purpose: the release gate treats it as complete, not missing).
+
+Verbatim model language (--check-plan EDIT_PLAN.json): prints {"checked": n, "violations": [...]} instead of the
+playbook. For every edit whose topic has model language and whose new text is a whole clause (an insertion with
+"after", or find "*" with a replacement other than "Intentionally Omitted."), the model language must appear in that
+text word for word (whitespace and curly/straight quotes ignored). Surgical find/replace edits are not checked.
+Exit codes: 0 ok, 2 bad input, 3 playbook violates the format, 4 --check-plan found violations.
 """
 import argparse
 import json
@@ -54,6 +61,13 @@ SIDES = {"mutual", "disclosing", "receiving"}  # NDA sides; the fallback when a 
 PRIORITIES = {"High", "Medium", "Low"}
 TOPIC_RE = re.compile(r"^##\s+topic:\s*(?P<id>\S+)\s*$")
 FIELD_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z /]*?):\s*(?P<value>.*)$")
+
+
+NA_VALUES = ("n/a", "none", "-")  # a field holding only one of these (any case) is empty on purpose
+
+
+def is_na(value):
+    return bool(value) and value.strip().lower() in NA_VALUES
 
 
 class FormatError(Exception):
@@ -167,10 +181,13 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
             errors.append(f"line {t['line']}: topic {tid} has no Preferred position")
         if t.get("priority") not in PRIORITIES:
             errors.append(f"line {t['line']}: topic {tid} priority {t.get('priority')!r} is not High/Medium/Low")
-        t["model_language"] = t.get("model_language", "").strip().strip('"“”') or None
+        ml = t.get("model_language", "").strip().strip('"“”').strip()
+        t["model_language"] = None if is_na(ml) else (ml or None)
+        if is_na(ml):
+            t["model_language_na"] = True  # deliberately "n/a": no model wording is meant to exist (release gate)
         for f in ("fallback", "escalate", "if_missing", "rationale"):
             t.setdefault(f, None)
-            if t[f] and t[f].strip().lower() in ("n/a", "none", "-"):
+            if t[f] and is_na(t[f]):
                 t[f] = None
     if errors:
         raise FormatError(errors)
@@ -266,6 +283,48 @@ def load_catalogue(path):
     return {t["id"]: set(t.get("sides", [])) for t in cat["topics"] if t.get("status", "active") != "retired"}
 
 
+_QUOTES = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'",
+                         "“": '"', "”": '"', "„": '"', "‟": '"'})
+OMITTED_RE = re.compile(r"^intentionally omitted\.?$", re.IGNORECASE)
+
+
+def normalise_wording(text):
+    """Whitespace collapsed and curly quotes made straight, so wording compares the way a reader reads it."""
+    return " ".join((text or "").translate(_QUOTES).split())
+
+
+def whole_clause_text(edit):
+    """The new text of an edit that writes a whole clause, else None.
+
+    A whole clause is an insertion ('after' + 'insert') or a whole-paragraph replacement ('find' '*' with a non-empty
+    'replace'). A surgical find/replace inside a paragraph, a deletion, a comment-only entry and the deletion idiom
+    'Intentionally Omitted.' are not whole-clause wording."""
+    if edit.get("after") and edit.get("insert"):
+        return edit["insert"]
+    if edit.get("find") == "*" and edit.get("replace") and not OMITTED_RE.match(edit["replace"].strip()):
+        return edit["replace"]
+    return None
+
+
+def check_plan(plan, topics):
+    """Design rule 5.7-14: a whole clause written for a topic that has model language uses it word for word.
+
+    topics = the parsed playbook's topics. Returns (checked, violations): checked = whole-clause edits whose topic
+    has model language; violations = [{edit, topic, reason}] (edit = index in plan['edits'], from 0)."""
+    model = {t["id"]: normalise_wording(t["model_language"]) for t in topics if t.get("model_language")}
+    checked, violations = 0, []
+    for i, edit in enumerate(plan.get("edits", [])):
+        topic = edit.get("topic")
+        text = whole_clause_text(edit) if topic in model else None
+        if text is None:
+            continue
+        checked += 1
+        if model[topic] not in normalise_wording(text):
+            violations.append({"edit": i, "topic": topic,
+                               "reason": "the clause does not contain the playbook's model language word for word"})
+    return checked, violations
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Parse and validate a Markdown legal playbook.")
     ap.add_argument("playbook")
@@ -274,6 +333,9 @@ def main(argv=None):
     ap.add_argument("--no-side", action="store_true",
                     help="non-contract document type (for example a legal hold notice): the header needs no Side")
     ap.add_argument("--profile", help="the attorney profile (legal-profile.md): apply its '## House positions'")
+    ap.add_argument("--check-plan", metavar="EDIT_PLAN.json",
+                    help="instead of printing the playbook, check the edit plan: every whole clause written for a topic "
+                         "with model language must contain it verbatim (exit 4 lists the violations)")
     a = ap.parse_args(argv)
     try:
         with open(a.playbook, encoding="utf-8-sig") as f:
@@ -293,6 +355,21 @@ def main(argv=None):
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
+    if a.check_plan:
+        try:
+            with open(a.check_plan, encoding="utf-8-sig") as f:
+                plan = json.load(f)
+            if not isinstance(plan, dict) or not isinstance(plan.get("edits", []), list):
+                raise ValueError("the edit plan must be an object with an 'edits' list")
+        except (OSError, ValueError) as ex:
+            print(json.dumps({"error": f"edit plan {a.check_plan}: {ex}"}), file=sys.stderr)
+            return 2
+        checked, violations = check_plan(plan, result["topics"])
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(json.dumps({"checked": checked, "violations": violations}, ensure_ascii=False, indent=1))
+        for v in violations:
+            print(f"edits[{v['edit']}] topic {v['topic']}: {v['reason']}", file=sys.stderr)
+        return 4 if violations else 0
     if a.profile:
         # Problems in the profile never fail the parse: the playbook is valid, so the review goes on without them.
         try:
