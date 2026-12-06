@@ -440,7 +440,9 @@ def number_views(paras):
     accepting) joins the next sibling paragraph, as Word and ooxml_redline.accept_all join them; one with no
     text left in the view as well is not in it (index null). A .docx paragraph with no next sibling paragraph
     (before a table, last in a cell or in the body) cannot join: it stays, empty if nothing is left, as Word and
-    accept_all / check_outputs.reject_all keep it. A paragraph in a row or cell the view removes is not in it. Numbering follows segment_clauses.py on the joined paragraphs (Word numbering of the surviving,
+    accept_all / check_outputs.reject_all keep it. A paragraph in a row or cell the view removes is not in it
+    (reject_all keeps an inserted row holding untracked text, an anomaly its check reports; the reader does
+    not). Numbering follows segment_clauses.py on the joined paragraphs (Word numbering of the surviving,
     last paragraph's properties, else a typed number), and a paragraph not in the view takes the clause of the
     paragraph before it."""
     for view, joins, row, numpr in (("original", "joins_original", "row_ins", "numpr_original"),

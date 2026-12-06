@@ -115,8 +115,9 @@ def _untracked_text(el):
 
 
 def reject_all(root):
-    """A copy of the tree with every tracked change rejected, as Word does it: inserted rows and cells go,
-    inserted and moved-here text goes, a paragraph whose mark was inserted or moved here joins the next one."""
+    """A copy of the tree with every tracked change rejected, as Word does it: inserted rows and cells go
+    (unless they hold untracked text, kept so the untracked-edit check sees it), inserted and moved-here text
+    goes, a paragraph whose mark was inserted or moved here joins the next one."""
     root = copy.deepcopy(root)
     # an inserted row or cell goes only when all its text is tracked: untracked text inside one (an edit
     # nobody can see in Word's markup) stays, so the untracked-edit check still compares it
