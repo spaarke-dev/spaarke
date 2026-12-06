@@ -46,6 +46,13 @@ Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design
   - no new HIGH CVE;
   - `/conflict-check` before each BFF PR.
 - **Merge gate.** No Phase 1 BFF code merges to master before umbrella task 031 (spike tools off dev, the `agreement-review-spike` row deleted) is done.
+- **Shared-change notice (owner rule 2026-12-06; consolidation `coordination/README.md`, PR #3834).** Before the PR for any task that changes a shared item: write a notice on a pushed branch (copy the template `projects/spaarke-legal-ai-accelerator-r1/notes/shared-change-notice-rc1-2026-12-06.md`); send it, with path and commit, to consolidation and to every consumer in `coordination-map.md`; do not merge until the affected owners reply. A peer's reply is agreement between projects, not the owner's approval. Our shared items and the tasks that change them:
+  - positions schema and topic ids (D7-3): 001;
+  - `sprk_playbookrun` columns and `PlaybookRunRecordStore`: 002, 012;
+  - `IAgreementAi` and `AgreementAiContracts`: 010, 013, 020;
+  - the engines and the engine-job contract (D7-2): 014, 021, 024;
+  - `spaarke_run_playbook` arguments and the MCP catalogue: 011, 020–025;
+  - the package rules (D7-5): 032.
 - **Deferred work.** Deferred work and newly found issues go through `/project-defer-issue-tracking`, which writes `notes/defer-issues.md` AND a GitHub issue — never one without the other.
 
 ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.md "ADR Tensions"):

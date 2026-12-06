@@ -52,6 +52,7 @@
 ## Gates and external conditions
 
 - **Merge gate:** no BFF code from this project merges to master before umbrella task 031 is done.
+- **Shared-change notice before merge** (owner rule 2026-12-06, project `CLAUDE.md` §2): tasks 001, 002, 010–014, 020–025 and 032 send a notice to consolidation and the consumers, and wait for the affected owners' replies.
 - **Reviews before merge:**
   - intake-r1 reviews 010, 014, 023 and 024 (engine side);
   - mcp-r2's successor reviews 011, 012, 020–025 (MCP) and 032.
