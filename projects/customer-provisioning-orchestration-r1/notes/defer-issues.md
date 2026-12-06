@@ -1923,6 +1923,7 @@ A code constant (minimum SpaarkeMaster release per procedure version) read by De
 | **Filed** | 2026-12-06 (filed by unified-access-control-r2 as #3780; taken by this project, which owns H7b) |
 | **Source** | uac-r2 task 191d, owner decision OQ-1 (a): the External Collaborators unit's default team holds no field-security profile |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3780 |
+| **PR** | https://github.com/spaarke-dev/spaarke/pull/3785 (squashed, neutral message; companion #3784 merged) |
 
 **Description**
 
