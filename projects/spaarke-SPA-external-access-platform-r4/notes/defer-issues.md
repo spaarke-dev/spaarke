@@ -705,3 +705,22 @@ Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with cond
 **Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
 
 **Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
+## D-59 — External SPA: every list tab takes about 3 s, because grid configuration and metadata are re-read in series on each visit (https://github.com/spaarke-dev/spaarke/issues/3813)
+
+**Found.** 2026-12-06, by spa-r4 in the dev portal as Tony Howe, measured in the browser after the owner reported the portal "seems a little slow".
+
+**What.** Opening a list tab (Service Requests, Projects, Matters, Work Assignments, Documents, Invoices) makes three BFF calls strictly in series, each about 1 s:
+1. `GET /api/dataverse/record/sprk_gridconfiguration/{id}`;
+2. `GET /api/dataverse/metadata/{entity}`;
+3. `POST /api/dataverse/fetch`.
+
+So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats all three calls. The grid configuration and the entity metadata do not change during a session, but the SPA's grid client (`services/gridDataverseClient.ts`) caches neither. The BFF caches metadata for 6 h, but each call still pays the per-request access resolution, which is about 1 s (uac-r2's #3811). The Invoices tab also calls `/me` again.
+
+**Why it matters.** Every tab switch costs about 3 s of waiting, and about 2 s of that is re-reading data that has not changed.
+
+**Fix.**
+- Session-scoped cache in the SPA's grid client adapter for grid configuration records and entity metadata, keyed by id or entity plus the requested attributes. A failed read is not cached. This is SPA-local, with no shared-lib or BFF change. Expected: a revisit costs about 1 s (the fetch only).
+- Then measure. Parallelizing metadata with the fetch inside the shared DataGrid (first visit about 3 s → about 2 s) is a separate, shared-lib change, offered to its owners.
+- The server-side cost per call is uac-r2's #3811.
+
+Status: Open (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
