@@ -1,6 +1,6 @@
 # eBilling R1 — owner testing checklist
 
-Updated 2026-11-29 (dev BFF 5fb5cfb389). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
+Updated 2026-12-06 (AI added; dev BFF 4ade5f9186). Each section says when it can be tested. Report anything odd to the `ebilling-r1` session with the record and the time.
 
 ## A. Testable on dev now (pane from #2789 / #2793, plus #2913 live 2026-11-18)
 
@@ -343,3 +343,11 @@ Measured first: about 72 s from Submit to the result for a 42-line invoice; the 
 - [ ] **Partner firm user, unchanged:** in the firm portal, Submit invoice lists the same matters, projects and work assignments as before.
 - [ ] **Workforce user (only if dev has one set up):** the record list offers only the record types that user's role can submit invoices to, and the portal offers Submit invoice only on those records. A role that can submit to none of them sees an empty list, not an error.
 - **Not hand-checkable:** Retry on the record list after a failed or partial read (#3631) needs a failing read; covered by the wizard's tests.
+
+## AI. Procedure-table role grants (task 121, PR #3818): after the live run on dev (needs your typed OK in ebilling-r1, once uac-r2 says candidate 65 is live)
+
+Nothing to test yet. PR #3818 waits on uac-r2's access review; merging is your call after that and green CI. After the live run:
+- [ ] As a **billing administrator**, create a Procedure, edit it and publish a version: no "unavailable" or permission error.
+- [ ] As a billing administrator, a record's Procedures list (matter, project or work assignment) shows its versions.
+- [ ] As an internal user who is **not** a billing administrator, a record's Procedures list loads (read only); there is no Assign or edit button.
+- [ ] As an external portal user, nothing about Procedures appears anywhere.
