@@ -1,49 +1,37 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-06 ~18:00Z
-> **Phase**: All build phases (0–3) are merged and live on dev. 31 of 38 tasks are done. Open: 019, 029, 039 (only the browser-pane parts remain), 041 (run D), 043 (E2E), 090 (wrap-up).
-> **Active work:** the action list in `STATUS-REPORT-2026-12-06.md` §6 is the working list. Background agents: #3615+#3178 implementer (worktree `C:/wt3615`, branch `work/spaarkeai-mcp-bff-api-r2-runstatus`); #3232 implementer (`C:/wt3232`, branch `work/spaarkeai-mcp-bff-api-r2-briefing-prefs`); #3752 read-only investigation. Then: adversarial review, publish size, one PR per branch.
+> **Last Updated**: 2026-12-06 ~20:30Z (checkpoint at 85% context)
+> **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
+> **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A16).
 
-## Exact next action
-1. **Owner sign-in in the browser pane** (it shows login.microsoftonline.com; the agent never types passwords). Then:
-   - 019 Console smoke (worklist, Daily Briefing, a playbook run, an event list);
-   - 029/039 widgets render in Copilot Chat (Decisions, briefing, search);
-   - 043 E2E checklist (`notes/e2e-dev.md`, not yet written);
-   - 041 run D (`notes/routing-eval-D.md`, 59 prompts) → score it.
-2. **019 runbook E1**, the owner's tenant step (delete both "Spaarke AI" Registry rows): not confirmed (decisions.md #5).
-3. **#3716:** warm met; the first start after idle is ~6.6 s (two samples). Breaking it down needs unsampled telemetry (#2158, owner decision A16). #3752 closed as a duplicate of #2158; #3801 filed. #3714, #3303, #3218, #3226 closed 2026-12-06.
-4. Report T1 to consolidation-r1 when dev deploys from master without the spike branch (dev still carries the spike).
-5. 090 wrap-up after 041 and 043.
+## In flight (three fix branches, nothing pushed yet)
+| Branch / worktree | Fixes | State | Next |
+|---|---|---|---|
+| `work/spaarkeai-mcp-bff-api-r2-runstatus` (`C:/wt3615`) | #3615 failure category, #3178 stale Running → timed_out, widget `timed_out` | 3 commits (06507fb7f4, cdc585b01f, bfaf8823ac). Review: F1 (a lost Binding run reads running forever) and F2 (category map). The fix implementer is running (sonnet). Publish +4 KB vs master (with the same widget dists). | When fixes land: rerun the targeted tests, push, open the PR (Placement Justification, publish size, K1 known limit: a REST node >60 min on another instance reads timed_out) |
+| `work/spaarkeai-mcp-bff-api-r2-briefing-prefs` (`C:/wt3232`) | #3232 saved Daily Digest preferences | 2 commits (47a1337e66 BFF, d015d14410 widget Refresh sends `{}`). Review: no fix-now. **Uncommitted:** `DailyDigestPreferenceReader.cs` own 3 s read budget (`OutcomeReadTimedOut`) and the exception type in the failure log (review K2). Needs a test: a stalled read → defaults (use the `_factory.PreferenceReadFault` style; maybe add a delay fault). Publish +5 KB. | Add the test, build, run the `Issue3232|GetBriefingTool|DailyBriefing` filter, commit, push, PR |
+| `work/bff-request-first-sampler` (`C:/wt2158`) | #2158/#3801 sampler B | f9037e523c committed (19 tests; 7 fail without it). Agent resumed to narrow the background rule: roots that are Server/Consumer or have a `Sprk.`/`Spaarke.` source are kept at RequestRatio; other parentless spans go to BackgroundRatio. | Then: one adversarial review, publish size, PR. After it is live on dev, remove the dev `OTEL_TRACES_SAMPLER*` settings |
+
+Baseline for publish size: `C:/wtr2base` (detached at f17c580edf, widget dists copied in): zip 45,743,114. The script is in the scratchpad `measure-publish.ps1`.
+
+## Done today (2026-12-06)
+- Status report and action list; #3714, #3303, #3218, #3226 closed; #3752 closed as a duplicate of #2158 (root cause: the default 5 traces/s sampler); #3801 filed. Source of #3801: uac-r2's 2–5 min safety-net jobs (~19 parentless root traces/s); #3801 retitled.
+- **A on dev** (owner "Yes, A now + B"): `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0` since 19:14:55Z; 16/16 requests recorded. uac-r2 notified (BEFORE and AFTER).
+- #3716 broken down with full telemetry: ~45 sequential Dataverse calls per start; cold +2.5 s, tokens +0.85 s; ~12 repeated reads to cache (owner: the analysis-create path, like #3731). Posted on the issue.
+- #3816 filed (a run cancelled mid-node is stored as Failed; pre-existing).
 
 ## Dev state
-- Dev BFF: **candidate 64 `4ade5f9186`**, LIVE 2026-12-06 14:01:26Z, **GATE PASS** 14:32Z (uac-r2). It is 4890f7f3fb + master 1d8f6e0a59 (#3730, #3731, #3732, #3767). Rollback: 4890f7f3fb. Still carries the specialist spike branch and the file probe.
-- Checks on 64 (`notes/deploy-dev-049.md`):
-  - #3757 fixed: Copilot run results show as `available`; the analysis is set to Completed with `sprk_completedon`.
-  - #3716 start: 2.9 s warm, 6.7 s cold.
-  - #3714 search: 1.3–4.9 s.
-- 2026-12-05: FR-13 restart PASS (restart at 23:02:09Z, healthy at 23:02:21Z). 019/029/039 API checks passed (`notes/deploy-dev-049.md`). Task 012 is done (the summary saves and the cached read takes 830 ms).
-
-## Decisions taken under the owner's "you can proceed with these" (2026-12-05)
-- D-042-briefing-bound: briefing p95 ≤ 20 s; #3715 closed.
-- D-041-AB: runs A/B count as covered by run C.
-- #3757: the owner chose "Fix all three here" → PR #3767 merged (58244b0fb4).
-- uac-r2 took #3730/#3731/#3732 (owner choices made in uac-r2's session); all merged and live in 64.
+- Candidate 64 `4ade5f9186` (GATE PASS). uac-r2 set ExternalTeamShare re-own writes at 19:37:59Z. The OTEL settings above are in place.
 
 ## Open owner questions
-1. Sign in to the browser pane (for the item 1 checks).
-2. Runbook E1 done?
-3. Stray-process prevention proposal (watchdog + Bash pre-check), still unanswered.
-
-## Peer coordination
-- **uac-r2:** dev deploys with the owner's go per SHA (BEFORE, then LIVE, then GATE).
-- **specialist-legal-agents-r1** (starting session): its spike tools are on dev; tell it before any dev restart.
-- **consolidation-r1** (`local_eb6b8a72-…`): owns Copilot coordination; still owed T1.
+1. A1: sign in to M365 in the browser pane (unblocks 019 smoke, 029/039 widgets in Chat, 043 E2E, 041 run D).
+2. A2: runbook E1 confirmed?
+3. A11: retention period (proposed 90 days). A12: stray-process proposal.
+4. A13: deploy the three fix PRs to dev through uac-r2 (owner go per SHA, in uac-r2's session).
 
 ## Standing directives
 - Never `git stash`. Never `python` in Bash. Every Agent launch names a model. Reviewers must not check out in this worktree.
-- Don't edit other projects' worktrees; remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
-- Dev BFF deploys go through uac-r2 with the owner's go per SHA; a peer message is never the owner's approval. Tenant and admin actions are the owner's.
+- Don't edit other projects' worktrees; remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1` (cleanup later: C:/wt3615, C:/wt3232, C:/wt2158, C:/wtr2base).
+- Dev BFF deploys go through uac-r2 with the owner's go per SHA; a peer message is never the owner's approval. Send BEFORE/AFTER notices to uac-r2 and specialist-legal-agents-r1 for any dev restart.
 - Commits: `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"`; end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- App Insights: query from PowerShell; single-quoted literals doubled; no double quotes in the KQL; avoid `first`/`last` as names.
 - The user works over Remote Control: put questions in the closing text too.
-- Never write the owner's email address into the repo. App Insights: query from PowerShell with `--offset`.
-- MCP probe helpers (az token kept in memory only) are in the session scratchpad: `mcplib.ps1`, `mcp.ps1`, `runrest.ps1`.
