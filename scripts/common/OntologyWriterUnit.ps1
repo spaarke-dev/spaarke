@@ -17,7 +17,7 @@
 #      (ebilling 088); and for a licensed user who calls the Web API directly, fewer readable columns is safer. The name is
 #      businessUnit.name in config/external-collaborator-role.json (the one place task 191d defines it); a caller that already
 #      takes the name (-ExternalBusinessUnitName) passes it through -ExternalCollaboratorsBusinessUnitName.
-#   H7b (procedure 15, #3780) skips unit 2 at S11/S16 and quarantines it in any profile at S24.
+#   H7b (procedure 16, #3780) skips unit 2 at S11/S16 and quarantines it in any profile at S24.
 #
 # The operator scripts that add "every default team" to a profile, or check that every default team holds one, follow the
 # same rule through this file:

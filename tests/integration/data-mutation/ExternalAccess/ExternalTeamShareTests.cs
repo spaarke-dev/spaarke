@@ -717,15 +717,97 @@ public class ExternalTeamShareTests
     [Fact]
     public async Task Sync_AReownWhoseAnswerIsTheExternalTeam_IsRefused()
     {
-        var world = World();
-        _predicate.Says("sprk_event", UnfiledEventOwnedByPartner, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot);
+        // The unit resolves (a separate customer unit is configured); the re-own answer is the External team because the
+        // event's parent matter is owned by it. Only the per-row guard in the re-own step stops that write.
+        var externalTeamMatter = Guid.NewGuid();
+        var eventUnderIt = Guid.NewGuid();
+        var world = World()
+            .Add("sprk_matter", externalTeamMatter, ("owningteam", new EntityReference("team", ExternalTeam)), ("sprk_issecure", false))
+            .Add("sprk_event", eventUnderIt, ("owninguser", new EntityReference("systemuser", Partner)),
+                ("sprk_regardingmatter", new EntityReference("sprk_matter", externalTeamMatter)));
 
-        // A misconfigured customer unit that IS the External Collaborators unit.
-        var result = await Engine(world, Config(reown: true, customerBu: ExternalBu.ToString()))
-            .SyncRowsAsync([("sprk_event", UnfiledEventOwnedByPartner)], "test", CancellationToken.None);
+        var result = await Engine(world, Config(reown: true, customerBu: SecureChildShareWorld.GeneralBu.ToString()))
+            .SyncRowsAsync([("sprk_event", eventUnderIt)], "test", CancellationToken.None);
 
+        result.Status.Should().NotBe(ExternalTeamShareStatus.Failed, "the pass is not refused up front");
         world.OwnerWrites.Should().BeEmpty();
-        result.Carried.Should().Contain(("sprk_event", UnfiledEventOwnedByPartner));
+        result.Carried.Should().Contain(("sprk_event", eventUnderIt));
+    }
+
+    // ── 191e: an ambiguous External Collaborators unit (defence in depth; fail closed) ─────────────────────────────
+
+    [Fact]
+    public async Task Sync_WhenTheUnitIsTheConfiguredCustomerUnit_FailsAndWritesNothing()
+    {
+        var world = World();
+        _shares.Seed("sprk_event", EventA, Team(ExternalTeam), ReadAppendTo);
+        _predicate.Hides("sprk_event", EventA);
+
+        var result = await Engine(world, Config(reown: true, customerBu: ExternalBu.ToString()))
+            .SyncRowsAsync([("sprk_event", EventA), ("sprk_event", EventB), ("sprk_event", EventOwnedByPartner)], "test", CancellationToken.None);
+
+        result.Status.Should().Be(ExternalTeamShareStatus.Failed);
+        result.Detail.Should().Contain("ExternalAccess:CustomerBusinessUnitId");
+        _shares.WriteLog.Should().BeEmpty();
+        world.OwnerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Sync_WhenTheUnitsDefaultTeamHoldsARole_RevokesOnly()
+    {
+        var role = Guid.NewGuid();
+        var world = World().Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", role));
+        _shares.Seed("sprk_event", EventA, Team(ExternalTeam), ReadAppendTo);
+        _predicate.Hides("sprk_event", EventA);
+        _shares.Seed("sprk_document", Doc, User(Partner), Read);
+        _predicate.Hides("sprk_document", Doc);
+
+        var result = await Engine(world, Config(reown: true, customerBu: SecureChildShareWorld.GeneralBu.ToString())).SyncRowsAsync(
+            [("sprk_event", EventA), ("sprk_event", EventB), ("sprk_document", Doc), ("sprk_event", EventOwnedByPartner)],
+            "test", CancellationToken.None);
+
+        _shares.MaskOf("sprk_event", EventA, Team(ExternalTeam)).Should().BeNull("the External team's share is revoked");
+        _shares.MaskOf("sprk_document", Doc, User(Partner)).Should().BeNull("a flagged user's share is revoked");
+        _shares.MaskOf("sprk_event", EventB, Team(ExternalTeam)).Should().BeNull("no grant is written");
+        _shares.WriteLog.Should().OnlyContain(w => w.Action == "RevokeAccess");
+        world.OwnerWrites.Should().BeEmpty("no re-own is written");
+        result.Status.Should().Be(ExternalTeamShareStatus.Incomplete);
+        result.Detail.Should().Contain("revokes only").And.Contain(role.ToString());
+    }
+
+    [Theory]
+    [InlineData(ReadAppendTo)] // the level normal mode wants
+    [InlineData(Read)]         // a level normal mode would change
+    public async Task Sync_WhenTheUnitsDefaultTeamHoldsARole_AVisibleRowKeepsTheExternalTeamShareItHolds(int held)
+    {
+        var world = World().Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", Guid.NewGuid()));
+        _shares.Seed("sprk_event", EventA, Team(ExternalTeam), held);
+
+        var result = await Engine(world, Config()).SyncRowsAsync([("sprk_event", EventA)], "test", CancellationToken.None);
+
+        _shares.MaskOf("sprk_event", EventA, Team(ExternalTeam)).Should().Be(held, "revokes only never revokes or changes a share normal mode keeps");
+        _shares.WriteLog.Should().BeEmpty();
+        result.Status.Should().Be(ExternalTeamShareStatus.Incomplete);
+        result.Detail.Should().Contain("revokes only");
+    }
+
+    [Fact]
+    public async Task Sync_WhenTheUnitHasTwoDefaultTeams_RevokesFlaggedUsersSharesOnly()
+    {
+        var world = World().Team(Guid.NewGuid(), ExternalBu, "Second default", isDefault: true, teamType: 0);
+        _shares.Seed("sprk_event", EventA, Team(ExternalTeam), ReadAppendTo);
+        _predicate.Hides("sprk_event", EventA);
+        _shares.Seed("sprk_document", Doc, User(Partner), Read);
+        _predicate.Hides("sprk_document", Doc);
+
+        var result = await Engine(world, Config()).SyncRowsAsync(
+            [("sprk_event", EventA), ("sprk_event", EventB), ("sprk_document", Doc)], "test", CancellationToken.None);
+
+        _shares.MaskOf("sprk_document", Doc, User(Partner)).Should().BeNull("a flagged user's share is revoked");
+        _shares.MaskOf("sprk_event", EventA, Team(ExternalTeam)).Should().Be(ReadAppendTo, "no one default team is identified");
+        _shares.WriteLog.Should().OnlyContain(w => w.Action == "RevokeAccess");
+        result.Status.Should().Be(ExternalTeamShareStatus.Incomplete);
+        result.Detail.Should().Contain("revokes only").And.Contain("2 default owner team(s)");
     }
 
     [Fact]
@@ -1232,7 +1314,8 @@ public class ExternalTeamShareTests
         var configuration = new ConfigurationBuilder().AddConfiguration(Config()).AddInMemoryCollection(
             new Dictionary<string, string?> { [ExternalTeamShareSynchronizer.RetiredBusinessUnitNameConfigKey] = "Some Other Unit" }).Build();
 
-        var (team, refusal) = await Engine(world, configuration).ResolveExternalTeamAsync(CancellationToken.None);
+        var external = await Engine(world, configuration).ResolveExternalTeamAsync(CancellationToken.None);
+        var (team, refusal) = (external.TeamId, external.Refusal);
 
         refusal.Should().BeNull();
         team.Should().Be(ExternalTeam, "the unit is the one config/external-collaborator-role.json names");
@@ -1241,7 +1324,8 @@ public class ExternalTeamShareTests
     [Fact(DisplayName = "197b: no External Collaborators unit yet is no team and no refusal")]
     public async Task R197b_NoUnit_IsNoTeam_AndNoRefusal()
     {
-        var (team, refusal) = await Engine(World(withExternalUnit: false), Config()).ResolveExternalTeamAsync(CancellationToken.None);
+        var external = await Engine(World(withExternalUnit: false), Config()).ResolveExternalTeamAsync(CancellationToken.None);
+        var (team, refusal) = (external.TeamId, external.Refusal);
 
         team.Should().BeNull();
         refusal.Should().BeNull();
@@ -1258,7 +1342,8 @@ public class ExternalTeamShareTests
             ("parentbusinessunitid", new EntityReference("businessunit", middle)));
         world.Team(ExternalTeam, ExternalBu, "External Collaborators", isDefault: true, teamType: 0);
 
-        var (team, refusal) = await Engine(world, Config()).ResolveExternalTeamAsync(CancellationToken.None);
+        var external = await Engine(world, Config()).ResolveExternalTeamAsync(CancellationToken.None);
+        var (team, refusal) = (external.TeamId, external.Refusal);
 
         team.Should().BeNull();
         refusal.Should().NotBeNull();

@@ -81,18 +81,34 @@ public sealed class DocumentRefileCore
         RecordOwnerResolution? refiledBy = null;
         SecureRemovalCaller? secureExitCaller = null;
 
+        // uac-r2 review of #3708, K1 (binding on task 154): every check below skips a CLEARED lookup, so what a caller may clear
+        // is bounded here, before anything is read or written. No caller: only the columns the communication's filing maps to
+        // (EmailDocumentFilingMap), a set value into its table's related column, or (option A, uac-r2 condition 1) into the
+        // direct column of the communication's governing record as the writer read it (DocumentRefileCaller.FilingGoverning) and
+        // only that record. No caller and an impersonated user: never sprk_parentdocument cleared (it makes the row an email
+        // document of its communication).
+        if (RefuseUnmappedChange(request.Caller, request.ParentChanges) is { } k1Column)
+        {
+            _logger.LogWarning(
+                "Document re-file DENIED: document {DocumentId}: the change names {Column}, which a {Caller} re-file may not write (K1)",
+                documentId, k1Column, request.Caller.Kind);
+            return DocumentRefileOutcome.TargetDenied(FinanceAuthorizationFilter.NoTargetReasonCode);
+        }
+
         // Task 159 fix round (review F2): with no caller, the communication's filing is READ here, never taken from the
         // writer — and only a document of that communication may be re-filed without a person at all.
         IReadOnlyCollection<EntityReference> storedFiling = Array.Empty<EntityReference>();
+        EntityReference? storedGoverning = null;
         if (request.Caller.Kind == DocumentRefileCallerKind.None)
         {
-            var (filing, refusal) = await ReadCommunicationFilingAsync(request.Caller, documentId, ct);
+            var (filing, governing, refusal) = await ReadCommunicationFilingAsync(request.Caller, documentId, ct);
             if (refusal is not null)
             {
                 return DocumentRefileOutcome.TargetDenied(refusal);
             }
 
             storedFiling = filing;
+            storedGoverning = governing;
         }
 
         if (request.ParentChanges.Count == 0)
@@ -103,7 +119,8 @@ public sealed class DocumentRefileCore
         {
             // r2 (verifier items 7 and 8): filing the document under a record costs AppendTo on THAT record, asked AS THE
             // CALLER before anything is resolved or written — the route's Write filter covers the document only.
-            var denial = await AuthorizeRefileTargetsAsync(request.Caller, storedFiling, documentId, request.ParentChanges, ct);
+            var denial = await AuthorizeRefileTargetsAsync(
+                request.Caller, storedFiling, storedGoverning, documentId, request.ParentChanges, ct);
             if (denial is not null)
             {
                 return DocumentRefileOutcome.TargetDenied(denial);
@@ -134,6 +151,10 @@ public sealed class DocumentRefileCore
                     // Owner round 10 item 7 (task 146 c1): a change can move the document OUT of a secure root. The resolver
                     // asks THIS caller's F3 rights before anything is written; with no caller such a move is refused (held).
                     SecureExitCaller = secureExitCaller = request.Caller.SecureExitCaller(),
+                    // Task 154 (review R2-S5): a change that only moves records between columns without moving a parent in primary order.
+                    ExpectParentsUnchanged = request.ExpectParentsUnchanged,
+                    // Task 154: what a change that leaves the document filed under nothing does (DocumentRefileCaller.WhenUnfiled).
+                    WhenUnfiled = request.Caller.WhenUnfiled,
                 },
                 request.WriteAsync,
                 ct);
@@ -187,12 +208,15 @@ public sealed class DocumentRefileCore
     /// under a document for such a user needs THE external document narrowing, which this caller cannot run (it has no
     /// request). Denying fails closed.</para>
     /// <para><b>No caller.</b> Only a target that is one of the communication's stored regarding records
-    /// (<paramref name="storedFiling"/>, read by <see cref="ReadCommunicationFilingAsync"/>) is written without a check; any
-    /// other target is denied.</para>
+    /// (<paramref name="storedFiling"/>, read by <see cref="ReadCommunicationFilingAsync"/>) is written without a check, and a
+    /// direct column only when its target is the communication's governing record as that read names it
+    /// (<paramref name="storedGoverning"/>, <c>EmailDocumentFilingMap.GoverningOf</c>; option A, uac-r2 condition 1); any other
+    /// target is denied.</para>
     /// </remarks>
     private async Task<string?> AuthorizeRefileTargetsAsync(
         DocumentRefileCaller caller,
         IReadOnlyCollection<EntityReference> storedFiling,
+        EntityReference? storedGoverning,
         Guid documentId,
         IReadOnlyDictionary<string, EntityReference?> parentChanges,
         CancellationToken ct)
@@ -208,7 +232,11 @@ public sealed class DocumentRefileCore
             {
                 DocumentRefileCallerKind.Request => await AuthorizeAsRequestCallerAsync(caller, target, ct),
                 DocumentRefileCallerKind.ImpersonatedUser => await AuthorizeAsImpersonatedUserAsync(caller, target, ct),
-                _ => IsStoredFiling(storedFiling, target) ? null : FinanceAuthorizationFilter.NoTargetReasonCode,
+                _ => IsStoredFiling(storedFiling, target)
+                     && (!EmailDocumentFilingMap.IsDirectColumn(SecureRootInheritance.NormalizeColumn(column))
+                         || IsStoredFiling(storedGoverning is null ? Array.Empty<EntityReference>() : [storedGoverning], target))
+                    ? null
+                    : FinanceAuthorizationFilter.NoTargetReasonCode,
             };
 
             if (denyReason is not null)
@@ -295,12 +323,14 @@ public sealed class DocumentRefileCore
     /// No caller (task 159 fix round, review F2): reads, app-only, whether the document is an email document of the caller's
     /// communication C, and C's stored regarding records. The document belongs to C when its own
     /// <c>sprk_relatedcommunication</c> is C, or when its <c>sprk_parentdocument</c> is an .eml (<c>sprk_isemailarchive</c>)
-    /// whose <c>sprk_relatedcommunication</c> is C (review R2-S4). C's filing is every typed regarding lookup it holds
-    /// (<see cref="RegardingFieldMap.AllRegardingFields"/>), as entity references; which document column each maps to is
-    /// task 154's. Returns the filing, or a deny reason: not C's document (<c>NoTarget</c>), or a read that faulted
-    /// (<c>SystemFailure</c>). Fails closed.
+    /// whose <c>sprk_relatedcommunication</c> is C (review R2-S4). C's filing is THE shared reading of its typed regarding
+    /// lookups (<see cref="EmailDocumentFilingMap.FilingOf"/> over <see cref="RegardingFieldMap.All"/>, the one the mirror reads
+    /// too); which document column each maps to is task 154's. C's governing record is THE shared choice
+    /// (<c>EmailDocumentFilingMap.GoverningOf</c>: the first record, primary first, that <c>DocumentAssociationMap</c> maps).
+    /// Returns the filing and its governing record, or a deny reason: not C's document
+    /// (<c>NoTarget</c>), or a read that faulted (<c>SystemFailure</c>). Fails closed.
     /// </summary>
-    private async Task<(IReadOnlyCollection<EntityReference> Filing, string? Refusal)> ReadCommunicationFilingAsync(
+    private async Task<(IReadOnlyCollection<EntityReference> Filing, EntityReference? Governing, string? Refusal)> ReadCommunicationFilingAsync(
         DocumentRefileCaller caller, Guid documentId, CancellationToken ct)
     {
         var communicationId = caller.CommunicationId;
@@ -322,29 +352,86 @@ public sealed class DocumentRefileCore
                 _logger.LogWarning(
                     "Document re-file DENIED: document {DocumentId} is not an email document of communication {CommunicationId}; " +
                     "a re-file with no caller is refused", documentId, communicationId);
-                return (Array.Empty<EntityReference>(), FinanceAuthorizationFilter.NoTargetReasonCode);
+                return (Array.Empty<EntityReference>(), null, FinanceAuthorizationFilter.NoTargetReasonCode);
             }
 
             var communication = await dataverse.RetrieveAsync(
-                CommunicationTable, communicationId, RegardingFieldMap.AllRegardingFields.ToArray(), ct);
-            var filing = RegardingFieldMap.AllRegardingFields
-                .Select(column => communication.GetAttributeValue<EntityReference>(column))
-                .Where(reference => reference is not null && reference.Id != Guid.Empty)
-                .Select(reference => reference!)
-                .ToArray();
-            return (filing, null);
+                CommunicationTable, communicationId,
+                RegardingFieldMap.AllRegardingFields.Append(EmailDocumentFilingMap.RegardingRecordIdColumn).ToArray(), ct);
+            return (EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All),
+                EmailDocumentFilingMap.GoverningOf(communication, RegardingFieldMap.All),
+                null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex,
                 "Document re-file: whether document {DocumentId} belongs to communication {CommunicationId}, or that " +
                 "communication's filing, could not be read; denying", documentId, communicationId);
-            return (Array.Empty<EntityReference>(), FinanceAuthorizationFilter.SystemFailureReasonCode);
+            return (Array.Empty<EntityReference>(), null, FinanceAuthorizationFilter.SystemFailureReasonCode);
         }
     }
 
     private static bool LinksTo(Entity document, Guid communicationId) =>
         document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
+
+    /// <summary>
+    /// K1 (uac-r2 review of #3708, binding on task 154): the first change <paramref name="caller"/> may not make, or
+    /// <see langword="null"/>. With no caller, every column must be one the communication's filing maps to
+    /// (<see cref="EmailDocumentFilingMap.OwnedColumns"/>): a related column set only to a record of its own table, and (option A,
+    /// uac-r2 condition 1) a direct column set only to the communication's governing record as the writer read it
+    /// (<see cref="DocumentRefileCaller.FilingGoverning"/>) — the direct column of that record's table, that record's table and
+    /// id; with no governing record given, a direct column is only cleared. That each record is in the communication's stored
+    /// filing, and a direct one its stored governing record (THE same <c>EmailDocumentFilingMap.GoverningOf</c>), is asked
+    /// later, on the core's own read (<see cref="AuthorizeRefileTargetsAsync"/>). With no
+    /// caller and with an impersonated user, <c>sprk_parentdocument</c> is never cleared. Keys are compared as columns
+    /// (<c>@odata.bind</c> and <c>_x_value</c> spellings normalized). A request caller is not bounded here: the route's Write
+    /// filter and AppendTo on each target decide it, as before.
+    /// </summary>
+    internal static string? RefuseUnmappedChange(
+        DocumentRefileCaller caller, IReadOnlyDictionary<string, EntityReference?> parentChanges)
+    {
+        if (caller.Kind == DocumentRefileCallerKind.Request)
+            return null;
+
+        foreach (var (key, target) in parentChanges)
+        {
+            var column = SecureRootInheritance.NormalizeColumn(key);
+            var clears = target is null || target.Id == Guid.Empty;
+            if (clears && string.Equals(column, ParentDocumentColumn, StringComparison.OrdinalIgnoreCase))
+                return column;
+
+            if (caller.Kind != DocumentRefileCallerKind.None)
+                continue;
+
+            if (!EmailDocumentFilingMap.OwnedColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                return column;
+
+            if (clears)
+                continue;
+
+            var allowed = EmailDocumentFilingMap.IsDirectColumn(column)
+                ? IsGoverningDirectColumn(caller.FilingGoverning, column, target!)
+                : string.Equals(EmailDocumentFilingMap.RelatedFieldFor(target!.LogicalName)?.LogicalName, column,
+                    StringComparison.OrdinalIgnoreCase);
+            if (!allowed)
+                return column;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Option A (uac-r2 condition 1): whether setting the direct <paramref name="column"/> to <paramref name="target"/> writes the
+    /// communication's governing record <paramref name="governing"/> into the direct column the mapping gives it — the column
+    /// <see cref="EmailDocumentFilingMap.DirectFieldOfGoverning"/> names, a target of that record's table and its id. No governing
+    /// record, or a governing event or contact (its mapped column is related, so nothing goes direct): never.
+    /// </summary>
+    private static bool IsGoverningDirectColumn(EntityReference? governing, string column, EntityReference target) =>
+        governing is not null && governing.Id != Guid.Empty
+        && EmailDocumentFilingMap.DirectFieldOfGoverning(governing) is { } direct
+        && string.Equals(direct.LogicalName, column, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(target.LogicalName, governing.LogicalName, StringComparison.OrdinalIgnoreCase)
+        && target.Id == governing.Id;
 
     /// <summary>Whether <paramref name="target"/> is one of <paramref name="storedFiling"/>: same table, same id.</summary>
     private static bool IsStoredFiling(IReadOnlyCollection<EntityReference> storedFiling, EntityReference target) =>
@@ -379,6 +466,14 @@ public sealed class DocumentRefileRequest
 
     /// <summary>The columns the write sets, for <see cref="CoreAncestorRestamper.AfterWriteAsync"/>.</summary>
     public required IReadOnlyCollection<string> RestampColumns { get; init; }
+
+    /// <summary>
+    /// Task 154 (uac-r2 review R2-S5): the change only moves records between a direct column and its related twin without
+    /// changing the parents in primary order, so it must read as <see cref="RecordOwnerResolution.ParentsUnchanged"/>; the
+    /// reparent refuses it (held, nothing written) when it would move a parent (<see cref="RecordReparent.ExpectParentsUnchanged"/>).
+    /// <c>false</c>: an ordinary re-file.
+    /// </summary>
+    public bool ExpectParentsUnchanged { get; init; }
 }
 
 /// <summary>Which of the three callers a re-file acts for (uac-r2 review R2-M1c).</summary>
@@ -402,10 +497,13 @@ public sealed class DocumentRefileCaller
 {
     private readonly CallerRecordAccessProbe? _probe;
 
+    private readonly SecureRemovalCaller? _communicationRefiler;
+
     private DocumentRefileCaller(
         DocumentRefileCallerKind kind, HttpContext? httpContext, Spaarke.Core.Auth.AuthorizationService? authorization,
         CallerRecordAccessProbe? probe, Guid? impersonatedSystemUserId, IDataverseRecordShareService? access,
-        Guid communicationId = default, IGenericEntityService? appOnlyDataverse = null)
+        Guid communicationId = default, IGenericEntityService? appOnlyDataverse = null,
+        SecureRemovalCaller? communicationRefiler = null, EntityReference? filingGoverning = null)
     {
         Kind = kind;
         HttpContext = httpContext;
@@ -415,6 +513,8 @@ public sealed class DocumentRefileCaller
         Access = access;
         CommunicationId = communicationId;
         AppOnlyDataverse = appOnlyDataverse;
+        _communicationRefiler = communicationRefiler;
+        FilingGoverning = filingGoverning;
     }
 
     public DocumentRefileCallerKind Kind { get; }
@@ -432,6 +532,15 @@ public sealed class DocumentRefileCaller
 
     /// <summary>No caller: the app-only reader the core reads the document and the communication's filing through.</summary>
     internal IGenericEntityService? AppOnlyDataverse { get; }
+
+    /// <summary>
+    /// No caller (option A, uac-r2 condition 1): the communication's GOVERNING record as the writer read it from the server
+    /// (task 154's mirror: <c>EmailDocumentFilingMap.GoverningOf</c> on its own app-only read of the communication), never
+    /// request input. The only record a direct column may be set to (<see cref="DocumentRefileCore.RefuseUnmappedChange"/>), and
+    /// only when the mapping gives it a direct column (an event or a contact never takes one) and the core's own read of the
+    /// communication names the same governing record through THE same choice. <c>null</c>: a direct column is only cleared.
+    /// </summary>
+    internal EntityReference? FilingGoverning { get; }
 
     /// <summary>The request caller's Entra object id (the reparent's acting user); <c>null</c> for the other kinds.</summary>
     internal Guid? ObjectId =>
@@ -470,11 +579,19 @@ public sealed class DocumentRefileCaller
     /// filing. The core reads both through <paramref name="appOnlyDataverse"/>, never from the writer: it refuses a document
     /// that is not an email document of the communication, and writes without an AppendTo check only a target that is one
     /// of the communication's stored regarding records (any other target is denied). A move out of a secure record is
-    /// refused by the resolver (held, nothing written) because there is nobody whose F3 rights could be checked.
+    /// refused by the resolver (held, nothing written) because there is nobody whose F3 rights could be checked, unless the
+    /// re-file follows a person's re-file of the communication (<see cref="FollowingRefileBy"/>).
     /// <b>Limit (K2):</b> this cannot check that <paramref name="appOnlyDataverse"/> is the app-only seam; the writer's wiring
     /// (task 154's mirror) must pass the app-only <see cref="IGenericEntityService"/>.
+    /// <b>Which documents</b> (uac-r2 gate F1): this core checks only that the document is the communication's and the targets
+    /// are its stored records. Whether the document FOLLOWS the communication — every record it is filed to is one the
+    /// communication was filed to before the move, and a person re-filing it may write it — is the writer's decision
+    /// (<c>EmailDocumentFilingMirror.Follows</c>); a document filed on its own never reaches this core.
     /// </summary>
-    public static DocumentRefileCaller None(Guid communicationId, IGenericEntityService appOnlyDataverse)
+    /// <param name="filingGoverning">Option A: the communication's governing record as the writer read it from the server
+    /// (<see cref="FilingGoverning"/>); <c>null</c> when it has none, and then no direct column is set.</param>
+    public static DocumentRefileCaller None(
+        Guid communicationId, IGenericEntityService appOnlyDataverse, EntityReference? filingGoverning = null)
     {
         ArgumentNullException.ThrowIfNull(appOnlyDataverse);
         if (communicationId == Guid.Empty)
@@ -482,15 +599,45 @@ public sealed class DocumentRefileCaller
             throw new ArgumentException("A re-file with no caller names the communication whose documents it re-files.", nameof(communicationId));
         }
 
-        return new(DocumentRefileCallerKind.None, null, null, null, null, null, communicationId, appOnlyDataverse);
+        return new(DocumentRefileCallerKind.None, null, null, null, null, null, communicationId, appOnlyDataverse,
+            filingGoverning: filingGoverning);
     }
 
-    /// <summary>The F3 caller handed to the reparent and the step after it; <c>null</c> for no caller.</summary>
+    /// <summary>
+    /// Task 154: this no-caller re-file follows <paramref name="communicationRefiler"/>'s re-file of the communication (its
+    /// <see cref="RecordReparent.SecureExitCaller"/>). That person answers only the F3 question of a document that follows the
+    /// communication out of a secure record they were permitted to take the communication out of; nothing else changes — the
+    /// targets stay bounded by K1 and the communication's stored filing, and no AppendTo is asked (the communication's re-file
+    /// asked it before anything was written, review M5). <c>null</c>: nobody, and such a move is held. Only a
+    /// <see cref="DocumentRefileCallerKind.None"/> caller follows a re-file.
+    /// </summary>
+    public DocumentRefileCaller FollowingRefileBy(SecureRemovalCaller? communicationRefiler)
+    {
+        if (Kind != DocumentRefileCallerKind.None)
+        {
+            throw new InvalidOperationException("Only a re-file with no caller follows a communication's re-file.");
+        }
+
+        return new(DocumentRefileCallerKind.None, null, null, null, null, null, CommunicationId, AppOnlyDataverse, communicationRefiler,
+            FilingGoverning);
+    }
+
+    /// <summary>
+    /// Task 154: what the reparent does when the change leaves the document filed under no record (its communication was
+    /// unfiled, so the mirror clears the document's filing). No caller: the document keeps the owner it has — the unfiled
+    /// answer of a writer with no person (#2468, as the reconciler's), because there is nobody whose team could own it, and a
+    /// re-file never loosens an owner. The other kinds keep the default, the acting user's team (unchanged).
+    /// </summary>
+    internal UnfiledOwnership WhenUnfiled =>
+        Kind == DocumentRefileCallerKind.None ? UnfiledOwnership.KeepCreator : UnfiledOwnership.ActingUserTeam;
+
+    /// <summary>The F3 caller handed to the reparent and the step after it; for no caller, the communication's re-filer
+    /// (<see cref="FollowingRefileBy"/>), else <c>null</c>.</summary>
     internal SecureRemovalCaller? SecureExitCaller() => Kind switch
     {
         DocumentRefileCallerKind.Request => SecureRemovalCaller.ForRequest(_probe!, HttpContext!),
         DocumentRefileCallerKind.ImpersonatedUser => SecureRemovalCaller.ForImpersonatedUser(ImpersonatedSystemUserId!.Value, Access),
-        _ => null,
+        _ => _communicationRefiler,
     };
 }
 

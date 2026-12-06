@@ -10,6 +10,7 @@
 // The #1510 probe (task 177) runs the real enqueuer into the real RagIndexingJobHandler; its doubles are Service Bus
 // (JobSubmissionService), Dataverse (IDataverseService), the idempotency store and the file pipeline (IFileIndexingService).
 
+using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -222,5 +223,135 @@ public class RelocatedFileIndexingTests
         outcome.Settled.Should().BeFalse();
         _enqueuer.VerifyNoOtherCalls();
         _rag.VerifyNoOtherCalls();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // RefreshRefiledDocumentIndexAsync (spaarkeai-word-add-in-r1 task 154; ADR-013 path C: the email-document filing
+    // mirror reaches the index only through this facade). The item did NOT move: one app-only job, nothing deleted.
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private static RefiledDocumentIndexRequest Refiled(string discriminator = "refile-pass1")
+        => new(Document, "b!drive", "01ITEM", "mail.eml", "EmailDocumentFilingMirror", discriminator);
+
+    [Fact]
+    public async Task ARefiledDocument_IsEnqueuedAppOnly_UnderTheCallersSourceAndPassKey_WithItsDocumentId_AndNoParent()
+    {
+        Enqueue(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+
+        var outcome = await Facade().RefreshRefiledDocumentIndexAsync(Refiled());
+
+        outcome.Settled.Should().BeTrue();
+        _enqueuer.Verify(e => e.EnqueueAppOnlyIfApplicableAsync(It.Is<PostUploadIndexingRequest>(r =>
+            r.TenantId == Tenant && r.DriveId == "b!drive" && r.ItemId == "01ITEM" && r.FileName == "mail.eml"
+            && r.DocumentId == Document.ToString("D") && r.CorrelationId == Document.ToString("N")
+            && r.Source == "EmailDocumentFilingMirror" && r.VersionDiscriminator == "refile-pass1"
+            && r.ParentEntity == null), It.IsAny<CancellationToken>()), Times.Once,
+            "no parent is sent: the job decides it from the document row when it runs");
+    }
+
+    [Fact]
+    public async Task ARefreshWithNoTenantConfigured_EnqueuesNothing_AndIsPending()
+    {
+        var outcome = await Facade(tenant: null).RefreshRefiledDocumentIndexAsync(Refiled());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Contain("tenant");
+        _enqueuer.VerifyNoOtherCalls();
+        _rag.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ARefreshWhoseEnqueueThrows_IsPending_AndNeverThrows()
+    {
+        _enqueuer.Setup(e => e.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("service bus is down"));
+
+        var outcome = await Facade().RefreshRefiledDocumentIndexAsync(Refiled());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Contain(nameof(InvalidOperationException));
+    }
+
+    [Theory]
+    [InlineData("failed", false)]
+    [InlineData("FeatureFlagDisabled", false)]
+    [InlineData("MissingSpeIdentifiers", false)]
+    [InlineData("NonIndexableContentType", true)]
+    public async Task ARefreshThatIsNotEnqueued_IsPendingUnlessTheFileIsNotIndexable(string why, bool settled)
+    {
+        Enqueue(why == "failed" ? PostUploadIndexingResult.Failed("ServiceBusException") : PostUploadIndexingResult.Skipped(why));
+
+        var outcome = await Facade().RefreshRefiledDocumentIndexAsync(Refiled());
+
+        outcome.Settled.Should().Be(settled);
+    }
+
+    [Fact]
+    public async Task ARefreshNeverDeletesAChunk_TheItemDidNotMove()
+    {
+        Enqueue(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+
+        await Facade().RefreshRefiledDocumentIndexAsync(Refiled());
+
+        _rag.VerifyNoOtherCalls();
+    }
+
+    /// <summary>
+    /// uac-r2 condition 3: a re-file sends no parent, so the JOB HANDLER decides it from the document row WHEN IT RUNS
+    /// (RagIndexingJobHandler: <c>DecideAsync(payload.DocumentId)</c>, not the enqueue). The real facade, enqueuer and handler
+    /// run; the row names the NEW matter when the handler reads it, as after a re-file. The job input carries the document id
+    /// and no parent; the chunks take the NEW filing.
+    /// </summary>
+    [Fact]
+    public async Task ARefiledDocument_IsIndexedByTheJobHandler_UnderTheNewFiling_NotTheStaleOne()
+    {
+        var newMatter = Guid.Parse("4d000000-0000-4000-8000-0000000018a2");
+        var submitted = new List<JobContract>();
+        var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+            Options.Create(new ServiceBusOptions { QueueName = "test-jobs" }),
+            NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback<JobContract, CancellationToken>((job, _) => submitted.Add(job))
+            .Returns(Task.CompletedTask);
+        var enqueuer = new PostUploadIndexingEnqueuer(
+            Mock.Of<IFileIndexingService>(), jobs.Object, Mock.Of<IDocumentDataverseService>(), TestDocumentIndexParentResolver.Over(),
+            Mock.Of<ISearchIndexNameResolver>(r => r.GetDefaultIndexName() == "spaarke-files-index"), Options.Create(new PostUploadIndexingOptions()),
+            NullLogger<PostUploadIndexingEnqueuer>.Instance);
+
+        var outcome = await new RelocatedFileIndexing(enqueuer, _rag.Object,
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["AzureAd:TenantId"] = Tenant }).Build(),
+                NullLogger<RelocatedFileIndexing>.Instance)
+            .RefreshRefiledDocumentIndexAsync(Refiled());
+
+        outcome.Settled.Should().BeTrue();
+        var job = submitted.Should().ContainSingle().Subject;
+        var payload = job.Payload!.RootElement.Deserialize<RagIndexingJobPayload>()!;
+        payload.DocumentId.Should().Be(Document.ToString("D"));
+        payload.ParentEntity.Should().BeNull("a stale parent must not travel in the job: the row is read when the job runs");
+        _rag.VerifyNoOtherCalls();
+
+        // The mirror's write lands between the enqueue and the job: the row now names the NEW matter only.
+        var dataverse = new Mock<IDataverseService>();
+        var row = new Entity("sprk_document", Document) { ["sprk_matter"] = new EntityReference("sprk_matter", newMatter) { Name = "New matter" } };
+        dataverse.Setup(d => d.RetrieveAsync("sprk_document", Document, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
+        var idempotency = new Mock<IIdempotencyService>();
+        idempotency.Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        FileIndexRequest? indexed = null;
+        var files = new Mock<IFileIndexingService>();
+        files.Setup(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<FileIndexRequest, CancellationToken>((r, _) => indexed = r)
+            .ReturnsAsync(FileIndexingResult.Succeeded(3, TimeSpan.FromSeconds(1), Document.ToString("D")));
+        var names = new Mock<ISearchIndexNameResolver>();
+        names.Setup(n => n.GetDefaultIndexName()).Returns("spaarke-files-index");
+
+        var result = await new RagIndexingJobHandler(files.Object, idempotency.Object, dataverse.Object, names.Object,
+                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance)
+            .ProcessAsync(job, CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        indexed.Should().NotBeNull();
+        indexed!.ParentEntity.Should().Be(new ParentEntityContext("matter", newMatter.ToString(), "New matter"),
+            "the re-filed document's chunks take the parent of its NEW filing");
+        indexed.ReplaceParentEntity.Should().BeTrue("the old parent is replaced, not kept");
     }
 }

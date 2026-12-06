@@ -383,7 +383,9 @@ public static class FileAccessEndpoints
         /// IS filed but the card is left out for one of those reasons, the answer says so
         /// (<see cref="DocumentIdentityResponse.RelatedRecordWithheld"/> = <c>true</c>), so the pane shows the record as
         /// unknown rather than "not filed" and does not offer to file the document a second time; it is absent otherwise.
-        /// A document's own slot keeps today's behaviour, and its communication is then not read.
+        /// A document's own slot keeps today's behaviour, and its communication is then not read — except on an email
+        /// document (one that carries a communication): its own slot is its communication's filing (task 154, R1), so it is
+        /// Read-checked the same way and withheld the same way.
         /// </remarks>
         static async Task<DocumentIdentityResponse> BuildIdentityResponseAsync(
             Sprk.Bff.Api.Services.Documents.DocumentUrlIdentityResolution.Resolution identity,
@@ -395,7 +397,17 @@ public static class FileAccessEndpoints
         {
             var related = identity.RelatedRecord;
             var relatedRecordWithheld = false;
-            if (related is null)
+            if (related is not null && identity.RelatedRecordIsDerived)
+            {
+                // R1 (task 154): an email document's own slot follows its communication's filing, so the document's
+                // authorization does not cover the record. Shown only on the caller's own Read, like a derived record.
+                if (!await CallerMayReadDerivedRecordAsync(related, callerAccessProbe, context, logger, ct))
+                {
+                    related = null;
+                    relatedRecordWithheld = true;
+                }
+            }
+            else if (related is null)
             {
                 var (derived, undetermined) = await Sprk.Bff.Api.Services.Documents.DocumentUrlIdentityResolution
                     .ResolveDerivedRelatedRecordAsync(identity, dataverse, logger, ct);
