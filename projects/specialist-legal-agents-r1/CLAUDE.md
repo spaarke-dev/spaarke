@@ -49,6 +49,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec 
 - 2026-11-25 OD-2: the patent attorney is the first archetype. NDA stays a function; the intake harness is `spaarke-intake-pipeline-r1` (#3128).
 - 2026-11-25: Spaarke AI is removed (mcp-r2 §4.5). Tenant steps E1/E2 are the owner's.
 - 2026-12-02 (owner): **the product must not assume a clean user state.** Real users keep old chats, files and Cowork outputs. Cleaning up before G1 runs only isolates the variable under test; it is never a product precondition. So the no-call behaviour (Copilot answering from an earlier chat without calling our tool) is a finding for the G1 decision (task 030), not test noise: the Phase 1 design must get the current profile, or detect a stale answer, whatever the user's history holds.
+- 2026-12-06 (owner): **clean up every artifact we are not using now and will not use later.** Tenant, DEV, dev-BFF and branch artifacts included. Anything that ships as product (plugins, agents, Actions, other resources) is written in customer/production format: production names, ids and manifests, no `-test`/`spike` naming. Test conventions (`-test`, `spike_`, `spaarke-test-*`) are only for artifacts built for testing, and those are removed when their test closes.
 - Full decision log: design.md §12 and `notes/decisions.md`.
 
 ## 4. Coordination
