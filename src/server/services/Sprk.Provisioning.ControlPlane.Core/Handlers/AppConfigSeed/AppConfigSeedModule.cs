@@ -124,7 +124,10 @@ public static class AppConfigSeedModule
 
         // (0b) Reference data — ISS-039. Tier 1 product configuration (event types, agreement types,
         // triage categories) created with their fixed primary keys; drift is reported, never overwritten.
-        // Independent of the other scopes (no dependency on, or by, them).
+        // NOT independent (ISS-071): it runs AFTER record types (0), because sprk_emailupdatefield binds its
+        // record type by logical name (a missing one leaves the row uncreated and reported), and BEFORE the
+        // policies, because POL-COMMIT-BUDGET names two of its triage categories by id (a missing one makes
+        // the policy seeder create that policy disabled).
         services.AddHttpClient(DataverseWebApiReferenceDataSeeder.HttpClientName);
         services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiReferenceDataSeeder(
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiReferenceDataSeeder.HttpClientName),
@@ -157,8 +160,8 @@ public static class AppConfigSeedModule
             logger: sp.GetRequiredService<ILogger<DataverseWebApiFixedGridConfigSeeder>>()));
 
         // (1c) Ontology policies — #2300. The policies (and their versions) the stamp's nightly signal evaluator runs; created
-        // enabled (owner decision 2026-11-30: on by default, DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate) and owned by the restricted-content owner team H7c recorded (H12b runs after H7c through H9 <- H7c). Independent of
-        // the other scopes.
+        // enabled (owner decision 2026-11-30: on by default, DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate) and owned by the restricted-content owner team H7c recorded (H12b runs after H7c through H9 <- H7c). Runs AFTER
+        // reference data (0b): POL-COMMIT-BUDGET's rule names two triage categories by id, and is created disabled when either is missing (ISS-071).
         services.AddHttpClient(DataverseWebApiPolicySeeder.HttpClientName);
         services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiPolicySeeder(
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiPolicySeeder.HttpClientName),

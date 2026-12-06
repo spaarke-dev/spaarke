@@ -52,7 +52,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
     // Policy ids of the embedded definitions.
     private static readonly Guid TaskOverdue = Guid.Parse("00000000-0000-4000-8000-000000006101");
-    private static readonly Guid MatterNoBudget = PolicyDefinition.Embedded[1].Policies.Single().PolicyId;
+    private static readonly Guid MatterNoBudget = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET").PolicyId;
+    private static readonly Guid CommitBudget = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-COMMIT-BUDGET").PolicyId;
+
+    // The two triage categories POL-COMMIT-BUDGET's rule names by id (fixed-id rows of the reference-data seed, ISS-039).
+    private static readonly Guid CommitBudgetFeeChange = Guid.Parse("8b62dd84-1fbc-f111-aaaf-3833c5e9614d");
+    private static readonly Guid CommitBudgetScopeChange = Guid.Parse("8d62dd84-1fbc-f111-aaaf-3833c5e9614d");
 
     // ======================= create path =======================
 
@@ -65,13 +70,13 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("policies 7 created, 0 updated, 0 unchanged").And.Contain("versions 9 created, 0 updated, 0 unchanged")
+        result.Diagnostic.Should().Contain("policies 8 created, 0 updated, 0 unchanged").And.Contain("versions 10 created, 0 updated, 0 unchanged")
             .And.Contain("ENABLED").And.Contain("never written");
-        fake.Policies.Should().HaveCount(7);
-        fake.Versions.Should().HaveCount(9);
+        fake.Policies.Should().HaveCount(8);
+        fake.Versions.Should().HaveCount(10);
 
         // The order of writes for the policy with three versions: policy, v1, v2, v3, end v1, end v2, then the pointer.
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         int Post(Guid id, string idColumn) => fake.Writes.FindIndex(w => w.Method == "POST" && JsonOf(w).TryGetProperty(idColumn, out var v) && v.GetString() == id.ToString("D"));
         int Patch(string table, Guid id) => fake.Writes.FindIndex(w => w.Method == "PATCH" && w.Path.EndsWith($"{table}({id:D})", StringComparison.Ordinal));
         var policyPost = Post(know.PolicyId, "sprk_policyid");
@@ -83,7 +88,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         versionPosts.Should().OnlyContain(i => i > policyPost, "the policy exists before its versions").And.BeInAscendingOrder();
         ends.Should().OnlyContain(i => i > versionPosts.Max(), "an old version is ended after the new one exists");
         pointer.Should().BeGreaterThan(ends.Max(), "the pointer moves last (create version -> end old -> move pointer)");
-        fake.Writes.Should().HaveCount(7 + 9 + 2 + 7, "7 policies, 9 versions, 2 ends, 7 pointers");
+        fake.Writes.Should().HaveCount(8 + 10 + 2 + 8, "8 policies, 10 versions, 2 ends, 8 pointers");
         fake.Writes.Count(w => w.Method == "PATCH" && w.Path.EndsWith($"sprk_policies({MatterNoBudget:D})", StringComparison.Ordinal)).Should().Be(1);
     }
 
@@ -205,7 +210,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("policies 0 created, 0 updated, 7 unchanged").And.Contain("versions 0 created, 0 updated, 9 unchanged");
+        result.Diagnostic.Should().Contain("policies 0 created, 0 updated, 8 unchanged").And.Contain("versions 0 created, 0 updated, 10 unchanged");
         fake.Writes.Should().BeEmpty();
         fake.Policies.Values.Should().OnlyContain(r => !r["sprk_enabled"]!.GetValue<bool>(), "the seed never writes sprk_enabled on an existing row");
         fake.Requests.Should().NotContain(r => r.Body != null && r.Body.Contains("sprk_enabled"));
@@ -225,7 +230,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("policies 0 created, 1 updated, 6 unchanged");
+        result.Diagnostic.Should().Contain("policies 0 created, 1 updated, 7 unchanged");
         var patch = fake.Writes.Should().ContainSingle().Which;
         patch.Method.Should().Be("PATCH");
         patch.Path.Should().Be($"/api/data/v9.2/sprk_policies({TaskOverdue:D})");
@@ -378,14 +383,14 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
         await seeder.SeedAsync(Input(), CancellationToken.None);
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         fake.Versions[know.Versions[0].VersionId]["sprk_inforceto"] = null;
         fake.Requests.Clear();
 
         var result = await seeder.SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        result.Diagnostic.Should().Contain("versions 0 created, 1 updated, 8 unchanged");
+        result.Diagnostic.Should().Contain("versions 0 created, 1 updated, 9 unchanged");
         var patch = fake.Writes.Should().ContainSingle().Which;
         patch.Path.Should().Be($"/api/data/v9.2/sprk_policyversions({know.Versions[0].VersionId:D})");
         JsonOf(patch).EnumerateObject().Select(p => p.Name).Should().Equal("sprk_inforceto");
@@ -398,7 +403,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
         await seeder.SeedAsync(Input(), CancellationToken.None);
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         // The environment is at v2: v3 does not exist yet, v2 is open, the pointer is on v2.
         fake.Versions.Remove(know.Versions[2].VersionId);
         fake.Versions[know.Versions[1].VersionId]["sprk_inforceto"] = null;
@@ -413,7 +418,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
             $"PATCH sprk_policyversions({know.Versions[1].VersionId:D})",
             $"PATCH sprk_policies({MatterNoBudget:D})");
         JsonOf(fake.Writes[2]).GetProperty("sprk_CurrentVersion@odata.bind").GetString().Should().Be($"/sprk_policyversions({know.Versions[2].VersionId:D})");
-        result.Diagnostic.Should().Contain("policies 0 created, 1 updated, 6 unchanged").And.Contain("versions 1 created, 1 updated, 7 unchanged");
+        result.Diagnostic.Should().Contain("policies 0 created, 1 updated, 7 unchanged").And.Contain("versions 1 created, 1 updated, 8 unchanged");
     }
 
     [Theory]
@@ -424,7 +429,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
         await seeder.SeedAsync(Input(), CancellationToken.None);
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         if (kind == "otherEnd")
         {
             fake.Versions[know.Versions[0].VersionId]["sprk_inforceto"] = "2026-12-31T00:00:00Z";
@@ -449,7 +454,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
         await seeder.SeedAsync(Input(), CancellationToken.None);
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         fake.Versions[know.Versions[0].VersionId]["sprk_inforceto"] = "2026-10-22T00:00:00.0000000Z";
         fake.Requests.Clear();
 
@@ -747,7 +752,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
         fake.Writes.Should().OnlyContain(w => w.Method == "PATCH" && w.Body!.Contains("sprk_CurrentVersion@odata.bind"));
-        fake.Writes.Should().HaveCount(7, "one pointer per policy, no creates");
+        fake.Writes.Should().HaveCount(8, "one pointer per policy, no creates");
     }
 
     // ======================= judge before write; If-Match; created rows =======================
@@ -876,7 +881,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake, out _);
         await seeder.SeedAsync(Input(), CancellationToken.None);
-        var know = PolicyDefinition.Embedded[1].Policies.Single();
+        var know = PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
         PublishAsAdministrator(fake, know, "2026-12-01T00:00:00Z");
         switch (broken)
         {
@@ -938,7 +943,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
         result.Diagnostic.Should().Contain("policy POL-TASK-OVERDUE was retired by an administrator; left as is")
-            .And.Contain("policies 0 created, 0 updated, 6 unchanged, 1 left as an administrator changed them");
+            .And.Contain("policies 0 created, 0 updated, 7 unchanged, 1 left as an administrator changed them");
         fake.Writes.Should().BeEmpty("a retired policy gets no write: no PATCH, no version, no end, no pointer");
         fake.Requests.Should().NotContain(r => r.Path.EndsWith("/sprk_policyversions", StringComparison.Ordinal)
             && r.Query.Contains(PolicyDefinition.Embedded[0].Policies[0].Versions[0].VersionId.ToString("D")), "a retired policy's versions are not judged");
@@ -1014,8 +1019,8 @@ public sealed partial class DataverseWebApiPolicySeederTests
         PolicyPost(fake, TaskOverdue).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
         PolicyPost(fake, MatterNoBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
         // The policy and its versions are still created (an administrator enables it once the column exists).
-        fake.Policies.Should().HaveCount(7);
-        fake.Versions.Should().HaveCount(9);
+        fake.Policies.Should().HaveCount(8);
+        fake.Versions.Should().HaveCount(10);
     }
 
     [Fact]
@@ -1041,8 +1046,8 @@ public sealed partial class DataverseWebApiPolicySeederTests
             fake.Policies[id]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse(id.ToString());
         }
 
-        // The other two do-lane policies read nothing that is missing.
-        fake.Policies.Values.Count(p => p["sprk_enabled"]!.GetValue<bool>()).Should().Be(2);
+        // The other two do-lane policies and POL-COMMIT-BUDGET (sprk_budgetrevision, not sprk_budget) read nothing that is missing.
+        fake.Policies.Values.Count(p => p["sprk_enabled"]!.GetValue<bool>()).Should().Be(3);
     }
 
     [Fact]
@@ -1058,7 +1063,59 @@ public sealed partial class DataverseWebApiPolicySeederTests
         fake.Policies.Values.Should().OnlyContain(p => p["sprk_enabled"]!.GetValue<bool>());
         var reads = fake.Requests.Where(r => r.Method == "GET" && r.Path.EndsWith("/Attributes", StringComparison.Ordinal)).Select(r => r.Path).ToList();
         reads.Should().OnlyHaveUniqueItems("each table's attributes are read once per run, whatever number of policies read it")
-            .And.HaveCount(6, "sprk_event, sprk_workassignment, sprk_todo, sprk_servicerequest, sprk_matter, sprk_budget");
+            .And.HaveCount(8, "sprk_event, sprk_workassignment, sprk_todo, sprk_servicerequest, sprk_matter, sprk_budget, sprk_communication, sprk_budgetrevision");
+    }
+
+    // ISS-071 (#3755): a row the rule names by id must exist on the stamp.
+
+    [Theory]
+    [InlineData("8b62dd84-1fbc-f111-aaaf-3833c5e9614d")]
+    [InlineData("8d62dd84-1fbc-f111-aaaf-3833c5e9614d")]
+    public async Task ISS071_ATriageCategoryTheCommitBudgetRuleNames_IsMissing_ThePolicyIsCreatedDisabled_NamingTheRow(string missingId)
+    {
+        var fake = new FakeDataverse();
+        fake.TriageCategories.Remove(Guid.Parse(missingId));
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        result.Diagnostic.Should().Contain(
+            $"POL-COMMIT-BUDGET created disabled: sprk_communication.sprk_triagecategory names sprk_triagecategory row {missingId}, which is missing");
+        PolicyPost(fake, CommitBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeFalse();
+        fake.Policies[CommitBudget]["sprk_enabled"]!.GetValue<bool>().Should().BeFalse();
+        // Only that policy: every other one reads nothing missing.
+        fake.Policies.Values.Count(p => p["sprk_enabled"]!.GetValue<bool>()).Should().Be(7);
+        fake.Policies.Should().HaveCount(8);
+    }
+
+    [Fact]
+    public async Task ISS071_BothTriageCategoriesPresent_TheCommitBudgetPolicyIsCreatedEnabled_AndTheRowsAreAskedForByTheirIds()
+    {
+        var fake = new FakeDataverse();
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        PolicyPost(fake, CommitBudget).GetProperty("sprk_enabled").GetBoolean().Should().BeTrue();
+        result.Diagnostic.Should().NotContain("POL-COMMIT-BUDGET created disabled");
+        var rowRead = fake.Requests.Should().ContainSingle(r => r.Method == "GET" && r.Path.EndsWith("/sprk_triagecategories", StringComparison.Ordinal)).Which;
+        rowRead.Query.Should().Contain($"sprk_triagecategoryid eq {CommitBudgetFeeChange:D}").And.Contain($"sprk_triagecategoryid eq {CommitBudgetScopeChange:D}");
+    }
+
+    [Fact]
+    public async Task ISS071_ATriageCategoryRowReadFailure_FailsTheSeed_NeverASilentDisable()
+    {
+        var fake = new FakeDataverse();
+        fake.FailGets["/sprk_triagecategories"] = HttpStatusCode.Forbidden;
+        var seeder = BuildSeeder(fake, out _);
+
+        var result = await seeder.SeedAsync(Input(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("sprk_triagecategories").And.Contain("403");
+        fake.Policies.Should().NotContainKey(CommitBudget);
     }
 
     [Theory]
@@ -1208,6 +1265,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
         /// <summary>Tables the stamp lacks: their attribute metadata answers 404.</summary>
         public HashSet<string> MissingTables { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// ISS-071: the triage-category rows the stamp holds (the reference-data seed's fixed ids). POL-COMMIT-BUDGET's rule names two
+        /// of them through sprk_communication.sprk_triagecategory, the only lookup a rule filters by id.
+        /// </summary>
+        public HashSet<Guid> TriageCategories { get; } = [CommitBudgetFeeChange, CommitBudgetScopeChange];
+
         /// <summary>When set, a created sprk_policy row stores this sprk_enabled whatever the POST said (a service default overriding it).</summary>
         public bool? EnabledOnCreateOverride { get; set; }
 
@@ -1311,6 +1374,28 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
                 var present = RuleReads().GetValueOrDefault(table, []).Concat([table + "id"]).Where(c => !MissingColumns.Contains($"{table}.{c}"));
                 return Ok(new JsonObject { ["value"] = new JsonArray(present.Select(c => (JsonNode)new JsonObject { ["LogicalName"] = c }).ToArray()) }.ToJsonString());
+            }
+
+            var relationships = RelationshipsPath().Match(path);
+            if (relationships.Success)
+            {
+                var referencing = ReferencingAttribute().Match(query).Groups[1].Value;
+                var lookups = relationships.Groups[1].Value == "sprk_communication" && referencing == "sprk_triagecategory"
+                    ? new JsonArray(new JsonObject { ["ReferencedEntity"] = "sprk_triagecategory", ["ReferencedAttribute"] = "sprk_triagecategoryid" })
+                    : [];
+                return Ok(new JsonObject { ["value"] = lookups }.ToJsonString());
+            }
+
+            if (path.EndsWith("EntityDefinitions(LogicalName='sprk_triagecategory')", StringComparison.Ordinal))
+            {
+                return Ok(new JsonObject { ["EntitySetName"] = "sprk_triagecategories" }.ToJsonString());
+            }
+
+            if (path.EndsWith("/sprk_triagecategories", StringComparison.Ordinal))
+            {
+                var asked = FilterId().Matches(query).Select(m => Guid.Parse(m.Groups[1].Value));
+                return Rows(asked.Where(TriageCategories.Contains)
+                    .Select(id => new JsonObject { ["sprk_triagecategoryid"] = id.ToString("D") }).ToList());
             }
 
             var metadata = MetadataPath().Match(path);
@@ -1509,6 +1594,12 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
         [GeneratedRegex(@"eq ([0-9a-fA-F-]{36})")]
         private static partial Regex FilterId();
+
+        [GeneratedRegex(@"EntityDefinitions\(LogicalName='(\w+)'\)/ManyToOneRelationships$")]
+        private static partial Regex RelationshipsPath();
+
+        [GeneratedRegex(@"ReferencingAttribute eq '(\w+)'")]
+        private static partial Regex ReferencingAttribute();
 
         [GeneratedRegex(@"/(?<table>sprk_policies|sprk_policyversions)\((?<id>[0-9a-fA-F-]{36})\)$")]
         private static partial Regex PatchTarget();

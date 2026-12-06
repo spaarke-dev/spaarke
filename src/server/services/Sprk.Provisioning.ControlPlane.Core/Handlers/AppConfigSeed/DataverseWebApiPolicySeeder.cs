@@ -41,6 +41,9 @@
 //     its join `path`), is absent from the stamp's attribute metadata (EntityDefinitions(...)/Attributes, read once per table per run; a 404 is
 //     "table absent"). The BFF's nightly job faults on such a rule, so it must not run until the solution carries the column; the result text
 //     names each one ("POL-X created disabled: sprk_a.sprk_b missing"). Any OTHER metadata read failure is a Failed seed, never a silent disable.
+//     ISS-071 (#3755): likewise when a filter of the rule names a row BY ID through a lookup column (POL-COMMIT-BUDGET's two triage
+//     categories) and the stamp has no row with that id in the lookup's target table (its ManyToOneRelationships, then the rows; any
+//     state). A rule whose ids match nothing would never raise what it was written for.
 //     An existing row is not judged and not written (the rule above).
 //   - An existing row is never re-owned. A row owned by someone else is named in the result text (not a failure); the owner
 //     is checked on read-back only for rows this run created.
@@ -295,7 +298,7 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
             if (_createdDisabledNotes.Count > 0)
             {
                 text += $" {_createdDisabledNotes.Count} created policy(ies) are DISABLED (sprk_enabled = No) because this environment cannot evaluate their rule: " +
-                        $"{string.Join("; ", _createdDisabledNotes)}. Enable each once the solution carries the missing table or column; the seed never writes sprk_enabled on an existing row.";
+                        $"{string.Join("; ", _createdDisabledNotes)}. Enable each once the stamp carries the missing table, column or row; the seed never writes sprk_enabled on an existing row.";
             }
 
             if (_administratorChanges.Count > 0)
@@ -807,8 +810,151 @@ public sealed class DataverseWebApiPolicySeeder : IAppConfigSeeder
                 missing.AddRange(columns.Where(c => !live.Contains(c)).Select(c => $"{table}.{c} missing"));
             }
 
+            // ISS-071 (#3755): a row a filter names by id (POL-COMMIT-BUDGET's two triage categories) must exist on the stamp, or the
+            // rule matches nothing it was written for. A lookup column whose filter holds ids is checked against its target table.
+            var idRefs = new List<(string Table, string Column, Guid Id)>();
+            void Ids(string table, string column, JsonNode? value)
+            {
+                foreach (var id in GuidsIn(value))
+                {
+                    if (!idRefs.Contains((table, column, id)))
+                    {
+                        idRefs.Add((table, column, id));
+                    }
+                }
+            }
+
+            if (body["when"] is JsonObject subjectFilter)
+            {
+                foreach (var field in subjectFilter)
+                {
+                    Ids(subject, field.Key, field.Value);
+                }
+            }
+
+            if (body["all"] is JsonArray idClauses)
+            {
+                foreach (var clause in idClauses.OfType<JsonObject>())
+                {
+                    if ((Text(clause["exists"]) ?? Text(clause["notExists"])) is { } related && clause["filter"] is JsonObject filter)
+                    {
+                        foreach (var field in filter)
+                        {
+                            Ids(related, field.Key, field.Value);
+                        }
+                    }
+                }
+            }
+
+            foreach (var group in idRefs.GroupBy(r => (r.Table, r.Column)))
+            {
+                var (table, column) = group.Key;
+                if (missing.Contains($"{table} missing") || missing.Contains($"{table}.{column} missing"))
+                {
+                    continue;   // already named; its rows cannot be checked through a column the stamp lacks
+                }
+
+                var targets = await LookupTargetsAsync(table, column, bearerToken).ConfigureAwait(false);
+                if (targets.Count == 0)
+                {
+                    continue;   // not a lookup: an id-valued column of the table itself, nothing to resolve
+                }
+
+                var present = new HashSet<Guid>();
+                foreach (var target in targets)
+                {
+                    present.UnionWith(await PresentIdsAsync(target, group.Select(r => r.Id).ToList(), bearerToken).ConfigureAwait(false));
+                }
+
+                missing.AddRange(group.Where(r => !present.Contains(r.Id))
+                    .Select(r => $"{table}.{column} names {string.Join(" or ", targets.Select(t => t.Table))} row {r.Id:D}, which is missing"));
+            }
+
             return missing;
         }
+
+        /// <summary>Every id a filter value holds: a GUID string, or GUID strings in an array or under an operator.</summary>
+        private static IEnumerable<Guid> GuidsIn(JsonNode? node) => node switch
+        {
+            JsonValue value when value.TryGetValue<string>(out var text) && Guid.TryParse(text, CultureInfo.InvariantCulture, out var id) => [id],
+            JsonArray array => array.SelectMany(GuidsIn),
+            JsonObject operators => operators.SelectMany(o => GuidsIn(o.Value)),
+            _ => [],
+        };
+
+        private readonly Dictionary<string, List<(string Table, string EntitySet, string PrimaryKey)>> _lookupTargets = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The tables a lookup column points at (its many-to-one relationships), each with its entity set and key; empty when the column
+        /// is not a lookup. Read once per column per run; any failure is a <see cref="SeedFailure"/> (fail closed).
+        /// </summary>
+        private async Task<List<(string Table, string EntitySet, string PrimaryKey)>> LookupTargetsAsync(string table, string column, string bearerToken)
+        {
+            var key = $"{table}.{column}";
+            if (_lookupTargets.TryGetValue(key, out var known))
+            {
+                return known;
+            }
+
+            var targets = new List<(string Table, string EntitySet, string PrimaryKey)>();
+            if (IsLogicalName(table) && IsLogicalName(column))
+            {
+                var relationships = await dv.GetAsync(
+                    $"EntityDefinitions(LogicalName='{table}')/ManyToOneRelationships?$select=ReferencedEntity,ReferencedAttribute&$filter=ReferencingAttribute eq '{column}'",
+                    bearerToken).ConfigureAwait(false);
+                if (!relationships.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
+                {
+                    throw new SeedFailure($"the relationships of '{table}.{column}' returned no value array, so whether the rows its rule names exist is unknown. Nothing was written for this policy.");
+                }
+
+                foreach (var relationship in value.EnumerateArray())
+                {
+                    var target = relationship.TryGetProperty("ReferencedEntity", out var t) ? t.GetString() : null;
+                    var primaryKey = relationship.TryGetProperty("ReferencedAttribute", out var k) ? k.GetString() : null;
+                    if (target is null || primaryKey is null || !IsLogicalName(target) || !IsLogicalName(primaryKey))
+                    {
+                        throw new SeedFailure($"a relationship of '{table}.{column}' names no readable target table or key. Nothing was written for this policy.");
+                    }
+
+                    var definition = await dv.GetAsync($"EntityDefinitions(LogicalName='{target}')?$select=EntitySetName", bearerToken).ConfigureAwait(false);
+                    var entitySet = definition.TryGetProperty("EntitySetName", out var set) ? set.GetString() : null;
+                    if (entitySet is null || !IsLogicalName(entitySet))
+                    {
+                        throw new SeedFailure($"the table '{target}' returned no entity set name. Nothing was written for this policy.");
+                    }
+
+                    targets.Add((target, entitySet, primaryKey));
+                }
+            }
+
+            _lookupTargets[key] = targets;
+            return targets;
+        }
+
+        /// <summary>Which of <paramref name="ids"/> the target table holds (any state).</summary>
+        private async Task<HashSet<Guid>> PresentIdsAsync(
+            (string Table, string EntitySet, string PrimaryKey) target, IReadOnlyList<Guid> ids, string bearerToken)
+        {
+            var filter = string.Join(" or ", ids.Select(id => $"{target.PrimaryKey} eq {id:D}"));
+            var root = await dv.GetAsync($"{target.EntitySet}?$select={target.PrimaryKey}&$filter={Uri.EscapeDataString(filter)}", bearerToken).ConfigureAwait(false);
+            if (!root.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Array)
+            {
+                throw new SeedFailure($"GET {target.EntitySet} returned no value array, so whether the rows a rule names exist is unknown. Nothing was written for this policy.");
+            }
+
+            var present = new HashSet<Guid>();
+            foreach (var row in value.EnumerateArray())
+            {
+                if (row.TryGetProperty(target.PrimaryKey, out var id) && Guid.TryParse(id.GetString(), CultureInfo.InvariantCulture, out var parsed))
+                {
+                    present.Add(parsed);
+                }
+            }
+
+            return present;
+        }
+
+        private static bool IsLogicalName(string name) => name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
         /// <summary>The logical names of the table's attributes (case-insensitive), or null when the stamp has no such table (404).</summary>
         private async Task<HashSet<string>?> OfAsync(string table, string bearerToken)

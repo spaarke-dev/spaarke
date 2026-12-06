@@ -1,8 +1,8 @@
 // -----------------------------------------------------------------------------
 // DataverseWebApiSearchIndexCatalogSeederTests.cs
 //
-// #3515: H12b scope "search-index-catalog" (DataverseWebApiSearchIndexCatalogSeeder). The four Semantic Search picker rows (files:
-// Document, the default; records: Matter, Project, Invoice), keyed by (index name, target entity type), owned on the create by the
+// #3515: H12b scope "search-index-catalog" (DataverseWebApiSearchIndexCatalogSeeder). The five Semantic Search picker rows (files:
+// Document, the default; records: Matter, Project, Invoice; discovery: Document, ISS-071), keyed by (index name, target entity type), owned on the create by the
 // Customer Configuration Owners team (FR-39) and read back. Covered: a fresh stamp; a re-run (no writes); drift reported, never
 // written; every matched row of a seeded key with another owner re-owned by an owner-only conditional PATCH and read back, before any
 // create (a refused or unverified re-own fails and deletes nothing; an administrator's row of another key is never touched); another
@@ -52,7 +52,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
     private static readonly IReadOnlyList<string> H2bIndexNames = new CanonicalIndexCatalog().CanonicalIndexNames.ToList();
 
     [Fact]
-    public async Task SeedAsync_FreshStamp_CreatesTheFourPickerRows_OwnedOnTheCreate_FilesTheDefault()
+    public async Task SeedAsync_FreshStamp_CreatesTheFivePickerRows_OwnedOnTheCreate_FilesTheDefault()
     {
         var fake = new FakeDataverse();
 
@@ -66,16 +66,19 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
                 (FilesIndex, "Files", Document, 10, true),
                 (RecordsIndex, "Matters", Matter, 20, false),
                 (RecordsIndex, "Projects", Project, 30, false),
-                (RecordsIndex, "Invoices", Invoice, 40, false));
+                (RecordsIndex, "Invoices", Invoice, 40, false),
+                // ISS-071: dev's discovery-tier document row (same files schema, 1024-token chunks). The retired knowledge-index-v2 is not seeded.
+                ("spaarke-discovery-index", "Discovery", Document, 50, false));
+        posts.Should().NotContain(p => p["sprk_searchindexname"]!.GetValue<string>() == "spaarke-knowledge-index-v2", "a retired index H2b never builds");
         posts.Should().OnlyContain(p => p["ownerid@odata.bind"]!.GetValue<string>() == $"/teams({TeamId:D})", "FR-39: the owner is set on the create");
         posts.Should().OnlyContain(p => p["sprk_endpoint"]!.GetValue<string>() == SearchEndpoint);
         posts.Should().NotContain(p => p["sprk_targetentitytype"]!.GetValue<int>() == All, "an All row searches documents on a records index");
 
-        fake.Rows.Should().HaveCount(4).And.OnlyContain(r => r["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
+        fake.Rows.Should().HaveCount(5).And.OnlyContain(r => r["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
         fake.Requests[0].Method.Should().Be(HttpMethod.Get, "the table is read and judged before any write");
         fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get || r.Method == HttpMethod.Post, "no PATCH, no Assign, no DELETE");
         fake.Requests.Should().NotContain(r => r.Uri.AbsolutePath.Contains("businessunit"), "no business unit gets sprk_ai_search_index");
-        result.Diagnostic.Should().Contain("4 created").And.Contain(TeamId.ToString("D")).And.Contain("Default: spaarke-files-index");
+        result.Diagnostic.Should().Contain("5 created").And.Contain(TeamId.ToString("D")).And.Contain("Default: spaarke-files-index");
     }
 
     [Fact]
@@ -89,8 +92,8 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
         fake.Requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Get, "one read of the table, no write");
-        fake.Rows.Should().HaveCount(4);
-        result.Diagnostic.Should().Contain("0 created").And.Contain("4 unchanged").And.NotContain("DRIFTED").And.NotContain("re-owned");
+        fake.Rows.Should().HaveCount(5);
+        result.Diagnostic.Should().Contain("0 created").And.Contain("5 unchanged").And.NotContain("DRIFTED").And.NotContain("re-owned");
     }
 
     [Fact]
@@ -119,7 +122,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
             .And.Contain("sprk_displayname live='Matters and Projects' seed='Matters'")
             .And.Contain("statecode live='1'")
             .And.Contain("2 rows have this key")
-            .And.Contain("1 created").And.Contain("0 unchanged");
+            .And.Contain("1 created").And.Contain("1 unchanged");
     }
 
     [Fact]
@@ -250,7 +253,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         var result = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
 
         result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
-        fake.Posts.Should().HaveCount(4);
+        fake.Posts.Should().HaveCount(5);
         fake.Posts.Select(p => JsonNode.Parse(p.Body!)!["sprk_isdefault"]!.GetValue<bool>()).Should().OnlyContain(d => !d, "never two defaults");
         fake.Requests.Should().NotContain(r => r.Uri.AbsolutePath.Contains(adminId), "the administrator's row is never written");
         adminDefault["sprk_isdefault"]!.GetValue<bool>().Should().BeTrue();
@@ -283,6 +286,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
     [InlineData("names:empty")]
     [InlineData("names:no-files")]
     [InlineData("names:no-records")]
+    [InlineData("names:no-discovery")]
     [InlineData("catalog:records-retired")]
     [InlineData("catalog:files-not-canonical")]
     public async Task SeedAsync_PreconditionNotMet_FailsClosed_NoTokenNoRequest(string precondition)
@@ -299,6 +303,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
             "empty" => [],
             "no-files" => H2bIndexNames.Where(n => n != FilesIndex).ToList(),
             "no-records" => H2bIndexNames.Where(n => n != RecordsIndex).ToList(),
+            "no-discovery" => H2bIndexNames.Where(n => n != "spaarke-discovery-index").ToList(),
             _ => throw new ArgumentOutOfRangeException(nameof(precondition)),
         };
         ICanonicalIndexCatalog catalog = kind != "catalog" ? new CanonicalIndexCatalog() : value switch
@@ -355,7 +360,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         var resumed = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
 
         resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
-        fake.Rows.Should().HaveCount(4).And.OnlyContain(r => r["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
+        fake.Rows.Should().HaveCount(5).And.OnlyContain(r => r["_ownerid_value"]!.GetValue<string>() == TeamId.ToString("D"));
     }
 
     [Fact]
@@ -388,9 +393,9 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         var resumed = await BuildSeeder(fake).SeedAsync(Input(), CancellationToken.None);
 
         resumed.Status.Should().Be(AppConfigSeederStatus.Ok, resumed.Diagnostic);
-        fake.Posts.Select(p => JsonNode.Parse(p.Body!)!["sprk_displayname"]!.GetValue<string>()).Should().Equal("Projects", "Invoices");
-        fake.Rows.Should().HaveCount(4);
-        resumed.Diagnostic.Should().Contain("2 created").And.Contain("2 unchanged");
+        fake.Posts.Select(p => JsonNode.Parse(p.Body!)!["sprk_displayname"]!.GetValue<string>()).Should().Equal("Projects", "Invoices", "Discovery");
+        fake.Rows.Should().HaveCount(5);
+        resumed.Diagnostic.Should().Contain("3 created").And.Contain("2 unchanged");
     }
 
     [Fact]

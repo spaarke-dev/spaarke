@@ -14,7 +14,7 @@ namespace Spaarke.ArchTests;
 /// <list type="bullet">
 /// <item>each seeded index name is a canonical, non-retired name of <c>CanonicalIndexCatalog</c> (the indexes H2b builds);</item>
 /// <item>each seeded target type is an option of <c>sprk_aisearchindex_sprk_targetentitytype</c> in the solution's Entity.xml, and
-/// the (index, label) pairs are exactly the four the routing needs (<see cref="ExpectedRows"/>);</item>
+/// the (index, label) pairs are exactly the five the routing needs (<see cref="ExpectedRows"/>);</item>
 /// <item>exactly one seeded row is the default candidate, the files row.</item>
 /// </list>
 /// </summary>
@@ -34,6 +34,8 @@ public class SearchIndexCatalogSeedParityTests
         ("spaarke-records-index", "Matter", false),
         ("spaarke-records-index", "Project", false),
         ("spaarke-records-index", "Invoice", false),
+        // ISS-071: the discovery index has the files index's schema (1024-token chunks), so a Document row searches it.
+        ("spaarke-discovery-index", "Document", false),
     };
 
     private const string OptionSetName = "sprk_aisearchindex_sprk_targetentitytype";
@@ -86,7 +88,7 @@ public class SearchIndexCatalogSeedParityTests
     [Fact]
     public void ParityProblems_FiresOnEachDeviation_AndNotOnTheSanctionedRows()
     {
-        var canonical = new List<string> { "spaarke-files-index", "spaarke-records-index", "spaarke-rag-references" };
+        var canonical = new List<string> { "spaarke-files-index", "spaarke-records-index", "spaarke-rag-references", "spaarke-discovery-index" };
         var retired = new List<string> { "spaarke-knowledge-index" };
         var labels = new Dictionary<int, string>
         {
@@ -103,6 +105,7 @@ public class SearchIndexCatalogSeedParityTests
                 new("spaarke-records-index", "Matters", 100000001, 20, IsDefaultCandidate: false),
                 new("spaarke-records-index", "Projects", 100000002, 30, IsDefaultCandidate: false),
                 new("spaarke-records-index", "Invoices", 100000003, 40, IsDefaultCandidate: false),
+                new("spaarke-discovery-index", "Discovery", 100000004, 50, IsDefaultCandidate: false),
             ];
             """;
         List<string> Problems(string code) => ParityProblems(SeedRowsIn(code) ?? new(), canonical, retired, labels).ToList();
@@ -120,7 +123,10 @@ public class SearchIndexCatalogSeedParityTests
         Assert.NotEmpty(Problems(sanctioned.Replace("IsDefaultCandidate: true", "IsDefaultCandidate: false")));
         Assert.NotEmpty(Problems(sanctioned.Replace("30, IsDefaultCandidate: false", "30, IsDefaultCandidate: true")));
         var withoutProjects = Regex.Replace(sanctioned, @"[^\n]*""Projects""[^\n]*\n", string.Empty);
-        Assert.Equal(3, SeedRowsIn(withoutProjects)!.Count);
+        Assert.Equal(4, SeedRowsIn(withoutProjects)!.Count);
+        // ISS-071 must-fire: the discovery row seeded as a record type, or on a retired name (the knowledge-index-v2 row dev still holds).
+        Assert.NotEmpty(Problems(sanctioned.Replace("\"Discovery\", 100000004", "\"Discovery\", 100000001")));
+        Assert.NotEmpty(Problems(sanctioned.Replace("\"spaarke-discovery-index\"", "\"spaarke-knowledge-index\"")));
         Assert.NotEmpty(Problems(withoutProjects));
         Assert.NotEmpty(Problems(sanctioned.Replace("];", "    new(\"spaarke-rag-references\", \"Refs\", 100000000, 50, IsDefaultCandidate: false),\n];")));
 
