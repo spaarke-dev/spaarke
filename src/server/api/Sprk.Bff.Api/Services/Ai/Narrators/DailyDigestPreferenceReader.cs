@@ -51,6 +51,10 @@ public sealed class DailyDigestPreferenceReader
     public const string OutcomeEmptyValue = "digest_preferences.empty_value";
     public const string OutcomeInvalidJson = "digest_preferences.invalid_json";
     public const string OutcomeReadFailed = "digest_preferences.read_failed";
+    public const string OutcomeReadTimedOut = "digest_preferences.read_timed_out";
+
+    /// <summary>The read's own budget; past it the defaults apply and the briefing goes on.</summary>
+    internal static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(3);
 
     private readonly IImpersonatedCommunicationQuery _callerQuery;
     private readonly ILogger<DailyDigestPreferenceReader> _logger;
@@ -72,13 +76,17 @@ public sealed class DailyDigestPreferenceReader
         }
 
         string? raw;
+        // The read has its own short budget: a stalled preference read falls back to the defaults instead of spending the briefing's
+        // whole budget and failing it (review K2, #3232).
+        using var readBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readBudget.CancelAfter(ReadTimeout);
         try
         {
             var rows = await _callerQuery.QueryAsync(
                 EntitySet,
                 $"$select=sprk_preferencevalue&$filter=_sprk_userid_value eq {callerSystemUserId:D} and sprk_preferencetype eq {PreferenceTypeDailyDigest}&$top=1",
                 callerSystemUserId,
-                cancellationToken).ConfigureAwait(false);
+                readBudget.Token).ConfigureAwait(false);
             if (rows.Count == 0)
             {
                 _logger.LogDebug("Daily digest preferences {Outcome}", OutcomeNoRow);
@@ -91,9 +99,16 @@ public sealed class DailyDigestPreferenceReader
         {
             throw;
         }
-        catch (Exception)
+        catch (OperationCanceledException)
         {
-            _logger.LogWarning("Daily digest preferences {Outcome}", OutcomeReadFailed);
+            _logger.LogWarning("Daily digest preferences {Outcome}", OutcomeReadTimedOut);
+            return DailyDigestPreferences.Defaults;
+        }
+        catch (Exception ex)
+        {
+            // The exception type only (no message: a Dataverse message can echo request text), so a refused read (missing privilege)
+            // can be told apart from a network fault (review K2, #3232).
+            _logger.LogWarning("Daily digest preferences {Outcome} {ExceptionType}", OutcomeReadFailed, ex.GetType().Name);
             return DailyDigestPreferences.Defaults;
         }
 

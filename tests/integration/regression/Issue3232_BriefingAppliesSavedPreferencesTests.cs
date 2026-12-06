@@ -303,3 +303,44 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
         GeneratedAtUtc = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero),
     };
 }
+
+/// <summary>
+/// The reader's own read budget (review K2, #3232). A stalled preference read must fall back to the defaults within
+/// <see cref="DailyDigestPreferenceReader.ReadTimeout"/> rather than spend the briefing's whole budget; the caller's own
+/// cancellation still propagates.
+/// </summary>
+public sealed class Issue3232_PreferenceReadBudgetTests
+{
+    private sealed class StallingQuery : Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery
+    {
+        public async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
+        }
+    }
+
+    [Fact]
+    public async Task AStalledRead_GivesTheDefaults_WithinTheReadBudget()
+    {
+        var reader = new DailyDigestPreferenceReader(new StallingQuery(), Microsoft.Extensions.Logging.Abstractions.NullLogger<DailyDigestPreferenceReader>.Instance);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await reader.ReadAsync(Guid.NewGuid(), CancellationToken.None);
+
+        result.Should().Be(DailyDigestPreferences.Defaults);
+        started.Elapsed.Should().BeLessThan(DailyDigestPreferenceReader.ReadTimeout + TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task TheCallersOwnCancellation_StillPropagates()
+    {
+        var reader = new DailyDigestPreferenceReader(new StallingQuery(), Microsoft.Extensions.Logging.Abstractions.NullLogger<DailyDigestPreferenceReader>.Instance);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var act = () => reader.ReadAsync(Guid.NewGuid(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+}
