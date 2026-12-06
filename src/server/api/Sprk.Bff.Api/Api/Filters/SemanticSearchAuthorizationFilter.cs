@@ -850,27 +850,24 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
         var authorized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // SEQUENTIAL, deliberately — an earlier draft ran these 8-at-a-time.
-        //
-        // The original reason is gone: `GetCallerAccessAsync` reaches
-        // DataverseAccessDataSource.GetUserAccessAsync, which used to assign
-        // `_httpClient.DefaultRequestHeaders.Authorization` (not thread-safe) before its reads. Since
-        // issue #1576 every read there carries its token on its own HttpRequestMessage, so the
-        // header race that made parallelism unsafe no longer exists.
-        //
-        // It stays sequential because nothing else has been proven safe to run concurrently inside one
-        // request scope — the cache decorator and the authorization service above the data source were
-        // never reviewed for it — and the cost is bounded: repeat lookups are absorbed by
-        // CachedAccessDataSource, and real documentIds lists are short. A flaky authorization result is
-        // worse than a slower one. Parallelising this loop is a separate change with its own review.
-        foreach (var documentId in candidates)
-        {
-            var snapshot = await _authorizationService.GetCallerAccessAsync(
-                callerObjectId, documentId, callerToken, ct);
+        // ONE batch read of the caller's snapshots (#3730), the same answer per id as GetCallerAccessAsync: Read on an id
+        // authorizes it, anything else does not. Where the concurrency is, and why it is safe:
+        //   * AuthorizationService.GetCallerAccessManyAsync and CachedAccessDataSource run nothing concurrently: the cache
+        //     is read per id in order, the misses go to the data source as one batch, and each answer is cached (or, when
+        //     faulted, not cached) one at a time.
+        //   * DataverseAccessDataSource does one token exchange and one user lookup, then reads the documents at most four
+        //     at a time. Each read carries its token on its own HttpRequestMessage (issue #1576), the class's one
+        //     per-instance mutable field (the app-only token) is not touched on this OBO path, and each read writes only
+        //     its own result slot; every read is awaited before the list is returned. A read that faults leaves its id at
+        //     None (fail closed); caller cancellation propagates, as it did from the per-id loop.
+        var snapshots = await _authorizationService.GetCallerAccessManyAsync(
+            callerObjectId, candidates, callerToken, ct);
 
-            if (snapshot.AccessRights.HasFlag(AccessRights.Read))
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (i < snapshots.Count && snapshots[i].AccessRights.HasFlag(AccessRights.Read))
             {
-                authorized.Add(documentId);
+                authorized.Add(candidates[i]);
             }
         }
 
