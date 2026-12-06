@@ -63,6 +63,8 @@ describe('tryCatch', () => {
 
   it.each([
     ['an object with a non-string message', { message: 7 }],
+    ['a non-string message beside a numeric errorCode', { errorCode: 1, message: 7 }],
+    ['a getter that returns a non-string message', { get message() { return 7; } }],
     ['an empty object', {}],
     ['undefined', undefined],
     ['null', null],
