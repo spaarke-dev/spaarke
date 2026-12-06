@@ -53,7 +53,17 @@ The scheduled workflows (`nightly-health.yml`, `client-tests.yml`, `mutation-nig
 
 - The pinned issue **`📊 Issues & Quality Dashboard`** (`issues-dashboard.yml`) lists every open quality alert with its "failing since" date, and the last result of each scheduled workflow.
 - The open list `label:quality-alert is:open` ([issues](https://github.com/spaarke-dev/spaarke/issues?q=is%3Aissue+is%3Aopen+label%3Aquality-alert)) is the same information.
-- **Claude Code** shows the open alerts in its session-start banner, so every session starts knowing what is red.
+- **Claude Code** shows the open alerts in its session-start banner, so every session starts knowing what is red. Each line also names an open PR that mentions the alert (`#<n>` in its title or body) or, failing that, a claim comment from the last 24 hours.
+
+**Who fixes them.** One owner: the daily desktop scheduled task `quality-alert-triage` (05:00 local, after `mutation-nightly` and `client-tests` have reported). Each run:
+
+1. Skips an alert that already has an open fix PR or a fresh claim.
+2. Posts a claim comment containing `<!-- quality-alert-claim -->`.
+3. Fixes the real cause with tests in its own worktree.
+4. Opens a PR that names the alert.
+5. Merges the PR once every check on it is green (owner standing OK, 2026-12-06).
+
+Other sessions do not start on an alert unless asked; when asked, they check for a fix PR or claim first (the banner says this to the agent). This came out of 2026-12-05, when three sessions fixed the same alerts in parallel.
 
 Closing an alert by hand does not silence the check: the next failing run reopens it.
 
