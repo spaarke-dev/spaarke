@@ -1,45 +1,52 @@
 # Current Task State — `customer-provisioning-orchestration-r1`
 
-> **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Older detail: `notes/handoff-history/current-task-archive-2026-12-05.md` (verbatim previous file) and git history.
+> **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Older detail: `notes/handoff-history/current-task-archive-2026-12-05.md` and git history.
 
-> **Last Updated**: 2026-12-05 ~23:10Z (checkpoint at 86% context).
+> **Last Updated**: 2026-12-06 ~01:30Z (checkpoint at 85% context).
 
 ## 🎯 Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Keep the ACME demo at the full solution and current with dev (owner 2026-11-26 + 2026-12-05 "keep demo up to date with dev; coordinate builds/deploys with uac-r2"). Plus: close the dev→new-stamp parity gaps (owner 2026-12-05 "Yes, run the audit", then "Yes, start both"). |
-| **Session** | Desktop session; main worktree here (branch `work/customer-provisioning-orchestration-r1`). |
-| **In flight (background agents, opus, own worktrees, push branch, NO PR)** | (1) `fix/iss-069-script-only-columns` — ISS-069 #3753: script-only columns + 2 document field locks into SpaarkeMaster source (copy 2ecaba4b80 + bd704247dd; no version bump). (2) `fix/iss-071a-ai-seed-rows` — ISS-071 #3755 part A: H12a AI rows (SYS-DEFAULT persona, topic registry, chat context map, action types table+21 rows, missing playbooks+nodes, SYS-* tools, KNW-001..010, edit-plan actions, Review Summary Memo; explain why ACME lacks seeded summarize-document playbooks). (3) `fix/iss-071b-app-config-seed-rows` — ISS-071 part B: H12b rows (ebilling Default setting, communication rule, 4 email-update fields, 2 app-role module maps, reporting entities/views, 3 Attorney Matrix mapping profiles+rules, 1 policy, 2 search-index rows). Rules for agents: scratchpad `parity/IMPL-RULES.md`. |
-| **NEXT ACTION** | When each agent reports: review its diff (git show; no checkout in main worktree), run/inspect tests, one adversarial review per change set (opus), then open a PR each (label `customer-provisioning-orchestration-r1`, body ends with the Claude Code line), `ccd_pr` bind. Merge only with every check green AND owner OK. Then a SpaarkeMaster **1.3.7.0** source release carrying ISS-069 (same process as 1.3.6.0 / PR #3729). |
-| **ACME BFF — READY, waiting for owner go** | uac-r2 GATE PASS 2026-12-05 22:01Z: dev BFF `4890f7f3fb` = live 82100e5dfb + **master `582fa06fa7`** (gated SHA; contains #3722, #3698, and 1.3.6.0's build 5639990fe7). Master HEAD 4dd3153167 has no BFF-tree diff past it. BFF publish **dry run 47578364141 green** (pinned `sha=582fa06fa75c576217188de25176ec8a771363d7`). #3722 precheck re-run on ACME 22:4xZ: 0 unknown. NEXT on owner go: `publish-bff-artifact.yml` publish=true with that sha → then `/provision-environment acme` upgrade run (buildId = new one, SpaarkeMaster latest = **1.3.6.0**; includes H3 + H6); owner types the confirmation phrase. |
-| **SpaarkeMaster** | **1.3.6.0 merged (#3729, 8b48be83f8) + published** (run 47547253486; latest.json 1.3.6.0). spaarkedev1 unmanaged version = 1.3.6.0 (PATCH 17:21Z). uac-r2 access PASS on 1.3.6.0. |
-| **After the ACME run (owner approved 2026-12-05 step 5)** | (a) read-back for uac-r2: scratchpad `Check-BffFieldProfiles.ps1` — expect Readers on 3 of 4 default teams (NOT the Spaarke Ontology Writer unit — intended, H7b S24), Writers = BFF app b4882848 + BFF UAMI c21420a8 (mi-spaarke-acme-prod), 0 humans; report counts to uac-r2. (b) remove ACME's unmanaged layer on Message form {b58ec3d8-0982-f111-8076-7ced8ddc4cc6} and Thread form {de9ae67b-ee81-f111-8076-7ced8ddc4a05}. (c) browser hand checks (InvoiceFiles cold sign-in, Worklist "Last checked" moves after nightly job). (d) close #3512 after checking the 4 columns on ACME. |
-| **ACME state now** | SpaarkeMaster managed 1.3.5.0 + BFF `2026.12.04-134` (sha 15c1044b66). Registry row `721bce03` Ready. Last run b5101456 Completed. Direct messages OFF on ACME by design (no DirectMessage:* settings, no DM unit) — owner decision pending (also: should new stamps get the DM unit/settings?). |
-| **Dev L2** | API + Worker = master `fd94b72588` (deployed 2026-12-05 ~11:10Z). Contains #3695 + #3703 H3 page URLs. |
+| **Task** | Keep the ACME demo current with dev (owner 2026-12-05). Close the dev→new-stamp parity gaps (owner "Yes, run the audit" / "Yes, start both"). |
+| **Session** | Desktop session; main worktree here (branch `work/customer-provisioning-orchestration-r1`). Master worktree for runs/reads: `C:\tmp\wt-acme-run` (detached at origin/master). |
+| **ACME RUN IN FLIGHT** | Owner typed "proceed with provisioning" 2026-12-06. Run **`da05e524-57cd-4278-bbd2-a953fff13712`** (customerId acme), BFF buildId `2026.12.05-159` (sha 582fa06fa7), SpaarkeMaster latest 1.3.6.0, upgradeOfProvisionedOn 2026-12-04T04:04:48Z, ebilling on. Phrase REMOVED from `runs/acme-intake.json` after submit. Background poll: scratchpad `poll-run.ps1` (75 min), state JSON `scratchpad/run-da05e524.json`. NEVER auto-retry; a resume needs the owner's OK. |
+| **NEXT ACTION** | When the poll ends: if Completed → (a) `scratchpad/Check-BffFieldProfiles.ps1` (expect Readers on 3 of 4 default teams — NOT the Ontology Writer unit; Writers = BFF app b4882848 + UAMI c21420a8; 0 humans) → send counts to uac-r2; (b) remove ACME's unmanaged layer on Message form {b58ec3d8-0982-f111-8076-7ced8ddc4cc6} + Thread form {de9ae67b-ee81-f111-8076-7ced8ddc4a05} (owner approved); (c) browser hand checks; (d) check the 4 message columns on ACME then close #3512; (e) write `runs/da05e524-….md` handoff. If Failed/gate → report to owner, no retry. |
 
-## Parity audit 2026-12-05 (done, filed)
+## Open PRs (label customer-provisioning-orchestration-r1; merge only when EVERY check green AND owner OK)
 
-Report `notes/parity-audit-2026-12-05/README.md` (+ A/B/C/D). Filed: ISS-069 #3753 (columns/locks), ISS-070 #3754 (side-solution ribbons ThemeSwitch + global SprkChat/SidePane, view, web resources, PCFs; + recurring parity script), ISS-071 #3755 (config rows), ISS-072 #3756 (152 dev-only BFF keys + 4 model deployments — owner per-key decisions). Candidates to close after owner review: #3075, #3189 (rows present on ACME). Not in scope yet (owner classifies): 15 optional charts, practice-area×doctype rows, Semantic Search Documents grid row, Invoice Line record type, 3 tables + 4 site maps (ISS-070).
+| PR | What | State |
+|---|---|---|
+| #3765 | ISS-071a H12a AI config rows (branch fix/iss-071a-ai-seed-rows, 834f406be1 + master update) | reviewed+fixed; CI rerunning after master update |
+| #3768 | ISS-071b H12b app config rows (fix/iss-071b-app-config-seed-rows, 974c67ec46 + master update) | reviewed+fixed; F3 metadata reads verified read-only on dev; CI rerunning |
+| #3776 | ISS-069 columns + field locks into SpaarkeMaster (fix/iss-069-script-only-columns, adca5f032f) | 2 reviews done; owner decision: service request deletable → RemoveLink on sprk_servicerequest_processingjob_servicerequest; CI pending |
+| #3766 | #3698 option (a) comment fix (docs/3698-log-detail-comment, 563e50ded5; worktree C:\tmp\wt-3689) | ontology-r1 signed off; CI pending |
 
-## Done today (2026-12-05) — for reference
-- ISS-064..068 merged (#3698 #3695 #3696 #3697 #3703); dev pages + redirect URIs; ACME redirect URIs (3).
-- D-A13 Legal for Cowork off: #3739 merged a40a16fe57 (guide §7.13 + skill checklist); #3737 box ticked.
-- Release 1.3.6.0 (above). Dev L2 deploy (above).
+Merged today: #3762 (ISS-073, f816144132) — H7b S28 requires all 8 message-access columns, procedure 13→14. NOT yet deployed to dev L2 (dev L2 = fd94b72588); deploying it needs owner OK, and only while latest manifest ≥ 1.3.6.0 (it is).
 
-## 🔔 Owner questions open
-1. **Go for ACME**: publish BFF 582fa06fa7 + start the ACME upgrade run (owner types the phrase).
-2. **#3698 log content (ontology-r1 F1)**: (a) keep validator detail in log 50301, change the doc line to "may quote a value from the rule body", note on #3689 (recommended) or (b) log only column/table names (then send ontology-r1 the diff).
-3. ISS-072 per-key decisions; classify the out-of-scope audit items; Direct Messages on stamps.
-4. Older: external-spa / add-ins redeploy for theme/scrollbar; #1562 Model 1 mail model; AccessMarker / Set-ExternalCollaboratorRole on ACME (explicit go only).
+## After #3776 merges
+SpaarkeMaster **1.3.7.0** source release (same process as 1.3.6.0 / PR #3729), carrying ISS-069 (+ word-add-in-r1 task 154's 9th column if merged first). **ACME access change to put to owner at that step**: once the 2 document link columns are secured, held email documents drop from "Restricted when saved" to their inherited level (dev already does this). Also ask owner: change dev's cascade Restrict→RemoveLink on sprk_servicerequest_processingjob_servicerequest (live dev metadata change).
+
+## Owner decisions open
+1. POL-COMMIT-BUDGET severity Info (#3768); sprk_apexportemail per customer?; re-own seeded rows to Customer Configuration Owners?
+2. Seed inactive playbooks/tools (needs seeder support)?; fix 3 garbled chat-context-map names on dev (dev write).
+3. ISS-074 #3763: fix Deploy-ActionMirrors.ps1 + redeploy 7 actions to dev (dev write needs OK).
+4. ISS-072 per-key decisions; classify out-of-scope audit items; Direct Messages on stamps; external-spa/add-ins redeploy; #1562; AccessMarker (explicit go only).
+5. Merge #3766 (owner choice came via ontology-r1 relay — get OK in this session).
+
+## Issues filed today
+ISS-069 #3753, ISS-070 #3754, ISS-071 #3755, ISS-072 #3756, ISS-073 #3758 (Done), ISS-074 #3763, ISS-075 #3764, ISS-076 #3775 (orphaned in-progress intake run after request delete; after #3776). Not filed (nit): BFF `DirectMessageRecipient.cs:73` still names Set-DirectRecipientSchema.ps1 as remedy.
+
+## Coordination
+- **word-add-in-r1 task 154** (branch task/wai-154-email-filing-mirror, not merged): 9th BFF-locked message column `sprk_communication.sprk_documentfilingunfinishedon` (owner approved packaging). BFF 154 hides communication-linked docs externally when the column is ABSENT → column must be on dev/ACME/stamps BEFORE any BFF with 154 deploys there. **Hold 154 out of ACME BFF builds** until the release with the column is imported on ACME. Answer sent: add column by hand to SpaarkeMaster source in its PR; 1.3.7.0 cut by us; they may edit S28 (procedure 14→15) following 2b667abc3f + e04a08d6e4; L2 Worker with procedure 15 must not deploy before that release is published.
+- uac-r2 gates every ACME BFF SHA; dev BFF deploys belong to uac-r2.
+- ontology-r1: #3766 signed off.
 
 ## Ordering rules (live)
-- Nothing goes to ACME past a uac-r2-gated SHA without a new gate or the owner's ruling (current gated: 582fa06fa7).
-- Re-run `Count-AcmeUnknownAccess.ps1` right before any ACME BFF deploy containing #3722 (done 22:4xZ: 0).
-- `Ebilling__StoredFileReconcileEnabled` never true (DEF-044). Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots. Never apply the intake policies on ACME. Never remove System Administrator from BFF identities. Dev BFF deploys belong to uac-r2. Do not add the Readers profile to the Ontology Writer unit's default team.
+- Nothing to ACME past a uac-r2-gated SHA (current gated 582fa06fa7). `Ebilling__StoredFileReconcileEnabled` never true. Keep `WorkforceIdentity__CustomerTenantIds__0` on both slots. Never apply intake policies on ACME. No Readers profile on the Ontology Writer unit's default team.
 
 ## Temp worktrees (remove only with `scripts/worktree/Remove-WorktreeSafe.ps1`)
-`C:\tmp\wt-sm136` (release 1.3.6.0, merged), `C:\tmp\wt-da13` (#3739, merged), `C:\tmp\wt066`, `C:\tmp\wt-l2-fd94`, plus older ones listed in the archive. Agent worktrees for ISS-069/071a/071b are created by the Agent tool.
+`C:\tmp\wt-acme-run`, `C:\tmp\wt-3689`, `C:\tmp\wt-sm136`, `C:\tmp\wt-da13`, `C:\tmp\wt066`, `C:\tmp\wt-l2-fd94`; reviewer worktrees `C:\tmp\wt-rev071a`, `wt-rev071b`, `wt-rev073a`, `wt-rev073b`, `wt-rev069a`, `wt-rev069b`.
 
-## Scratchpad scripts (session scratchpad, may be cleared)
-`Count-AcmeUnknownAccess.ps1`, `Check-BffFieldProfiles.ps1`, `Wait-DevImport.ps1`, `parity/RULES.md`, `parity/IMPL-RULES.md`.
+## Scratchpad (may be cleared)
+`Check-BffFieldProfiles.ps1`, `Count-AcmeUnknownAccess.ps1`, `poll-run.ps1`, `dispatch2.ps1`, `parity/` (IMPL-RULES.md, PR bodies, issue bodies, Probe-LookupTargets.ps1, Get-RequiredLevel.ps1).
