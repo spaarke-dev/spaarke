@@ -232,7 +232,7 @@ public sealed class FlaggedUserPlacementJob : IScheduledJob
         IGenericEntityService dataverse, bool writes, RunReport report, JobRunContext context, CancellationToken ct)
     {
         // ── Every read first. Any failure throws before anything is written. ──
-        var unit = await ExternalCollaboratorPlacement.ResolveUnitAsync(dataverse, ct).ConfigureAwait(false);
+        var unit = await ExternalCollaboratorPlacement.ResolveUnitAsync(dataverse, _configuration, ct).ConfigureAwait(false);
         report.Unit = Describe(unit.State);
         var role = unit.State == UnitState.Found
             ? await ExternalCollaboratorPlacement.ResolveRoleAsync(dataverse, unit.UnitId!.Value, ct).ConfigureAwait(false)

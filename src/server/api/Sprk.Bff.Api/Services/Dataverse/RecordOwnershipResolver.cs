@@ -5445,7 +5445,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// (<see cref="Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync"/>, no forked rule).
     /// </summary>
     /// <remarks>
-    /// No unit of that name: false (the creator cannot be in it). Two or more of that name, or one not under the root: true
+    /// No unit of that name: false (the creator cannot be in it). Any unit of that name the lookup answers as ambiguous (two or
+    /// more, one not under the root, the configured customer unit, a default team that is not one or holds a role): true
     /// when the creator is in ANY of them — which one isolates external users is undecided, so the shared-unit owner is never
     /// chosen (fail closed). A read fault propagates as the caller's retryable 5xx (nothing is created), never as "not in
     /// the unit", which would give the record to the shared unit.
@@ -5453,7 +5454,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<bool> IsInExternalCollaboratorsUnitAsync(Guid businessUnitId, CancellationToken ct)
     {
         var unit = await Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement
-            .ResolveUnitAsync(_dataverse, ct).ConfigureAwait(false);
+            .ResolveUnitAsync(_dataverse, _configuration, ct).ConfigureAwait(false);
         return unit.Candidates.Contains(businessUnitId);
     }
 

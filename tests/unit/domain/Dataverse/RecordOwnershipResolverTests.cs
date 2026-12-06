@@ -408,6 +408,21 @@ public class RecordOwnershipResolverTests
     }
 
     [Fact]
+    public async Task ResolveOwner_WhenTheExternalUnitsDefaultTeamHoldsARole_StillUsesTheCustomerRule()
+    {
+        // 191e (defence in depth; fail closed): the unit lookup answers this unit as ambiguous; a flagged creator in it still
+        // never gets that unit's team.
+        var directory = Directory().WithExternalFlag(CallerUserId, flagged: true).WithUserInExternalCollaborators(CallerUserId)
+            .WithTeamRole(FakeDirectory.ExternalCollaboratorsTeam, Guid.NewGuid());
+        directory.CustomerBusinessUnitSetting = ChildBu.ToString();
+
+        var resolution = await Build(directory).ResolveOwnerAsync(
+            new RecordOwnershipContext { CallerSystemUserId = CallerUserId }, CancellationToken.None);
+
+        resolution.OwningTeamId.Should().Be(ChildTeam, "the customer's unit owns it, never the user's own (external) unit");
+    }
+
+    [Fact]
     public async Task ResolveOwner_WhenTheExternalUnitCannotBeRead_PropagatesTheFaultRatherThanUsingTheCreatorsUnit()
     {
         // A failed read of the External Collaborators unit is never "not in the unit": it surfaces as the caller's

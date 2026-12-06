@@ -623,14 +623,16 @@ public class SecureRecordIsolationCensusJobTests
     [Fact]
     public async Task Placement_ARoleOnTheUnitsDefaultTeam_IsCritical()
     {
+        // 191e (defence in depth; fail closed): the unit lookup answers a unit whose default team holds a role as ambiguous,
+        // so the census reports that once and grades nothing else.
         ProvisionExternalUnitWithAPlacedUser();
         _directory.AddTeamRole(ExternalDefaultTeam, ExternalRole);
 
         var result = await RunAsync();
 
         result.Success.Should().BeFalse();
-        Placement(PlacementDriftKind.UnexpectedRole).Should().ContainSingle()
-            .Which.Message.Should().Contain(ExternalDefaultTeam.ToString());
+        Placement(PlacementDriftKind.UnitAmbiguous).Should().ContainSingle()
+            .Which.Message.Should().Contain(ExternalDefaultTeam.ToString()).And.Contain(ExternalRole.ToString());
     }
 
     [Fact]

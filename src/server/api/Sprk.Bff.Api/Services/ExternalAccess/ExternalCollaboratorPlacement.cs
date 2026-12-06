@@ -58,6 +58,9 @@ internal static class ExternalCollaboratorPlacement
     /// <summary>The privilege that lets a user edit systemuser rows, its own flag included.</summary>
     internal const string WriteUserPrivilege = "prvWriteUser";
 
+    /// <summary>Team type of an owner team (a business unit's default team is one).</summary>
+    private const int OwnerTeamType = 0;
+
     /// <summary>Team type of an access team (record-level, template-masked): not an owner team.</summary>
     private const int AccessTeamType = 1;
 
@@ -69,11 +72,23 @@ internal static class ExternalCollaboratorPlacement
     // Shared reads
     // =====================================================================================================
 
-    /// <summary>Finds the unit: exactly one business unit of that name, a direct child of the root.</summary>
-    /// <remarks>Two or more units of the name, or one that is not under the root, is <see cref="UnitState.Ambiguous"/>:
-    /// which unit isolates flagged users cannot be decided, so nobody is moved.</remarks>
-    internal static async Task<UnitResolution> ResolveUnitAsync(IGenericEntityService dataverse, CancellationToken ct)
+    /// <summary>
+    /// Finds the unit: exactly one business unit of that name, a direct child of the root, that is not the configured
+    /// customer business unit and whose one default owner team holds no security role.
+    /// </summary>
+    /// <remarks>Two or more units of the name, one that is not under the root, one that is
+    /// <c>ExternalAccess:CustomerBusinessUnitId</c>, one with no or several default owner teams, or one whose default team
+    /// holds any role is <see cref="UnitState.Ambiguous"/>: which unit isolates flagged users cannot be decided, so nobody is
+    /// moved. The last three are defence in depth; fail closed (task 191d: the unit's default team holds no role). A read
+    /// that fails throws.</remarks>
+    /// <param name="dataverse">The BFF's own Dataverse seam.</param>
+    /// <param name="configuration">Read for <c>ExternalAccess:CustomerBusinessUnitId</c> only; unset skips that one check.</param>
+    /// <param name="ct">Cancellation.</param>
+    internal static async Task<UnitResolution> ResolveUnitAsync(
+        IGenericEntityService dataverse, IConfiguration configuration, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(configuration);
+
         var namedQuery = Query("businessunit", "businessunitid", "name", "parentbusinessunitid");
         namedQuery.Criteria.AddCondition("name", ConditionOperator.Equal, BusinessUnitName);
         var named = (await RetrieveAllAsync(dataverse, namedQuery, ct).ConfigureAwait(false))
@@ -96,9 +111,63 @@ internal static class ExternalCollaboratorPlacement
         }
 
         var ids = named.Select(row => row.Id).ToArray();
-        return named.Count == 1 && OptionalGuid(named[0], "parentbusinessunitid") is { } parent && roots.Contains(parent)
-            ? new UnitResolution(UnitState.Found, named[0].Id, ids)
-            : new UnitResolution(UnitState.Ambiguous, null, ids);
+        if (!(named.Count == 1 && OptionalGuid(named[0], "parentbusinessunitid") is { } parent && roots.Contains(parent)))
+        {
+            return new UnitResolution(UnitState.Ambiguous, null, ids,
+                $"{named.Count} business unit(s) are named '{BusinessUnitName}' ({string.Join(", ", ids)}), or the one there is " +
+                "not a direct child of the root. Keep exactly one, directly under the root.");
+        }
+
+        var unitId = named[0].Id;
+
+        // Defence in depth; fail closed.
+        if (ConfiguredCustomerBusinessUnitId(configuration) == unitId)
+        {
+            return new UnitResolution(UnitState.Ambiguous, null, ids,
+                $"business unit '{BusinessUnitName}' ({unitId}) is the configured customer business unit " +
+                $"({ExternalAccessOptionsValidator.CustomerBusinessUnitKey}). Use a separate unit, directly under the root.");
+        }
+
+        var defaultTeams = await ReadDefaultOwnerTeamIdsAsync(dataverse, unitId, ct).ConfigureAwait(false);
+        if (defaultTeams.Count != 1)
+        {
+            return new UnitResolution(UnitState.Ambiguous, null, ids,
+                $"business unit '{BusinessUnitName}' ({unitId}) has {defaultTeams.Count} default owner team(s); exactly one is required.");
+        }
+
+        var defaultTeam = defaultTeams.Single();
+        var teamRoles = (await ReadTeamRolesAsync(dataverse, [defaultTeam], ct).ConfigureAwait(false))
+            .GetValueOrDefault(defaultTeam, []);
+        if (teamRoles.Count > 0)
+        {
+            return new UnitResolution(UnitState.Ambiguous, null, ids,
+                $"the default team {defaultTeam} of business unit '{BusinessUnitName}' ({unitId}) holds {teamRoles.Count} security " +
+                $"role(s) ({string.Join(", ", teamRoles)}); it must hold none. Remove them.");
+        }
+
+        return new UnitResolution(UnitState.Found, unitId, ids);
+    }
+
+    /// <summary><c>ExternalAccess:CustomerBusinessUnitId</c> when it holds a non-zero GUID; otherwise null.</summary>
+    private static Guid? ConfiguredCustomerBusinessUnitId(IConfiguration configuration)
+    {
+        var value = configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey];
+        return ExternalAccessOptionsValidator.IsCustomerBusinessUnitConfigured(value) ? Guid.Parse(value!.Trim()) : null;
+    }
+
+    /// <summary>The unit's default owner teams (<c>isdefault = true</c>, <c>teamtype = 0</c>), as read; a failed read throws.</summary>
+    private static async Task<IReadOnlyList<Guid>> ReadDefaultOwnerTeamIdsAsync(IGenericEntityService dataverse, Guid unitId, CancellationToken ct)
+    {
+        var query = Query("team", "teamid", "businessunitid", "isdefault", "teamtype");
+        query.Criteria.AddCondition("businessunitid", ConditionOperator.Equal, unitId);
+        query.Criteria.AddCondition("isdefault", ConditionOperator.Equal, true);
+        query.Criteria.AddCondition("teamtype", ConditionOperator.Equal, OwnerTeamType);
+        return (await RetrieveAllAsync(dataverse, query, ct).ConfigureAwait(false))
+            .Where(row => OptionalGuid(row, "businessunitid") == unitId && row.GetAttributeValue<bool>("isdefault")
+                          && row.GetAttributeValue<OptionSetValue>("teamtype")?.Value == OwnerTeamType)
+            .Select(row => row.Id)
+            .Distinct()
+            .ToList();
     }
 
     /// <summary>Finds the role copy that lives IN the unit (task 191d D-4). Anything but exactly one is unresolved.</summary>
@@ -194,11 +263,12 @@ internal static class ExternalCollaboratorPlacement
     /// invariant (class remarks). Throws when any read fails or is incomplete; a census that could not be read is never
     /// reported clean.
     /// </summary>
-    internal static async Task<PlacementCensusOutcome> EvaluateCensusAsync(IGenericEntityService dataverse, CancellationToken ct)
+    internal static async Task<PlacementCensusOutcome> EvaluateCensusAsync(
+        IGenericEntityService dataverse, IConfiguration configuration, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
 
-        var unit = await ResolveUnitAsync(dataverse, ct).ConfigureAwait(false);
+        var unit = await ResolveUnitAsync(dataverse, configuration, ct).ConfigureAwait(false);
         var flagged = await ReadFlaggedUsersAsync(dataverse, ["positionid"], ct).ConfigureAwait(false);
 
         // The same "human" test the secure census uses: application users, support and non-interactive accounts and
@@ -219,9 +289,8 @@ internal static class ExternalCollaboratorPlacement
             return new PlacementCensusOutcome(PlacementCensusStatus.Findings,
             [
                 new PlacementFinding(PlacementDriftKind.UnitAmbiguous, Guid.Empty,
-                    $"{unit.Candidates.Count} business unit(s) are named '{BusinessUnitName}' ({string.Join(", ", unit.Candidates)}), " +
-                    "or the one there is not a direct child of the root: which unit isolates flagged users cannot be decided, so no " +
-                    "flagged user is moved and placement is not graded. Keep exactly one, directly under the root."),
+                    "which unit isolates flagged users cannot be decided, so no flagged user is moved and placement is not " +
+                    $"graded: {unit.Reason}"),
             ], humans.Count);
         }
 
@@ -665,8 +734,8 @@ internal enum UnitState
     Ambiguous,
 }
 
-/// <summary>The External Collaborators unit as read: its id only when <see cref="UnitState.Found"/>.</summary>
-internal sealed record UnitResolution(UnitState State, Guid? UnitId, IReadOnlyList<Guid> Candidates);
+/// <summary>The External Collaborators unit as read: its id only when <see cref="UnitState.Found"/>; <c>Reason</c> says why it is <see cref="UnitState.Ambiguous"/>.</summary>
+internal sealed record UnitResolution(UnitState State, Guid? UnitId, IReadOnlyList<Guid> Candidates, string? Reason = null);
 
 /// <summary>The External Collaborator role copy in that unit: its id only when <see cref="UnitState.Found"/>.</summary>
 internal sealed record RoleResolution(UnitState State, Guid? RoleId);
@@ -694,7 +763,7 @@ internal sealed record FlaggedUser(
 /// <summary>The kinds of placement drift the census reports, each CRITICAL (design 3.8).</summary>
 internal enum PlacementDriftKind
 {
-    /// <summary>More than one unit carries the name, or it is not under the root.</summary>
+    /// <summary>The unit cannot be resolved to one (<see cref="ExternalCollaboratorPlacement.ResolveUnitAsync"/>).</summary>
     UnitAmbiguous,
 
     /// <summary>The unit has no copy of THE role, or more than one: nobody can be placed.</summary>

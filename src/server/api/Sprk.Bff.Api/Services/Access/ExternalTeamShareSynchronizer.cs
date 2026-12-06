@@ -1335,21 +1335,21 @@ public sealed class ExternalTeamShareSynchronizer
     /// <summary>
     /// The External Collaborators unit's DEFAULT team. The unit is found by the ONE lookup every reader uses (uac-r2 task 197b):
     /// task 191e's <see cref="Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync"/> (its compiled
-    /// name, exactly one unit, a direct child of the root), then its default team (TOP 2). No unit: <c>(null, null)</c> (no team
-    /// share in this environment yet; flagged-user revokes still run). Two units, one not under the root, or a unit with no or two
-    /// default teams: a refusal. A Dataverse fault (the root unit not identifiable included) propagates.
+    /// name, exactly one unit, a direct child of the root, not the configured customer unit, its one default owner team holding
+    /// no role), then its default team (TOP 2). No unit: <c>(null, null)</c> (no team share in this environment yet; flagged-user
+    /// revokes still run). Any unit the lookup answers as ambiguous, or a unit with no or two default teams: a refusal. A
+    /// Dataverse fault (the root unit not identifiable included) propagates.
     /// </summary>
     internal async Task<(Guid? TeamId, string? Refusal)> ResolveExternalTeamAsync(CancellationToken ct)
     {
-        var unit = await Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync(_dataverse, ct)
+        var unit = await Sprk.Bff.Api.Services.ExternalAccess.ExternalCollaboratorPlacement.ResolveUnitAsync(_dataverse, _configuration, ct)
             .ConfigureAwait(false);
         if (unit.State == Sprk.Bff.Api.Services.ExternalAccess.UnitState.Missing)
             return (null, null);
         if (unit.State != Sprk.Bff.Api.Services.ExternalAccess.UnitState.Found
             || unit.UnitId is not { } unitId || unitId == Guid.Empty)
         {
-            return (null, "the External Collaborators business unit is ambiguous (more than one unit carries its name, or it is not a " +
-                "direct child of the root)");
+            return (null, $"the External Collaborators business unit is ambiguous ({unit.Reason})");
         }
 
         var teamQuery = new QueryExpression("team") { ColumnSet = new ColumnSet("teamid"), TopCount = 2, NoLock = true };

@@ -475,6 +475,121 @@ public class FlaggedUserPlacementJobTests
         _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Critical);
     }
 
+    // =====================================================================================================
+    // The unit is not the customer unit, and its one default owner team holds no role (defence in depth; fail closed)
+    // =====================================================================================================
+
+    [Fact]
+    public async Task ResolveUnit_WhenTheUnitIsTheConfiguredCustomerUnit_IsAmbiguous()
+    {
+        var unit = await ResolveUnitAsync(customerBusinessUnit: ExternalBu);
+
+        unit.State.Should().Be(UnitState.Ambiguous);
+        unit.UnitId.Should().BeNull();
+        unit.Candidates.Should().Equal(ExternalBu);
+        unit.Reason.Should().Contain(ExternalAccessOptionsValidator.CustomerBusinessUnitKey);
+    }
+
+    [Fact]
+    public async Task WritesOn_WhenTheUnitIsTheConfiguredCustomerUnit_MovesNobody()
+    {
+        _directory.User(CustomerBu, flag: true);
+
+        var result = await RunAsync(writes: true, customerBusinessUnit: ExternalBu);
+
+        result.Success.Should().BeFalse();
+        _directory.Writes.Should().BeEmpty();
+        Json(result).GetProperty("unit").GetString().Should().Be("ambiguous");
+    }
+
+    [Fact]
+    public async Task ResolveUnit_WhenTheDefaultTeamHoldsARole_IsAmbiguous()
+    {
+        _directory.AddDefaultTeamRole(ExternalBu, ExternalRole);
+
+        var unit = await ResolveUnitAsync();
+
+        unit.State.Should().Be(UnitState.Ambiguous);
+        unit.UnitId.Should().BeNull();
+        unit.Reason.Should().Contain(ExternalRole.ToString());
+    }
+
+    [Fact]
+    public async Task WritesOn_WhenTheDefaultTeamHoldsARole_MovesNobody()
+    {
+        _directory.AddDefaultTeamRole(ExternalBu, BasicUserCustomerCopy);
+        _directory.User(CustomerBu, flag: true);
+
+        var result = await RunAsync(writes: true, customerBusinessUnit: CustomerBu);
+
+        result.Success.Should().BeFalse();
+        _directory.Writes.Should().BeEmpty();
+        Json(result).GetProperty("unit").GetString().Should().Be("ambiguous");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task WritesOn_WithoutExactlyOneDefaultOwnerTeamInTheUnit_MovesNobody(int defaultTeams)
+    {
+        if (defaultTeams == 0)
+        {
+            _directory.RemoveDefaultTeams(ExternalBu);
+            _directory.Team(Guid.NewGuid(), ExternalBu, isDefault: true, teamType: 1); // an access team is not an owner team
+        }
+        else
+        {
+            _directory.Team(Guid.NewGuid(), ExternalBu, isDefault: true, teamType: 0);
+        }
+
+        _directory.User(CustomerBu, flag: true);
+
+        var unit = await ResolveUnitAsync();
+        var result = await RunAsync(writes: true);
+
+        unit.State.Should().Be(UnitState.Ambiguous);
+        unit.Reason.Should().Contain($"has {defaultTeams} default owner team(s)");
+        result.Success.Should().BeFalse();
+        _directory.Writes.Should().BeEmpty();
+        Json(result).GetProperty("unit").GetString().Should().Be("ambiguous");
+    }
+
+    [Theory]
+    [InlineData("teamroles")]
+    [InlineData("team")]
+    public async Task ResolveUnit_WhenTheDefaultTeamOrItsRolesCannotBeRead_Throws(string entity)
+    {
+        _directory.FailReadsOf(entity);
+
+        var act = () => ResolveUnitAsync();
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{entity} is not readable*");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResolveUnit_ASeparateUnitWhoseDefaultTeamHoldsNoRole_IsFound(bool customerUnitConfigured)
+    {
+        var unit = await ResolveUnitAsync(customerUnitConfigured ? CustomerBu : null);
+
+        unit.State.Should().Be(UnitState.Found);
+        unit.UnitId.Should().Be(ExternalBu);
+        unit.Reason.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task WritesOn_WithTheCustomerUnitConfigured_StillPlacesAUser()
+    {
+        var user = _directory.User(CustomerBu, flag: true);
+
+        var result = await RunAsync(writes: true, customerBusinessUnit: CustomerBu);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _directory.BusinessUnitOf(user).Should().Be(ExternalBu);
+        _directory.DirectRolesOf(user).Should().Equal(ExternalRole);
+    }
+
     [Fact]
     public async Task NoSystemAdministratorRoleReturned_MovesNobody()
     {
@@ -553,13 +668,15 @@ public class FlaggedUserPlacementJobTests
     // Harness
     // =====================================================================================================
 
-    private async Task<JobRunResult> RunAsync(bool writes = false, string? setting = null)
+    private async Task<JobRunResult> RunAsync(bool writes = false, string? setting = null, Guid? customerBusinessUnit = null)
     {
         var values = new Dictionary<string, string?>();
         if (writes)
             values[FlaggedUserPlacementJob.WritesEnabledConfigKey] = "true";
         else if (setting is not null)
             values[FlaggedUserPlacementJob.WritesEnabledConfigKey] = setting;
+        if (customerBusinessUnit is { } customer)
+            values[ExternalAccessOptionsValidator.CustomerBusinessUnitKey] = customer.ToString();
 
         var services = new ServiceCollection();
         services.AddSingleton(_directory.Service());
@@ -573,6 +690,15 @@ public class FlaggedUserPlacementJobTests
         return await job.ExecuteAsync(
             new JobRunContext(Guid.NewGuid(), "corr-191e", JobRunTrigger.Scheduled, new Dictionary<string, object>()),
             CancellationToken.None);
+    }
+
+    private Task<UnitResolution> ResolveUnitAsync(Guid? customerBusinessUnit = null)
+    {
+        var values = new Dictionary<string, string?>();
+        if (customerBusinessUnit is { } customer)
+            values[ExternalAccessOptionsValidator.CustomerBusinessUnitKey] = customer.ToString();
+        return ExternalCollaboratorPlacement.ResolveUnitAsync(
+            _directory.Service(), new ConfigurationBuilder().AddInMemoryCollection(values).Build(), CancellationToken.None);
     }
 
     private static JsonElement Json(JobRunResult result) => JsonDocument.Parse(result.ResultJson!).RootElement;
@@ -717,6 +843,14 @@ internal sealed class PlacementDirectory
 
     public void AddMember(Guid team, Guid user) =>
         Rows("teammembership").Add(new Entity("teammembership", Guid.NewGuid()) { ["teamid"] = team, ["systemuserid"] = user });
+
+    /// <summary>Task 191e: gives the unit's default team a role copy.</summary>
+    public void AddDefaultTeamRole(Guid businessUnit, Guid role) =>
+        Rows("teamroles").Add(new Entity("teamroles", Guid.NewGuid()) { ["teamid"] = DefaultTeamOf(businessUnit), ["roleid"] = role });
+
+    /// <summary>Task 191e: removes the unit's default team(s).</summary>
+    public void RemoveDefaultTeams(Guid businessUnit) =>
+        Rows("team").RemoveAll(r => ((EntityReference)r["businessunitid"]).Id == businessUnit && (bool)r["isdefault"]);
 
     public void FailReadsOf(string entity) => _failing.Add(entity);
 
