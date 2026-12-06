@@ -176,6 +176,26 @@ public class ActionSeamTests
     }
 
     [Fact]
+    public async Task CreateNotificationAsync_RegardingIdWithoutRegardingType_IsAValidationFailure_NotAnUnverifiedCheck()
+    {
+        // #1548: a malformed request is the caller's error, reported as such; the recipient check is never asked
+        // (the default strict scope factory would make an asked check read as recipient_access_unverified).
+        var request = new CreateNotificationRequest
+        {
+            Title = "Shared",
+            Body = "Body",
+            RecipientId = RecipientId,
+            RegardingId = RegardingDocument,
+            RegardingType = " ",
+        };
+
+        var result = await CreateSeam().CreateNotificationAsync(request, CancellationToken.None);
+
+        result.Should().Be(new CreateNotificationResult(false, null, false, "regardingType is required when regardingId is given"));
+        _entityServiceMock.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task CreateNotificationAsync_WithDuplicateUnread_SkipsCreate()
     {
         // Idempotency parity — reached without a playbook run.

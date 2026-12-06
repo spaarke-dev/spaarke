@@ -66,6 +66,9 @@ public sealed class ActionSeam : IActionSeam
         var invalid = Sprk.Bff.Api.Services.AppNotificationOptions.Validate(request.Priority, request.ToastType);
         if (invalid is not null)
             return new CreateNotificationResult(false, null, false, invalid);
+        // #1548: a regarding id without its table is a malformed request (the caller's), not a recipient check that could not run.
+        if (request.RegardingId.HasValue && string.IsNullOrWhiteSpace(request.RegardingType))
+            return new CreateNotificationResult(false, null, false, "regardingType is required when regardingId is given");
 
         // #1548: the recipient access check, from a scope of this call's own (opened only when the notification names a
         // regarding record).
