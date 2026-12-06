@@ -2029,9 +2029,9 @@ public sealed record RecordOwnerResolution(
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (uac-r2 gate F-2/F-3): on a WRITTEN re-file of an email communication with no person (an
-    /// inbound or app-context writer), the ids of its email documents that follow it but that no person vouched for — neither on
-    /// the communication's filing before the write nor listed in its retry marker: left where they are, never pending, and not
-    /// unfinished. Empty on every other answer.
+    /// inbound or app-context writer), the ids of its email documents that follow it but that no person vouched for — neither
+    /// filed to exactly the communication's records before the write nor listed in its retry marker: left where they are, never
+    /// pending, and not unfinished. Empty on every other answer.
     /// </summary>
     public IReadOnlyList<Guid> EmailDocumentsNotMovedWithoutPerson { get; init; } = [];
 

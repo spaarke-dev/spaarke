@@ -3,7 +3,7 @@
 //   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
 //   - Justification: spaarkeai-word-add-in-r1 task 154, uac-r2 gate round 2 on 9499d6d1ae — "follows C" reads every filing link
 //     of a document, not only the columns the mapping owns (F-1); a re-file with no person moves only the documents that held
-//     C's filing before the write and those its marker lists (F-2, F-3); a marker SET that meets a newer version of C merges
+//     exactly C's records before the write (the record-set ruling: equal, never empty) and those its marker lists (F-2, F-3); a marker SET that meets a newer version of C merges
 //     with the marker C holds then, at most three times (F-4); the marker's prior keeps every record the pass itself wrote a
 //     document to (K-a).
 //
@@ -17,6 +17,8 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
 
@@ -292,5 +294,126 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         Held(world.Row(Eml), "sprk_matter").Should().Be(ThirdMatter);
         Held(world.Row(Eml), "sprk_relatedproject").Should().Be(Project);
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // F-2, record-set ruling: vouched means the document's records EQUAL C's records before the write (never empty)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task ALegacyAttachment_WithCsGoverningMatterInItsRelatedColumn_IsVouched_AndMovesIntoTheCreatePathColumns()
+    {
+        // Must fire: C on the old matter (its governing record, in the direct lookup of its documents). The attachments hold it in
+        // sprk_relatedmatter (the legacy shape): the same record set, so a re-file with no person moves them — the governing
+        // record into the direct lookup, the related value cleared.
+        var world = new EmailFilingMirrorWorld();
+        var onTheOldMatter = ("sprk_relatedmatter", (object)MatterRef(OldMatter));
+        world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), onTheOldMatter);
+        world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), onTheOldMatter);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().BeEmpty();
+        foreach (var document in EmailDocuments)
+        {
+            Held(world.Row(document), "sprk_matter").Should().Be(NewMatter, "the governing record goes to the direct lookup");
+            world.Row(document).Attributes.ContainsKey("sprk_relatedmatter").Should().BeFalse("the legacy related value is cleared");
+        }
+    }
+
+    [Fact]
+    public async Task ADocumentFiledToMoreRecordsThanC_ASuperset_IsNotVouched_AndStays()
+    {
+        // Must not fire: D holds {A, X}; C held {A} before the write. X is in the marker's prior, so D follows C — but its records
+        // are a superset of C's, so no person vouched for it.
+        var world = new EmailFilingMirrorWorld();
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter), ProjectRef(Project)], []).Value!;
+        world.EmailCommunication(("sprk_regardingmatter", MatterRef(OldMatter)), (Marker, (object)marker));
+        world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        world.Document(AlsoElsewhere,
+            ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
+            ("sprk_relatedproject", ProjectRef(Project)));
+        var version = world.Directory.Version("sprk_document", AlsoElsewhere);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().Equal(AlsoElsewhere);
+        Held(world.Row(AlsoElsewhere), "sprk_matter").Should().Be(OldMatter);
+        world.Directory.Version("sprk_document", AlsoElsewhere).Should().Be(version, "no write of any kind reaches the document");
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "a document on exactly C's records moves");
+    }
+
+    [Fact]
+    public async Task ADocumentAlsoFiledToAnAgreement_OnAPassWithNoPerson_Stays()
+    {
+        // Must not fire: D holds {A, G (an agreement)}; C held {A}. Not equal (and G was never C's), so D stays.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Document(AlsoElsewhere,
+            ("sprk_relatedcommunication", CommunicationRef), ("sprk_matter", MatterRef(OldMatter)),
+            ("sprk_relatedagreement", new EntityReference("sprk_agreement", OtherRecord)));
+        var version = world.Directory.Version("sprk_document", AlsoElsewhere);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        Held(world.Row(AlsoElsewhere), "sprk_matter").Should().Be(OldMatter);
+        world.Directory.Version("sprk_document", AlsoElsewhere).Should().Be(version);
+        answer.EmailDocumentsFiledOnTheirOwn.Should().Equal(AlsoElsewhere);
+    }
+
+    [Fact]
+    public async Task AnUnfiledDocument_WhenCWasSuggestedBefore_IsNotVouched_OnAPassWithNoPerson()
+    {
+        // Must not fire: an empty record set is never vouched. C was Suggested on the old matter (no targets); an app-context
+        // writer confirms it with a new matter. The unfiled document follows C (Suggested before) but no person vouched for it.
+        var world = new EmailFilingMirrorWorld();
+        world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        world.Document(AlsoElsewhere, ("sprk_relatedcommunication", CommunicationRef));
+        var version = world.Directory.Version("sprk_document", AlsoElsewhere);
+
+        var answer = await world.Resolver.ReparentAsync(
+            MoveTo(NewMatter),
+            _ =>
+            {
+                world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+                {
+                    ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+                    ["sprk_regardingmatter"] = MatterRef(NewMatter),
+                });
+                world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(NewMatter));
+                world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(NewMatter));
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().Equal(AlsoElsewhere);
+        world.Row(AlsoElsewhere).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
+        world.Directory.Version("sprk_document", AlsoElsewhere).Should().Be(version);
+    }
+
+    [Fact]
+    public async Task AnUnfiledDocument_WhenCWasFiledToNothingBefore_IsNotVouched_OnAPassWithNoPerson()
+    {
+        // Must not fire: C had no records before the write (an empty set is never vouched); an app-context writer files it.
+        var world = new EmailFilingMirrorWorld();
+        world.EmailCommunication();
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { ["sprk_regardingmatter"] = null });
+        world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
+        world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
+        world.Document(AlsoElsewhere, ("sprk_relatedcommunication", CommunicationRef));
+        var version = world.Directory.Version("sprk_document", AlsoElsewhere);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.EmailDocumentsNotMovedWithoutPerson.Should().Equal(AlsoElsewhere);
+        world.Row(AlsoElsewhere).Attributes.ContainsKey("sprk_matter").Should().BeFalse();
+        world.Directory.Version("sprk_document", AlsoElsewhere).Should().Be(version);
     }
 }
