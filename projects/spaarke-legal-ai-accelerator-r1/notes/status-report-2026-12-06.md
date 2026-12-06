@@ -187,13 +187,16 @@ From `design.md` v0.6 and the owner decisions made after it:
 
 | # | Action | Owner | Depends on | Done when |
 |---|---|---|---|---|
-| C1 | Model language for every NDA topic; receiving and disclosing baselines; attorney approval with as-of dates | Claude drafts, attorney approves | A3 | SC-13, SC-21 |
+| C1a | Draft model language for the 19 NDA topics that lack it, plus the receiving and disclosing baselines, from sources that allow it; marked as drafts | Claude | none (starts now) | 24/24 drafted |
+| C1b | Attorney approves (or edits) the drafts; record approval and as-of date | Attorney | A3, C1a | SC-13 |
+| C1c | Release-build gate: every baseline topic has model language (must-fire and must-not-fire fixtures) | Claude | C1a | SC-21 (content half) |
 | C2 | Remaining P1 package items from B3 (e.g. terminology gate, quick cards, version stamp, Archive/ handling, primary-topic rating) | Claude | B3 | Gates pass and fail on fixtures (SC-3) |
 | C3 | Setup polish: record the installed playbook, fewer approval cards, placeholders, output clutter | Claude | B4 | Re-run in Cowork clean |
 | C4 | D7-3 positions schema alignment and D7-4 review-rule alignment (with specialist and intake) | Claude + other sessions | specialist's Phase 1 schema | Drift checks (consolidation) pass |
 | C5 | #3257 gap 1 part A now; part B after the deploy go; gap 2 if in scope | Claude, owner go | owner deploy go | Results in the spe-file-probe README |
-| C6 | Word edition (if A1 keeps it in R1): WP-8 to WP-10, AD-1, then `nda-review-word` | Claude + owner runs | A4, app-id scheme | SC-6 |
-| C7 | Team-tier packages (if A1 keeps them in R1) | Claude | A1 | Coordination rows sent; packages build and pass the guard |
+| C6 | Word edition deferred to R1.1/R2 (A1). The probes WP-7 to WP-10 keep running as cheap evidence; `nda-review-word` is not built in R1 | Claude + owner runs | A4 | Probe results recorded |
+| C7 | ~~Team-tier packages~~ deferred to R1.1/R2 (A1, 2026-12-06) | — | — | — |
+| C8 | Verbatim-wording rule (§5.7-14) in the NDA review and library-review skills, plus a deterministic check in `check_outputs` (any new edit-plan field agreed with intake and specialist first) | Claude | C1a | Check fires on a seeded paraphrase and passes verbatim use; eval case in D1 (SC-21) |
 
 ### Phase D — prove release quality
 
@@ -205,7 +208,7 @@ From `design.md` v0.6 and the owner decisions made after it:
 | D4 | Guides, IT one-pager, automation recipes, quick cards; wire the user guide into `package_docs.py` (own PR to master) | Claude | A7 | SC-11, SC-14, SC-19 |
 | D5 | Admin deploy T-14 with T-P2, T-P7, T-P8; second-user sharing | Owner + Claude | coordination rows | SC-2, SC-4 |
 | D6 | Onboarding timing on a fresh account | Owner + Claude | C3 | SC-16 |
-| D7 | Decide whether `accelerator-tests` becomes a required CI check | Owner | — | Branch protection set or left advisory |
+| D7 | Make `accelerator-tests` a required CI check from 2026-12-13 (decided: after one clean week) | Owner sets branch protection | a clean week | Required check on |
 
 ### Phase E — pilot and close
 
@@ -215,5 +218,7 @@ From `design.md` v0.6 and the owner decisions made after it:
 | E2 | Land the remaining work-branch content on master; close or merge #2528 | Claude, owner go | — | No unique content left on the branch |
 | E3 | Wrap-up: `/test-diet`, doc-drift audit, archive the project | Claude | E1, E2 | Project archived |
 | E4 | Capture R2 as idea issues: Legal Intake, Invoice Review, CRE, Employment, Patents, the connector project, deferred P2/P3 items | Claude | A1 | Issues filed |
+
+**Decisions taken 2026-12-06** (`decision-sheet-2026-12-06.md`): A1 = option 1, and A2 rows 2–14 as recommended. Only the attorney's name (A3) is still open. A1 and A2 are done.
 
 **Suggested order to start:** A1 and A2 together (they drive everything else), A3 and A4 in parallel because they take calendar time, then B1–B4.

@@ -50,6 +50,31 @@ The owner's ruling against output disclaimers (2026-12-04) means a "test content
 | 13 | **App-id scheme** (Word edition §6/§7.3) | Open. The admin center refuses an app id already used by a Cowork upload | Adopt the proposal: Cowork keeps the fixed id; admin builds derive a second id (`uuid5(.../<pkg>/admin)`) by a build flag. Needed only if A1 takes option 2 or 3, or for T-14 | Confirm, or defer with A1 |
 | 14 | **OD-33 to OD-38** Library and grounding | Folded into v0.6 except OD-36 (superseded) and OD-37 (overtaken). Whether gate G4 (OD-38) was built is unchecked | Close as folded in; the B2 success-criteria audit checks G4 | None |
 
+## Answers (owner, 2026-12-06)
+
+"Proceed as recommended":
+- A1: option 1, and A1-b (a).
+- Rows 2 to 14: as recommended. For row 3, the CI job becomes required after one clean week, which means on or after 2026-12-13, and the owner sets branch protection.
+- **Row 1 is still open:** the attorney's name.
+
+Recorded in design v0.7 (Changes in v0.7 and §18).
+
+## How the gaps are closed
+
+The owner asked how the gaps found here are fixed. Each one has action items in `status-report-2026-12-06.md` §5:
+
+| Gap | Fix | Actions | Done when |
+|---|---|---|---|
+| Model language for only 5 of 24 NDA topics; no receiving or disclosing baselines | Claude drafts the 19 missing topics and both side baselines now, from sources that allow it (§8.5, SC-18). Drafts are marked as drafts until approved. The attorney reviews and approves, and approval and as-of date are recorded in the playbook. A release-build gate fails if any baseline topic lacks model language | C1a (draft, starts now), C1b (approve), C1c (gate) | 24/24 topics with approved model language; the gate passes on the release and fails on a seeded fixture (SC-13, SC-21) |
+| The "approved wording verbatim" rule (§5.7-14) is not in the skills | Add the rule to the `spaarke-nda-review` and `spaarke-nda-library-review` texts. A deterministic check (in `check_outputs`) confirms that an edit on a topic with model language uses it word for word. The internal redline comment says when wording was drafted; the external redline has no comments, so nothing reaches the counterparty. If the check needs a new edit-plan field, agree it with intake-pipeline-r1 and specialist-legal-agents-r1 first (standing rule) | C8 (rule + check), D1 (eval case) | The check fails on a seeded paraphrase, passes on verbatim use; the eval case passes on GPT and Claude |
+| Plan-preview card not built | R2. First S7: do Adaptive Card buttons in Cowork send anything back? | E4 (idea issue) | Issue filed |
+
+Smaller items from the decisions, all in the action list:
+- **C2:** drop the `(headings).docx` copy, and move library review into the plugin.
+- **D4:** quick cards go inside the user guide.
+- **D7:** the CI job becomes required from 2026-12-13.
+- **C5:** #3257 part A only.
+
 ## After the answers
 
 1. **B1:** design v0.7, with the scope line and these answers.

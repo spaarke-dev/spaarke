@@ -1,7 +1,7 @@
 # Spaarke Solution Accelerator R1: Practice Accelerators for Copilot for legal and Cowork (T0/T1 foundation)
 
-> **Status:** Draft v0.6 for owner review → `/design-to-spec` after the decisions in §18 are made.
-> **Date:** 2026-11-06 (v0.5 2026-11-05; v0.4 2026-10-31; v0.3 earlier that day; v0.2 2026-10-30; v0.1 2026-10-29)
+> **Status:** Draft v0.7 (2026-12-06): R1 scope and the §18 decisions are taken (owner, 2026-12-06, "proceed as recommended"); next `/design-to-spec`. Only OD-22 (the attorney's name) is still open.
+> **Date:** 2026-12-06 (v0.6 2026-11-06; v0.5 2026-11-05; v0.4 2026-10-31; v0.3 earlier that day; v0.2 2026-10-30; v0.1 2026-10-29)
 > **Author:** Ralph Schroeder + Claude Code
 > **Skill names (2026-12-03, owner):** the four Cowork skills carry the `spaarke-` prefix required by Copilot registration rule R3 (`.claude/constraints/copilot-tenant.md`): `spaarke-nda-review`, `spaarke-nda-library-review`, `spaarke-legal-hold-review`, `spaarke-accelerator-setup` (PR #3592; individual base package v0.2). Before 2026-12-03 they were `nda-review`, `nda-library-review`, `legal-hold-review` and `accelerator-setup`; test results and notes from before then use the old names.
 > **Companion documents:**
@@ -20,6 +20,15 @@
 > - `[Open]`: owner decision
 > - `[Verify]`: must be proven in the test tenant (§12)
 > - `[Proposed]`: a v0.5 change awaiting owner approval (§18)
+
+**Changes in v0.7** (2026-12-06; decisions in `notes/decision-sheet-2026-12-06.md`, status in `notes/status-report-2026-12-06.md`). The body below still describes v0.6 in places; where it conflicts with this block, §18 or the owner decisions after v0.6, they win, and the spec is written from them:
+1. **R1 scope (OD-21, decided):** Core + NDA at release quality, for the **individual base and advanced tiers**. Surfaces: Cowork review and library review; in Word, the Word playbook for Microsoft's legal plugin. **Legal Hold** ships in R1 only if an attorney approves its playbook in the same pass as NDA; otherwise it moves to R2.
+2. **Deferred to R1.1 / R2:** the Word edition skill `nda-review-word` (the Word probes WP-7 to WP-10 keep running; they are cheap); the team tiers (shared agents, `Legal Knowledge` team library, admin deployment); Cowork review skills for MSA, services, licence and DPA (their catalogues, seeds, golden sets and key-term columns serve the specialist's server Actions now); the plan-preview card (§5.7-15); Legal Intake, Invoice Review and the later practices.
+3. **Decisions closed:** OD-20 (one plugin per practice; library review moves into it), OD-23 (CI job, required after a clean week), OD-24 (verbatim rule in R1, plan card R2, privilege header with the attorney), OD-25 (clean copy unchanged), OD-39 (drop the headings copy), OD-40 (personal `Documents/Cowork/`; team library with the team tiers), OD-41 (quick cards inside the user guide), OD-42 (done, #3592), OD-43 (agreed rule), OD-11 (dropped; #3257 part A stays as a probe, the rest to the connector track), D7-1 (copy + byte-identity test), app-id scheme (adopted; built when an admin deployment is first needed). Detail in §18.
+4. **Gaps found on 2026-12-06 and how R1 closes them:**
+   - **Model language:** the NDA baseline has it for 5 of 24 topics, and there are no receiving or disclosing baselines. Claude drafts the rest now from sources that allow it (§8.5), marked as drafts; the attorney (OD-22) approves; approval and as-of date are recorded (SC-13). A release-build gate fails when a baseline topic lacks model language (SC-21).
+   - **Verbatim rule (§5.7-14) not in the skills:** added to the NDA review and library-review skill texts; a deterministic check confirms that an edit on a topic with model language uses it word for word, and the internal comment says when wording was drafted (the external redline carries no comments). If the check needs an edit-plan field, it is agreed with intake-pipeline-r1 and specialist-legal-agents-r1 first. An eval case covers it (SC-21).
+   - **Plan-preview card:** R2, after S7 shows whether Adaptive Card buttons send anything back.
 
 **Owner decisions after v0.6** (not yet worked into the body; where they conflict with it, they win):
 1. **Four-tier package adopted** (2026-11-19): individual base and advanced, team without IT and with IT. Design:
@@ -373,7 +382,7 @@ S6 is answered (§12).
    - Word playbook rendering;
    - the T1 library template;
    - licence and attribution handling.
-4. **The NDA practice accelerator**, to release quality `[Proposed]` (OD-21). The MVP build in `src/accelerators/` is the starting point, and it closes the MVP fix queue (L9, L10/L17, L15, L16) and the attorney content gap (model language for all topics, H2).
+4. **The NDA practice accelerator**, to release quality (OD-21, **decided 2026-12-06**: individual base and advanced tiers; see Changes in v0.7). The MVP build in `src/accelerators/` is the starting point, and it closes the MVP fix queue (L9, L10/L17, L15, L16) and the attorney content gap (model language for all topics, H2).
    - The roadmap of six accelerators stays as decided on 2026-10-31 (§8.3), but Legal Intake and Invoice Review move to **R2**. Wave 2 (CRE, Employment) and Wave 3 (U.S. Patent Applications) follow.
    - Reason: Core, the build and the gates, onboarding, the playbook model and the Word path are all still being proven on NDA. Spreading across three practices before that settles multiplies rework.
 5. **Content sourcing** (§8.5): a source register per practice, recording licence, what we take and what attorneys must write.
@@ -1644,7 +1653,7 @@ Customer documents stay in the customer's tenant.
 | OD-8 | Getting accelerators to attorneys | Manual delivery in R1 (sprint, email, the T1 library); a portal later |
 | OD-9 | Evaluation models | GPT on Azure OpenAI, and Claude |
 | OD-10 | Project setup | Register with `/devops-project-start`, give R1 its own worktree, then run `/design-to-spec` |
-| OD-11 | Read-only Spaarke matter context in R1 | Include it as an optional skill, gated on S12. It needs no code and makes a strong demo for Spaarke customers |
+| OD-11 | Read-only Spaarke matter context in R1 | **Decided 2026-12-06:** dropped as an R1 skill; overtaken by the Spaarke MCP connector work. #3257 part A stays as a probe; part B and the matter-email gap move to the connector track |
 | OD-12 | Master copy of a customer's legal playbook | Markdown in SharePoint or OneDrive at T0/T1, with the Word `.docx` rendered from it. Spaarke becomes the master at T3 and exports the file |
 | OD-13 | How far R1 aligns with Spaarke content | Topic catalogue, review-result schema, and JPS files that are generated and validated but not deployed. Deployment and Spaarke schema convergence go in a later project |
 | OD-14 | Connector project | Open "spaarke-cowork-connector" as R1's successor (BFF-hosted MCP, OAuth, document tools, intake forms and MCP Apps), designed in parallel with R1 Phase 2 |
@@ -1653,18 +1662,18 @@ Customer documents stay in the customer's tenant.
 | OD-18 | Spaarke's presence in Word | **Decided (owner, 2026-11-02; S17).** R1: the Word playbook only, in the shape the Legal plugin imports, made easy to find (§2.4.6). Our plugin is listed in Word but doesn't run there; we manage that hazard through onboarding. No declarative agent, Copilot Tuning or Office add-in in R1. The Word route for *tools* is the v2 MCP connector |
 | OD-19 | Specialist reviewers | A specialist panel inside one skill (§5.8a); standalone `/specialist` skills only if S16 passes; Foundry specialists through the connector at T2. *(Not needed for NDA in R1.)* |
 | OD-17 | Where the attorney's defaults live | **Answered by S3:** both. A profile file, read unprompted in new sessions (T-06), and a pasted custom-instructions block |
-| **OD-20** | Plugin structure: one plugin, or Knowledge (K) + Engines (E) per practice (protocol §3) | `[Proposed]` **One Cowork plugin per practice for now.** Gate "no review procedure in instruction-only skills" so a split stays mechanical. Run the Word probe (T-P7); split only if Word loads instruction-only skills *and* a Word-side skill would add something Microsoft Legal doesn't (§5.10) |
-| **OD-21** | R1 scope | `[Proposed]` **Core + NDA to release quality.** Legal Intake and Invoice Review move to R2, with the rest of the roadmap unchanged (§3.1, §8.3, §16) |
-| **OD-22** | Approving attorney for NDA content (OD-5 for NDA; owner item H2) | Name them before Phase 2. Their first job is model language for the 19 topics that lack it, and the receiving and disclosing baselines |
-| **OD-23** | Where the Python tests run (ADR-038) | `[Proposed]` Path A: the tests stay beside `src/accelerators/`, and a CI job runs the build and gates on every change there (§15) |
-| **OD-24** | Additions from the expert demo | `[Proposed]` Adopt verbatim approved wording (§5.7-14) now. Prototype the plan-preview card (§5.7-15, after S7) and the engine-generated Excel audit pack (§8.2). The privilege header waits for attorney wording |
-| **OD-25** | R16: what the clean copy contains | Keep "all changes accepted, disclosed in the reply", or also offer a copy with only our changes accepted. Owner decision pending since 2026-10-31 |
+| **OD-20** | Plugin structure: one plugin, or Knowledge (K) + Engines (E) per practice (protocol §3) | **Decided 2026-12-06:** one plugin per practice, holding its Cowork and (later) Word skills; `spaarke-nda-library-review` moves into the plugin. The individual base package keeps the skill-folder route |
+| **OD-21** | R1 scope | **Decided 2026-12-06:** Core + NDA at release quality, individual base and advanced tiers. Legal Hold in R1 only with attorney approval in the same pass. Word edition, team tiers and the MSA/services/licence/DPA Cowork skills to R1.1/R2 |
+| **OD-22** | Approving attorney for NDA content (OD-5 for NDA; owner item H2) | **Open: name needed.** First job: approve the drafted model language for the 19 topics that lack it and the receiving and disclosing baselines (Claude drafts first) |
+| **OD-23** | Where the Python tests run (ADR-038) | **Decided and done:** Path A; CI job `accelerator-tests` (#3782, 2026-12-06), advisory now, required after one clean week |
+| **OD-24** | Additions from the expert demo | **Decided 2026-12-06:** verbatim approved wording (§5.7-14) in R1, with a deterministic check and an eval case; Excel audit pack built; plan-preview card to R2; privilege header with the attorney |
+| **OD-25** | R16: what the clean copy contains | **Decided 2026-12-06:** unchanged: all changes accepted, and the skill says so when the source had tracked changes. No second copy |
 | OD-33 to OD-38 | Library and grounding (`notes/playbook-library-and-grounding.md`) | Unchanged, except **OD-36 (playbooks for contract families only): superseded** by the owner's 2026-11-06 decision that "playbook" is the canonical concept for any legal procedure (§2.3, D-209) |
-| **OD-39** | Playbook template | **Owner direction 2026-11-06; confirm the detail.** The Word copy uses Microsoft's four columns, and the Markdown master is a superset (§5.3). One Word copy per playbook; the Word tests decide where the topic id goes |
-| **OD-40** | Library and setup modes | **Owner direction 2026-11-06; confirm the detail.** The `Legal Knowledge/` tree, naming and `Archive/` (§5.9); personal and team setup (§8.1a) |
-| **OD-41** | Quick cards | **Owner direction 2026-11-06.** One card per surface and task, generated by the build (§8.1a). Confirm the card list and where they are delivered (with H1, user-guide location) |
-| **OD-42** | Naming convention | `[Proposed]`, agreed with `spaarkeai-mcp-bff-api-r1` 2026-11-06: plugin `spaarke-nda` "Spaarke NDA"; skills `spaarke-nda-review`, `spaarke-nda-setup`, `spaarke-nda-library-review`; build gate `skill-name-prefix`. Rename at the first build after OD-20 |
-| **OD-43** | Owner of `spaarke-patents` | Whichever project starts patents first (agreed rule). Confirm, or name the owner now |
+| **OD-39** | Playbook template | **Decided 2026-12-06:** four-column Word copy plus the table-free agent-knowledge copy; the transitional `(headings).docx` is dropped |
+| **OD-40** | Library and setup modes | **Decided 2026-12-06:** personal files under `Documents/Cowork/` (2026-11-10 layout); the team `Legal Knowledge/` library comes with the team tiers |
+| **OD-41** | Quick cards | **Decided 2026-12-06:** one page per surface and task inside the user guide in R1; build-generated cards later |
+| **OD-42** | Naming convention | **Done** (#3592): `spaarke-` skill names, `name-prefix` lint |
+| **OD-43** | Owner of `spaarke-patents` | **Decided 2026-12-06:** the agreed rule; whichever project starts patents first |
 
 ## 19. Next steps
 
