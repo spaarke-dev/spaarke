@@ -512,8 +512,18 @@ public class FeatureRolePrivilegeGuardTests
 
         // Billing (ebilling-r1 task 089e, owner-approved): removing or previewing a Procedure override asks Read on the Procedure.
         // The route (ProcedureAssignmentEndpoints.cs) comes with ebilling-r1 089e; on this branch the requirement is its task.
-        .. For("Billing: Procedure override remove / preview", [BillingAdmin], "Deep",
+        // ebilling-r1 task 121 (D-76, uac-r2 agreement e876f5b6ff) raised it to Global: Procedure rows are written as the application, so
+        // the caller's Record-path checks below reach them only at Global.
+        .. For("Billing: Procedure override remove / preview", [BillingAdmin], "Global",
             "projects/ebilling-r1/tasks/089-assignment-override-service.poml:40,113 (the route comes with ebilling-r1 089e)", "prvReadsprk_procedure"),
+        // Billing (ebilling-r1 task 121, D-76): creating a Procedure asks Create on it; changing one asks the caller's Record-path Write on
+        // the row; the record lists (084, EB-D-218) check the caller's Read on every exposed Procedure Version.
+        .. For("Billing: Procedure create", [BillingAdmin], "Global",
+            Bff + "Api/Finance/BillingAdminAuthorization.cs:107-111", "prvCreatesprk_procedure"),
+        .. For("Billing: Procedure change (Record-path Write)", [BillingAdmin], "Global",
+            Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
+        .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
+            Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -2267,11 +2277,18 @@ public class FeatureRolePrivilegeGuardTests
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
     /// rule as <see cref="PendingNextReleaseRemovalGaps"/> for the config's <c>changes</c>: the published files are not edited, so the next
-    /// release's expectations file must carry each entry in its role's present list; then the gap leaves this list. None now: ISS-042
-    /// (event types readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried
-    /// by 1.3.3.0.</summary>
+    /// release's expectations file must carry each entry in its role's present list; then the gap leaves this list. ISS-042 (event types
+    /// readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried by 1.3.3.0.
+    /// Pending now: G5, the Billing Administrator's Read on sprk_procedure, raised from Deep to Global by ebilling-r1 task 121 (D-76,
+    /// uac-r2 agreement e876f5b6ff) against 1.3.6.0. The next release's file carries it at Global, with the rest of 121's grants
+    /// (Billing Administrator: Create and Write on sprk_procedure, Read on sprk_procedureversion, all Global). Core User's Read on the
+    /// Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1
+    /// applies it per environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
-        new Dictionary<string, Version>(StringComparer.Ordinal);
+        new Dictionary<string, Version>(StringComparer.Ordinal)
+        {
+            ["G5"] = new Version(1, 3, 6, 0),
+        };
 
     /// <summary>One expectations file: its version and its roles.</summary>
     internal sealed record ExpectationsRelease(Version Version, IReadOnlyDictionary<string, RoleExpectation> Roles);
