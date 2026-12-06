@@ -223,7 +223,7 @@ Test data: task `8c31a495-…`, created and then completed. Analyses `8c903ff1-�
 
 ### Candidate 64 (`4ade5f9186`, LIVE 2026-12-06 14:01:26Z): checks
 
-uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which carries #3730, #3731, #3732 and #3767. These calls were made over MCP from mcp-r2's workstation; times include one network round trip.
+uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which carries #3730, #3731, #3732 and #3767. **GATE PASS** 14:01–14:32Z (40 requests; one transient Dataverse reset on code this build did not change, filed by uac-r2 as #3792). Rollback: 4890f7f3fb. These calls were made over MCP from mcp-r2's workstation; times include one network round trip.
 - **#3767 / #3757: PASS.** Three `spaarke_run_playbook` runs (summarize-document-for-chat@v1) completed, and `spaarke_get_playbook_run_results` returned `available` with 1 section each. Their `sprk_analysis` rows have `sprk_analysisstatus` Completed and `sprk_completedon` set, and `statuscode` stays 1 (Active). Known limit: the record's Status Reason column still reads "Draft"; the workflow status column reads Completed.
 - **#3716 start:** 6,702 ms on the cold first call, then 2,926 and 2,878 ms; before the fixes, 6.3–6.5 s. Warm starts meet the 5 s bound.
 - **#3714 search:** 1.3–4.9 s at limits 20/50; indemnity at 50 (43 hits) dropped from 7,306 to 2,181 ms. All under 5 s, with agreement close to it (4.9 / 4.2 s).
