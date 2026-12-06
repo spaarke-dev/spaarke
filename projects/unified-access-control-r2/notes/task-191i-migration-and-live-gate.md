@@ -47,4 +47,12 @@ Owner go in uac-r2 on 2026-12-06 ("yes proceed", in answer to "the go for 191i s
 
 Nothing else changed: no user moved, no role assigned, no share or field-security profile touched (that is steps 3 onward).
 
-**Next:** step 3 (its own owner go): reader column profiles for the new unit's default team (existing `-Apply` re-runs; never the Stored File profile), then `-Verify`.
+## Step 3: reader column profiles for the new unit's default team (dev, 2026-12-06): a no-op by owner decision
+
+The owner gave the go for step 3 in uac-r2 (2026-12-06), then decided 191d OQ-1 = **(a)**: the External Collaborators default team holds NO field-security profile (`notes/decisions.md`, 2026-12-06). On dev the only reader profile, "Spaarke BFF-Managed Field Readers", also reads 15 `sprk_storedfile` columns, which ebilling's rule keeps from this team. Flagged external users use only the partner SPA, which reads through the BFF app-only.
+
+So step 3 writes nothing. Evidence: `Set-ExternalCollaboratorRole.ps1 -Verify` at 04:32:16Z from master 389364da16 found default team `ce8d322f-0bf1-f111-a5ed-002248359bb2` with roles 0, profiles 0, no gaps: PASS.
+
+Code follow-up, needed before step 6: the every-default-team scripts must skip this unit (shared helper `scripts/common/OntologyWriterUnit.ps1`), and the access-marker target's (p2) check must expect the team OFF the reader profile. Branch `fix/uac-191-external-team-no-reader-profile`. Until it merges, no every-default-team `-Apply` runs on dev.
+
+**Next:** step 4, a report-only run of the team-share job: review its planned grants and refusals per table. No write, so no owner go is needed.
