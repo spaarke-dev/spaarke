@@ -31,9 +31,11 @@ export interface BffEmailComposeHandlersOptions {
 
 export interface BffEmailComposeHandlers {
   /**
-   * The templates the signed-in user can read. A 403 (a caller Spaarke cannot resolve, or a guest without template
-   * access) is an EMPTY list, not an error: the picker shows "No templates available" and Send is unaffected. Any
-   * other failure rejects, and the composer shows "Could not load templates."
+   * The templates the signed-in user can read. A 403 whose problem code is `CALLER_NOT_RESOLVED` or
+   * `TEMPLATE_LIST_FORBIDDEN` (a caller Spaarke cannot resolve, or a guest without template access; a missing or
+   * unreadable body counts too) is an EMPTY list, not an error: the picker shows "No templates available" and Send is
+   * unaffected. Any other failure (another 403, a 503 `TEMPLATE_LIST_UNAVAILABLE`, any other non-OK status) rejects, and
+   * the composer shows "Could not load templates."
    */
   onListEmailTemplates: () => Promise<IEmailTemplateList>;
   /** Render a chosen template, merging field codes from the regarding record. Rejects on a non-2xx. */
@@ -63,13 +65,40 @@ function toTemplateList(data: unknown): IEmailTemplateList {
   return { templates, truncated: body.truncated === true };
 }
 
+/**
+ * The problem codes of a 403 that really means "this caller has no templates": the BFF could not resolve the caller to a
+ * Dataverse user (a guest, an external contact) or Dataverse refused the caller's read of templates. Any OTHER 403 (a
+ * gateway, a policy, a code this client does not know) is a failure, not "no templates".
+ */
+const NO_TEMPLATE_ACCESS_CODES: ReadonlySet<string> = new Set(['CALLER_NOT_RESOLVED', 'TEMPLATE_LIST_FORBIDDEN']);
+
+/**
+ * Whether a 403 list response is one of the two refusals above. Reads the problem body defensively: a body that is
+ * missing or not JSON (the route's own 403s always carry one, so this is an unusual reply) counts as a refusal, so a guest
+ * is never shown an error; a readable problem body whose code is any other (or absent) does not.
+ */
+async function isTemplateAccessRefusal(resp: Response): Promise<boolean> {
+  let body: unknown;
+  try {
+    body = await resp.json();
+  } catch {
+    return true;
+  }
+  if (body === null || typeof body !== 'object') {
+    return true;
+  }
+  const problem = body as { code?: unknown; extensions?: { code?: unknown } | null };
+  const code = problem.extensions?.code ?? problem.code;
+  return typeof code === 'string' && NO_TEMPLATE_ACCESS_CODES.has(code);
+}
+
 export function createBffEmailComposeHandlers(options: BffEmailComposeHandlersOptions): BffEmailComposeHandlers {
   const { authenticatedFetch } = options;
   const base = options.bffBaseUrl.replace(/\/+$/, '');
 
   const onListEmailTemplates = async (): Promise<IEmailTemplateList> => {
     const resp = await authenticatedFetch(`${base}/api/communications/templates`, { method: 'GET' });
-    if (resp.status === 403) {
+    if (resp.status === 403 && (await isTemplateAccessRefusal(resp))) {
       return NO_TEMPLATES;
     }
     if (!resp.ok) {

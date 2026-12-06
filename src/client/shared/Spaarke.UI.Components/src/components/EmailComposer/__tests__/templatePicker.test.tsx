@@ -203,3 +203,68 @@ describe('EmailComposer — template list truncation notice (task 189)', () => {
     expect(screen.queryByText(/templates are listed/)).not.toBeInTheDocument();
   });
 });
+
+// PR #3827 review (F1): a failed template RENDER used to set an error inside the already-closed menu, which the next open
+// cleared, so the user saw nothing. It is now a dismissible bar outside the menu; a LIST failure stays in the menu.
+describe('EmailComposer — a failed template apply is visible outside the menu', () => {
+  const APPLY_ERROR = 'Could not apply the template.';
+
+  async function pickWelcome() {
+    fireEvent.click(screen.getByRole('button', { name: /apply template/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Welcome Letter' }));
+  }
+
+  it('a render rejection shows the bar (outside the menu, which has closed)', async () => {
+    renderComposer({
+      onListEmailTemplates: jest.fn().mockResolvedValue(TEMPLATES),
+      onRenderEmailTemplate: jest.fn().mockRejectedValue(new Error('Template render failed (500)')),
+    });
+
+    await pickWelcome();
+
+    const bar = await screen.findByText(APPLY_ERROR);
+    expect(bar.closest('[role="menu"]')).toBeNull();
+  });
+
+  it('Dismiss clears it', async () => {
+    renderComposer({
+      onListEmailTemplates: jest.fn().mockResolvedValue(TEMPLATES),
+      onRenderEmailTemplate: jest.fn().mockRejectedValue(new Error('boom')),
+    });
+    await pickWelcome();
+    await screen.findByText(APPLY_ERROR);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    expect(screen.queryByText(APPLY_ERROR)).not.toBeInTheDocument();
+  });
+
+  it('the next successful apply clears it', async () => {
+    const onRenderEmailTemplate = jest.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(RENDERED);
+    const { ref } = renderComposer({
+      onListEmailTemplates: jest.fn().mockResolvedValue(TEMPLATES),
+      onRenderEmailTemplate,
+    });
+    await pickWelcome();
+    await screen.findByText(APPLY_ERROR);
+
+    await pickWelcome();
+
+    await waitFor(() => expect(ref.current?.getState().subject).toBe('Welcome, Acme'));
+    expect(screen.queryByText(APPLY_ERROR)).not.toBeInTheDocument();
+  });
+
+  it('a LIST failure stays inside the menu and raises no bar', async () => {
+    renderComposer({
+      onListEmailTemplates: jest.fn().mockRejectedValue(new Error('Template list failed (503)')),
+      onRenderEmailTemplate: jest.fn().mockResolvedValue(RENDERED),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /apply template/i }));
+
+    const item = await screen.findByRole('menuitem', { name: 'Could not load templates.' });
+    expect(item.closest('[role="menu"]')).not.toBeNull();
+    expect(screen.queryByText(APPLY_ERROR)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+});

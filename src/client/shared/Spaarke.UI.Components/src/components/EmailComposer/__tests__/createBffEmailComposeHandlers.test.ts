@@ -72,10 +72,48 @@ describe('createBffEmailComposeHandlers — template list', () => {
     ]);
   });
 
-  it('a 403 (a guest without template access, or an unresolved caller) is an empty list — not an error', async () => {
-    const { handlers } = setup(jsonResponse(403, { extensions: { code: 'TEMPLATE_LIST_FORBIDDEN' } }));
+  it.each(['TEMPLATE_LIST_FORBIDDEN', 'CALLER_NOT_RESOLVED'])(
+    'a 403 with problem code %s (a guest without template access, or an unresolved caller) is an empty list — not an error',
+    async code => {
+      const { handlers } = setup(jsonResponse(403, { extensions: { code } }));
+
+      await expect(handlers.onListEmailTemplates()).resolves.toEqual({ templates: [], truncated: false });
+    }
+  );
+
+  it('a 403 with a missing body (nothing to read) counts as forbidden: an empty list', async () => {
+    const noBody = jsonResponse(403, undefined);
+    const { handlers } = setup(noBody);
 
     await expect(handlers.onListEmailTemplates()).resolves.toEqual({ templates: [], truncated: false });
+  });
+
+  it('a 403 whose body is not JSON counts as forbidden: an empty list', async () => {
+    const unparseable = {
+      ok: false,
+      status: 403,
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      },
+    } as unknown as Response;
+    const { handlers } = setup(unparseable);
+
+    await expect(handlers.onListEmailTemplates()).resolves.toEqual({ templates: [], truncated: false });
+  });
+
+  it.each([
+    ['another problem code', { extensions: { code: 'SOMETHING_ELSE' } }],
+    ['a problem body with no code', { title: 'Forbidden', status: 403 }],
+  ])('any OTHER 403 (%s) rejects: it is not "no templates"', async (_label, body) => {
+    const { handlers } = setup(jsonResponse(403, body));
+
+    await expect(handlers.onListEmailTemplates()).rejects.toThrow('Template list failed (403)');
+  });
+
+  it('a 503 TEMPLATE_LIST_UNAVAILABLE rejects, so the composer says it could not load templates', async () => {
+    const { handlers } = setup(jsonResponse(503, { extensions: { code: 'TEMPLATE_LIST_UNAVAILABLE' } }));
+
+    await expect(handlers.onListEmailTemplates()).rejects.toThrow('Template list failed (503)');
   });
 
   it.each([500, 503, 401])(

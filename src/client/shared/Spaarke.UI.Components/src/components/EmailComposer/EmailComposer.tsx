@@ -36,6 +36,7 @@ import {
   Spinner,
   Link,
   MessageBar,
+  MessageBarActions,
   MessageBarBody,
   Text,
   Tooltip,
@@ -66,6 +67,7 @@ import {
   Sparkle20Regular,
   Add20Regular,
   ArrowMinimize16Regular,
+  Dismiss16Regular,
   Briefcase16Regular,
   Emoji16Regular,
   TextGrammarWand16Regular,
@@ -612,7 +614,10 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // True when the host's list stopped at its limit (the BFF list caps at 500, task 189): the picker says so.
   const [templatesTruncated, setTemplatesTruncated] = React.useState(false);
   const [templatesLoading, setTemplatesLoading] = React.useState(false);
+  // A LIST failure stays inside the (open) menu; a failed APPLY (render) is shown outside it, in a dismissible bar, because
+  // the menu has closed by then and the next open clears the list error. Cleared by the next successful apply or by dismiss.
   const [templateError, setTemplateError] = React.useState<string | null>(null);
+  const [templateApplyError, setTemplateApplyError] = React.useState<string | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = React.useState<string | null>(null);
 
   // AI "sparkle" draft (Wave E). `aiDrafting` disables the sparkle while a completion is in
@@ -991,8 +996,9 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
           dispatch({ type: 'SET_BODY_FORMAT', value: result.isHtml ? 'HTML' : 'PlainText' });
           dispatch({ type: 'SET_FIELD', field: 'subject', value: result.subject ?? '' });
           dispatch({ type: 'SET_FIELD', field: 'body', value: result.body ?? '' });
+          setTemplateApplyError(null);
         })
-        .catch(() => setTemplateError('Could not apply the template.'));
+        .catch(() => setTemplateApplyError('Could not apply the template.'));
     },
     [props.onRenderEmailTemplate]
   );
@@ -1807,6 +1813,23 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
       {aiError && (
         <MessageBar intent="warning">
           <MessageBarBody>{aiError}</MessageBarBody>
+        </MessageBar>
+      )}
+
+      {templateApplyError && (
+        <MessageBar intent="warning">
+          <MessageBarBody>{templateApplyError}</MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button
+                appearance="transparent"
+                size="small"
+                aria-label="Dismiss"
+                icon={<Dismiss16Regular />}
+                onClick={() => setTemplateApplyError(null)}
+              />
+            }
+          />
         </MessageBar>
       )}
 

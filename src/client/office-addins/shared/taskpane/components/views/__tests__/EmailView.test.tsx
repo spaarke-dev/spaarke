@@ -393,7 +393,10 @@ describe('templates and AI draft', () => {
   });
 
   it('a guest without template access (403) sees no templates and no error — and Send still works', async () => {
-    routeFetch({ '/api/communications/templates': async () => fakeResponse(403, { title: 'Forbidden' }) });
+    routeFetch({
+      '/api/communications/templates': async () =>
+        fakeResponse(403, { title: 'Forbidden', extensions: { code: 'TEMPLATE_LIST_FORBIDDEN' } }),
+    });
     renderView();
     await screen.findByRole('region', { name: 'Email composer' });
 
@@ -407,6 +410,21 @@ describe('templates and AI draft', () => {
     addToRecipient('jane@acme.test');
     await clickSend();
     expect(await screen.findByText('Email sent')).toBeInTheDocument();
+  });
+
+  it('a caller-lookup outage (503 TEMPLATE_LIST_UNAVAILABLE) says it could not load — it is not "no templates"', async () => {
+    routeFetch({
+      '/api/communications/templates': async () =>
+        fakeResponse(503, { title: 'Service Unavailable', extensions: { code: 'TEMPLATE_LIST_UNAVAILABLE' } }),
+    });
+    renderView();
+    await screen.findByRole('region', { name: 'Email composer' });
+
+    await openTemplates();
+
+    expect(await screen.findByRole('menuitem', { name: 'Could not load templates.' })).toBeInTheDocument();
+    expect(screen.queryByText('No templates available')).not.toBeInTheDocument();
+    expectNoSendBanner();
   });
 
   it('a template list that gets no response raises no send banner (the picker says it could not load)', async () => {
@@ -448,6 +466,8 @@ describe('templates and AI draft', () => {
     });
     expectNoSendBanner();
     expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('Master Agreement');
+    // The failure is still visible to the user, outside the (closed) menu: a bar, not a send banner (PR #3827 review).
+    expect(await screen.findByText('Could not apply the template.')).toBeInTheDocument();
   });
 
   it('an AI draft that gets no response raises no send banner', async () => {
