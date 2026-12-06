@@ -34,15 +34,21 @@ The Legal AI Accelerator (accelerator-r1, and accelerator-claude-r2's v1 kit) is
 
 None of the tiers uses a Spaarke server, and the review runs inside the skill. Uploads to the dev tenant still follow R1–R8 and need a register row first. It may own its orchestration, storage and packaging. It must not own a copy of these five things; source: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §5.1, PR #3665, commit `ca14c5af89`. Firm floors are not enforced in this edition. That describes the edition; its outputs carry **no disclaimer**, only the accelerator's existing provenance line naming the playbook applied (owner amendment 2026-12-04, as relayed by acclerator-r1; §5.1 commit `64914bb264`).
 
-| # | Single-sourced item | Status (2026-12-04) |
-|---|---|---|
-| 1 | The NDA standard (D2, Mutual v1.2), one file both editions build from | Check to build: consolidation-r1, Phase 2b (D7-1). Content: intake-r1 |
-| 2 | The deterministic engines: `src/accelerators` is the one source, and intake's engine job is built from it | Check to build: consolidation-r1, Phase 2b (D7-2). Content: accelerator-r1; intake-r1 agrees its image build |
-| 3 | The positions schema and topic ids, so a profile file imports into Spaarke (the upgrade path) | Check to build: consolidation-r1, Phase 2b (D7-3), **after** the positions schema from specialist Phase 1. Content: specialist-legal-agents-r1 |
-| 4 | The review rules: skill review text and the `agreement-edit-plan` Action prompt come from one source, or a drift check fails | Check to build: consolidation-r1, Phase 2b (D7-4). Content: intake-r1 (the prompt), accelerator-r1 (the skill text) |
-| 5 | The package rules: same skill names, `scripts/quality/check-copilot-packages.py` on every build | **Enforced** since #3592 |
+| # | Single-sourced item | Status (2026-12-04) | In flight (2026-12-06) |
+|---|---|---|---|
+| 1 | The NDA standard (D2, Mutual v1.2), one file both editions build from | Check to build: consolidation-r1, Phase 2b (D7-1). Content: intake-r1 | Accelerator RC1 (notice 2026-12-06): Mutual **v1.3** (24 topics, 20 with model language, 4 `n/a`) and new one-sided baselines **Receiving v1.0** and **Disclosing v1.0**. Proposed order: (1) accelerator cleanup PR; (2) content PR adds the new files and keeps v1.2; (3) BFF PR moves its pin to v1.3; (4) accelerator deletes v1.2. Waiting on intake and specialist. **Gap:** the existing test (`AgreementEditPlanPinnedStandardContractTests`) compares the BFF pin with the v1.2 file *by name*, so from step 2 to step 3 the accelerator ships v1.3 while the server reviews against v1.2 and nothing fails. The server has no Receiving/Disclosing selection: build it, or record it as a known difference between the editions |
+| 2 | The deterministic engines: `src/accelerators` is the one source, and intake's engine job is built from it | Check to build: consolidation-r1, Phase 2b (D7-2). Content: accelerator-r1; intake-r1 agrees its image build | RC1: additive only. `playbook_parse.py` reads `Model language: n/a` as "no clause by design" (optional `model_language_na`); new `--check-plan` mode. `ooxml_redline.py`, `check_outputs.py` and `edit-plan.schema.json` unchanged. Intake's image picks them up at its next build |
+| 3 | The positions schema and topic ids, so a profile file imports into Spaarke (the upgrade path) | Check to build: consolidation-r1, Phase 2b (D7-3), **after** the positions schema from specialist Phase 1. Content: specialist-legal-agents-r1 | RC1: topic ids unchanged; optional `model_language_na` only. Receiving covers 20 of 24 topics by design |
+| 4 | The review rules: skill review text and the `agreement-edit-plan` Action prompt come from one source, or a drift check fails | Check to build: consolidation-r1, Phase 2b (D7-4). Content: intake-r1 (the prompt), accelerator-r1 (the skill text) | Known server gaps: (a) the #3536 fallback rule; (b) house positions (accelerator PR #3694). RC1 adds four skill rules the Action prompt should match: model language inserted word for word, with only party role names changed to the agreement's defined terms; `n/a` means no clause; no disclaimers; the parser, not prose, writes the shipped baseline's provenance line |
+| 5 | The package rules: same skill names, `scripts/quality/check-copilot-packages.py` on every build | **Enforced** since #3592 | RC1 renames the plugin `spaarke-nda-mvp` → `spaarke-nda`, new app id `622bf89e-afd3-5a07-bc95-c3dbb235a77c`. The build marks it NOT UPLOADABLE until it has a register row. No tenant upload planned (UAT uses skill folders); a row comes first |
 
-**Checks 1–4: built by spaarke-ai-platform-consolidation-r1** (owner, "Yes, consolidation", 2026-12-04, relayed by specialist-legal-agents-r1). Each ships with must-fire and must-not-fire controls. The content stays with its owners. This project reports drift it sees to the owning sessions and the owner.
+**Checks 1–4: built by spaarke-ai-platform-consolidation-r1** (owner, "Yes, consolidation", 2026-12-04, relayed by specialist-legal-agents-r1). Each ships with must-fire and must-not-fire controls. The content stays with its owners. This project reports drift it sees to the owning sessions and the owner. Changes to any of the five go through the shared-change notice (`README.md`).
+
+### Shared-change notices received
+
+| Date | From | Notice | Items | Status |
+|---|---|---|---|---|
+| 2026-12-06 | acclerator-r1 | `projects/spaarke-legal-ai-accelerator-r1/notes/shared-change-notice-rc1-2026-12-06.md` (`d7c7984e50`, branch `work/spaarke-legal-ai-accelerator-r1`) | D7-1 to D7-5 | Waiting on intake-r1 and specialist replies to the order; nothing on master yet |
 
 ## Notified (2026-11-23)
 
