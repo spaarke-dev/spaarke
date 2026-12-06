@@ -219,6 +219,72 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
             p.Kind == ExternalDataService.DocumentParentKind.ServiceRequest && p.Id == IntakeRunTestBed.RequestId);
     }
 
+    // Issue #3519: the requester's document list was cut short at its row cap and one released output is past it. The visible id is kept,
+    // the dropped one is not named, and the run says so instead of silently showing fewer outputs.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_AndAnOutputIsPastTheCap_SaysOutputsMayBeIncomplete()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)]; // the other output is past the cap
+        _data.Truncated = true;
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        text.Should().NotContain(PastTheCapDocumentId.ToString());
+        var run = body!["runs"]!.AsArray().Single()!.AsObject();
+        run["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+        run.Select(p => p.Key).Should().BeEquivalentTo(
+            "runId", "status", "currentStage", "stages", "createdOn", "completedOn", "outputDocumentIds", "outputsMayBeIncomplete");
+
+        // One log line, ids and counts only (ADR-015).
+        var logged = bed.Run.Logs.AllText();
+        logged.Should().Contain("outputsMayBeIncomplete").And.Contain(IntakeRunTestBed.RequestId.ToString());
+        logged.Should().NotContain(PastTheCapDocumentId.ToString()).And.NotContain(IntakeRunTestBed.SecretDocumentText);
+    }
+
+    // Must-not-fire: a complete list (not truncated) drops an unlisted id as before, with no new field on the wire.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsComplete_AnUnlistedOutputIsDropped_WithNoIncompleteField()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        text.Should().NotContain("outputsMayBeIncomplete");
+        bed.Run.Logs.AllText().Should().NotContain("outputsMayBeIncomplete");
+    }
+
+    // Must-not-fire: a truncated list that still shows every released output lost nothing, so the run is not marked.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_ButEveryOutputIsListed_HasNoIncompleteField()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId), Document(PastTheCapDocumentId)];
+        _data.Truncated = true;
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().BeEquivalentTo([IntakeRunTestBed.OutputDocumentId, PastTheCapDocumentId]);
+        text.Should().NotContain("outputsMayBeIncomplete");
+    }
+
+    private static readonly Guid PastTheCapDocumentId = Guid.Parse("02400000-0000-4000-8000-0000000000d9");
+
+    /// <summary>An approved run that released two outputs: the harness's one and <see cref="PastTheCapDocumentId"/>.</summary>
+    private static async Task<IntakeApprovalTestBed> ApprovedWithTwoOutputsAsync()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.AddOutputDocument(bed.RunId, "issue-3519-second-output", PastTheCapDocumentId);
+        bed.Run.Approve(bed.RunId);
+        return bed;
+    }
+
     // Review 2 F4: the document list's own workforce ceiling (Read on the request and on sprk_document) applies to the output ids too.
     [Fact]
     public async Task GetRuns_OnceApproved_AWorkforceRoleWithoutDocumentRead_SeesNoOutputIds()
@@ -430,6 +496,9 @@ internal sealed class RunStatusDocumentData : ExternalDataService
     /// <summary>The rows the list query returns for the request.</summary>
     public IReadOnlyList<ExternalDocumentDto> Documents { get; set; } = [];
 
+    /// <summary>Issue #3519: the list query stopped at its row cap (<see cref="ExternalCollectionResponse{T}.Truncated"/>).</summary>
+    public bool Truncated { get; set; }
+
     public int DocumentListCalls => Volatile.Read(ref _documentListCalls);
 
     public ConcurrentQueue<(DocumentParentKind Kind, Guid Id)> ListedParents { get; } = new();
@@ -488,7 +557,7 @@ internal sealed class RunStatusDocumentData : ExternalDataService
     {
         Interlocked.Increment(ref _documentListCalls);
         ListedParents.Enqueue((parentKind, parentId));
-        return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto> { Value = Documents });
+        return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto> { Value = Documents, Truncated = Truncated });
     }
 
     private sealed class NoCredential : TokenCredential

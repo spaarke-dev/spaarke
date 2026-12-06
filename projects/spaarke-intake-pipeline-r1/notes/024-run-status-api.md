@@ -90,7 +90,7 @@ How each item is met:
    - The route-family theory has the route's two rows.
    - The owner-prerequisite table in the test fixture gains the processing-job Read.
 
-Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed).
+Known limit: an output document beyond the document list's row cap is not shown (the list is cut short, so it is dropped, not guessed). Since #3519 the drop is no longer silent: when the list was truncated and a run lost a released id, that run carries `outputsMayBeIncomplete: true` (a per-run boolean beside `outputDocumentIds`, omitted from the JSON when false; never set by the internal route) and one Information log line gives the request id and counts.
 
 ## Review 2 follow-ups
 

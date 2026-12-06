@@ -746,29 +746,38 @@ public static class ExternalProjectDataEndpoints
     /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
     /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
     /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// Issue #3519: the result also says whether the list was cut short at its row cap (<see cref="ExternalCollectionResponse{T}.Truncated"/>),
+    /// so a caller does not read an id past the cap as one the list would not show.
     /// </summary>
-    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+    internal static async Task<ListedDocumentIds?> ListedDocumentIdsAsync(
         ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
         ExternalModuleRegistry modules, IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, ILogger logger,
         CancellationToken ct)
     {
         // Review 2 F4: the list route's ceiling first — a caller the list would refuse (403) sees none of its ids here either.
         if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, ReadCeiling(parentKind), ct))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
             caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
         if (upstreamFault is not null)
             return null;
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
-        return documents.Value
-            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
-            .Where(id => id != Guid.Empty)
-            .ToHashSet();
+        return new ListedDocumentIds(
+            documents.Value
+                .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .ToHashSet(),
+            documents.Truncated);
     }
+
+    /// <summary>The ids <see cref="ListedDocumentIdsAsync"/> found, and whether the list they came from was cut short (issue #3519).</summary>
+    /// <param name="Ids">The ids the caller's own document list returned.</param>
+    /// <param name="Truncated">The list stopped at its row cap (or a later page failed), so it may hold more than <paramref name="Ids"/>.</param>
+    internal sealed record ListedDocumentIds(IReadOnlySet<Guid> Ids, bool Truncated);
 
     /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
     /// route and <see cref="ListedDocumentIdsAsync"/> read one definition.</summary>

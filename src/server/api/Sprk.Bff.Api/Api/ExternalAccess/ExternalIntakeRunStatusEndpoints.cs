@@ -11,7 +11,8 @@
 // Another contact, no contact, an unknown id, a refusal that could not be decided and any read fault are all the same 404
 // INTAKE_REQUEST_NOT_FOUND with no data. The handler is the internal route's (IntakeRunStatusEndpoints.ReadAsync): the same closed DTO,
 // 503 INTAKE_STATUS_UNAVAILABLE for a read fault after authorization. Output document ids are only those the requester's own
-// GET /servicerequests/{id}/documents would list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync; uac-r2 ruling item 3).
+// GET /servicerequests/{id}/documents would list (ExternalProjectDataEndpoints.ListedDocumentIdsAsync; uac-r2 ruling item 3). When that
+// list is cut short at its row cap, a run that lost an id says outputsMayBeIncomplete: true (issue #3519), never a silent drop.
 //
 // Workforce ceiling (uac-r2 ruling (a)): ReadServiceRequestRuns, Read on sprk_servicerequest and on sprk_processingjob, this route only.
 //
@@ -44,7 +45,9 @@ public static class ExternalIntakeRunStatusEndpoints
             .WithSummary("The intake runs of the caller's own service request, with their stages and statuses")
             .WithDescription(
                 "The request's intake stage and every intake run (oldest first) with its status, current stage, the ten stages " +
-                "(name, status, time) and its created and completed times. Output document ids only once a run is approved or returned. " +
+                "(name, status, time) and its created and completed times. Output document ids only once a run is approved or returned, " +
+                "and only those the requester's own document list of the request would show; when that list was cut short at its row cap, a run " +
+                "that lost an output id carries outputsMayBeIncomplete: true (omitted otherwise). " +
                 "Only the request's requester (sprk_requestedby) may read it; anyone else, and an unknown id, gets 404 " +
                 "INTAKE_REQUEST_NOT_FOUND. 503 INTAKE_STATUS_UNAVAILABLE when the status could not be read.")
             .Produces<IntakeRequestRunStatusDto>(StatusCodes.Status200OK)
@@ -80,15 +83,19 @@ public static class ExternalIntakeRunStatusEndpoints
     /// <summary>
     /// uac-r2 ruling item 3: the output ids a requester may see are the ids their own <c>GET /servicerequests/{id}/documents</c> would list
     /// (<see cref="ExternalProjectDataEndpoints.ListedDocumentIdsAsync"/>: that route's workforce ceiling, parent check, query and invoice rule). A check that
-    /// could not be made throws, so the route answers 503 rather than a partial list.
+    /// could not be made throws, so the route answers 503 rather than a partial list. Issue #3519: when that list was cut short at its row cap,
+    /// the filter says so, and a run that lost an output id is marked <c>outputsMayBeIncomplete</c> instead of silently showing fewer outputs.
     /// </summary>
-    private static async Task<IReadOnlySet<Guid>> ListedOutputsAsync(
+    private static async Task<IntakeOutputFilterResult> ListedOutputsAsync(
         Guid requestId, CallerPrincipal principal, ExternalDataService data, ExternalModuleRegistry modules,
-        IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, CancellationToken ct) =>
-        await ExternalProjectDataEndpoints.ListedDocumentIdsAsync(
+        IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, CancellationToken ct)
+    {
+        var listed = await ExternalProjectDataEndpoints.ListedDocumentIdsAsync(
                 ExternalDataService.DocumentParentKind.ServiceRequest, requestId, principal, data, modules, privileges, hideInvoices, data.Logger, ct)
             .ConfigureAwait(false)
-        ?? throw new ExternalDataService.DataverseUnavailableException("The request's documents could not be checked.");
+            ?? throw new ExternalDataService.DataverseUnavailableException("The request's documents could not be checked.");
+        return new IntakeOutputFilterResult(listed.Ids, listed.Truncated);
+    }
 
     /// <summary>
     /// Whether <paramref name="principal"/> is the requester of service request <paramref name="id"/>: Read from the servicerequests

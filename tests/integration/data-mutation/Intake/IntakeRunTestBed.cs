@@ -251,6 +251,16 @@ internal sealed class IntakeRunTestBed
         Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
     }
 
+    /// <summary>Issue #3519: the run's persisted outputs gain one more released document (by role), so a run can release two output ids.</summary>
+    public void AddOutputDocument(Guid runId, string role, Guid documentId)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var outputs = state.Outputs!;
+        state.Outputs = outputs with { DocumentIdsByRole = new Dictionary<string, Guid>(outputs.DocumentIdsByRole) { [role] = documentId } };
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
     private static Entity Clone(Entity row, params (string Column, object Value)[] set)
     {
         var copy = new Entity(row.LogicalName, row.Id);
