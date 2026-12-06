@@ -13,12 +13,16 @@ import tempfile
 import time
 import unittest
 
+from lxml import etree
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import check_outputs  # noqa: E402
 import markup_reader as mr  # noqa: E402
 import ooxml_redline  # noqa: E402
+import segment_clauses  # noqa: E402
 import docx_fixtures as fx  # noqa: E402
 from docx_fixtures import P, R, INS, DEL, REV  # noqa: E402
 
@@ -538,6 +542,68 @@ class TextMarkup(Base):
             self.assertIn("limit", self.refused(self.text("1. A. [-long enough-]\n", "big.md")))
         finally:
             mr.MAX_TEXT_BYTES = saved
+
+
+class EngineViews(Base):
+    """#3783: the reader's original/accepted indexes and clauses are those segment_clauses gives on
+    check_outputs.reject_all / ooxml_redline.accept_all output (the documents a re-review reads)."""
+
+    @staticmethod
+    def mark(tag, rid):
+        return '<w:pPr><w:rPr><w:%s w:id="%s" %s/></w:rPr></w:pPr>' % (tag, rid, REV)
+
+    def write_view(self, root, name):
+        body = root.find(fx.q("body"))
+        xml = "".join(etree.tostring(ch, encoding=str) for ch in body if ch.tag != fx.q("sectPr"))
+        return fx.build_raw(self.path(name), xml)
+
+    def test_indexes_match_segment_on_accept_all_and_reject_all(self):
+        fees = R("2. Fees. Pay in thirty days.")
+        tbl = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
+               '<w:tr><w:tc>' + P(R("Row kept")) + '</w:tc></w:tr>'
+               '<w:tr><w:trPr><w:ins w:id="40" ' + REV + '/></w:trPr><w:tc>' + P(INS("Row inserted", 41)) + '</w:tc></w:tr>'
+               '<w:tr><w:trPr><w:del w:id="42" ' + REV + '/></w:trPr><w:tc>' + P(DEL("Row deleted", 43)) + '</w:tc></w:tr>'
+               '</w:tbl>')
+        body = (P(R("1. Scope. The services."))
+                + P('<w:moveFromRangeStart w:id="2" w:name="m1" %s/><w:moveFrom w:id="3" %s>%s</w:moveFrom>'
+                    '<w:moveFromRangeEnd w:id="2"/>' % (REV, REV, fees), ppr=self.mark("moveFrom", 1))
+                + P(R("3. Term. One year"), ppr=self.mark("del", 4)) + P(R(" from signing."))
+                + P(INS("4. Audit. Customer may audit.", 6), ppr=self.mark("ins", 5))
+                + P(R("5. Law. New York."), ppr=self.mark("ins", 7)) + P(R(" Courts of New York."))
+                + tbl
+                + P('<w:moveToRangeStart w:id="9" w:name="m1" %s/><w:moveTo w:id="10" %s>%s</w:moveTo>'
+                    '<w:moveToRangeEnd w:id="9"/>' % (REV, REV, fees), ppr=self.mark("moveTo", 8))
+                + P(DEL("7. Deleted. Gone.", 12), ppr=self.mark("del", 11)) + P(R("9. Signatures.")))
+        red = self.raw(body)
+        out = self.read(red)
+        views = {
+            "accepted": ooxml_redline.accept_all(fx.document_root(red)),
+            "original": check_outputs.reject_all(fx.document_root(red)),
+        }
+        self.assertEqual(check_outputs.para_texts(views["accepted"]),
+                         ["1. Scope. The services.", "3. Term. One year from signing.", "4. Audit. Customer may audit.",
+                          "5. Law. New York.", " Courts of New York.", "Row kept", "Row inserted",
+                          "2. Fees. Pay in thirty days.", "9. Signatures."])
+        self.assertEqual(check_outputs.para_texts(views["original"]),
+                         ["1. Scope. The services.", "2. Fees. Pay in thirty days.", "3. Term. One year", " from signing.",
+                          "5. Law. New York. Courts of New York.", "Row kept", "Row deleted", "7. Deleted. Gone.",
+                          "9. Signatures."])
+        self.assertEqual(len(out["paragraphs"]), 8)  # every marked paragraph and both changed rows
+        for view, index, clause in (("accepted", "accepted_index", "accepted_clause"),
+                                    ("original", "original_index", "clause")):
+            seg = segment_clauses.segment(self.write_view(views[view], view + ".docx"))
+            texts = check_outputs.para_texts(views[view])
+            numbers, current, by_index = [], None, {s["index"]: s for s in seg["sections"]}
+            for i in range(seg["paragraphs"]):
+                current = by_index[i]["number"] if i in by_index and by_index[i]["number"] else current
+                numbers.append(current)
+            for p in out["paragraphs"]:
+                with self.subTest(view=view, paragraph=p["index"]):
+                    if p[index] is None:
+                        self.assertEqual(p[view].strip(), "")  # not in the view: nothing of it is left there
+                        continue
+                    self.assertIn(p[view], texts[p[index]])
+                    self.assertEqual(p[clause], numbers[p[index]])
 
 
 class Contract(Base):
