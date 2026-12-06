@@ -1036,9 +1036,9 @@ The default team of the business unit every flagged external user sits in (`busi
 flagged users work only in the partner SPA, which reads through the BFF app-only. The same helper treats it exactly like the
 ontology writer's unit in every script above (and the access-marker, thread-flag, ebilling and Direct-message scripts): never
 added, never demanded, a `FAIL` row in every mode when it IS on a profile (remove it by hand), and two units with the name
-stop the script. **H7b does not skip it yet:** S11/S16 still add every default team but the ontology writer unit's, so on a
+stop the script. **H7b does not skip it yet (#3780):** S11/S16 still add every default team but the ontology writer unit's, so on a
 stamp where the External Collaborators unit exists before H7b runs, remove its team from `Spaarke BFF-Managed Field Readers`
-and `Spaarke Identity Link Readers` by hand afterwards (the scripts' `-Verify` then passes).
+and `Spaarke Identity Link Readers` by hand afterwards (the scripts' `-Verify` then passes; H7b's own verify reports the team missing until #3780 lands).
 
 ```powershell
 .\scripts\Set-ContactIdentityBindingSchema.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com `

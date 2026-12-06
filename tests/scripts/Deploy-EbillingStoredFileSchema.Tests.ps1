@@ -180,12 +180,12 @@ Describe 'Test-ProfilePreconditions (the reader profile is checked against the n
     }
     It 'does NOT fail on an extra business unit whose default team lacks the profile, and names it in one INFO line (must-not-fire)' {
         $ReaderBusinessUnits = $DefaultReaderBusinessUnits
-        Set-PreflightWorld (@($DefaultReaderBusinessUnits) + 'External Collaborators') $DefaultReaderBusinessUnits
+        Set-PreflightWorld (@($DefaultReaderBusinessUnits) + 'Partner Unit') $DefaultReaderBusinessUnits
         { Test-ProfilePreconditions } | Should Not Throw
         $info = @($script:Reports | Where-Object { $_[0] -eq 'INFO' -and $_[1] -notmatch 'reserved business units' })
         $info.Count | Should Be 1
-        $info[0][1] | Should Match "'External Collaborators'"
-        @($script:Reports | Where-Object { $_[1] -match 'External Collaborators' -and $_[0] -eq 'OK' }).Count | Should Be 0
+        $info[0][1] | Should Match "'Partner Unit'"
+        @($script:Reports | Where-Object { $_[1] -match 'Partner Unit' -and $_[0] -eq 'OK' }).Count | Should Be 0
     }
     It 'escalates when a named business unit has no default team (a misspelt name must not pass silently) (must-fire)' {
         $ReaderBusinessUnits = @($DefaultReaderBusinessUnits) + 'Spaarke Dvo 1'
