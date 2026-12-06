@@ -28,7 +28,9 @@ import tempfile
 import time
 
 REFRESH_AFTER_SECONDS = 30 * 60
-DEFAULT_CACHE = os.path.join(tempfile.gettempdir(), "spaarke-quality-alerts.json")
+# -v2: the cache now carries `prs` and `claimedAt`. The ~290 worktrees each run their own copy of this hook, and a
+# copy from before that change would overwrite a shared file without them; its own name keeps them apart.
+DEFAULT_CACHE = os.path.join(tempfile.gettempdir(), "spaarke-quality-alerts-v2.json")
 CLAIM_MARKER = "<!-- quality-alert-claim -->"
 CLAIM_FRESH_SECONDS = 24 * 60 * 60
 
