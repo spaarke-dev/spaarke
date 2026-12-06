@@ -286,7 +286,8 @@ public sealed class TsconfigStrictnessCensusTests
         var tracked = TryGitLsFiles();
         if (tracked is not null)
         {
-            return tracked.Where(IsCensusPath).ToList();
+            // Distinct: during a merge conflict `git ls-files` lists a conflicted path once per stage.
+            return tracked.Where(IsCensusPath).Distinct(StringComparer.Ordinal).ToList();
         }
 
         var src = Path.Combine(SourceScan.RepoRoot, "src");
@@ -370,20 +371,11 @@ public sealed class TsconfigStrictnessCensusTests
         Assert.Contains(results, r => r.Path.StartsWith("src/solutions/", StringComparison.Ordinal));
         Assert.Contains(results, r => r.Path.EndsWith("/tsconfig.node.json", StringComparison.Ordinal));
         Assert.Contains(results, r => r.State == StrictState.Strict);
-    }
 
-    [Fact(DisplayName = "Census report: prints total / strict / non-strict / unknown / baseline counts")]
-    public void RealTree_CensusReport()
-    {
-        var results = RealResults();
-        var baseline = RealBaseline(out _);
-        var strict = results.Count(r => r.State == StrictState.Strict);
-        var nonStrict = results.Count(r => r.State == StrictState.NonStrict);
-        var unknown = results.Count(r => r.State == StrictState.Unknown);
-
-        // Visible with: dotnet test --logger "console;verbosity=detailed". The ratchet itself is asserted above.
-        Console.WriteLine($"tsconfig census: total={results.Count} strict={strict} non-strict={nonStrict} unknown={unknown} baseline={baseline.Count}");
-        Assert.Equal(results.Count, strict + nonStrict + unknown);
+        // Visible with: dotnet test --logger "console;verbosity=detailed".
+        Console.WriteLine(
+            $"tsconfig census: total={results.Count} strict={results.Count(r => r.State == StrictState.Strict)} "
+            + $"non-strict={results.Count(r => r.State == StrictState.NonStrict)} unknown={results.Count(r => r.State == StrictState.Unknown)}");
     }
 
     // ── Controls (in-memory fixtures; never real repo files) ──────────────────────────────────
@@ -520,6 +512,23 @@ public sealed class TsconfigStrictnessCensusTests
         var results = Classify(["src/app/tsconfig.json", "src/app/tsconfig.child.json"], read);
 
         Assert.All(results, r => Assert.Equal(StrictState.Strict, r.State));
+    }
+
+    [Theory(DisplayName = "Control (must fire): shapes that look strict but are not")]
+    [InlineData("an extends array whose last entry is loose", """{ "extends": ["../b/strict.json", "../b/loose.json"] }""")]
+    [InlineData("strict at the top level, outside compilerOptions", """{ "strict": true }""")]
+    [InlineData("strict given as the string \"true\"", """{ "compilerOptions": { "strict": "true" } }""")]
+    public void Control_LooksStrictButIsNot_Fires(string shape, string content)
+    {
+        var read = Files(
+            ("src/b/loose.json", """{ "compilerOptions": { "strict": false } }"""),
+            ("src/b/strict.json", """{ "compilerOptions": { "strict": true } }"""),
+            ("src/app/tsconfig.json", content));
+
+        var results = Classify(["src/app/tsconfig.json"], read);
+
+        Assert.True(results[0].State == StrictState.NonStrict, $"{shape}: expected non-strict, got {results[0].State}");
+        Assert.Single(Evaluate(results, Baseline()).NewlyNonStrict);
     }
 
     [Fact(DisplayName = "Control (must not fire): baselined non-strict configs are accepted")]
