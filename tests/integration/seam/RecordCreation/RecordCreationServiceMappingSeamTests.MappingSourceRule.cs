@@ -441,6 +441,81 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         outcome.MappingWarnings.Should().ContainSingle().Which.Detail.Should().Be(RecordCreationService.MappingSourceSecureStripped);
     }
 
+    private const string EventPrivilegesPath = "EntityDefinitions(LogicalName='sprk_event')?$select=LogicalName,Privileges";
+
+    [Theory]
+    [InlineData(true, "it could not be checked")]
+    [InlineData(false, "it could not be checked")]
+    public async Task MappingSourceRule_Strip_WhenTheReFilledDefaultsCheckFaultsOrIsRefused_EveryReFilledDefaultIsDropped_NamedOnce(
+        bool faults, string why)
+    {
+        // Step 5 reads the event's privilege names once (its memo); the re-fill's checks read them again. From that second read
+        // on the read faults (thrown) or fails (503), so the re-fill's check as a whole faults or refuses: every re-filled
+        // default is dropped, each named once, and the stripped row is created.
+        MatterToEventProfile();
+        _forcedOwnerTeam = Directory.ChildTeam;
+        var privilegeReads = 0;
+        if (faults)
+            _user.ThrowOn = path => path == EventPrivilegesPath && ++privilegeReads > 1 ? new TimeoutException("scripted fault") : null;
+        else
+        {
+            _user.FailOn = path => path == EventPrivilegesPath && ++privilegeReads > 1 ? Busy : null;
+        }
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter) with
+            {
+                PostMappingDefaults = new Dictionary<string, object?>
+                {
+                    ["sprk_assignedto"] = new Microsoft.Xrm.Sdk.EntityReference("contact", CallersContact),
+                    ["sprk_description"] = "The adapter's own description",
+                },
+            },
+            AsCaller(), CancellationToken.None);
+
+        privilegeReads.Should().BeGreaterThan(1, "the re-fill's checks were asked");
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields.Should().NotContainKey("sprk_AssignedTo@odata.bind").And.NotContainKey("sprk_description")
+            .And.NotContainKey("sprk_location");
+        StringOf(fields, "sprk_eventname").Should().Be("Hearing");
+        outcome.MappingWarnings.Should().Contain(w => w.Detail == RecordCreationService.MappingSourceSecureStripped);
+        var dropped = outcome.MappingWarnings.Where(w => w.Code == RecordCreationWarning.DefaultValueDroppedCode).ToArray();
+        dropped.Select(w => w.Column).Should().BeEquivalentTo(["sprk_assignedto", "sprk_description"], "one warning per re-filled default");
+        dropped.Should().OnlyContain(w => w.Detail.EndsWith(why + ".", StringComparison.Ordinal));
+        outcome.MappingWarnings.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task MappingSourceRule_Strip_ADisplacedDefaultThatWouldFileTheRow_IsNotFilledAgain_AndIsNamed()
+    {
+        // The mapped assignee (a contact) does not file the row; the adapter's default for the same column names a matter, which
+        // would. The owner and filing were decided without it, so it is not filled again: dropped, named as a default.
+        MatterToEventProfile();
+        _forcedOwnerTeam = Directory.ChildTeam;
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter) with
+            {
+                PostMappingDefaults = new Dictionary<string, object?>
+                {
+                    ["sprk_assignedto"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", OrdinaryMatter),
+                },
+            },
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields.Should().NotContainKey("sprk_AssignedTo@odata.bind");
+        StringOf(fields, "sprk_RegardingMatter@odata.bind").Should().Be($"/sprk_matters({SecureMatter:D})", "the filing is unchanged");
+        Owner(fields).Should().Be(Directory.ChildTeam);
+        var dropped = outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.DefaultValueDroppedCode).Subject;
+        dropped.Column.Should().Be("sprk_assignedto");
+        dropped.Detail.Should().Be("The default value for 'sprk_assignedto' was not written: it would file the record after its owner was decided.")
+            .And.NotContain(OrdinaryMatter.ToString("D"));
+        outcome.MappingWarnings.Should().HaveCount(2);
+    }
+
     // ── Fix round 6: no Secure Record setup is not "cannot be told" ──────────────────────────────────────────────────
 
     /// <summary>The ordinary matter as a source owned by an ordinary team (every row is team-owned), unflagged.</summary>

@@ -854,6 +854,9 @@ internal sealed partial class RecordCreationService
             IReadOnlySet<string> defaultColumns, DisplacedDefaults displaced, List<RecordCreationWarning> warnings, string noun,
             CancellationToken ct)
     {
+        // Known limit (DI-024): a copied default (RecordTableRules.CopiedDefaultsFor, a ServerDefault with CopiedFrom) is decided
+        // once, at step 3½, on the row as mapped. A CopiedFrom target is not copied again from a source column this re-fill fills:
+        // a target whose source was a removed mapped value is removed with it and stays unset.
         var candidates = displaced.Defaults
             .Where(kv => removed.Contains(kv.Key) && !defaultColumns.Contains(kv.Key))
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
@@ -903,8 +906,16 @@ internal sealed partial class RecordCreationService
             // What the refused or faulted check had said about single values no longer applies: each re-filled default is
             // named once, and the row is the stripped row, which step 5 already checked.
             warnings.RemoveRange(warningsBeforeCheck, warnings.Count - warningsBeforeCheck);
+            // As step 5 words a single value's drop: a Dataverse failure or fault is "could not be checked", never "not permitted".
+            var why = checkedRow.Refusal switch
+            {
+                { ClientFailure: not null } or { Kind: RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream }
+                    => CouldNotBeChecked,
+                { Kind: RecordCreationRefusalKind.Invalid } => CannotTakeValue, // the row with them could not be mapped (RemapAsync)
+                _ => NotPermitted,
+            };
             foreach (var column in filled.Values.Keys)
-                warnings.Add(Dropped(column, checkedRow.Refusal?.Kind == RecordCreationRefusalKind.Unavailable ? CouldNotBeChecked : NotPermitted, withRefilled));
+                warnings.Add(Dropped(column, why, withRefilled));
             return (stripped, kept, withRefilled);
         }
 
