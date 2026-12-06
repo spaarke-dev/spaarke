@@ -604,6 +604,14 @@ public static class CommunicationModule
         // unconditionally (the resolver and restamper in AddDataverseMetadataServices, the reconciler in ExternalAccessModule, the
         // app-only IGenericEntityService in GraphModule, the index enqueuer in AnalysisServicesModule).
         services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
+
+        // spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j) — the safety net behind the mirror: every 2 minutes it retries
+        // EVERY communication that carries the mirror's retry marker, whenever it was last modified, through the mirror's own
+        // marked-C entry (ADR-036 IScheduledJob, ADR-052 "BFF, schedule"). Registered ENABLED; EmailDocumentFilingAlignment:WritesEnabled=false
+        // makes it report only (the emergency stop). Beside the mirror it calls, so it exists wherever the mirror does
+        // (bff-extensions.md §F.1); it takes the Scoped mirror from a scope of its own per communication.
+        services.AddScheduledJob<EmailDocumentFilingAlignmentJob>(
+            EmailDocumentFilingAlignmentJob.DefaultCronSchedule, enabled: true);
     }
 
     /// <summary>

@@ -342,6 +342,71 @@ public sealed class EmailDocumentFilingMirror
         };
     }
 
+    /// <summary>How <see cref="RetryMarkedAsync"/> ended.</summary>
+    public enum MarkerRetryOutcome
+    {
+        /// <summary>The pass finished: nothing pending and no marker left on C (its marker was cleared, here or meanwhile).</summary>
+        Aligned,
+
+        /// <summary>A valid marker's documents are not all filed yet (a document could not be written, a write conflicted, or C
+        /// changed under the pass); the marker stays for the next run.</summary>
+        StillPending,
+
+        /// <summary>The marker is invalid, overflow or unreadable: nothing moved, the marker stays and an Error naming C was logged
+        /// (<see cref="Session"/> rule E).</summary>
+        InvalidMarker,
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j): the marked-C retry — a pass with NO person and NO write of C's
+    /// filing over a communication that carries a retry marker, whenever it was last modified. The session is the plain writer's
+    /// (<see cref="Begin"/> with a request that changes nothing, <see cref="Session.RefuseBeforeWriteAsync"/> over C as read now,
+    /// then <see cref="Session.AlignAsync"/>), so it runs under <see cref="NoPersonScope"/> with the marker's pending ids and gate
+    /// F1 (G-1, K-1, <see cref="Follows"/>, <see cref="PriorFiling"/>) applies unchanged: the marker's <c>prior</c> alone vouches
+    /// for no document — only a document the marker lists as pending, or one filed to exactly C's records, moves — and each
+    /// document is written through <see cref="AlignPassesAsync"/> and the per-document write every other pass uses (never a second
+    /// copy of it). An invalid or overflow marker moves nothing, keeps the marker and logs an Error naming C. The marker is cleared
+    /// only by <see cref="SettleMarkerAsync"/>'s conditional clear, after the pass's read-back shows nothing pending; a failed
+    /// alignment leaves it set. The only write of C itself is the one every alignment starts with (C's stored Access Permission,
+    /// refreshed from the filing it holds, <see cref="Session.AlignAsync"/>).
+    /// </summary>
+    /// <returns>How the retry ended. A communication that holds no marker now (cleared meanwhile) is
+    /// <see cref="MarkerRetryOutcome.Aligned"/>. Throws when C cannot be read (the caller counts it and tries again later).</returns>
+    public async Task<MarkerRetryOutcome> RetryMarkedAsync(Guid communicationId, CancellationToken ct)
+    {
+        var current = await ReadCurrentAsync(communicationId, ct).ConfigureAwait(false);
+        var held = EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn));
+        if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Absent)
+            return MarkerRetryOutcome.Aligned;
+
+        var session = Begin(new RecordReparent
+        {
+            EntityLogicalName = CommunicationTable,
+            RecordId = communicationId,
+            ParentChanges = new Dictionary<string, EntityReference?>(),
+            WhenUnfiled = UnfiledOwnership.KeepCreator,
+            SecureExitCaller = null,
+        });
+        if (await session.RefuseBeforeWriteAsync(current, ct).ConfigureAwait(false) is { } refused)
+        {
+            // No person is asked, so this is a fault the pass cannot recover from here; it stays marked.
+            _logger.LogWarning(
+                "Email-document mirror: the retry of communication {CommunicationId} was refused ({Code}); its marker stays.",
+                communicationId, refused.RefusalCode);
+            return MarkerRetryOutcome.StillPending;
+        }
+
+        // The retry's trigger is the marker, not a write of C's filing: K1 (Session.AlignAsync) aligns nothing for a row that
+        // carries no marker, and nothing about C's filing as read here changes.
+        session.ParentMoveWritten = true;
+        if (await session.AlignAsync().ConfigureAwait(false))
+            return MarkerRetryOutcome.Aligned;
+
+        return held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && !held.Overflow
+            ? MarkerRetryOutcome.StillPending
+            : MarkerRetryOutcome.InvalidMarker;
+    }
+
     /// <summary>What <see cref="AroundPlainWriteAsync"/> answers when it refused nothing (no owner decision is made).</summary>
     private static readonly RecordOwnerResolution PlainWriteDone =
         RecordOwnerResolution.Unchanged("a change to the communication's filing that is no re-file of its owner");
@@ -912,9 +977,13 @@ public sealed class EmailDocumentFilingMirror
         IEnumerable<EntityReference> prior = (pass.Prior?.References ?? []).Concat(pass.WrittenRecords).ToArray();
         var pending = pass.Pending;
         var version = pass.Version;
+        // Task 158 (condition l): `since` is when the marker was FIRST set. A pass over a marker C already holds (a retry that
+        // could not finish) keeps that time, so a marker the retry never clears ages past the retry window and is reported as
+        // stale; a first set is now.
+        var since = pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Since : DateTime.UtcNow;
         for (var attempt = 1; ; attempt++)
         {
-            var result = EmailDocumentFilingPendingMarker.Serialize(DateTime.UtcNow, prior, pending);
+            var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending);
             if (result.Value is null)
             {
                 _logger.LogCritical(
@@ -992,6 +1061,7 @@ public sealed class EmailDocumentFilingMirror
                 {
                     prior = prior.Concat(current.Prior).ToArray();
                     pending = current.Overflow || pending is null ? null : pending.Union(current.Pending).ToArray();
+                    since = since < current.Since ? since : current.Since;
                 }
 
                 continue;

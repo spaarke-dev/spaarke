@@ -7,9 +7,11 @@ namespace Spaarke.ArchTests;
 /// spaarkeai-word-add-in-r1 task 158 (uac-r2 binding condition a): the email-document mirror's session — <c>Begin</c>, then
 /// <c>RefuseBeforeWriteAsync</c> over C as read before the write, then the write with <c>ParentMoveAttempted</c> /
 /// <c>ParentMoveWritten</c>, then <c>AlignAsync</c> — is run in exactly two places: the re-file
-/// (<c>RecordOwnershipResolver.ReparentAsync</c>) and the plain writers' run (<c>EmailDocumentFilingMirror.AroundPlainWriteAsync</c>,
-/// which every other writer of a communication's filing calls). A session run anywhere else could align C's documents without
-/// C's filing before the write (uac-r2 gate F1 rule A), so this guard fails on any other call site.
+/// (<c>RecordOwnershipResolver.ReparentAsync</c>) and the mirror's own named entries (<see cref="AllowedMirrorEntries"/>: the plain
+/// writers' run <c>AroundPlainWriteAsync</c>, which every other writer of a communication's filing calls, and the marked-C retry
+/// <c>RetryMarkedAsync</c>, which the scheduled alignment job calls). A session run anywhere else could align C's documents without
+/// C's filing before the write (uac-r2 gate F1 rule A), so this guard fails on any other call site — in another file, or in
+/// another method of the mirror's file — and on a named entry that aligns without asking <c>RefuseBeforeWriteAsync</c> first.
 /// </summary>
 /// <remarks>
 /// <para><b>Signal.</b> Source scan of <c>src/server/**</c> (line comments stripped): any file that calls <c>.AlignAsync(</c>,
@@ -30,6 +32,12 @@ public class EmailDocumentFilingMirrorSessionGuardTests
         "src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs",
         "src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs",
     ];
+
+    /// <summary>
+    /// The methods of <c>EmailDocumentFilingMirror</c> that may start, flag or align a session (uac-r2 condition a: the allow-list
+    /// is of entries, not only of files). Each asks <c>RefuseBeforeWriteAsync</c> over C as read before aligning.
+    /// </summary>
+    internal static readonly string[] AllowedMirrorEntries = ["AroundPlainWriteAsync", "RetryMarkedAsync"];
 
     private static readonly Regex[] AnywherePatterns =
     [
@@ -59,6 +67,65 @@ public class EmailDocumentFilingMirrorSessionGuardTests
         }
 
         return hits;
+    }
+
+    /// <summary>A member declaration with a parameter list (a method), its name captured; properties and fields never match.</summary>
+    private static readonly Regex MethodDeclaration = new(
+        @"^[ \t]*(?:public|internal|private|protected)[ \t]+(?:(?:static|async|override|virtual|sealed)[ \t]+)*[\w<>\[\],.?() ]+?[ \t]+(\w+)[ \t]*(?:<[^>\n]*>)?[ \t]*\(",
+        RegexOptions.Compiled | RegexOptions.Multiline);
+
+    /// <summary>Each session call site in <paramref name="source"/> with the name of the method it sits in ("(none)": no method).</summary>
+    internal static IReadOnlyList<(string Method, string Hit)> SessionCallSitesByMethod(string source)
+    {
+        var code = SourceScan.CodeText(source.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n'));
+        var declarations = MethodDeclaration.Matches(code).Select(m => (m.Index, Name: m.Groups[1].Value)).ToList();
+        var hits = new List<(string, string)>();
+        foreach (var pattern in AnywherePatterns)
+        {
+            foreach (Match m in pattern.Matches(code))
+            {
+                var method = declarations.LastOrDefault(d => d.Index < m.Index).Name ?? "(none)";
+                hits.Add((method, $"line {SourceScan.LineOf(code, m.Index)}: {m.Value.Trim()}"));
+            }
+        }
+
+        return hits;
+    }
+
+    /// <summary>The text of method <paramref name="method"/> (comments stripped): from its declaration to the next one; empty when absent.</summary>
+    internal static string BodyOf(string source, string method)
+    {
+        var code = SourceScan.CodeText(source.Replace("\r", string.Empty, StringComparison.Ordinal).Split('\n'));
+        var declarations = MethodDeclaration.Matches(code).ToList();
+        var at = declarations.FindIndex(m => m.Groups[1].Value == method);
+        if (at < 0)
+            return string.Empty;
+
+        var end = at + 1 < declarations.Count ? declarations[at + 1].Index : code.Length;
+        return code[declarations[at].Index..end];
+    }
+
+    /// <summary>The problems with <paramref name="source"/> (the mirror's file): a session call site outside the named entries, or
+    /// an entry that aligns before it asks <c>RefuseBeforeWriteAsync</c> (or never does).</summary>
+    internal static IReadOnlyList<string> MirrorEntryProblemsIn(string source)
+    {
+        var problems = SessionCallSitesByMethod(source)
+            .Where(h => !AllowedMirrorEntries.Contains(h.Method, StringComparer.Ordinal))
+            .Select(h => $"{h.Method}: {h.Hit} is not in a named mirror entry ({string.Join(", ", AllowedMirrorEntries)})")
+            .ToList();
+
+        foreach (var entry in AllowedMirrorEntries)
+        {
+            var body = BodyOf(source, entry);
+            var refuse = body.IndexOf(".RefuseBeforeWriteAsync(", StringComparison.Ordinal);
+            var align = body.IndexOf(".AlignAsync(", StringComparison.Ordinal);
+            if (body.Length == 0)
+                problems.Add($"{entry}: the entry is not in the file (the allow-list is stale).");
+            else if (refuse < 0 || align < 0 || refuse > align)
+                problems.Add($"{entry}: must call .RefuseBeforeWriteAsync( before .AlignAsync( (uac-r2 condition a).");
+        }
+
+        return problems;
     }
 
     private static string Normalized(string relative) => relative.Replace('\\', '/');
@@ -95,6 +162,85 @@ public class EmailDocumentFilingMirrorSessionGuardTests
                 $"{allowed} no longer aligns a session: the guard lost its signal.");
             Assert.Contains(".RefuseBeforeWriteAsync(", SourceScan.CodeText(source.Split('\n')), StringComparison.Ordinal);
         }
+    }
+
+    [Fact(DisplayName = "158 (uac-r2 condition a): inside the mirror's file only the named entries (the plain writers' run, the marked-C retry) run a session, each asking RefuseBeforeWriteAsync before AlignAsync")]
+    public void InTheMirrorFile_OnlyTheNamedEntries_RunASession()
+    {
+        var path = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
+
+        var problems = MirrorEntryProblemsIn(File.ReadAllText(path));
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+        Assert.Contains("RetryMarkedAsync", AllowedMirrorEntries);
+        Assert.Contains(SessionCallSitesByMethod(File.ReadAllText(path)), h =>
+            h.Method == "RetryMarkedAsync" && h.Hit.Contains("AlignAsync", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "158 control (must fire): another method of the mirror's file that aligns a session, and an entry that aligns without asking first, are flagged")]
+    public void Control_ASessionInAnotherMirrorMethod_OrWithoutTheCheck_IsFlagged()
+    {
+        var rogue = MirrorEntryProblemsIn("""
+            public sealed class EmailDocumentFilingMirror
+            {
+                public async Task<int> AroundPlainWriteAsync(RecordReparent request)
+                {
+                    var session = Begin(request);
+                    await session.RefuseBeforeWriteAsync(null, default);
+                    session.ParentMoveWritten = true;
+                    await session.AlignAsync();
+                    return 0;
+                }
+
+                public async Task<int> RetryMarkedAsync(Guid id)
+                {
+                    var session = Begin(null);
+                    await session.AlignAsync();
+                    return 0;
+                }
+
+                private async Task Backdoor(RecordReparent request)
+                {
+                    var session = Begin(request);
+                    await session.AlignAsync();
+                }
+            }
+            """);
+
+        Assert.Contains(rogue, p => p.StartsWith("Backdoor:", StringComparison.Ordinal));
+        Assert.Contains(rogue, p => p.StartsWith("RetryMarkedAsync: must call", StringComparison.Ordinal));
+        Assert.DoesNotContain(rogue, p => p.StartsWith("AroundPlainWriteAsync", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "158 control (must not fire): the sanctioned shape — both named entries asking first — and a mention in a comment are not flagged")]
+    public void Control_TheNamedEntriesAskingFirst_AreNotFlagged()
+    {
+        Assert.Empty(MirrorEntryProblemsIn("""
+            public sealed class EmailDocumentFilingMirror
+            {
+                // never session.AlignAsync() outside the entries
+                public async Task<int> AroundPlainWriteAsync(RecordReparent request, Func<CancellationToken, Task<bool>> write)
+                {
+                    var session = Begin(request);
+                    if (await session.RefuseBeforeWriteAsync(null, default) is { } refused) return 1;
+                    session.ParentMoveAttempted = true;
+                    session.ParentMoveWritten = true;
+                    await session.AlignAsync();
+                    return 0;
+                }
+
+                public async Task<MarkerRetryOutcome> RetryMarkedAsync(Guid id, CancellationToken ct)
+                {
+                    var session = Begin(null);
+                    await session.RefuseBeforeWriteAsync(null, ct);
+                    session.ParentMoveWritten = true;
+                    await session.AlignAsync();
+                    return 0;
+                }
+
+                private bool Other(Entity row) => row is not null;
+            }
+            """));
     }
 
     [Fact(DisplayName = "158 control (must fire): a writer that begins a mirror session and aligns it is flagged")]
