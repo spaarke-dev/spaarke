@@ -1228,6 +1228,7 @@ function Invoke-ThemeSwitchApply($Config, $Standard, [string] $TemplatePath, [st
 
     # The export-current check again, on the MERGED content, right before it is packed: it must still hold everything the
     # environment holds, apart from the theme nodes and what a command-bar change deliberately touched.
+    $token = Get-DvToken   # the exports and merge take 15-20 minutes; do not run these reads on the token taken before them
     $mergedGaps = @(Select-UnexplainedGaps (Invoke-ExportCurrentCheck $staging $token) $touched.ToArray())
     if ($mergedGaps.Count -gt 0) { throw "The merged package lacks, or holds a different version of, what the environment holds ($($mergedGaps -join '; ')); importing it would delete or overwrite them. Nothing was imported." }
     $mergedApplicationGaps = @(Test-ApplicationExportCurrent $applicationRibbon (Get-LiveApplicationRibbon $token) -IgnoreTheme)
