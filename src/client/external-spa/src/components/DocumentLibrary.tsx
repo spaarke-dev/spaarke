@@ -72,7 +72,7 @@ import {
   type DocumentRoot,
   type ODataDocument,
 } from '../api/web-api-client';
-import { isCreatedByCaller, documentRowDeleteOffered, type CallerIdentity } from '../api/delete-own';
+import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
 import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
 import { bffApiCall, bffApiBlob, problemMessage } from '../auth/bff-client';
@@ -871,7 +871,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
   // offered no Delete the route would refuse with 403. A failed read hides it too. #3433, D-58 (#3744): every row also carries
   // its own `canDelete`, the route's own row decision (the stamp, Read on EVERY record the document is filed under, and for a
   // Dataverse-decided caller Dataverse's Delete on the row); only an explicit `true` offers Delete
-  // (`documentRowDeleteOffered`), so a row without that answer offers none.
+  // (`rowDeleteAllowed`), so a row without that answer offers none.
   const deleteAllowed = uploadAllowed && listCanDelete === true && loadedOnce && !error;
   const rowActions = React.useMemo(() => {
     const hasFile = (row: Record<string, unknown>): boolean => row.hasFile !== false;
@@ -903,7 +903,7 @@ export const DocumentLibrary: React.FC<DocumentLibraryProps> = ({
               ariaLabel: (row: Record<string, unknown>) => actionName('Delete', row),
               icon: <DeleteRegular />,
               isVisible: (row: Record<string, unknown>) =>
-                isCreatedByCaller(documentOfRow(row), caller) && documentRowDeleteOffered(documentOfRow(row)),
+                isCreatedByCaller(documentOfRow(row), caller) && rowDeleteAllowed(documentOfRow(row)),
             },
           ]
         : []),

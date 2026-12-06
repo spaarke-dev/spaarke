@@ -482,7 +482,7 @@ describe('DocumentLibrary on each record type', () => {
   it(
     'a forced upload with no Create right shows the server 403 as an error (no row appears)',
     async () => {
-      bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+      bffApiCall.mockImplementation(async (_path: string, options?: RequestInit) => {
         if (options?.method === 'POST') throw new ApiError(403, problem(403, { reasonCode: 'insufficient_rights' }));
         return { value: [] };
       });
