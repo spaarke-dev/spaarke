@@ -416,7 +416,9 @@ public sealed class EmailDocumentFilingMirrorFollowsTests
         Held(world.Row(SavedAttachment), "sprk_relatedproject").Should().Be(Project);
         Held(world.Row(Attachment), "sprk_matter").Should().Be(OldMatter);
         var marker = StoredMarker(world);
-        marker.Prior.Select(r => r.Id).Should().BeEquivalentTo(new[] { OldMatter, NewMatter }, "the union of the old prior and C's filing before this move");
+        marker.Prior.Select(r => r.Id).Should().BeEquivalentTo(
+            new[] { OldMatter, NewMatter, Project },
+            "the union of the old prior, C's filing before this move, and the records this pass wrote documents to (gate K-a)");
         marker.Pending.Should().Equal(Attachment);
     }
 

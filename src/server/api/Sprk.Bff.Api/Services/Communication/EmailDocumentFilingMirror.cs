@@ -523,6 +523,7 @@ public sealed class EmailDocumentFilingMirror
                     changed[document.Id] = document;
                     written[document.Id] = targets.Values.OfType<EntityReference>()
                         .Select(t => PriorFiling.KeyOf(t.LogicalName, t.Id)).ToHashSet();
+                    pass.WrittenRecords.AddRange(targets.Values.OfType<EntityReference>());
                     // Review S10 / S12: the document's stored value follows its new filing now (max of its own narrowing and
                     // what its parents give), not a reconcile cycle later. Never throws.
                     await _restamper.RefreshInheritedAccessPermissionAsync(DocumentTable, document.Id, CancellationToken.None)
@@ -718,7 +719,8 @@ public sealed class EmailDocumentFilingMirror
 
     /// <summary>
     /// Sets C's marker to the documents still pending (<see cref="EmailDocumentFilingPendingMarker"/>: now; the prior filing the
-    /// pass used; the pending ids), conditional on C's row version.
+    /// pass used, with every record this pass itself wrote a document to (uac-r2 gate K-a: a document it moved and then could not
+    /// move again after a concurrent re-file of C still follows C on the retry); the pending ids), conditional on C's row version.
     /// Uac-r2 gate F-4: a SET that meets a newer version re-reads C's marker and version and MERGES — prior unioned, pending
     /// unioned, an overflow on either side stays overflow — and tries again, at most <see cref="MaxMarkerSetAttempts"/> times
     /// (the last failure is CRITICAL). A marker written meanwhile that this mirror cannot read is never overwritten (an Error).
@@ -726,7 +728,7 @@ public sealed class EmailDocumentFilingMirror
     /// </summary>
     private async Task<bool> SetMarkerAsync(Guid communicationId, PassState pass)
     {
-        IEnumerable<EntityReference> prior = (pass.Prior?.References ?? []).ToArray();
+        IEnumerable<EntityReference> prior = (pass.Prior?.References ?? []).Concat(pass.WrittenRecords).ToArray();
         var pending = pass.Pending;
         var version = pass.Version;
         for (var attempt = 1; ; attempt++)
@@ -844,6 +846,9 @@ public sealed class EmailDocumentFilingMirror
         internal PriorFiling? Prior { get; set; }
 
         internal IReadOnlyList<Guid>? Pending { get; set; }
+
+        /// <summary>Uac-r2 gate K-a: every record this alignment wrote a document to (unioned into the marker's prior).</summary>
+        internal List<EntityReference> WrittenRecords { get; } = new();
 
         /// <summary>The marker is neither written nor cleared by this pass (an app-only pass over an overflow or invalid marker,
         /// a person pass over an invalid one, or nothing to mirror).</summary>

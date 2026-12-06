@@ -1116,8 +1116,9 @@ public sealed class EmailDocumentFilingMirrorTests
         written.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
         written.Overflow.Should().BeFalse();
         written.Since.Kind.Should().Be(DateTimeKind.Utc);
-        // Uac-r2 gate F1 rule A: prior is C's filing as read BEFORE the write (the old matter), never its filing after it.
-        written.Prior.Should().ContainSingle().Which.Should().Match<EntityReference>(r => r.LogicalName == "sprk_matter" && r.Id == OldMatter);
+        // Uac-r2 gate F1 rule A: prior is C's filing as read BEFORE the write (the old matter), never its filing after it — with
+        // gate K-a's addition: the records this pass itself wrote documents to (the attachments, to the new matter).
+        written.Prior.Select(r => (r.LogicalName, r.Id)).Should().BeEquivalentTo(new[] { ("sprk_matter", OldMatter), ("sprk_matter", NewMatter) });
         written.Pending.Should().Equal(Eml);
         marker.AccessRefreshedFirst.Should().BeTrue("the communication's inherited value is refreshed before it is marked");
         rig.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be((string)marker.Value);

@@ -4,7 +4,8 @@
 //   - Justification: spaarkeai-word-add-in-r1 task 154, uac-r2 gate round 2 on 9499d6d1ae — "follows C" reads every filing link
 //     of a document, not only the columns the mapping owns (F-1); a re-file with no person moves only the documents that held
 //     C's filing before the write and those its marker lists (F-2, F-3); a marker SET that meets a newer version of C merges
-//     with the marker C holds then, at most three times (F-4).
+//     with the marker C holds then, at most three times (F-4); the marker's prior keeps every record the pass itself wrote a
+//     document to (K-a).
 //
 // The REAL resolver, mirror, restamper and reconciler over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's
 // rights are the only doubles, ADR-038 §4).
@@ -29,6 +30,9 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
     private static readonly Guid AlsoElsewhere = Guid.Parse("15415415-0000-4000-8000-000000000401");
 
     private static readonly Guid OtherRecord = Guid.Parse("15415415-0000-4000-8000-000000000402");
+
+    /// <summary>A third ordinary matter (another re-file of C lands there while a pass runs).</summary>
+    private static readonly Guid ThirdMatter = Guid.Parse("15415415-0000-4000-8000-000000000403");
 
     private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
 
@@ -241,5 +245,52 @@ public sealed class EmailDocumentFilingMirrorGateRound2Tests
         MarkerSets(world).Should().ContainSingle().Which.Applied.Should().BeFalse();
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(malformed);
         world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("not overwritten"));
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // K-a: the marker's prior keeps every record the pass itself wrote a document to
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task ADocumentLeftPendingAfterAConcurrentReFile_StaysPending_AndTheRetryWithNoPersonMovesIt()
+    {
+        // A person moves C A → B. The pass moves the .eml to B; then another re-file of C lands on a third matter T, and from then
+        // on the .eml cannot be written: it is left pending, holding B — a record C was filed to only between the two re-files.
+        var world = new EmailFilingMirrorWorld().StandardDocuments();
+        world.Directory.WithOrdinaryRoot("sprk_matter", ThirdMatter);
+        var concurrentReFile = false;
+        world.BeforeDocumentWrite = id =>
+        {
+            if (id == Attachment && !concurrentReFile)
+            {
+                concurrentReFile = true;
+                var fields = new Dictionary<string, object?> { ["sprk_regardingmatter"] = MatterRef(ThirdMatter) };
+                world.Directory.Write("sprk_communication", CommunicationId, fields);
+                world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(ThirdMatter));
+                world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(ThirdMatter));
+            }
+            else if (id == Eml && concurrentReFile)
+            {
+                ChangeDocument(world, id);
+            }
+        };
+
+        var first = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        first.DocumentFilingUnfinished.Should().BeTrue();
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter);
+        var marker = StoredMarker(world);
+        marker.Pending.Should().Equal(Eml);
+        marker.Prior.Select(r => r.Id).Should().Contain(NewMatter, "the pass itself wrote the .eml to it");
+
+        // The retry with no person (an inbound re-file that adds a project): the .eml still follows C, and moves.
+        world.BeforeDocumentWrite = null;
+        var retry = await world.RefileAsync(RefileOf(null, ("sprk_regardingproject", ProjectRef(Project))));
+
+        retry.DocumentFilingUnfinished.Should().BeFalse();
+        retry.EmailDocumentsFiledOnTheirOwn.Should().BeEmpty();
+        Held(world.Row(Eml), "sprk_matter").Should().Be(ThirdMatter);
+        Held(world.Row(Eml), "sprk_relatedproject").Should().Be(Project);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 }
