@@ -41,6 +41,14 @@
         resolves on a stamp only once the knowledge record with that code exists there (the AI
         content gap tracked as L56).
 
+    LOOKUPS BY KEY (ISS-071)
+      Lookup columns are not exported as ids: the target row may have another id on a stamp (record
+      types are seeded by logical name). A table may name lookups to export BY THE TARGET'S KEY instead
+      (KeyLookups below): the row carries the target row's key text (e.g. 'sprk_matter') and the file a
+      "keyLookups" block; H12b finds the target by that key on the stamp and binds the lookup at create.
+      - sprk_emailupdatefield.sprk_targetentity -> sprk_recordtype_ref by sprk_recordlogicalname.
+      - sprk_reportingview.sprk_reportingentity -> sprk_reportingentity by sprk_logicalname.
+
 .PARAMETER EnvironmentUrl
     Dataverse environment to read. Default: https://spaarkedev1.crm.dynamics.com
 
@@ -86,6 +94,27 @@ $tables = @(
             'ac05e4f1-8d85-f111-8075-7c1e5268570d', 'd021827b-9b5e-f111-ab0c-7c1e521545d7', 'e15c2b93-a05f-f111-a825-70a8a59455f4',
             'e1826c4c-9575-f111-ab0e-7ced8ddc4a05', 'e7c8126a-968b-f111-8077-7ced8ddc4a05'
         )
+    },
+    # ISS-071: configuration rows product code reads (B-configuration-data.md rows 14-17 of the 2026-12-05 parity audit).
+    # sprk_communicationrule: the default email->matter association rule (CommunicationRiActionService). Its sprk_matter lookup
+    # is empty on the default rule and is not exported. SeedOnlyWhenEmpty (ISS-071 review F2): H12b writes it only into a table
+    # with no rule at all; beside a customer's own rules a catch-all would turn task creation on for every other matter.
+    @{ LogicalName = 'sprk_communicationrule'; Exclude = @(); SeedOnlyWhenEmpty = $true },
+    # sprk_emailupdatefield: the "propose field updates" allow-list (CommunicationEnrichmentService filters it by the record
+    # type id it resolves from the entity logical name).
+    @{
+        LogicalName = 'sprk_emailupdatefield'; Exclude = @()
+        KeyLookups = @(@{ Column = 'sprk_targetentity'; TargetKeyColumn = 'sprk_recordlogicalname' })
+    },
+    # sprk_approlemodulemap: External Access app role -> module code (ExternalAccessEndpoints, external SPA me-client).
+    # The app role is a name (sprk_approlename), not an id.
+    @{ LogicalName = 'sprk_approlemodulemap'; Exclude = @() },
+    # sprk_reportingentity / sprk_reportingview: the entity and view choices of the chart-definition form
+    # (sprk_chartdefinition_form.js). Every sprk_viewid is a system view that ships in SpaarkeMaster (ids preserved on import).
+    @{ LogicalName = 'sprk_reportingentity'; Exclude = @() },
+    @{
+        LogicalName = 'sprk_reportingview'; Exclude = @()
+        KeyLookups = @(@{ Column = 'sprk_reportingentity'; TargetKeyColumn = 'sprk_logicalname' })
     }
 )
 if ($OnlyTable.Count -gt 0) {
@@ -148,7 +177,28 @@ foreach ($table in $tables) {
             Sort-Object { $_ } -CaseSensitive
     )
 
-    $select = (@($primaryKey) + $columns) -join ','
+    # Lookups exported by the target row's key (ISS-071): resolve each one's navigation property and target table.
+    $keyLookups = @()
+    if ($table.ContainsKey('KeyLookups')) {
+        foreach ($lookup in $table.KeyLookups) {
+            $column = $lookup.Column
+            $rel = @((Get-DataverseJson ("$api/EntityDefinitions(LogicalName='$logicalName')/ManyToOneRelationships" +
+                "?`$select=ReferencedEntity,ReferencingEntityNavigationPropertyName&`$filter=ReferencingAttribute eq '$column'")).value)
+            if ($rel.Count -ne 1) { throw "$logicalName.$column : expected one many-to-one relationship, found $($rel.Count)" }
+            $target = Get-DataverseJson ("$api/EntityDefinitions(LogicalName='$($rel[0].ReferencedEntity)')" +
+                '?$select=LogicalName,EntitySetName,PrimaryIdAttribute')
+            $keyLookups += [pscustomobject]@{
+                Column             = $column
+                NavigationProperty = $rel[0].ReferencingEntityNavigationPropertyName
+                TargetTable        = $target.LogicalName
+                TargetEntitySet    = $target.EntitySetName
+                TargetPrimaryKey   = $target.PrimaryIdAttribute
+                TargetKeyColumn    = $lookup.TargetKeyColumn
+            }
+        }
+    }
+
+    $select = (@($primaryKey) + $columns + @($keyLookups | ForEach-Object { "_$($_.Column)_value" })) -join ','
     $filter = 'statecode eq 0'
     if ($table.ContainsKey('Ids')) {
         $idFilter = ($table.Ids | ForEach-Object { "$primaryKey eq $_" }) -join ' or '
@@ -180,14 +230,43 @@ foreach ($table in $tables) {
     [void]$sb.Append("  `"table`": $(ConvertTo-JsonScalar $logicalName),`n")
     [void]$sb.Append("  `"entitySet`": $(ConvertTo-JsonScalar $entitySet),`n")
     [void]$sb.Append("  `"primaryKey`": $(ConvertTo-JsonScalar $primaryKey),`n")
+    if ($table.ContainsKey('SeedOnlyWhenEmpty') -and $table.SeedOnlyWhenEmpty) {
+        [void]$sb.Append("  `"seedOnlyWhenEmpty`": true,`n")
+    }
     [void]$sb.Append("  `"columns`": [`n")
     [void]$sb.Append((($columns | ForEach-Object { "    $(ConvertTo-JsonScalar $_)" }) -join ",`n"))
-    [void]$sb.Append("`n  ],`n  `"rows`": [`n")
+    [void]$sb.Append("`n  ],`n")
+    if ($keyLookups.Count -gt 0) {
+        [void]$sb.Append("  `"keyLookups`": [`n")
+        $lookupTexts = foreach ($l in $keyLookups) {
+            "    { `"column`": $(ConvertTo-JsonScalar $l.Column), `"navigationProperty`": $(ConvertTo-JsonScalar $l.NavigationProperty), " +
+            "`"targetTable`": $(ConvertTo-JsonScalar $l.TargetTable), `"targetEntitySet`": $(ConvertTo-JsonScalar $l.TargetEntitySet), " +
+            "`"targetPrimaryKey`": $(ConvertTo-JsonScalar $l.TargetPrimaryKey), `"targetKeyColumn`": $(ConvertTo-JsonScalar $l.TargetKeyColumn) }"
+        }
+        [void]$sb.Append(($lookupTexts -join ",`n"))
+        [void]$sb.Append("`n  ],`n")
+    }
+    [void]$sb.Append("  `"rows`": [`n")
+    $targetKeys = @{}
     $rowTexts = foreach ($source in $rows) {
         $lines = New-Object System.Collections.Generic.List[string]
         $lines.Add("      $(ConvertTo-JsonScalar $primaryKey): $(ConvertTo-JsonScalar ([string]$source.$primaryKey).ToLowerInvariant())")
         foreach ($column in $columns) {
             $lines.Add("      $(ConvertTo-JsonScalar $column): $(ConvertTo-JsonScalar $source.$column)")
+        }
+        foreach ($l in $keyLookups) {
+            # The target row's KEY, read from the source environment (a READ-ONLY GET per distinct target id).
+            $targetId = [string]$source."_$($l.Column)_value"
+            $key = $null
+            if ($targetId) {
+                $cacheKey = "$($l.TargetEntitySet)|$targetId"
+                if (-not $targetKeys.ContainsKey($cacheKey)) {
+                    $targetKeys[$cacheKey] = (Get-DataverseJson "$api/$($l.TargetEntitySet)($targetId)?`$select=$($l.TargetKeyColumn)").($l.TargetKeyColumn)
+                }
+                $key = $targetKeys[$cacheKey]
+                if ([string]::IsNullOrWhiteSpace($key)) { throw "$logicalName $($source.$primaryKey): lookup $($l.Column) target $targetId has no $($l.TargetKeyColumn)" }
+            }
+            $lines.Add("      $(ConvertTo-JsonScalar $l.Column): $(ConvertTo-JsonScalar $key)")
         }
         "    {`n" + ($lines -join ",`n") + "`n    }"
     }

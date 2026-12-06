@@ -157,6 +157,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     [InlineData("adx_identity_passwordhash")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact
+    [InlineData("sprk_documentfilingpending")] // task 154: a communication's email-document filing retry marker
     public async Task Push_OnAFilingEdge_ARuleReadingAnAccessModelColumn_IsNotReadAppOnly_AndIsNamed(string accessColumn)
     {
         await using var host = await PushHost.StartAsync();

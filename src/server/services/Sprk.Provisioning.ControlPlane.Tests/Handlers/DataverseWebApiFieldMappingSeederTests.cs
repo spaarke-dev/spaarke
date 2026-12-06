@@ -11,9 +11,10 @@
 //
 // COVERAGE (maps to POML acceptance criteria):
 //   T1  SeedProfiles static data shape matches
-//       SPAARKE-FIELD-MAPPING-FRAMEWORK.md's documented schema (3 profiles,
-//       8/4/8 rule counts, Invoice has no law-firm/external/internal rules).
-//   T2  All profiles + rules not-yet-existing -> POSTs 3 profiles + 20 rules
+//       SPAARKE-FIELD-MAPPING-FRAMEWORK.md's documented schema (6 profiles,
+//       8/4/8/8/8/8 rule counts, Invoice has no law-firm/external/internal rules;
+//       ISS-071 added Matter→Project, Project→Matter, Matter→Work Assignment from dev).
+//   T2  All profiles + rules not-yet-existing -> POSTs 6 profiles + 44 rules
 //       with the correct @odata.bind shapes + mapping_type/field-type
 //       integers (Copy=0, Lookup=1) per FIELD-MAPPING-ADMIN-GUIDE.md.
 //   T3  All profiles + rules already-existing -> IDEMPOTENT — zero POST
@@ -61,8 +62,8 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
     /// <summary>Another owner (the provisioning identity, or a root-owned dev row).</summary>
     private static readonly Guid OtherOwnerId = Guid.Parse("0a0a0a0a-2222-4222-8222-000000000001");
 
-    private const int ProfileCount = 3;
-    private const int RuleCount = 20;
+    private const int ProfileCount = 6;
+    private const int RuleCount = 44;
 
     private static readonly IReadOnlyDictionary<string, string> RecordTypeIds = new Dictionary<string, string>
     {
@@ -70,14 +71,25 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         ["sprk_event"] = "10000000-0000-0000-0000-000000000002",
         ["sprk_invoice"] = "10000000-0000-0000-0000-000000000003",
         ["sprk_reportcard"] = "10000000-0000-0000-0000-000000000004",
+        ["sprk_project"] = "10000000-0000-0000-0000-000000000005",
+        ["sprk_workassignment"] = "10000000-0000-0000-0000-000000000006",
     };
+
+    /// <summary>The eight attorney-matrix columns, under Matter's names, in dev's execution order (ISS-071).</summary>
+    private static readonly string[] SameNameColumns =
+    [
+        "sprk_assignedattorney1", "sprk_assignedattorney2", "sprk_assignedparalegal1", "sprk_assignedparalegal2",
+        "sprk_assignedlawfirm1", "sprk_assignedlawfirm2", "sprk_assignedtoexternal", "sprk_assignedtointernal",
+    ];
 
     // ---------- T1 SeedProfiles static data shape ----------
 
     [Fact]
-    public void SeedProfiles_MatchesDocumentedSchema_3ProfilesWith8_4_8RuleCounts()
+    public void SeedProfiles_MatchesDocumentedSchema_6ProfilesWith8_4_8_8_8_8RuleCounts()
     {
-        DataverseWebApiFieldMappingSeeder.SeedProfiles.Should().HaveCount(3);
+        DataverseWebApiFieldMappingSeeder.SeedProfiles.Should().HaveCount(ProfileCount);
+        DataverseWebApiFieldMappingSeeder.SeedProfiles.Sum(p => p.Rules.Count).Should().Be(RuleCount);
+        DataverseWebApiFieldMappingSeeder.SeedProfiles.Select(p => p.ProfileName).Should().OnlyHaveUniqueItems();
 
         var eventProfile = DataverseWebApiFieldMappingSeeder.SeedProfiles
             .Should().ContainSingle(p => p.TargetEntityLogicalName == "sprk_event").Which;
@@ -104,10 +116,68 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
             .Which.TargetField.Should().Be("sprk_assignedlawfirm2", "law-firm 2 keeps the same name on Report Card");
     }
 
+    // ---------- ISS-071 (#3755): Matter→Project, Project→Matter, Matter→Work Assignment ----------
+
+    [Theory]
+    [InlineData("Matter to Project (Attorney Matrix)", "sprk_matter", "sprk_project")]
+    [InlineData("Project to Matter (Attorney Matrix)", "sprk_project", "sprk_matter")]
+    [InlineData("Matter to Work Assignment (Attorney Matrix)", "sprk_matter", "sprk_workassignment")]
+    public void ISS071_TheAttorneyMatrixProfile_IsDevsProfile_EightSameNameRules_OneTime(string name, string source, string target)
+    {
+        var profile = DataverseWebApiFieldMappingSeeder.SeedProfiles.Should().ContainSingle(p => p.ProfileName == name).Which;
+
+        profile.SourceEntityLogicalName.Should().Be(source);
+        profile.TargetEntityLogicalName.Should().Be(target);
+        // Every target is an Assigned-To column of the target table (the ArchTest FieldMappingSeederSyncModeClassTests asks the BFF).
+        profile.RuleSyncMode.Should().Be(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
+        profile.Rules.Select(r => (r.SourceField, r.TargetField, r.ExecutionOrder))
+            .Should().Equal(SameNameColumns.Select((c, i) => (c, c, i + 1)), "dev's 8 rules, re-read 2026-12-05");
+    }
+
+    [Fact]
+    public async Task ISS071_OnAStamp_ProjectToMatter_IsBoundFromTheProjectRecordType_ToTheMatterRecordType()
+    {
+        var fake = new FakeDataverse();
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok, result.Diagnostic);
+        var binds = fake.Posts("sprk_fieldmappingprofiles")
+            .Select(post => JsonNode.Parse(post.Body!)!.AsObject())
+            .ToDictionary(
+                body => body["sprk_name"]!.GetValue<string>(),
+                body => (Source: body["sprk_SourceRecordType@odata.bind"]!.GetValue<string>(),
+                         Target: body["sprk_TargetRecordType@odata.bind"]!.GetValue<string>()));
+
+        binds["Project to Matter (Attorney Matrix)"].Should().Be(
+            ($"/sprk_recordtype_refs({RecordTypeIds["sprk_project"]})", $"/sprk_recordtype_refs({RecordTypeIds["sprk_matter"]})"));
+        binds["Matter to Project (Attorney Matrix)"].Should().Be(
+            ($"/sprk_recordtype_refs({RecordTypeIds["sprk_matter"]})", $"/sprk_recordtype_refs({RecordTypeIds["sprk_project"]})"));
+        binds["Matter to Work Assignment (Attorney Matrix)"].Should().Be(
+            ($"/sprk_recordtype_refs({RecordTypeIds["sprk_matter"]})", $"/sprk_recordtype_refs({RecordTypeIds["sprk_workassignment"]})"));
+        fake.Posts("sprk_fieldmappingrules")
+            .Select(post => JsonNode.Parse(post.Body!)!["sprk_name"]!.GetValue<string>())
+            .Count(n => n.EndsWith("(Project to Matter (Attorney Matrix))", StringComparison.Ordinal))
+            .Should().Be(8);
+    }
+
+    [Fact]
+    public async Task ISS071_AStampWithoutAProjectRecordType_FailsAtTheFirstProjectProfile_NamingIt_AfterTheMatterProfiles()
+    {
+        var fake = new FakeDataverse();
+        fake.RecordTypes.Remove("sprk_project");
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Failed);
+        result.Diagnostic.Should().Contain("profile 'Matter to Project (Attorney Matrix)'").And.Contain("'sprk_project'");
+        fake.Posts("sprk_fieldmappingprofiles").Should().HaveCount(3, "the three earlier profiles were created; nothing is invented");
+    }
+
     // ---------- T2 all not-yet-existing -> creates everything ----------
 
     [Fact]
-    public async Task SeedAsync_NothingExistsYet_Creates3ProfilesAnd20RulesWithCorrectShape()
+    public async Task SeedAsync_NothingExistsYet_Creates6ProfilesAnd44RulesWithCorrectShape()
     {
         var fake = new FakeDataverse();
         var seeder = BuildSeeder(fake);
@@ -119,7 +189,8 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         var profilePosts = fake.Posts("sprk_fieldmappingprofiles");
         var rulePosts = fake.Posts("sprk_fieldmappingrules");
         profilePosts.Should().HaveCount(ProfileCount);
-        rulePosts.Should().HaveCount(RuleCount, "8 (Event) + 4 (Invoice) + 8 (Report Card) = 20 total rules");
+        rulePosts.Should().HaveCount(RuleCount,
+            "8 (Event) + 4 (Invoice) + 8 (Report Card) + 8 (Project) + 8 (Project to Matter) + 8 (Work Assignment) = 44 total rules");
 
         using var firstProfileBody = JsonDocument.Parse(profilePosts[0].Body!);
         firstProfileBody.RootElement.GetProperty("sprk_name").GetString().Should().NotBeNullOrEmpty();
@@ -171,6 +242,10 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
         byProfile["Matter to Event (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
         byProfile["Matter to Invoice (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
         byProfile["Matter to Report Card (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeManualRefresh);
+        byProfile["Matter to Project (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
+        byProfile["Project to Matter (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
+        byProfile["Matter to Work Assignment (Attorney Matrix)"].Should().Equal(DataverseWebApiFieldMappingSeeder.SyncModeOneTime);
+        byProfile.Should().HaveCount(ProfileCount);
     }
 
     /// <summary>"a -> b (Matter to Event (Attorney Matrix))" names the profile after its first " (".</summary>
@@ -226,7 +301,7 @@ public sealed partial class DataverseWebApiFieldMappingSeederTests
     public async Task SeedAsync_ExistingRowsOwnedByAnotherOwner_AreReownedToTheTeam_ByAnOwnerOnlyConditionalPatch_AndReadBack()
     {
         var fake = new FakeDataverse();
-        // Rows seeded before FR-39 (no owner bind) are owned by the provisioning identity, not the team (ACME: 3 profiles, 20 rules).
+        // Rows seeded before FR-39 (no owner bind) are owned by the provisioning identity, not the team (ACME: 3 profiles, 20 rules; ISS-071 adds 3 and 24).
         await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
         foreach (var row in fake.Profiles.Concat(fake.Rules))
         {

@@ -19,7 +19,7 @@ Copied into `spaarke-accelerator-setup/references/onboarding-nda.md` at build ti
 | Skill | Why |
 |---|---|
 | spaarke-nda-review | Packaged redline set against your playbook |
-| Legal for Cowork review-contract | Non-NDA contracts |
+| Spaarke general contract review (when available) | Non-NDA contracts; outside this accelerator until then |
 | Word legal plugin | Quick in-place review of a document open in Word |
 
 ## Sample document

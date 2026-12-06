@@ -649,7 +649,8 @@ public sealed partial class SecureRootInheritance
     /// <summary>The access record could not be read (task 175): nothing is loosened until it can be.</summary>
     internal const string ReasonMarkerUnreadable = "sdap.inherit.access_record_unreadable";
 
-    /// <summary>The record holds an Access Permission that is not Standard, Limited or Restricted (task 175): left as it is.</summary>
+    /// <summary>The record holds an Access Permission that is not Standard, Limited or Restricted (task 175), or since #3705 a
+    /// record it is filed under does: left as it is.</summary>
     internal const string ReasonPermissionUnknown = "sdap.inherit.permission_unknown";
 
     /// <summary>The Access Permission could not be written (task 175): left as it was, reported, retried.</summary>
@@ -758,6 +759,19 @@ public sealed partial class SecureRootInheritance
         var parentStates = ancestry.DirectParents;
         if (!ancestry.IsKnown)
             return new FollowDecision { Stop = FollowParentsOutcome.Undetermined, ReasonCode = ReasonParentUnverifiable, Detail = ancestry.Unverifiable };
+
+        // #3705: a value that is no known level ranks as Restricted for the readers (FilingPermission.Rank), but the cascade
+        // never writes a value because of one: a floor whose strictest value is unknown is left as it is and reported.
+        if (ancestry.StrictestPermission is { } strictest && RankOf(strictest.Value) < 0)
+        {
+            return new FollowDecision
+            {
+                Stop = FollowParentsOutcome.Undetermined,
+                ReasonCode = ReasonPermissionUnknown,
+                Detail = "a record it is filed under holds an Access Permission that is not Standard, Limited or Restricted",
+                Parents = parentStates,
+            };
+        }
 
         var (marker, unreadable) = AccessInheritance.Parse(markerText);
         if (unreadable)

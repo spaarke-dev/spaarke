@@ -804,14 +804,21 @@ public class AssignedAccessStoreODataTests
         table.Add(atBound, assigned: null, modified: since, accessPermission: Restricted);
         table.Add(recent, assigned: null, modified: Now.AddMinutes(-1), accessPermission: Restricted);
         table.Add(Guid.NewGuid(), assigned: null, modified: Now.AddMinutes(-1), accessPermission: 100000000);
+        // #3705 must-not-fire: blank (Standard) and Limited are not candidates.
+        table.Add(Guid.NewGuid(), assigned: null, modified: Now.AddMinutes(-1), accessPermission: null);
+        table.Add(Guid.NewGuid(), assigned: null, modified: Now.AddMinutes(-1), accessPermission: 100000001);
+        // #3705 must-fire: a value that is no known level ranks as Restricted, so it is a candidate.
+        var unknown = Guid.NewGuid();
+        table.Add(unknown, assigned: null, modified: Now.AddMinutes(-2), accessPermission: 100000003);
         var store = new AssignedAccessStore(table, NullLogger<AssignedAccessStore>.Instance);
 
         var (roots, truncated) = await store.ScanRecentlyChangedRestrictedRootsAsync(ExternalGrantRootType.Matter, since, CancellationToken.None);
 
         truncated.Should().BeFalse();
-        roots.Select(r => r.RootId).Should().Equal(recent, atBound);
+        roots.Select(r => r.RootId).Should().Equal(recent, unknown, atBound);
         table.Filters.Should().ContainSingle().Which.Should().Be(
-            "sprk_accesspermission eq 100000002 and modifiedon ge 2026-11-05T11:40:00Z");
+            "(sprk_accesspermission ne null and sprk_accesspermission ne 100000000 and sprk_accesspermission ne 100000001) " +
+            "and modifiedon ge 2026-11-05T11:40:00Z");
         table.OrderBys.Should().Equal("modifiedon desc");
     }
 

@@ -28,7 +28,8 @@
                                            the writer is its OWN profile, "Spaarke Access Marker Writers", held by every
                                            INTERNAL business unit's default team and the BFF application users, and never
                                            by the External Collaborators unit's default team (task 191d), so a flagged
-                                           external user can read a marker but never lower it (spike S1 finding F1).
+                                           external user can never lower a marker (spike S1 finding F1). That team holds
+                                           no reader profile either (owner decision OQ-1 (a), 2026-12-06).
       -Target InvoiceFamilyLinks         — the invoice family's core-record lookups and invoice link (#2799): 24 columns on
                                            six tables, the list in scripts/common/InvoiceFamilyLockedColumns.psd1 (pinned
                                            both ways to the BFF's InvoiceFamilyLockedWrite.LockedColumns). Only the BFF
@@ -47,7 +48,9 @@
 
     It REUSES task 133's two profiles — it never creates or edits their membership (one mechanism for every column only
     the BFF writes; task 150's Set-SecureFlagFieldSecurity.ps1 uses the same two):
-      "Spaarke BFF-Managed Field Readers"  Read; on EVERY business unit's default team (every user keeps reading).
+      "Spaarke BFF-Managed Field Readers"  Read; on EVERY business unit's default team (every user keeps reading) but the
+                                           reserved units' (the ontology writer unit's, task 267; the External Collaborators
+                                           unit's, owner decision OQ-1 (a), 2026-12-06), which hold no profile at all.
       "Spaarke BFF-Managed Field Writers"  Read + Create + Update; the BFF application user(s) ONLY.
     Both, and their members, are created and maintained by scripts/Set-RecordCreatorPersonSchema.ps1.
     AccessMarkerColumns reuses the reader and has its OWN writer, "Spaarke Access Marker Writers" (fixed id, created in
@@ -60,7 +63,8 @@
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
       (p1) both profiles exist and are in -SolutionUniqueName;
-      (p2) the reader profile is on EVERY business unit's default team (else those users read the columns EMPTY);
+      (p2) the reader profile is on EVERY business unit's default team but the reserved units' (else those users read the
+           columns EMPTY); a reserved unit's team ON it is a FAIL (scripts/common/OntologyWriterUnit.ps1);
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
       (p4) nothing outside the BFF still WRITES the columns:
            DocumentPointers — (p4a) EVIDENCE: no web resource deployed in the environment (code pages, form scripts and
@@ -421,15 +425,18 @@ else {
 
 $allDefaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
 if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default team was read — the query is wrong' }
-# Task 267 (#2618): every default team but the ontology writer unit's belongs on the reader profile; that one must be in NO
-# field-security profile (H7b S24), so finding it there is a FAIL.
-$defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams
+# Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the
+# External Collaborators unit's) belongs on the reader profile; those must be in NO field-security profile, so finding one there is a FAIL.
+# AccessMarkerColumns passes its own -ExternalBusinessUnitName; empty, the helper reads config/external-collaborator-role.json.
+$defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams `
+    -ExternalCollaboratorsBusinessUnitName $ExternalBusinessUnitName
 $defaultTeams = $defaultTeamSplit.ReaderTeams
 if ($reader) {
     $onReader = @($reader.teamprofiles_association | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
     foreach ($t in $defaultTeamSplit.WriterUnitTeams) {
-        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on the reader profile -- the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it); remove it by hand" }
-        else { Report 'OK' "(p2) the '$OntologyWriterBusinessUnitName' business unit's default team is not on the reader profile" }
+        $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$($ru.Name)' business unit is on the reader profile -- $($ru.Reason); remove it by hand" }
+        else { Report 'OK' "(p2) the '$($ru.Name)' business unit's default team is not on the reader profile" }
     }
     foreach ($t in $defaultTeams) {
         if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'OK' "(p2) reader profile on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }
@@ -447,7 +454,8 @@ foreach ($appId in $BffApplicationIds) {
 $PendingWriterTeams = [System.Collections.Generic.List[object]]::new()
 $PendingWriterUsers = [System.Collections.Generic.List[object]]::new()
 if ($IsMarkerTarget) {
-    # (p8) the External Collaborators unit (task 191d). Its default team reads the markers (p2) and never writes them.
+    # (p8) the External Collaborators unit (task 191d). Its default team holds NO profile (owner decision OQ-1 (a), 2026-12-06): it is
+    # not on the reader ((p2) FAILs it there) and never on the writer (below).
     $escaped = $ExternalBusinessUnitName.Replace("'", "''")
     $externalUnits = @((Invoke-DvGet "businessunits?`$select=businessunitid,name&`$filter=name eq '$escaped'").value)
     $externalUnitId = $null
@@ -474,7 +482,8 @@ if ($IsMarkerTarget) {
         if ($writerTeamIds -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p3) the '$ExternalBusinessUnitName' unit's default team '$($t.name)' holds the WRITER profile — every flagged user could lower a marker; remove it by hand (this script never removes a member)" }
         else { Report 'OK' "(p3) the '$ExternalBusinessUnitName' unit's default team does not hold the writer profile" }
     }
-    foreach ($t in $defaultTeamSplit.WriterUnitTeams) {
+    # The other reserved unit (the ontology writer's); the External team is reported just above.
+    foreach ($t in @($defaultTeamSplit.WriterUnitTeams | Where-Object { -not (& $isExternalTeam $_) })) {
         if ($writerTeamIds -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p3) the '$OntologyWriterBusinessUnitName' unit's default team holds the writer profile — it must hold no field-security profile (H7b S24); remove it by hand" }
     }
     $knownTeamIds = @($allDefaultTeams | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
@@ -871,8 +880,8 @@ if ($Apply) {
 }
 
 if ($Verify -or $Apply) {
-    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit reads them only" } else { 'only the BFF (and System Administrator) can write them' }
-    if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team reads them, and $who." -ForegroundColor Green; exit 0 }
+    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } else { 'only the BFF (and System Administrator) can write them' }
+    if ($gaps.Count -eq 0) { Write-Host "`nPASS: $($Targets[$Target].What) are locked, every business unit's default team but the reserved units' reads them, and $who." -ForegroundColor Green; exit 0 }
     Write-Host "`nFAIL ($($gaps.Count)):" -ForegroundColor Red
     $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
     exit 1

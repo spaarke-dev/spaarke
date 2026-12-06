@@ -4520,10 +4520,13 @@ public class ExternalDataService
 
     /// <summary>
     /// EVERY 1:N relationship from <c>sprk_servicerequest</c> (solution source
-    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 relationships, all
-    /// <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
-    /// blocks the delete. A relationship added to the solution must be added here; the pinned test
-    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c> reads the solution XML and fails until it is.
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 filed-child relationships,
+    /// all <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
+    /// blocks the delete. A relationship added to the solution must be added here or named as an exclusion in the pinned test
+    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c>, which reads the solution XML and fails until it
+    /// is. Its one exclusion is <c>sprk_processingjob.sprk_servicerequest</c> (an intake run: processing history, not a filed
+    /// child; RemoveLink, so the delete goes ahead and the run is kept, unlinked). This list also feeds RecordFamilyEdges,
+    /// SecureChildReconciler and RecordOwnershipResolver.FilingParentOf, so a run must not be listed here.
     /// </summary>
     internal static readonly IReadOnlyList<ServiceRequestRelation> ServiceRequestRelations = new ServiceRequestRelation[]
     {

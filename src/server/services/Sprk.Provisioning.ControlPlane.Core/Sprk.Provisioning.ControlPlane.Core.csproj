@@ -474,6 +474,28 @@
                        Link="Handlers\AppConfigSeed\ReferenceData\sprk_gridconfiguration.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_gridconfiguration.json</LogicalName>
     </EmbeddedResource>
+    <!-- ISS-071: configuration rows product code reads (communication rule, email-update fields, app-role module map,
+         reporting entities and views). Same pipeline as the tables above. -->
+    <EmbeddedResource Include="..\..\..\..\scripts\seed-data\reference\sprk_communicationrule.json"
+                       Link="Handlers\AppConfigSeed\ReferenceData\sprk_communicationrule.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_communicationrule.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\scripts\seed-data\reference\sprk_emailupdatefield.json"
+                       Link="Handlers\AppConfigSeed\ReferenceData\sprk_emailupdatefield.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_emailupdatefield.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\scripts\seed-data\reference\sprk_approlemodulemap.json"
+                       Link="Handlers\AppConfigSeed\ReferenceData\sprk_approlemodulemap.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_approlemodulemap.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\scripts\seed-data\reference\sprk_reportingentity.json"
+                       Link="Handlers\AppConfigSeed\ReferenceData\sprk_reportingentity.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_reportingentity.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\scripts\seed-data\reference\sprk_reportingview.json"
+                       Link="Handlers\AppConfigSeed\ReferenceData\sprk_reportingview.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ReferenceData.sprk_reportingview.json</LogicalName>
+    </EmbeddedResource>
 
     <!-- Data-setup plan D4/D5: the `legal-standard` starter taxonomy pack (UTBMS billing code
          sets and codes, matter, matter subtype, practice-area, project, document, contact

@@ -54,7 +54,7 @@ public sealed class AccessDataSourcePerRequestTokenTests
 
         snapshot.AccessRights.Should().HaveFlag(AccessRights.Read);
         var requests = dataverse.Requests.ToList();
-        requests.Select(r => r.Kind).Should().BeEquivalentTo(new[] { "lookup", "rights", "teams", "roles" });
+        requests.Select(r => r.Kind).Should().BeEquivalentTo(new[] { "lookup", "rights" }, "#3730: the team and role reads are gone");
         requests.Should().OnlyContain(r => r.Authorization == "Bearer " + SeamAccessDataSource.OboTokenFor("user-a"));
         client.DefaultRequestHeaders.Authorization.Should().BeNull(
             "the shared default header is per-instance state that a later or concurrent call would inherit");
@@ -74,9 +74,9 @@ public sealed class AccessDataSourcePerRequestTokenTests
         await source.GetUserAccessAsync(OidA, DocumentId.ToString(), userAccessToken: null);
         var secondAppOnly = dataverse.Drain();
 
-        firstAppOnly.Should().HaveCount(4).And.OnlyContain(r => r.Authorization == "Bearer " + AppToken);
-        obo.Should().HaveCount(4).And.OnlyContain(r => r.Authorization == "Bearer " + SeamAccessDataSource.OboTokenFor("user-a"));
-        secondAppOnly.Should().HaveCount(4).And.OnlyContain(r => r.Authorization == "Bearer " + AppToken,
+        firstAppOnly.Should().HaveCount(2).And.OnlyContain(r => r.Authorization == "Bearer " + AppToken);
+        obo.Should().HaveCount(2).And.OnlyContain(r => r.Authorization == "Bearer " + SeamAccessDataSource.OboTokenFor("user-a"));
+        secondAppOnly.Should().HaveCount(2).And.OnlyContain(r => r.Authorization == "Bearer " + AppToken,
             "an app-only call must not run its reads under the previous caller's OBO identity");
         client.DefaultRequestHeaders.Authorization.Should().BeNull();
     }
@@ -86,7 +86,7 @@ public sealed class AccessDataSourcePerRequestTokenTests
     {
         await using var dataverse = await FakeDataverse.StartAsync();
         // Hold both oid lookups until BOTH have arrived, so the two calls are provably in flight together: each has
-        // already obtained its token before either proceeds to its rights, team and role reads.
+        // already obtained its token before either proceeds to its rights read.
         dataverse.HoldLookupsUntil(2);
         var source = new SeamAccessDataSource(dataverse.CreateClient());
 
@@ -95,10 +95,10 @@ public sealed class AccessDataSourcePerRequestTokenTests
         await Task.WhenAll(callA, callB).WaitAsync(TimeSpan.FromSeconds(20));
 
         var requests = dataverse.Requests.ToList();
-        requests.Should().HaveCount(8);
-        requests.Where(r => r.Oid == OidA).Should().HaveCount(4)
+        requests.Should().HaveCount(4);
+        requests.Where(r => r.Oid == OidA).Should().HaveCount(2)
             .And.OnlyContain(r => r.Authorization == "Bearer " + SeamAccessDataSource.OboTokenFor("user-a"));
-        requests.Where(r => r.Oid == OidB).Should().HaveCount(4)
+        requests.Where(r => r.Oid == OidB).Should().HaveCount(2)
             .And.OnlyContain(r => r.Authorization == "Bearer " + SeamAccessDataSource.OboTokenFor("user-b"),
                 "a read issued for user B must carry user B's token, whatever user A's call wrote meanwhile");
     }

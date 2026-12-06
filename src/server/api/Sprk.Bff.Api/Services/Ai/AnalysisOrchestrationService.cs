@@ -296,7 +296,8 @@ public class AnalysisOrchestrationService : IAnalysisOrchestrationService
                 }
             }
 
-            // Persist the final content (Deliver Output, else the streamed content; nothing when there is none) and finalize.
+            // Save the run's result (SaveNodeRunAsync: Deliver Output, else streamed text, else the AI nodes' output; finalized only after a
+            // successful write; the completion time only when there is no output).
             var saved = await _resultPersistence.SaveNodeRunAsync(analysisId, nodeRun, cancellationToken);
             var finalContent = saved.Content;
             var finalStatus = saved.Status;
@@ -776,9 +777,12 @@ public class AnalysisOrchestrationService : IAnalysisOrchestrationService
         };
         await _documentLoader.CacheAnalysisAsync(analysisId, analysis);
 
-        // Persist final content to Dataverse (sprk_workingdocument) — matches action-based path
-        await _resultPersistence.UpdateWorkingDocumentAsync(analysisId, finalOutput, cancellationToken);
-        await _resultPersistence.FinalizeAnalysisAsync(analysisId, totalInputTokens, totalOutputTokens, cancellationToken);
+        // Persist final content to Dataverse (sprk_workingdocument) and finalize: the same write-then-finalize rule as the node path
+        // (clipped, reported write, finalize only after a successful write; no output writes the completion time only).
+        if (!await _resultPersistence.SaveResultAsync(analysisId, finalOutput, totalInputTokens, totalOutputTokens, cancellationToken))
+        {
+            _logger.LogWarning("Playbook execution output was not saved to the analysis {AnalysisId}; it was not finalized", analysisId);
+        }
 
         _logger.LogInformation("Playbook execution completed: Analysis {AnalysisId}, {ToolCount} tools executed, output {OutputLength} chars",
             analysisId, scopes.Tools.Length, finalOutput.Length);

@@ -122,7 +122,7 @@ $DryRun = [bool]$WhatIfPreference
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-# Keeps the ontology writer's business unit's default team out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
+# Keeps the reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06) out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
 . (Join-Path $PSScriptRoot '../common/OntologyWriterUnit.ps1')
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -529,7 +529,7 @@ function Get-ProfileMembers {
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
     $allDefaultTeams = @((Invoke-Dv "teams?`$select=teamid,name,_businessunitid_value&`$filter=isdefault eq true&`$expand=businessunitid(`$select=name,isdisabled)").value)
-    # The ontology writer's business unit's default team (scripts/common/OntologyWriterUnit.ps1) is never expected on the reader profile, and is a problem when it holds it.
+    # The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are never expected on the reader profile, and is a problem when it holds it.
     # Strongly consistent reads: attribute metadata (IsSecured) is cached per server, and a plain read soon after a change can
     # come back stale (a secured column reported as unsecured). The header is ignored on data requests.
     $dvHeaders = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -537,7 +537,7 @@ function Test-ProfilePreconditions {
     $writerUnitTeams = @($split.WriterUnitTeams)
     $defaultTeams = @($split.ReaderTeams | Where-Object { -not $_.businessunitid.isdisabled })
     $leftOut = if ($writerUnitTeams.Count) { (($writerUnitTeams | ForEach-Object { "'$($_.name)'" }) -join ', ') } else { 'none' }
-    Write-Report 'INFO' "ontology writer business unit: default team left out of the reader profile: $leftOut"
+    Write-Report 'INFO' "reserved business units (ontology writer, External Collaborators): default teams left out of the reader profile: $leftOut"
     if ($defaultTeams.Count -eq 0) { $problems.Add('no business-unit default team was read - the query is wrong') }
 
     $readers = Get-ProfileByName $ReaderProfileName
@@ -546,11 +546,12 @@ function Test-ProfilePreconditions {
         $script:ReaderId = $readers[0].fieldsecurityprofileid
         $onReader = @((Invoke-Dv "fieldsecurityprofiles($($script:ReaderId))/teamprofiles_association?`$select=teamid,name").value | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
         foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $State.ApiBase -Headers $dvHeaders -ProfileId $script:ReaderId -WriterUnitTeams $writerUnitTeams)) {
-            $problems.Add("the ontology writer business unit's default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
+            $problems.Add("the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
         }
         # The reader profile is checked against an EXPLICIT, named set of business units (-ReaderBusinessUnits), never "every default team":
         # a field-security reader row grants COLUMN read, not ROW read, so the profile must never be the boundary for flagged-external
         # users. UAC task 191 adds an "External Collaborators" business unit whose default team must NEVER get this profile; a check
+        # (since OQ-1 (a), 2026-12-06, the shared helper also leaves that team out and reports it as a problem when it holds the profile);
         # over every default team would fail on it, or push someone to add the profile there. Default teams of business units outside
         # the set are reported once and never fail the run. This script never adds a team to the profile.
         $named = @($defaultTeams | Where-Object { $_.businessunitid.name -in $ReaderBusinessUnits })

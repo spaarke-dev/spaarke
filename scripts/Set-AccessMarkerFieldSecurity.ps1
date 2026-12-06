@@ -3,8 +3,10 @@
 .SYNOPSIS
     Locks the access markers with field-level security — sprk_accesspermission on every table that carries it,
     sprk_communication.sprk_isinternalonly and sprk_communicationthread.sprk_privacystate — so every business unit's
-    default team READS them, and only the INTERNAL units' default teams and the BFF WRITE them (unified-access-control-r2
-    task 191f, #2179 design §3.6, owner Q1 = a, 2026-11-11). Dry run by default; -Apply writes; -Verify checks.
+    default team but the reserved units' READS them, and only the INTERNAL units' default teams and the BFF WRITE them
+    (unified-access-control-r2 task 191f, #2179 design §3.6, owner Q1 = a, 2026-11-11). The External Collaborators unit's
+    default team holds no profile at all (owner decision OQ-1 (a), 2026-12-06). Dry run by default; -Apply writes;
+    -Verify checks.
 
 .DESCRIPTION
     WHY. A flagged external user (systemuser.sprk_isexternal = true) who holds Write on a record could lower its marker —
@@ -15,7 +17,9 @@
     WHO WRITES. Internal users keep editing the markers (forms, the Web API, the BFF routes that write as the caller):
     their unit's default team holds the writer profile. The BFF's app-only writers (create stamps, inheritance and
     reconciliation, the email pipelines) hold it as application users. The External Collaborators unit's default team
-    (task 191d) holds the READER only, so a flagged user placed there (task 191e) reads a marker but cannot change it.
+    (task 191d) holds NEITHER profile (owner decision OQ-1 (a), 2026-12-06; superseded "holds the READER only"), so a
+    flagged user placed there (task 191e) cannot change a marker and reads it blank as itself; the partner SPA reads it
+    through the BFF app-only. (p2) FAILs that team on the reader profile.
     Every writer and its identity: projects/unified-access-control-r2/notes/task-191f-access-marker-field-security.md.
 
     This is the named entry point; the ONE mechanism is scripts/Set-DocumentPointerFieldSecurity.ps1 -Target
@@ -23,7 +27,7 @@
     same preconditions p1-p7 plus p8-p10, the same secure-then-grant-at-once steps and revert).
 
     LIVE ORDER (task 191i, owner go): Set-ExternalCollaboratorRole.ps1 -Apply (the External Collaborators unit and role)
-    → Set-RecordCreatorPersonSchema.ps1 -Apply (the reader on the new unit's default team) → deploy the BFF whose caller
+    → Set-RecordCreatorPersonSchema.ps1 -Apply (it leaves the new unit's default team OUT of the reader, OQ-1 (a)) → deploy the BFF whose caller
     creates no longer name a marker → THIS SCRIPT (dry run; every precondition OK) → -BffOmitsMarkersFromCallerCreates
     -Apply → -Verify. Agents run the dry run and -Verify only.
 

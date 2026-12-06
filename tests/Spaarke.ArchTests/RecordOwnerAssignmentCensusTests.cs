@@ -428,8 +428,10 @@ public class RecordOwnerAssignmentCensusTests
             "ForChild over the mirrored row; a refusal skips the mirror."),
         new UnscannedWriter("UploadFinalizationWorker.cs", "seam caller (CreateDocumentAsync, artifact creates)",
             "Office upload documents and their artifacts carry the resolved / carried team."),
-        new UnscannedWriter("DataverseDocumentsEndpoints.cs", "seam caller (POST) + PUT re-file",
-            "An update that files the document under a record is a reparent."),
+        new UnscannedWriter("DataverseDocumentsEndpoints.cs", "seam caller (POST)",
+            "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
+        new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
+            "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
             "An EntityReference onto a parent of a child table is a reparent."),

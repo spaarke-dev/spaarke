@@ -244,11 +244,19 @@ public class PlaybookService : IPlaybookService
         var entity = await response.Content.ReadFromJsonAsync<PlaybookEntity>(JsonOptions, cancellationToken);
         if (entity == null) return null;
 
-        // Load N:N relationships
-        var actionIds = await GetRelatedIdsAsync(playbookId, ActionRelationship, "sprk_analysisactions", "sprk_analysisactionid", cancellationToken);
-        var skillIds = await GetRelatedIdsAsync(playbookId, SkillRelationship, "sprk_analysisskills", "sprk_analysisskillid", cancellationToken);
-        var knowledgeIds = await GetRelatedIdsAsync(playbookId, KnowledgeRelationship, "sprk_analysisknowledges", "sprk_analysisknowledgeid", cancellationToken);
-        var toolIds = await GetRelatedIdsAsync(playbookId, ToolRelationship, "sprk_analysistools", "sprk_analysistoolid", cancellationToken);
+        // Load N:N relationships. #3731: the four reads are independent, so they are asked together (four at most, on the
+        // one HttpClient, which supports concurrent sends) and every one is awaited before the response is built. Each read
+        // keeps its own answer exactly as before (GetRelatedIdsAsync answers an empty list on a failure; anything it throws
+        // still fails the whole load).
+        var actionTask = GetRelatedIdsAsync(playbookId, ActionRelationship, "sprk_analysisactions", "sprk_analysisactionid", cancellationToken);
+        var skillTask = GetRelatedIdsAsync(playbookId, SkillRelationship, "sprk_analysisskills", "sprk_analysisskillid", cancellationToken);
+        var knowledgeTask = GetRelatedIdsAsync(playbookId, KnowledgeRelationship, "sprk_analysisknowledges", "sprk_analysisknowledgeid", cancellationToken);
+        var toolTask = GetRelatedIdsAsync(playbookId, ToolRelationship, "sprk_analysistools", "sprk_analysistoolid", cancellationToken);
+        await Task.WhenAll(actionTask, skillTask, knowledgeTask, toolTask);
+        var actionIds = await actionTask;
+        var skillIds = await skillTask;
+        var knowledgeIds = await knowledgeTask;
+        var toolIds = await toolTask;
 
         return new PlaybookResponse
         {
@@ -424,14 +432,14 @@ public class PlaybookService : IPlaybookService
         var filter = $"sprk_name eq '{EscapeODataString(name)}'";
         var url = $"{EntitySetName}?$select={select}&$filter={Uri.EscapeDataString(filter)}&$top=1";
 
-        _logger.LogInformation("[PLAYBOOK] Querying Dataverse for playbook: {Name}", name);
-        _logger.LogInformation("[PLAYBOOK] BaseAddress: {BaseAddress}", _httpClient.BaseAddress);
-        _logger.LogInformation("[PLAYBOOK] Relative URL: {RelativeUrl}", url);
-        _logger.LogInformation("[PLAYBOOK] Full URL will be: {FullUrl}", new Uri(_httpClient.BaseAddress!, url));
+        _logger.LogDebug("[PLAYBOOK] Querying Dataverse for playbook: {Name}", name);
+        _logger.LogDebug("[PLAYBOOK] BaseAddress: {BaseAddress}", _httpClient.BaseAddress);
+        _logger.LogDebug("[PLAYBOOK] Relative URL: {RelativeUrl}", url);
+        _logger.LogDebug("[PLAYBOOK] Full URL will be: {FullUrl}", new Uri(_httpClient.BaseAddress!, url));
 
         var response = await _httpClient.GetAsync(url, cancellationToken);
 
-        _logger.LogInformation("[PLAYBOOK] Query response: StatusCode={StatusCode}, ReasonPhrase={ReasonPhrase}",
+        _logger.LogDebug("[PLAYBOOK] Query response: StatusCode={StatusCode}, ReasonPhrase={ReasonPhrase}",
             response.StatusCode, response.ReasonPhrase);
 
         // Log full response body on error to diagnose Dataverse issues
@@ -458,19 +466,19 @@ public class PlaybookService : IPlaybookService
 
         // Load N:N relationships
         var playbookId = entity.Id;
-        _logger.LogInformation("[PLAYBOOK] Loading N:N relationships for playbook ID: {PlaybookId}", playbookId);
+        _logger.LogDebug("[PLAYBOOK] Loading N:N relationships for playbook ID: {PlaybookId}", playbookId);
 
         var actionIds = await GetRelatedIdsAsync(playbookId, ActionRelationship, "sprk_analysisactions", "sprk_analysisactionid", cancellationToken);
-        _logger.LogInformation("[PLAYBOOK] Loaded {Count} actions", actionIds.Length);
+        _logger.LogDebug("[PLAYBOOK] Loaded {Count} actions", actionIds.Length);
 
         var skillIds = await GetRelatedIdsAsync(playbookId, SkillRelationship, "sprk_analysisskills", "sprk_analysisskillid", cancellationToken);
-        _logger.LogInformation("[PLAYBOOK] Loaded {Count} skills", skillIds.Length);
+        _logger.LogDebug("[PLAYBOOK] Loaded {Count} skills", skillIds.Length);
 
         var knowledgeIds = await GetRelatedIdsAsync(playbookId, KnowledgeRelationship, "sprk_analysisknowledges", "sprk_analysisknowledgeid", cancellationToken);
-        _logger.LogInformation("[PLAYBOOK] Loaded {Count} knowledge sources", knowledgeIds.Length);
+        _logger.LogDebug("[PLAYBOOK] Loaded {Count} knowledge sources", knowledgeIds.Length);
 
         var toolIds = await GetRelatedIdsAsync(playbookId, ToolRelationship, "sprk_analysistools", "sprk_analysistoolid", cancellationToken);
-        _logger.LogInformation("[PLAYBOOK] Loaded {Count} tools", toolIds.Length);
+        _logger.LogDebug("[PLAYBOOK] Loaded {Count} tools", toolIds.Length);
 
         var playbook = new PlaybookResponse
         {
@@ -508,7 +516,7 @@ public class PlaybookService : IPlaybookService
             _logger.LogWarning(ex, "[PLAYBOOK] Failed to cache playbook '{Name}'", name);
         }
 
-        _logger.LogInformation("[PLAYBOOK] Retrieved playbook '{Name}' (ID: {Id})", name, playbook.Id);
+        _logger.LogDebug("[PLAYBOOK] Retrieved playbook '{Name}' (ID: {Id})", name, playbook.Id);
         return playbook;
     }
 
@@ -985,17 +993,17 @@ public class PlaybookService : IPlaybookService
     {
         var url = $"{EntitySetName}({playbookId})/{relationshipName}?$select={targetIdField}";
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "[N:N QUERY] Querying relationship '{Relationship}' for playbook {PlaybookId}",
             relationshipName, playbookId);
-        _logger.LogInformation("[N:N QUERY] Full URL: {Url}", url);
-        _logger.LogInformation("[N:N QUERY] Target field: {Field}", targetIdField);
+        _logger.LogDebug("[N:N QUERY] Full URL: {Url}", url);
+        _logger.LogDebug("[N:N QUERY] Target field: {Field}", targetIdField);
 
         try
         {
             var response = await _httpClient.GetAsync(url, cancellationToken);
 
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[N:N QUERY] Response status: {StatusCode} - {ReasonPhrase}",
                 response.StatusCode, response.ReasonPhrase);
 
@@ -1009,7 +1017,7 @@ public class PlaybookService : IPlaybookService
             }
 
             var rawJson = await response.Content.ReadAsStringAsync(cancellationToken);
-            _logger.LogInformation("[N:N QUERY] Raw JSON response: {Json}", rawJson);
+            _logger.LogDebug("[N:N QUERY] Raw JSON response: {Json}", rawJson);
 
             var result = System.Text.Json.JsonSerializer.Deserialize<ODataCollectionResponse>(rawJson, JsonOptions);
             if (result?.Value == null)
@@ -1018,18 +1026,18 @@ public class PlaybookService : IPlaybookService
                 return [];
             }
 
-            _logger.LogInformation("[N:N QUERY] Found {Count} items in response", result.Value.Length);
+            _logger.LogDebug("[N:N QUERY] Found {Count} items in response", result.Value.Length);
 
             var ids = new List<Guid>();
             for (int i = 0; i < result.Value.Length; i++)
             {
                 var item = result.Value[i];
-                _logger.LogInformation("[N:N QUERY] Item {Index} raw JSON: {ItemJson}", i, item.GetRawText());
+                _logger.LogDebug("[N:N QUERY] Item {Index} raw JSON: {ItemJson}", i, item.GetRawText());
 
                 if (item.TryGetProperty(targetIdField, out var idElement))
                 {
                     var guid = idElement.GetGuid();
-                    _logger.LogInformation("[N:N QUERY] Item {Index} - extracted {Field} = {Guid}", i, targetIdField, guid);
+                    _logger.LogDebug("[N:N QUERY] Item {Index} - extracted {Field} = {Guid}", i, targetIdField, guid);
                     ids.Add(guid);
                 }
                 else
@@ -1041,7 +1049,7 @@ public class PlaybookService : IPlaybookService
             }
 
             var validIds = ids.Where(id => id != Guid.Empty).ToArray();
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[N:N QUERY] Returning {Count} valid GUIDs for relationship '{Relationship}'",
                 validIds.Length, relationshipName);
 

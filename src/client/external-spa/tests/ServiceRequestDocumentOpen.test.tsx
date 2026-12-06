@@ -41,6 +41,7 @@ import { RecordNotFoundError } from '../src/components/record/recordReads';
 import { documentRecordFromListRow, readDocumentFromList } from '../src/components/record/sections/DocumentsSection';
 import { DOCUMENT_LISTED_UNDER, documentParentCandidates } from '../src/components/detail/RecordDetailFields';
 import { ApiError } from '../src/types';
+import { isNonPreviewableFileName } from '../src/components/previewKind';
 import { installLayout, uninstallLayout } from './jsdomLayout';
 
 // ---------------------------------------------------------------------------
@@ -342,5 +343,140 @@ describe('documentParentCandidates with the record a document was listed under',
   it('control: without it the candidates are the typed links only, as before', () => {
     expect(documentParentCandidates(matterLink)).toEqual([{ root: 'matters', id: MATTER }]);
     expect(documentParentCandidates({})).toEqual([]);
+  });
+
+  it("D-57: a module row admitted through the caller's own request tries that request LAST (after a 403 on its matter)", () => {
+    expect(documentParentCandidates({ ...matterLink, sprk_relatedservicerequest: { id: REQUEST } })).toEqual([
+      { root: 'matters', id: MATTER },
+      { root: 'servicerequests', id: REQUEST },
+    ]);
+    expect(documentParentCandidates({ _sprk_relatedservicerequest_value: REQUEST })).toEqual([
+      { root: 'servicerequests', id: REQUEST },
+    ]);
+    // Listed under that same request: asked once, first.
+    expect(
+      documentParentCandidates({
+        sprk_relatedservicerequest: { id: REQUEST },
+        [DOCUMENT_LISTED_UNDER]: { root: 'servicerequests', id: REQUEST },
+      })
+    ).toEqual([{ root: 'servicerequests', id: REQUEST }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Owner 2026-12-05: a file with no preview downloads on a name click
+// ---------------------------------------------------------------------------
+
+const DOCX = guid(911);
+const DOCX_NOFILE = guid(912);
+const NOEXT = guid(913);
+const MORE_DOCS = [
+  ...DOCS,
+  { sprk_documentid: DOCX, sprk_name: 'Redline.docx', createdon: '2026-03-02T10:00:00Z', hasFile: true },
+  { sprk_documentid: DOCX_NOFILE, sprk_name: 'Placeholder.docx', createdon: '2026-03-03T10:00:00Z', hasFile: false },
+  { sprk_documentid: NOEXT, sprk_name: 'Draft note', createdon: '2026-03-04T10:00:00Z', hasFile: true },
+];
+
+async function openRecordList(entity: 'sprk_servicerequest' | 'sprk_matter', id: string): Promise<HTMLElement> {
+  openedFrom = entity === 'sprk_matter' ? 'matter' : 'request';
+  installNet({ request: MORE_DOCS, matter: MORE_DOCS });
+  render(<Harness entity={entity} id={id} />);
+  const parent = await screen.findByRole('dialog');
+  await within(parent).findByTestId('record-template-columns', undefined, WAIT);
+  await within(parent).findByRole('button', { name: 'Redline.docx' }, WAIT);
+  return parent;
+}
+
+const dialogCount = (): number => document.querySelectorAll('[id^="sprk-modal-title-"]').length;
+
+describe('a document name whose file has no preview downloads it instead of opening its record', () => {
+  it(
+    "service request: Redline.docx downloads through the request's route; no Document record opens",
+    async () => {
+      const parent = await openRecordList('sprk_servicerequest', REQUEST);
+      fireEvent.click(within(parent).getByRole('button', { name: 'Redline.docx' }));
+      await waitFor(() => expect(h.bffApiBlob).toHaveBeenCalledTimes(1), WAIT);
+      expect(h.bffApiBlob.mock.calls[0][0]).toBe(
+        `/api/v1/external/servicerequests/${REQUEST}/documents/${DOCX}/content`
+      );
+      expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
+      await settle(400);
+      expect(dialogCount()).toBe(1);
+    },
+    SLOW
+  );
+
+  it(
+    "matter: Redline.docx downloads through the matter's route; no Document record opens",
+    async () => {
+      const parent = await openRecordList('sprk_matter', MATTER);
+      fireEvent.click(within(parent).getByRole('button', { name: 'Redline.docx' }));
+      await waitFor(() => expect(h.bffApiBlob).toHaveBeenCalledTimes(1), WAIT);
+      expect(h.bffApiBlob.mock.calls[0][0]).toBe(`/api/v1/external/matters/${MATTER}/documents/${DOCX}/content`);
+      await settle(400);
+      expect(dialogCount()).toBe(1);
+      expect(moduleReadsOf('sprk_document')).toBe(0);
+    },
+    SLOW
+  );
+
+  it(
+    'a failed direct download is shown, as the row Download shows it',
+    async () => {
+      const parent = await openRecordList('sprk_servicerequest', REQUEST);
+      h.bffApiBlob.mockRejectedValue(new ApiError(500, 'Server error'));
+      fireEvent.click(within(parent).getByRole('button', { name: 'Redline.docx' }));
+      expect(await within(parent).findByText(/could not be downloaded just now/, undefined, WAIT)).toBeTruthy();
+      expect(dialogCount()).toBe(1);
+    },
+    SLOW
+  );
+
+  for (const [name, title] of [
+    ['Contract.pdf', 'Document Contract.pdf'],
+    ['Placeholder.docx', 'Document Placeholder.docx'],
+    ['Draft note', 'Document Draft note'],
+  ] as const) {
+    it(
+      `control: "${name}" (previewable, no file, or no extension) still opens its record and downloads nothing on the click`,
+      async () => {
+        const parent = await openRecordList('sprk_servicerequest', REQUEST);
+        const blobCallsBefore = h.bffApiBlob.mock.calls.filter(c => c[1] === undefined).length;
+        fireEvent.click(within(parent).getByRole('button', { name }));
+        expect(await screen.findByRole('dialog', { name: title }, WAIT)).toBeTruthy();
+        // A preview read (with options) may follow for the PDF; the click itself starts no download.
+        expect(h.bffApiBlob.mock.calls.filter(c => c[1] === undefined).length).toBe(blobCallsBefore);
+      },
+      SLOW
+    );
+  }
+});
+
+describe('isNonPreviewableFileName', () => {
+  it('is true only for a name with a non-previewable extension', () => {
+    for (const name of ['a.docx', 'A.DOCX', 'notes.txt', 'x.pdf.docx', 'sheet.xlsx', 'mail.msg']) {
+      expect(isNonPreviewableFileName(name)).toBe(true);
+    }
+    for (const name of [
+      'a.pdf',
+      'A.PNG',
+      'b.jpeg',
+      'c.webp',
+      'd.gif',
+      'Draft note',
+      '',
+      null,
+      undefined,
+      '  ',
+      'x.docx.pdf',
+      // A dot in a title is not an extension: these open their record.
+      'Smith v. Jones',
+      'Agreement v1.2',
+      'Acme Inc. Contract',
+      'Acme Inc.',
+      'Notes.',
+    ]) {
+      expect(isNonPreviewableFileName(name)).toBe(false);
+    }
   });
 });

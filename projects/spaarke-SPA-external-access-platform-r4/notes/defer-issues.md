@@ -682,3 +682,16 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 **Why it matters.** A red external-spa suite hides real regressions.
 
 **Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
+## D-57 — External SPA: the Documents tab leaves out documents on the caller's service requests (https://github.com/spaarke-dev/spaarke/issues/3734)
+
+**Found.** 2026-12-05, by the owner on dev while retesting #3713 (a requester's two service requests carry returned documents; the Documents tab shows only two matter documents).
+
+**What.** The workspace Documents tab (`widgets/DocumentsWidget.tsx`, grid 3af4102c) reads the `documents` module, whose scope dimensions are project, matter and work assignment (`ExternalAccessModule.cs` ~:540-573). A document filed on a service request is listed only by that request's own Documents route (`GET /servicerequests/{id}/documents`, `ExternalProjectDataEndpoints.cs` ~:346). Owner: "a user expects to see all Documents from across whatever records they have access to".
+
+**Why it matters.** The tab reads as "all my documents" but silently leaves out the outputs returned on the user's requests.
+
+**Fix.** Needs a uac-r2 ruling first: uac-r2's rule (task 028) is that a service request is not a contact access root, and the #3713 fix deliberately added no service-request dimension to the documents module.
+- A (recommended): the documents module also lists what the caller's own request Documents routes would list (same requester rule and withholding), and those rows open through the request's route (the #3713 opener). BFF + grid column + SPA opener; uac-r2 review and dev BFF deploy. About 1 day.
+- B: SPA only, the tab adds the rows from each of the caller's requests' Documents routes. No access change; one call per request. About half a day.
+
+Status: Open (urgency: now), waiting on the owner's choice and uac-r2's ruling. Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug).

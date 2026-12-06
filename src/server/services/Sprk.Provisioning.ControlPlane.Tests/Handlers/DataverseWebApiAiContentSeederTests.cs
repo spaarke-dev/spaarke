@@ -35,6 +35,9 @@ public sealed partial class DataverseWebApiAiContentSeederTests
     private const string Node = "70000000-0000-f011-8406-000000000007";
     private const string Consumer = "80000000-0000-f011-8406-000000000008";
     private const string Other = "99999999-0000-f011-8406-000000000009";
+    private const string TopicRegistry = "a0000000-0000-f011-8406-00000000000a";
+    private const string Persona = "b0000000-0000-f011-8406-00000000000b";
+    private const string ContextMap = "c0000000-0000-f011-8406-00000000000c";
 
     // ---- dependency order ------------------------------------------------------------------------------------------
 
@@ -58,9 +61,16 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             "POST sprk_playbooknodes",
             "LINK sprk_playbooknode_tool",
             "PATCH sprk_analysisplaybooks canvas",
-            "POST sprk_playbookconsumers");
+            "POST sprk_playbookconsumers",
+            "POST sprk_aichatcontextmaps",
+            "POST sprk_aipersonas",
+            "POST sprk_aitopicregistries");
 
         dataverse.Row("sprk_analysisplaybooks", Playbook).Should().NotBeNull("the playbook keeps its source id");
+        dataverse.Row("sprk_aipersonas", Persona).Should().NotBeNull("the default chat persona keeps its source id");
+        dataverse.Body("sprk_aitopicregistries", TopicRegistry).GetProperty("sprk_topicname").GetString().Should().Be("matter-health");
+        dataverse.Body("sprk_aichatcontextmaps", ContextMap).GetProperty("sprk_PlaybookId@odata.bind").GetString()
+            .Should().Be($"/sprk_analysisplaybooks({Playbook})", "a chat context row is written after the playbook it selects");
         var node = dataverse.Body("sprk_playbooknodes", Node);
         node.GetProperty("sprk_playbooknodeid").GetString().Should().Be(Node);
         node.GetProperty("sprk_playbookid@odata.bind").GetString().Should().Be($"/sprk_analysisplaybooks({Playbook})");
@@ -106,7 +116,8 @@ public sealed partial class DataverseWebApiAiContentSeederTests
 
         second.Should().BeOfType<AiContentSeedOutcome.Success>();
         dataverse.Writes.Should().Equal(
-            "POST sprk_playbooknodes", "LINK sprk_playbooknode_tool", "PATCH sprk_analysisplaybooks canvas", "POST sprk_playbookconsumers");
+            "POST sprk_playbooknodes", "LINK sprk_playbooknode_tool", "PATCH sprk_analysisplaybooks canvas", "POST sprk_playbookconsumers",
+            "POST sprk_aichatcontextmaps", "POST sprk_aipersonas", "POST sprk_aitopicregistries");
     }
 
     [Fact]
@@ -216,6 +227,66 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         success.Summary.Should().Contain($"sprk_analysisaction/{Action} 'Summarize v2' differs in", "the renamed row is reported, never written");
     }
 
+    // ---- ISS-071: AI configuration rows --------------------------------------------------------------------------------
+
+    [Fact]
+    public void Iss071_TheSeedOrder_WritesTheChatContextMapAfterThePlaybooks_AndTheLeafTablesAfterTheRoutingRows()
+    {
+        var order = AiContentSet.Phases.Select(p => p is AiContentPhase.Rows rows ? rows.Table : p.ToString()).ToList();
+
+        order.IndexOf("sprk_aichatcontextmap").Should().BeGreaterThan(order.IndexOf("sprk_analysisplaybook"),
+            "a chat context row looks up the playbook it selects");
+        foreach (var leaf in new[] { "sprk_aipersona", "sprk_aitopicregistry" })
+        {
+            order.IndexOf(leaf).Should().BeGreaterThan(order.IndexOf("sprk_playbookconsumer"),
+                $"{leaf} has no dependents, so a failure there must not block tools, actions, playbooks or routing rows");
+        }
+
+        order.Should().NotContain("sprk_analysisactiontype", "action types are seeded by name from type-lookups.json (manifest.yaml)");
+        AiContentSet.Embedded.Validate().Should().BeEmpty("the production order is valid for the embedded set");
+    }
+
+    [Fact]
+    public void Iss071_NoSeedValueCarriesAReplacementCharacter_ExceptTheRatchetedDevRows()
+    {
+        // U+FFFD is text that was mis-decoded on its way into dev (an arrow or a dash). A name with it is also a different match key from
+        // the correctly-spelt row an older deploy script created, so a stamp would get a duplicate.
+        var found = AiContentSet.Embedded.Tables.Values
+            .SelectMany(t => t.Rows
+                .Where(r => r.Values.Values.Any(v => v.ValueKind == JsonValueKind.String && v.GetString()!.Contains('\uFFFD')))
+                .Select(r => $"{t.Table} '{r.DisplayName}'"))
+            .ToList();
+
+        found.Should().BeEquivalentTo(KnownDevReplacementCharacterRows);
+    }
+
+    [Fact]
+    public void Iss071_TheEmbeddedExport_CarriesTheAiConfigurationRowsProductCodeReads()
+    {
+        var set = AiContentSet.Embedded;
+
+        // PlaybookChatContextProvider: "production deployments MUST keep the SYS-DEFAULT row seeded".
+        set.Tables["sprk_aipersona"].Rows.Should().ContainSingle(r => r.Id == Guid.Parse("4fe49430-aa62-f111-ab0c-70a8a58ae145"))
+            .Which.DisplayName.Should().Be("SYS-DEFAULT");
+        // InsightSummaryCard / GetMatterSummaryTool topic registry.
+        set.Tables["sprk_aitopicregistry"].Rows.Select(r => r.DisplayName).Should().BeEquivalentTo("matter-health/single", "matter-summary/single");
+        // ChatEndpoints context mapping: three rows, all selecting PB-002 Document Profile.
+        set.Tables["sprk_aichatcontextmap"].Rows.Should().HaveCount(3).And.OnlyContain(r =>
+            r.Lookups["sprk_playbookid"] == Guid.Parse("18cf3cc8-02ec-f011-8406-7c1e520aa4df"));
+        // Names from data/chat-context-mappings.json (dev's names are mis-decoded), so a stamp that ran Deploy-ChatContextMappings.ps1 matches.
+        set.Tables["sprk_aichatcontextmap"].Rows.Select(r => r.DisplayName).Should().BeEquivalentTo(
+            "Matter Form \u2192 Document Profile", "Matter List \u2192 Document Profile", "Global Fallback \u2192 Document Profile");
+        // Only global SYS- personas ship (AnalysisPersonaService's SYS-/CUST- boundary); tenant overrides are customer rows.
+        set.Tables["sprk_aipersona"].Rows.Should().OnlyContain(r =>
+            r.Values["sprk_scopetype"].GetInt32() == 100000000 && r.DisplayName.StartsWith("SYS-", StringComparison.Ordinal));
+        set.Tables.Should().NotContainKey("sprk_analysisactiontype");
+        set.Tables["sprk_aioutputtype"].Rows.Select(r => r.DisplayName).Should().Contain("Review Summary Memo");
+        set.Tables["sprk_analysisplaybook"].Rows.Select(r => r.DisplayName).Should().Contain("predict-matter-cost@v1");
+        set.Tables["sprk_analysisaction"].Rows.Select(r => r.DisplayName).Should().Contain(["Agreement Edit Plan", "Agreement Edit Replan"]);
+        set.Tables["sprk_playbookconsumer"].Rows.Select(r => r.Values["sprk_consumertype"].GetString())
+            .Should().Contain(["agreement-edit-plan", "agreement-edit-replan", "intake-harness"]);
+    }
+
     // ---- the embedded export ---------------------------------------------------------------------------------------------
 
     [Fact]
@@ -292,6 +363,17 @@ public sealed partial class DataverseWebApiAiContentSeederTests
 
     // ---- helpers ---------------------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Seed rows whose dev text carries U+FFFD and that have no repo source to correct them from (ISS-071 review F5). Fix the text on dev
+    /// (or add a repo source and a $RepoSourcedColumns entry), re-export, and remove the row here. Shrink this list, never grow it silently.
+    /// </summary>
+    private static readonly string[] KnownDevReplacementCharacterRows =
+    [
+        "sprk_analysisaction 'Insights \u2014 Update Record (Persist Envelope)'", // sprk_description: a dash before UpdateRecordNodeExecutor
+        "sprk_analysisaction 'Insights \u2014 KPI Assessment Fetch (QueryDataverse)'", // sprk_description: a dash before QueryDataverseNodeExecutor
+        "sprk_analysisaction 'File Summary'", // ACT-025 sprk_systemprompt: every dash in the JPS prompt
+    ];
+
     /// <summary>Dev's canvas/node drift on 2026-11-26 (filed for a dev-side fix; see the W2 PR). Shrink this list, never grow it silently.</summary>
     private static readonly string[] KnownDevCanvasGaps =
     [
@@ -324,6 +406,24 @@ public sealed partial class DataverseWebApiAiContentSeederTests
         "a0d49d0d-4a65-f111-ab0c-70a8a590c51c canvas node de284512-4a65-f111-ab0c-7ced8ddc4a05 has no node row",
         // Create New Project Pre-Fill: the "Start" row is not on the canvas.
         "fc343e9c-3460-f111-ab0b-7c1e521b425f node row f6c3b5d7-aa75-f111-ab0e-7ced8ddc4cc6 'Start' is not on the canvas",
+        // predict-matter-cost@v1 (ISS-071, exported 2026-12-05): same shape as matter-health-single — the canvas uses the node
+        // rows' primary keys as canvas ids, but no row carries __canvasNodeId.
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 10594739-965e-f111-ab0c-7c1e521b425f 'synthesize' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 2b594739-965e-f111-ab0c-7c1e521b425f 'groundCitations' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row 41594739-965e-f111-ab0c-7c1e521b425f 'ReturnInsightArtifactNode' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row c8051d3c-965e-f111-a825-70a8a59455f4 'resolveLiveFacts' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cc051d3c-965e-f111-a825-70a8a59455f4 'retrievePrecedents' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cd051d3c-965e-f111-a825-70a8a59455f4 'checkSufficiency' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row cf051d3c-965e-f111-a825-70a8a59455f4 'declineInsufficient' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f node row fe584739-965e-f111-ab0c-7c1e521b425f 'retrieveCohortObservations' is not on the canvas",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 10594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 2b594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node 41594739-965e-f111-ab0c-7c1e521b425f has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node c8051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cc051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cd051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node cf051d3c-965e-f111-a825-70a8a59455f4 has no node row",
+        "fd584739-965e-f111-ab0c-7c1e521b425f canvas node fe584739-965e-f111-ab0c-7c1e521b425f has no node row",
     ];
 
     private static async Task<AiContentSeedOutcome> Seed(InMemoryDataverse dataverse, Dictionary<string, string> files, CountingCredential? credential = null)
@@ -348,6 +448,12 @@ public sealed partial class DataverseWebApiAiContentSeederTests
             ["sprk_aiskilltype.json"] = Table("sprk_aiskilltype", "sprk_aiskilltypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aiknowledgetype.json"] = Table("sprk_aiknowledgetype", "sprk_aiknowledgetypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
             ["sprk_aioutputtype.json"] = Table("sprk_aioutputtype", "sprk_aioutputtypes", "naturalKey", [["sprk_name"]], ["sprk_name"], []),
+            ["sprk_aipersona.json"] = Table("sprk_aipersona", "sprk_aipersonas", "fixedId", [["sprk_personacode"], ["sprk_name"]],
+                ["sprk_name", "sprk_personacode", "sprk_systemprompt"], [],
+                (Persona, new() { ["sprk_name"] = "SYS-DEFAULT", ["sprk_personacode"] = "SYS-DEF", ["sprk_systemprompt"] = new[] { "You are", "Spaarke AI." } })),
+            ["sprk_aitopicregistry.json"] = Table("sprk_aitopicregistry", "sprk_aitopicregistries", "fixedId", [["sprk_topicname", "sprk_mode"]],
+                ["sprk_mode", "sprk_name", "sprk_topicname"], [],
+                (TopicRegistry, new() { ["sprk_mode"] = "single", ["sprk_name"] = "matter-health/single", ["sprk_topicname"] = "matter-health" })),
             ["sprk_analysistool.json"] = Table("sprk_analysistool", "sprk_analysistools", "fixedId", [["sprk_toolcode"], ["sprk_name"]],
                 ["sprk_name", "sprk_toolcode"], [("sprk_tooltypeid", "sprk_ToolTypeId", "sprk_aitooltype")],
                 (Tool, new() { ["sprk_name"] = "Extractor", ["sprk_toolcode"] = "EXT@v1", ["sprk_tooltypeid"] = ToolType })),
@@ -377,6 +483,9 @@ public sealed partial class DataverseWebApiAiContentSeederTests
                     ["sprk_action"] = Action,
                     ["sprk_playbook"] = Playbook
                 })),
+            ["sprk_aichatcontextmap.json"] = Table("sprk_aichatcontextmap", "sprk_aichatcontextmaps", "fixedId", [["sprk_name"]],
+                ["sprk_entitytype", "sprk_name"], [("sprk_playbookid", "sprk_PlaybookId", "sprk_analysisplaybook")],
+                (ContextMap, new() { ["sprk_entitytype"] = "*", ["sprk_name"] = "Global Fallback", ["sprk_playbookid"] = Playbook })),
             ["associations/sprk_analysisplaybook_action.json"] = Link("sprk_analysisplaybook_action", "sprk_analysisplaybook", "sprk_analysisaction", (Playbook, Action)),
             ["associations/sprk_playbook_skill.json"] = Link("sprk_playbook_skill", "sprk_analysisplaybook", "sprk_analysisskill", (Playbook, Skill)),
             ["associations/sprk_playbooknode_tool.json"] = Link("sprk_playbooknode_tool", "sprk_playbooknode", "sprk_analysistool", (Node, Tool)),

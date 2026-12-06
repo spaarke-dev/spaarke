@@ -1,12 +1,12 @@
 ---
 name: spaarke-legal-hold-review
-description: Review a draft legal hold notice to employee custodians against the Spaarke legal hold playbook and report a complete topic-by-topic assessment with colour ratings, then build a redlined copy of the notice with tracked changes, one comment per change and a colour-coded Review summary on page 1. Use for "review this legal hold notice", "check this litigation hold against the playbook", "redline this hold notice", "Spaarke legal hold review". Do NOT use for NDAs or other contracts (use spaarke-nda-review or review-contract), for preservation demand letters to an opposing party, subpoenas or records-retention schedules, for drafting a new hold notice, or for sending the notice to custodians.
+description: Review a draft legal hold notice to employee custodians against the Spaarke legal hold playbook and report a complete topic-by-topic assessment with colour ratings, then build a redlined copy of the notice with tracked changes, one comment per change and a colour-coded Review summary on page 1. Use for "review this legal hold notice", "check this litigation hold against the playbook", "redline this hold notice", "Spaarke legal hold review". Do NOT use for NDAs (use spaarke-nda-review) or other contracts (outside this skill), for preservation demand letters to an opposing party, subpoenas or records-retention schedules, for drafting a new hold notice, or for sending the notice to custodians.
 license: Proprietary
 metadata:
   category: writing
   icon: DocumentSearch
   publisher: Spaarke
-  version: 0.1.0
+  version: 0.1.1
   homepage: https://spaarke.com
 ---
 

@@ -7,10 +7,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). Active: **#3713** (D-55, a service request's document listed but cannot be opened; handed over by intake-pipeline-r1 with the owner's go). |
-| **Active PR** | none. **#3720 merged f610f1e252** (#3713 closed), **live on dev**: SPA f610f1e252 from tag on the owner's go, run 47511346728, /, /auth-callback.html and CSP check out, fix present in the bundle; rollback tag `external-spa-dev-rollback-95d29b8643`. SPA only: a request's document is read through the request's Documents list (`readDocumentFromList`), Download/Preview use that request's route (`__listedUnder` first in `documentParentCandidates`), Copy link hidden (`linkable`). uac-r2 agreed: no scope dimension; route used as is. Review pass done (no F); 3 commits + D-56 test fix. |
-| **Open owner question** | #3149: which live browser checks to run. Nothing open for #3713. |
-| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205` (notes only, unpushed PR). |
+| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). Waiting on the owner: **D-57 #3734** (the Documents tab leaves out service-request documents) — A (BFF, uac-r2 ruling first) or B (SPA only). |
+| **Active PR** | none. **#3733 merged 325c8c8908** (owner 2026-12-05: a listed document whose file has no preview downloads on a name click; `components/previewKind.ts`, `DocumentLibrary.handleRecordOpen`); **not deployed** — next SPA deploy from tag on the owner's go, rollback tag at f610f1e252. Earlier: #3720 (#3713) merged f610f1e252, live on dev (run 47511346728). |
+| **Open owner question** | D-57 fix A or B. Request-only document's Information section: hide the empty Project/Matter/WA rows, show the service request, or leave as is (asked 2026-12-05, unanswered). #3149: which live browser checks to run. #3713 retest 2026-12-05 confirmed the fix; .docx has no preview (owner 2026-11-09); Save-as prompt is a browser setting; External Redline has no comments by design (intake-pipeline-r1, `NdaIntakeHarness.cs:146-158`). |
+| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205b` (notes: #3733 merged, D-57 filed). |
 | **Done 2026-12-04/05** | #3630 merged (608b7b7cb9; #3576 + #3159 closed), live on dev BFF + SPA 95d29b8643. **#3709 merged 1dc4ebb110** (auth architecture doc on master; #2534 closed). |
 | **Next** | #1840 (remove `sprk_communication_send`; repo removal, live removal needs the owner's go), #3149 (owner picks the browser checks), D-56 #3719 (dashboard test flake, next-round), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562). |
 
@@ -55,6 +55,7 @@ All of these reach dev only with the next SPA deploy, from tag `external-spa-dev
 #1840 (remove `sprk_communication_send`; the live removal needs the owner's go), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562).
 
 ## Deploys
+- Dev SPA `f610f1e252` (#3713) deployed 2026-12-05 from tag `external-spa-dev-f610f1e252` on the owner's go (run 47511346728); rollback tag `external-spa-dev-rollback-95d29b8643`. #3733 (325c8c8908) is on master, not yet deployed.
 - Dev BFF `ace5b6e053` (live 29a17262f6 + master 95d29b8643, includes #3630) is live on the owner's go and passed uac-r2's gate 14:08–14:44Z on 2026-12-04. The FrontDoor intake setting went on afterwards (intake-pipeline-r1, owner go), gated 15:46–~16:17Z.
 - Dev SPA `95d29b8643` was deployed 2026-12-04 at ~15:50Z on the owner's "Go 95d29b8643". Run 47368450549 succeeded with headSha 95d29b8643; /, /auth-callback.html and the CSP all check out. It added #3630, #3631, #3624, #3636 (shared) and #3625 (shared) on top of 6d33c0e346, which another session deployed at 02:00Z. Rollback: tag `external-spa-dev-rollback-6d33c0e346`.
 
