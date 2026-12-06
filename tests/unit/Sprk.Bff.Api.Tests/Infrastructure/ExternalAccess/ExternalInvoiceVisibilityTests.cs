@@ -920,7 +920,7 @@ public sealed partial class ExternalInvoiceVisibilityTests
             dataverse.Object,
             cache,
             NullLogger<SystemUserIdentityResolver>.Instance,
-            // #3732 review K3: required. No HttpContext, so no tid and no per-request memo: every check reads live, as before.
+            // #3732 review K3: required. No HttpContext, so no tid: every check reads live, as before.
             new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
             Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
         var invoice = _world.OwnedInvoice();

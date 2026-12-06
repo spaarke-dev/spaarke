@@ -100,7 +100,7 @@ public sealed class StatedCaller
         var noStore = new NoStoreCache();
         services.AddSingleton<ISystemUserIdentityResolver>(new SystemUserIdentityResolver(
             dataverse.Object, noStore, NullLogger<SystemUserIdentityResolver>.Instance,
-            // #3732 review K3: required. No HttpContext here, so no tid: nothing is cached and there is no per-request memo, as before.
+            // #3732 review K3: required. No HttpContext here, so no tid: nothing is cached, as before.
             new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(noStore, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
             Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
         services.RemoveAll<ICallerSystemUserResolver>();

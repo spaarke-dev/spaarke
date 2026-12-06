@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Xrm.Sdk.Query;
@@ -95,10 +94,10 @@ public interface ISystemUserIdentityResolver
     /// no tenant, nothing is cached and every call reads live.
     /// </para>
     /// <para>
-    /// <b>Per request, both answers are remembered (#3732 review).</b> Within ONE HTTP request a user's answer, true or false,
-    /// is kept in that request's <c>HttpContext.Items</c>, so repeated checks make one read; the next request starts empty,
-    /// so a newly set flag still takes effect on the next request. A read that throws is never remembered. No HttpContext:
-    /// no per-request memo.
+    /// <b>No per-request memo (#3732 review pass 2).</b> An internal answer is not remembered anywhere, not even for the
+    /// rest of the request: an HttpContext can live for a whole background playbook run (up to 50 minutes, built by
+    /// <c>DetachedPlaybookRunner</c>) or a long SSE stream. So flagging a user external takes effect on the next check;
+    /// un-flagging can take up to 10 minutes (the cached <c>true</c>).
     /// </para>
     /// </summary>
     Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default);
@@ -155,9 +154,8 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
     /// environment by CacheModule), so a DI graph that lacks it fails at resolve instead of silently never caching.
     /// </param>
     /// <param name="httpContextAccessor">
-    /// The source of the caller's <c>tid</c>, the tenant segment of the externality key (ADR-009), and of the request whose
-    /// <see cref="HttpContext.Items"/> hold the per-request externality memo. Required; no HttpContext (a background caller)
-    /// or no <c>tid</c>: nothing is read from or written to the externality cache, and with no HttpContext there is no memo.
+    /// The source of the caller's <c>tid</c>, the tenant segment of the externality key (ADR-009). Required; no HttpContext
+    /// (a background caller) or no <c>tid</c>: nothing is read from or written to the externality cache.
     /// </param>
     public SystemUserIdentityResolver(
         IDataverseService dataverse,
@@ -329,18 +327,10 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
             return true;
         }
 
-        var request = _httpContextAccessor.HttpContext;
-
-        // This request's own answers first (#3732 review K4): a second check of the same user in the same request makes no
-        // second read. Holds true AND false, for this request only — see ExternalityReads for why a per-request false is safe.
-        var memo = ExternalityReads.StoreOf(request);
-        if (memo is not null && memo.TryGetValue(systemUserId, out var known))
-        {
-            return known;
-        }
-
         // The caller's tid (ADR-009 tenant segment), or null — then nothing is read from or written to the cache (issue #3732).
-        var tenantId = CachedAccessDataSource.TenantFor(request?.User);
+        // No per-request memo of the answer (#3732 review pass 2): an HttpContext can outlive a flag change (a background
+        // playbook run of up to 50 minutes, a long SSE stream), so an internal answer is read live on every check.
+        var tenantId = CachedAccessDataSource.TenantFor(_httpContextAccessor.HttpContext?.User);
         if (string.IsNullOrWhiteSpace(tenantId))
         {
             tenantId = null;
@@ -359,7 +349,6 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
                     tenantId, ExternalityCacheResource, cacheId, ExternalityCacheVersion, ct: ct).ConfigureAwait(false);
                 if (cached == true)
                 {
-                    memo?.TryAdd(systemUserId, true);
                     return true;
                 }
             }
@@ -424,74 +413,7 @@ public sealed class SystemUserIdentityResolver : ISystemUserIdentityResolver
             }
         }
 
-        // Only an answer that was actually determined reaches here (a live read, or the missing-row rule); a read that threw
-        // never does, so a throw is never remembered and the next check in the same request reads again.
-        memo?.TryAdd(systemUserId, isExternal);
         return isExternal;
-    }
-
-    /// <summary>
-    /// #3732 review K4: ONE request's externality answers, keyed by <c>systemuserid</c>, in that request's
-    /// <see cref="HttpContext.Items"/> (the shape of <c>PlaybookAuthorizationFilter.PlaybookUseReads</c>, #3731), so a request
-    /// that checks the same user more than once (a fan-out, a list narrowed per row, a filter then its handler) reads
-    /// <c>sprk_isexternal</c> once.
-    /// </summary>
-    /// <remarks>
-    /// <para><b>What is kept.</b> True AND false, but only an answer that was determined: a successful live read, a tenant-cache
-    /// hit, or the missing-row rule (external). A read that throws is never kept, so the next check in the same request reads
-    /// again. Keyed by user id, so two users never share an entry.</para>
-    /// <para><b>Why a per-request <c>false</c> is safe (owner decision (a) on #3732).</b> The decision is that a user flagged
-    /// external outside the BFF must be seen as external on the NEXT request, which is why no <c>false</c> is ever written to
-    /// the shared <see cref="ITenantCache"/>. This store dies with its request: the next request starts empty and reads live, so
-    /// a newly set flag still takes effect on the next request. Within one request, every check agreeing on one answer is the
-    /// same consistency a single read at the start of the request would give.</para>
-    /// <para><b>For how long.</b> The store lives and dies with the request: nothing is shared across requests and there is no
-    /// process-wide state here (the static members hold no answers). No HttpContext (a background caller), or one that has
-    /// ended: no memo, every check reads as before.</para>
-    /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>CallerWhoAmIMemo</c> and
-    /// <c>PlaybookUseReads</c> (other per-request answers, other keys) and <see cref="ITenantCache"/> (cross-request; must
-    /// not hold a <c>false</c>). Extension: neither memo holds an externality answer, and the tenant cache cannot hold the
-    /// internal one. Cost of doing nothing: every repeated check of one user in one request is another Dataverse read.</para>
-    /// </remarks>
-    private static class ExternalityReads
-    {
-        /// <summary>The <see cref="HttpContext.Items"/> key; a private object, so no other code can reach it.</summary>
-        private static readonly object ItemsKey = new();
-
-        /// <summary>
-        /// The store of <paramref name="request"/>, created on first use; <see langword="null"/> without a request or once it
-        /// has ended. Locks the request, then its <c>Items</c>, in the order <c>CallerWhoAmIMemo</c> does (#2851).
-        /// </summary>
-        internal static ConcurrentDictionary<Guid, bool>? StoreOf(HttpContext? request)
-        {
-            if (request is null)
-            {
-                return null;
-            }
-
-            try
-            {
-                lock (request)
-                {
-                    var items = request.Items;
-                    lock (items)
-                    {
-                        if (items.TryGetValue(ItemsKey, out var held) && held is ConcurrentDictionary<Guid, bool> store)
-                        {
-                            return store;
-                        }
-
-                        var created = new ConcurrentDictionary<Guid, bool>();
-                        items[ItemsKey] = created;
-                        return created;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
-            {
-                return null; // an ended request: no memo, every check reads as before
-            }
-        }
     }
 
     private async Task CacheStringAsync(string cacheKey, string value, CancellationToken ct)

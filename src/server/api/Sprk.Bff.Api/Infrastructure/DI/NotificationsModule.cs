@@ -31,7 +31,7 @@ public static class NotificationsModule
         // ADR-010 home: this module owns the delivery leg, whose real SignalRDeliveryService is the first
         // consumer, so the resolver is registered alongside it.
         services.AddSingleton<ISystemUserIdentityResolver, SystemUserIdentityResolver>();
-        // The resolver requires IHttpContextAccessor (#3732: the caller's tid and the per-request externality memo). Registered
+        // The resolver requires IHttpContextAccessor (#3732: the caller's tid, the tenant segment of the externality key). Registered
         // HERE too, so this unconditional registration never depends on another module's (AddHttpContextAccessor is a TryAdd).
         services.AddHttpContextAccessor();
 

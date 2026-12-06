@@ -687,7 +687,8 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
     /// </summary>
     /// <remarks>
     /// The flag is read only when a membership candidate is Restricted (NFR-02), through the authoritative cached
-    /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/> (a flag change is seen within its cache lifetime). A read
+    /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/> (flagging a user external takes effect on the next check;
+    /// un-flagging can take up to 10 minutes, the cached <c>true</c>). A read
     /// that fails is answered as external (fail closed, ADR-003): the Restricted candidates lose their membership term.
     /// Not here: Dataverse's own business-unit read of a NON-secure Restricted record by a user in that business unit —
     /// accepted as a known limit (owner round 77).

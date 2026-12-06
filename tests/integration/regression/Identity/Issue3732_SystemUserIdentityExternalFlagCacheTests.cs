@@ -151,7 +151,7 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
 
         (await rig.IsExternalAsync()).Should().BeTrue("nobody to confirm internal: fail closed");
 
-        // K1: the missing-row answer is external, so it is cached like any external answer (a new request: no memo).
+        // K1: the missing-row answer is external, so it is cached like any external answer.
         (await rig.IsExternalAsync()).Should().BeTrue();
         rig.FlagReads.Should().Be(1, "the missing-row answer is external and is served from the tenant cache");
         rig.Keys.Should().Equal($"tenant:{TenantA}:sysuser-isexternal:{User:D}:v1");
@@ -205,63 +205,21 @@ public sealed class Issue3732_SystemUserIdentityExternalFlagCacheTests
         noAccessor.Should().Throw<ArgumentNullException>().WithParameterName("httpContextAccessor");
     }
 
-    // ---- K4: one request remembers its own answers, true and false; the next request reads again.
+    // ---- Review pass 2: no per-request memo. One HttpContext can live for a whole background playbook run (up to 50 minutes,
+    // DetachedPlaybookRunner) or a long SSE stream, so an internal answer must not be remembered even within one context.
 
     [Fact]
-    public async Task Two_checks_of_the_same_user_in_one_request_make_one_read()
+    public async Task A_user_flagged_external_mid_context_is_external_on_the_next_check_in_the_same_context()
     {
         var rig = new Rig { Flag = false, Tenant = TenantA };
-        rig.BeginRequest();
+        rig.BeginRequest(); // ONE HttpContext with a tid for every check below (a detached playbook run, an SSE stream)
 
         (await rig.IsExternalAsync()).Should().BeFalse();
-        (await rig.IsExternalAsync()).Should().BeFalse();
+        rig.Flag = true; // flagged outside the BFF while the context is still alive
+        (await rig.IsExternalAsync()).Should().BeTrue(
+            "flagging a user external takes effect on the next check, even in the same long-lived HttpContext");
 
-        rig.FlagReads.Should().Be(1, "the request remembers its own internal answer");
-        rig.Keys.Should().BeEmpty("the internal answer is still never written to the shared cache");
-    }
-
-    [Fact]
-    public async Task Two_requests_make_two_reads_for_an_internal_user_and_see_a_new_flag()
-    {
-        var rig = new Rig { Flag = false, Tenant = TenantA };
-
-        rig.BeginRequest();
-        (await rig.IsExternalAsync()).Should().BeFalse();
-
-        rig.Flag = true; // flagged outside the BFF between the two requests
-        rig.BeginRequest();
-        (await rig.IsExternalAsync()).Should().BeTrue("the flag takes effect on the next request (owner decision (a))");
-
-        rig.FlagReads.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task A_read_that_throws_is_not_remembered_and_the_next_check_in_the_request_reads_again()
-    {
-        var rig = new Rig { Flag = false, Tenant = TenantA, ReadFails = true };
-        rig.BeginRequest();
-
-        var act = () => rig.IsExternalAsync();
-        await act.Should().ThrowAsync<InvalidOperationException>();
-
-        rig.ReadFails = false;
-        (await rig.IsExternalAsync()).Should().BeFalse("the throw was not remembered, so this check read live");
-        rig.FlagReads.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task Different_users_in_one_request_do_not_share_an_entry()
-    {
-        var other = Guid.Parse("37320000-0000-0000-0000-00000000cc02");
-        var rig = new Rig { Flag = false, Tenant = TenantA };
-        rig.BeginRequest();
-
-        (await rig.IsExternalAsync(User)).Should().BeFalse();
-        rig.Flag = true;
-        (await rig.IsExternalAsync(other)).Should().BeTrue("another user's answer is not this user's");
-        (await rig.IsExternalAsync(User)).Should().BeFalse("this user's own answer is remembered for the request");
-
-        rig.FlagReads.Should().Be(2, "one read per user");
+        rig.FlagReads.Should().Be(2, "an internal answer is read live on every check, never remembered");
     }
 
     /// <summary>An <see cref="ITenantCache"/> whose Get and Set throw a non-cancellation fault (after honouring the caller's token).</summary>

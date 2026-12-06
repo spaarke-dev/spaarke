@@ -338,7 +338,7 @@ public sealed class FanOutTargetingSecuritySeamTests
             dataverse.Object,
             cache,
             NullLogger<SystemUserIdentityResolver>.Instance,
-            // #3732 review K3: required. No HttpContext (a fan-out runs in the background), so no tid and no per-request memo.
+            // #3732 review K3: required. No HttpContext (a fan-out runs in the background), so no tid: nothing is cached.
             new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
             Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
 
