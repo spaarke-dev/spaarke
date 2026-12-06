@@ -239,6 +239,17 @@ COPILOT_GUARD = os.path.join(REPO, "scripts", "quality", "check-copilot-packages
 PRODUCT_STATUSES = ("release-candidate", gates.RELEASE_STATUS)  # accelerator.yaml status: named and checked as product
 
 
+def practice_has_evals(practice_dir, status):
+    """True when the practice has an evals/ folder (corpus builder + local end-to-end). A practice without one
+    (Legal Hold today) builds only as mvp-test: a release-candidate or release must carry its evals."""
+    if os.path.isdir(os.path.join(practice_dir, "evals")):
+        return True
+    if status in PRODUCT_STATUSES:
+        raise GateFailure(f"{os.path.basename(practice_dir)}: status {status} needs an evals/ folder "
+                          "(build_corpus.py + run_local_e2e.py); only an mvp-test practice may build without one")
+    return False
+
+
 def copilot_guard(package, product=False, register=None):
     """Run the Copilot registration guard (.claude/constraints/copilot-tenant.md, R3/R4) on one built package.
 
@@ -313,9 +324,13 @@ def main(argv=None):
         results["gates"]["topic-alignment"] = "ok"
 
         log("[3/8] eval corpus")
-        corpus = os.path.join(practice_dir, "evals", "corpus")
-        if a.regen_corpus or not os.path.isdir(corpus) or not os.listdir(corpus):
-            run_py([os.path.join(practice_dir, "evals", "build_corpus.py"), corpus], "build_corpus.py")
+        has_evals = practice_has_evals(practice_dir, acc.get("status"))
+        if not has_evals:
+            log("  - none: this practice has no evals/ folder (allowed only for an mvp-test practice)")
+        else:
+            corpus = os.path.join(practice_dir, "evals", "corpus")
+            if a.regen_corpus or not os.path.isdir(corpus) or not os.listdir(corpus):
+                run_py([os.path.join(practice_dir, "evals", "build_corpus.py"), corpus], "build_corpus.py")
 
         log("[4/8] assemble skills")
         skills_out = os.path.join(t0, "skills")
@@ -341,10 +356,14 @@ def main(argv=None):
             results["gates"]["gate-tests"] = run_py(
                 ["-m", "unittest", "discover", "-s", os.path.join(BUILD, "tests")], "gate tests")[-1]
             log("[7/8] local end-to-end")
-            e2e = os.path.join(out, "e2e")
-            run_py([os.path.join(practice_dir, "evals", "run_local_e2e.py"),
-                    os.path.join(skill_dirs[0], "scripts"), e2e], "run_local_e2e.py (shipped scripts)")
-            results["gates"]["e2e"] = "ok"
+            if has_evals:
+                e2e = os.path.join(out, "e2e")
+                run_py([os.path.join(practice_dir, "evals", "run_local_e2e.py"),
+                        os.path.join(skill_dirs[0], "scripts"), e2e], "run_local_e2e.py (shipped scripts)")
+                results["gates"]["e2e"] = "ok"
+            else:
+                log("  - none: no evals for this practice")
+                results["gates"]["e2e"] = "none (practice has no evals; mvp-test only)"
         else:
             log("[6-7/8] tests SKIPPED (--skip-tests)")
             results["gates"]["tests"] = "skipped"
@@ -353,14 +372,21 @@ def main(argv=None):
         # in_plugin: false = a personal skill (OneDrive folder or single-skill upload), zipped but not in the plugin
         plugin_dirs = [d for s, d in zip(acc["skills"], skill_dirs) if s.get("in_plugin", True)]
         results["personal_skills"] = [os.path.basename(d) for d in skill_dirs if d not in plugin_dirs]
-        manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
         skill_zips = [zip_dir(d, d + ".zip", arc_prefix=os.path.basename(d) + "/") for d in skill_dirs]
+        if "plugin" not in acc:
+            # A practice with no plugin section (Legal Hold) ships personal skills only; nothing to register (R4).
+            log("  - no plugin: this practice ships personal skills only")
+            manifest, zips = None, []
+            results["copilot_guard"] = {"passed": True, "for_upload": a.for_upload, "output": ["no plugin built"]}
+        else:
+            manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
 
-        # Copilot registration guard on the plugin zip (zips[0]). A build whose status is mvp-test is a test build: its
+        # Copilot registration guard on the plugin zip (zips[0]), when there is one. A build whose status is mvp-test is a test build: its
         # name carries "test" (R3); release-candidate and release are product and carry none. Recorded on every build; it stops only a build for upload, because R4 asks for the
         # register row before the upload, not before the build.
-        passed, lines = copilot_guard(zips[0], product=acc.get("status") in PRODUCT_STATUSES)
-        results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
+        passed, lines = (True, []) if not zips else copilot_guard(zips[0], product=acc.get("status") in PRODUCT_STATUSES)
+        if zips:
+            results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
         log(f"  - Copilot registration guard: {'pass' if passed else 'FAIL'}"
             + ("" if passed or a.for_upload else " (recorded; not uploadable until it passes)"))
         for ln in lines if not passed else []:
@@ -377,7 +403,8 @@ def main(argv=None):
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git_commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
                                      cwd=ROOT).stdout.strip() or None,
-        "plugin": {"id": manifest["id"], "version": manifest["version"], "skills": [s["folder"] for s in manifest["agentSkills"]]},
+        "plugin": None if manifest is None else
+                  {"id": manifest["id"], "version": manifest["version"], "skills": [s["folder"] for s in manifest["agentSkills"]]},
         "topic_catalogue": cat["version"],
         "outputs": {os.path.relpath(o, out).replace("\\", "/"): sha256(o) for o in outputs},
     })

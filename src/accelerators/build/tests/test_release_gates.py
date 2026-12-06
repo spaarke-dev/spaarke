@@ -137,6 +137,30 @@ class ManifestVersionTests(unittest.TestCase):
                 ba.manifest_version(v)
 
 
+class PracticeEvalsTests(unittest.TestCase):
+    """A practice without evals/ (Legal Hold) builds as mvp-test only; Build-Accelerator used to crash on it."""
+
+    def test_mvp_test_practice_without_evals_builds(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(ba.practice_has_evals(d, "mvp-test"))
+
+    def test_product_practice_without_evals_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            for status in ba.PRODUCT_STATUSES:
+                with self.assertRaises(ba.GateFailure):
+                    ba.practice_has_evals(d, status)
+
+    def test_practice_with_evals_runs_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "evals"))
+            self.assertTrue(ba.practice_has_evals(d, "release-candidate"))
+
+    def test_real_practices(self):
+        practices = os.path.join(ROOT, "practices")
+        self.assertTrue(ba.practice_has_evals(os.path.join(practices, "nda"), "release-candidate"))
+        self.assertFalse(ba.practice_has_evals(os.path.join(practices, "legal-hold"), "mvp-test"))
+
+
 class ShippedPlaybookTests(unittest.TestCase):
     """The gate applied to the real shipped files: today's standards have gaps, so a normal build warns and a build
     with status release would fail."""
