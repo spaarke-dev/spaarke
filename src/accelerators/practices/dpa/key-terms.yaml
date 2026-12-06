@@ -1,0 +1,85 @@
+# DPA key-term columns: the default column list for a key-term compare across data processing agreements
+# (Phase 1 row 25, D-A13). Format: core/shared-references/key-term-columns.md.
+# Status: TEST list, not attorney-approved. Written 2026-12-05.
+# A column shared with another practice keeps the same id, label, type and values there.
+practice: dpa
+version: '0.1.0'
+status: mvp-test
+columns:
+  - id: counterparty
+    label: Counterparty
+    capture: The processor's legal name and entity type as the preamble gives it; note a different name in the signature block.
+    type: text
+  - id: effective-date
+    label: Effective date
+    capture: The date the DPA takes effect, or the main agreement it follows; note a blank.
+    type: date
+  - id: processing-description
+    label: Processing described
+    capture: The subject matter, duration, purposes, categories of personal data and categories of data subjects, as the DPA or its annex gives them.
+    type: text
+    topic: dpa.processing-description
+  - id: data-use
+    label: Own use of customer data
+    capture: The widest use the processor may make of the personal data for its own purposes, including aggregated or de-identified data.
+    type: choice
+    values:
+      - No own use
+      - Aggregated or de-identified only
+      - Service or product improvement
+      - AI or model training
+    topic: dpa.processor-own-use
+  - id: sub-processors
+    label: Sub-processors
+    capture: How sub-processors are authorised (general or specific), the days of notice for a new one, and the controller's right to object.
+    type: text
+    topic: dpa.sub-processors
+  - id: transfer-mechanism
+    label: Transfer mechanism
+    capture: The mechanism for transfers out of the EEA or UK; give the Standard Contractual Clauses module if stated.
+    type: choice
+    values:
+      - Adequacy decision
+      - EU Standard Contractual Clauses
+      - UK IDTA or Addendum
+      - Binding corporate rules
+      - Other mechanism
+    topic: dpa.international-transfers
+  - id: breach-notice
+    label: Breach notice
+    capture: The time to notify the controller of a personal data breach, and what starts the clock (awareness or confirmation).
+    type: duration
+    topic: dpa.breach-notification
+  - id: data-subject-requests
+    label: Data subject requests
+    capture: How fast the processor passes on data subject requests and whether its help is charged.
+    type: text
+    topic: dpa.data-subject-rights
+  - id: deletion
+    label: Return and deletion
+    capture: What happens to the data at the end (return, deletion or both), the deadline, certification, and any retention exceptions.
+    type: text
+    topic: dpa.deletion-return
+  - id: audit
+    label: Audit rights
+    capture: What the controller may audit, how often, on what notice, and whether audit reports or certificates replace on-site audits.
+    type: text
+    topic: dpa.audit
+  - id: liability-cap
+    label: Liability cap
+    capture: Whether liability under the DPA sits under the main agreement's cap, a separate cap (give the amount), or is uncapped.
+    type: amount
+    topic: dpa.liability
+  - id: precedence
+    label: Precedence
+    capture: Which document prevails if the DPA and the main agreement conflict.
+    type: choice
+    values:
+      - DPA prevails
+      - DPA prevails on data protection
+      - Main agreement prevails
+    topic: dpa.precedence
+  - id: governing-law
+    label: Governing law and forum
+    capture: The governing law and forum for the DPA, or the statement that the main agreement's apply.
+    type: text

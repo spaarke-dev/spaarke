@@ -18,8 +18,8 @@ core/
     review_visuals.py   review dashboard (static HTML + SVG) and audit pack (.xlsx) from review.json + plan
     library_grid.py     documents x topics grid (.xlsx) and heatmap (HTML); quotes checked against the text
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
-  schemas/            edit-plan, review-result, legal-playbook (JSON Schema)
-  shared-references/  guardrails, standards protocol, playbook format (copied into skills)
+  schemas/            edit-plan, review-result, legal-playbook, key-term-columns (JSON Schema)
+  shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
   skills/spaarke-accelerator-setup/
 practices/nda/
   accelerator.yaml    what the build assembles
@@ -30,6 +30,11 @@ practices/nda/
   agent/              Agent Builder instructions (the recipe's text)
   evals/              corpus generator, expected issues, behaviour cases, local e2e runner
   onboarding.md, sources.md
+practices/msa/, services/, licence/, dpa/   contract types (D-A13 Phase 1; TEST content, not attorney-approved)
+  topics.yaml         topic catalogue with party_sides
+  positions/          baseline seed playbook for one side
+  key-terms.yaml      default columns for a key-term compare (core/shared-references/key-term-columns.md)
+  evals/              golden-NN.yaml + corpus/ (clean, redline, text markup) from build/build_contract_corpus.py
 practices/legal-hold/   non-contract type: no sides (playbook_parse --no-side)
   accelerator.yaml, topics.yaml, positions/, agent/
   skills/spaarke-legal-hold-review/

@@ -1,0 +1,106 @@
+# Services key-term columns: the default column list for a key-term compare across professional services
+# agreements and statements of work (Phase 1 row 25, D-A13). Format: core/shared-references/key-term-columns.md.
+# Status: TEST list, not attorney-approved. Written 2026-12-05.
+# A column shared with another practice keeps the same id, label, type and values there.
+practice: services
+version: '0.1.0'
+status: mvp-test
+columns:
+  - id: counterparty
+    label: Counterparty
+    capture: The provider's legal name and entity type as the preamble gives it; note a different name in the signature block.
+    type: text
+  - id: effective-date
+    label: Effective date
+    capture: The effective date as written; note a blank or a date that depends on signature.
+    type: date
+  - id: fees-model
+    label: Fee basis
+    capture: How fees are set; give any cap or not-to-exceed amount.
+    type: choice
+    values:
+      - Fixed fee
+      - Milestone payments
+      - Time and materials with a cap
+      - Time and materials
+    topic: svc.fees-expenses
+  - id: expenses
+    label: Expenses
+    capture: Which expenses the customer pays, whether they need approval in advance, and any mark-up.
+    type: text
+    topic: svc.fees-expenses
+  - id: payment-terms
+    label: Payment terms
+    capture: Days from invoice (or acceptance) to payment, whether disputed amounts may be withheld, and any right to stop work over unpaid invoices.
+    type: duration
+    topic: svc.payment-terms
+  - id: acceptance
+    label: Acceptance
+    capture: The period to test deliverables and whether they are deemed accepted on delivery or after silence.
+    type: text
+    topic: svc.acceptance
+  - id: key-personnel
+    label: Key personnel
+    capture: Whether key personnel are named and whether the provider may replace them without the customer's consent.
+    type: text
+    topic: svc.personnel
+  - id: warranty-period
+    label: Warranty period
+    capture: How long the performance warranty lasts and the remedy for a breach of it (re-performance, refund).
+    type: duration
+    topic: svc.warranties
+  - id: liability-cap
+    label: Liability cap
+    capture: The general cap, as a fixed sum or a formula such as a multiple of the statement-of-work fees, and whether it is mutual.
+    type: amount
+    topic: svc.liability
+  - id: liability-carve-outs
+    label: Outside the cap
+    capture: The claims outside the cap or the exclusion of indirect loss, such as indemnities, data breach, gross negligence or fraud.
+    type: text
+    topic: svc.liability
+  - id: ip-ownership
+    label: Deliverables ownership
+    capture: Who owns the deliverables, or the licence the customer gets to them, and the rule for the provider's pre-existing materials.
+    type: choice
+    values:
+      - Customer owns
+      - Perpetual licence to the customer
+      - Licence for the term only
+      - Supplier owns with no licence
+    topic: svc.ip-deliverables
+  - id: confidentiality-period
+    label: Confidentiality period
+    capture: How long confidentiality lasts after disclosure or termination; note a longer period for trade secrets.
+    type: duration
+    topic: svc.confidentiality-data
+  - id: data-use
+    label: Own use of customer data
+    capture: The widest use the provider may make of customer information for its own purposes.
+    type: choice
+    values:
+      - No own use
+      - Aggregated or de-identified only
+      - Service or product improvement
+      - AI or model training
+    topic: svc.confidentiality-data
+  - id: non-solicit
+    label: Non-solicitation
+    capture: Who may not solicit or hire whose staff, for how long, any fee, and any general-advertising exception.
+    type: text
+    topic: svc.non-solicit
+  - id: termination-convenience
+    label: Termination for convenience
+    capture: Which party may terminate the agreement or a statement of work for convenience, on how much notice, and what is paid.
+    type: text
+    topic: svc.term-termination
+  - id: insurance
+    label: Insurance
+    capture: The insurance the provider must carry, by type and amount, including professional liability (errors and omissions).
+    type: text
+    topic: svc.insurance
+  - id: governing-law
+    label: Governing law and forum
+    capture: The governing law, and the forum (courts, exclusive or not, or arbitration and its seat).
+    type: text
+    topic: svc.governing-law-disputes
