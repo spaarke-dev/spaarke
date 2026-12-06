@@ -56,7 +56,7 @@ function resolveSharedLibDeps(pageDir: string, extraSourceDirs: string[] = []): 
   return {
     name: "resolve-shared-lib-deps",
     enforce: "pre",
-    async resolveId(source, importer, options) {
+    async resolveId(source: string, importer: string | undefined, options: object) {
       if (!importer) return null;
       const normalizedImporter = importer.replace(/\\/g, "/");
       const isSharedLib = sharedLibPaths.some((p) => normalizedImporter.startsWith(p));
@@ -90,7 +90,7 @@ export function createWizardViteConfig(pageDir: string, options: CodePageViteOpt
         include: [
           "src/**/*.tsx",
           "src/**/*.ts",
-          ...extraSourceDirs.flatMap((dir) => [path.resolve(dir, "**/*.tsx"), path.resolve(dir, "**/*.ts")]),
+          ...extraSourceDirs.flatMap((dir: string) => [path.resolve(dir, "**/*.tsx"), path.resolve(dir, "**/*.ts")]),
           path.resolve(sharedRoot, "Spaarke.UI.Components/src/**/*.tsx"),
           path.resolve(sharedRoot, "Spaarke.UI.Components/src/**/*.ts"),
           path.resolve(sharedRoot, "Spaarke.Auth/src/**/*.tsx"),

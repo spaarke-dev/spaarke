@@ -20,7 +20,9 @@ namespace Spaarke.ArchTests;
 /// <i>non-strict</i> unless that value is <c>true</c>. A config whose chain reaches an <c>extends</c> target that
 /// cannot be resolved inside the repository (a package name such as <c>pcf-scripts/tsconfig_base.json</c>, or a
 /// path into the untracked <c>node_modules</c>) is <i>strict unknown</i>: the census does not guess, so it is
-/// listed in the baseline with that reason like any other non-strict config.</para>
+/// listed in the baseline with that reason like any other non-strict config. That is why every PCF <c>tsconfig.json</c>
+/// that extends <c>pcf-scripts/tsconfig_base.json</c> (which sets <c>strict: true</c> in pcf-scripts 1.51.1) also sets
+/// <c>"strict": true</c> itself: the census cannot read the untracked <c>node_modules</c>.</para>
 ///
 /// <para><b>Ratchet.</b> <c>TsconfigStrictness.baseline.txt</c> lists each known non-strict config as
 /// <c>repo-relative-path | one-line reason</c>. The guard fails on (a) a non-strict config that is not listed, and
@@ -357,14 +359,17 @@ public sealed class TsconfigStrictnessCensusTests
             $"These baselined configs no longer exist; remove their lines from {BaselineFile}: " + string.Join(", ", verdict.Missing));
     }
 
-    [Fact(DisplayName = "The real scan is not empty and sees strict, non-strict and unknown configs")]
-    public void RealTree_ScanSeesAllThreeStates()
+    [Fact(DisplayName = "The real scan is not empty: it sees shared-package, PCF, code-page and Vite node configs, all strict")]
+    public void RealTree_ScanSeesEverySurface()
     {
+        // The baseline is empty today, so this is what stops a broken enumerator (zero configs found) from passing the ratchet.
         var results = RealResults();
-        Assert.Contains(results, r => r.State == StrictState.Strict);
-        Assert.Contains(results, r => r.State == StrictState.NonStrict);
-        Assert.Contains(results, r => r.State == StrictState.Unknown);
+        Assert.True(results.Count > 100, $"expected well over 100 tracked tsconfigs under src/, found {results.Count}");
         Assert.Contains(results, r => r.Path.StartsWith("src/client/shared/", StringComparison.Ordinal));
+        Assert.Contains(results, r => r.Path.StartsWith("src/client/pcf/", StringComparison.Ordinal));
+        Assert.Contains(results, r => r.Path.StartsWith("src/solutions/", StringComparison.Ordinal));
+        Assert.Contains(results, r => r.Path.EndsWith("/tsconfig.node.json", StringComparison.Ordinal));
+        Assert.Contains(results, r => r.State == StrictState.Strict);
     }
 
     [Fact(DisplayName = "Census report: prints total / strict / non-strict / unknown / baseline counts")]
