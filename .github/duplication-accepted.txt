@@ -43,9 +43,6 @@ src/solutions/LegalWorkspace/src/App.tsx | src/solutions/SpeAdminApp/src/App.tsx
 src/solutions/Reporting/vite.config.ts | src/solutions/SpeAdminApp/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 src/solutions/sprk_invoicespage/src/main.tsx | src/solutions/sprk_kpiassessmentspage/src/main.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 
-# --- Tracked: twin schema validators (#3094) ---
-src/client/code-pages/PlaybookBuilder/src/services/schemaValidation.ts | src/client/pcf/ScopeConfigEditor/ScopeConfigEditor/utils/openAiSchemaValidator.ts | #3094 | Twin OpenAI schema validators; one to be hoisted into ui-components.
-
 # --- Tracked: PCF host boilerplate (#3095) ---
 src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx | src/client/pcf/RecordHeader/control/RecordHeaderHost.tsx | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
 src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.

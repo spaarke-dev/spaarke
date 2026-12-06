@@ -1,12 +1,15 @@
 /**
- * Client-side authoring-time schema validation (FR-P4-04).
+ * Client-side OpenAI function-schema validation + the Binding catalog JSON column validators
+ * (FR-P4-04 authoring-time guard). The ONE client copy: the PlaybookBuilder code page and the
+ * ScopeConfigEditor PCF both import it (#3094; before that each kept a twin).
+ *
+ * No React and no imports, so it is exported from both the main barrel and `pcf-safe`.
  *
  * TWIN of the server-side `OpenAiFunctionSchemaValidator`
  * (`src/server/api/Sprk.Bff.Api/Services/Ai/Chat/OpenAiFunctionSchemaValidator.cs`,
- * the H1 fix of the G-P3 UAT round-1 incident, 2026-07-07). Keep the two rule
- * sets in lock-step — the C# validator is the source of truth; the contract
- * tests in `__tests__/schemaValidation.test.ts` pin the shared rule matrix
- * including the exact UAT outage payload.
+ * the H1 fix of the G-P3 UAT round-1 incident, 2026-07-07). The C# validator is the source of
+ * truth: when you change a rule, change it there first. The rule matrix is pinned once, in
+ * `__tests__/openAiSchemaValidator.test.ts` next to this file, including the exact UAT outage payload.
  *
  * WHY THIS EXISTS ON THE CLIENT: the CREATE-TASK@v1 Action row carried
  * `"required": true` INSIDE a property definition (invalid JSON Schema).
@@ -35,6 +38,9 @@
  * those to a safe default. At authoring time those are BA typos, so
  * `validateSchemaForAuthoring` reports them as errors. `findFirstSchemaError`
  * remains the exact server-tolerance port for the shared rule matrix.
+ *
+ * Message wording: the value-kind names inside messages are JavaScript's (`boolean`, `string`),
+ * not the server's `JsonValueKind` names (`True`, `String`). Accept/reject results are identical.
  */
 
 const LEGAL_TYPE_NAMES = new Set(['object', 'string', 'number', 'integer', 'boolean', 'array', 'null']);
@@ -235,34 +241,6 @@ export function validateSchemaForAuthoring(rawSchemaJson: string): string | null
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// JPS prompt sanity (sprk_systemprompt)
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * `sprk_systemprompt` carries either flat prompt text (passes through) or a
- * JPS document (starts with `{` — rendered by PromptSchemaRenderer). A JPS
- * body that is not valid JSON silently falls back to JSON-as-plain-text at
- * runtime, so it is an authoring error here.
- */
-export function validateJpsPrompt(rawPrompt: string): string | null {
-  const trimmed = rawPrompt.trim();
-  if (trimmed === '' || !trimmed.startsWith('{')) return null;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (err) {
-    return `prompt starts with '{' (JPS) but is not valid JSON: ${err instanceof Error ? err.message : 'parse error'}`;
-  }
-
-  if (!isPlainObject(parsed) || !isPlainObject(parsed['instruction'])) {
-    return "JPS prompt must carry an 'instruction' object (role/task/constraints) — see notes/jps/*.jps.json examples";
-  }
-
-  return null;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Binding JSON columns (pinned shapes per Binding.cs)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -286,7 +264,7 @@ export function validateChipTransitionsJson(raw: string): string | null {
   }
 
   for (let i = 0; i < parsed.length; i++) {
-    const chip = parsed[i];
+    const chip: unknown = parsed[i];
     if (!isPlainObject(chip)) {
       return `[${i}]: each chip transition must be an object (was ${kindOf(chip)})`;
     }
@@ -329,7 +307,7 @@ export function validateOnEventBindingsJson(raw: string): string | null {
   }
 
   for (let i = 0; i < parsed.length; i++) {
-    const entry = parsed[i];
+    const entry: unknown = parsed[i];
     if (!isPlainObject(entry)) {
       return `[${i}]: each event membership must be an object (was ${kindOf(entry)})`;
     }
