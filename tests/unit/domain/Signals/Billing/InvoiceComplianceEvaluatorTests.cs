@@ -269,6 +269,46 @@ public class InvoiceComplianceEvaluatorTests
         result.Refusals.Should().ContainSingle().Which.PolicyVersionId.Should().Be(broken.PolicyVersionId);
     }
 
+    // ── Task 160 D1: an unknown raw rule type in a published version (FR-24) ─────────────────────────────────────
+
+    [Theory(DisplayName = "160 D1: a published version whose raw type is unknown gives no finding and a logged gate refusal, even with Reject; the other rules still run")]
+    [InlineData("Bogus")]
+    [InlineData("100000099")]
+    public void AnUnknownRawRuleType_IsRefusedByTheGate_LoggedOnce_NoFinding_EvenWithReject_TheOtherRulesStillRun_D1(string rawType)
+    {
+        // The body is a valid TimeIncrement that WOULD fire on 0.3 hours, so only the unknown type can explain the silence.
+        var unknown = Increment("CD-UNKNOWN", "0.5") with { RuleType = rawType, Consequence = (int)BillingConsequence.Reject };
+        var good = Version("CD-NONBILLABLE", RuleType.NonBillableActivity, """{"type":"NonBillableActivity","codes":["A102"]}""");
+        var gateLog = new CapturingLogger<PolicyVersionValidator>();
+        var evaluator = Evaluator(gate: Gate(gateLog));
+
+        var result = evaluator.Evaluate(Request(Line(0, EarlyLine)), Loaded(unknown, good));
+
+        result.Findings.Should().ContainSingle("only the known rule judges the line").Which.PolicyCode.Should().Be("CD-NONBILLABLE");
+        result.Findings.Should().NotContain(f => f.PolicyVersionId == unknown.PolicyVersionId);
+        result.Refusals.Should().ContainSingle().Which.Should().Be(new BillingRuleRefusal(
+            unknown.PolicyId, "CD-UNKNOWN", unknown.PolicyVersionId, BillingEvaluationReasons.GateRefused));
+        gateLog.Entries.Should().ContainSingle("one refusal, logged once by the gate")
+            .Which.EventId.Id.Should().Be(OntologyWriterEvents.PolicyVersionInvalid.Id);
+
+        var subjects = new BillingSignalSubjects(Id("invoice-row"), "INV-100", new Dictionary<int, Guid> { [0] = Id("line-row:0") });
+        BillingFindingSignalMapper.MapAll(result, subjects).Should().NotContain(m => m.Consequence == BillingConsequence.Reject,
+            "the unknown rule's Reject can never reach a Signal");
+    }
+
+    [Fact(DisplayName = "160 D1 must-not-fire control: the same row with its real type fires and is not refused")]
+    public void TheSameRow_WithAKnownRuleType_FiresItsFinding_AndIsNotRefused_D1Control()
+    {
+        var known = Increment("CD-UNKNOWN", "0.5") with { Consequence = (int)BillingConsequence.Flag };
+        var gateLog = new CapturingLogger<PolicyVersionValidator>();
+
+        var result = Evaluator(gate: Gate(gateLog)).Evaluate(Request(Line(0, EarlyLine)), Loaded(known));
+
+        result.Findings.Should().ContainSingle().Which.PolicyVersionId.Should().Be(known.PolicyVersionId);
+        result.Refusals.Should().BeEmpty();
+        gateLog.Entries.Should().BeEmpty();
+    }
+
     // ── 101 B2a F2 review (ontology-r1): a refused version's scope drops a subject a same-key version judged (D-39) ──
 
     [Fact]
