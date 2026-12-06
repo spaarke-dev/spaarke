@@ -1760,7 +1760,7 @@ Review the 152 keys and the default-off features with the owner. Add the chosen 
 
 | Field | Value |
 |---|---|
-| **Status** | In Progress |
+| **Status** | Done (PR #3762 merged f816144132, 2026-12-05) |
 | **Urgency** | now |
 | **Filed** | 2026-12-05 |
 | **Source** | Review of the ISS-071a branch (#3755): its one ControlPlane test failure reproduced on origin/master 4a4da843f9 |
