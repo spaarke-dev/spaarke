@@ -1,0 +1,68 @@
+# Tracked tsconfig*.json under src/ whose effective compilerOptions.strict is not true (or cannot be read), with a one-line reason each.
+# Format: repo-relative path | reason. Ratchet: a new non-strict config fails TsconfigStrictnessCensusTests; delete a line when its config becomes strict or is removed.
+# Census 2026-12-06 (#3807): no config under src/client/shared/** is listed; every shared package is already strict.
+
+# Vite config-file tooling: includes only vite.config.ts (and shared vite helpers), compiles no application code
+src/client/external-spa/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/AllDocuments/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/ApExport/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CalendarSidePane/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CommunicationReconciliation/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateEventWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateInvoiceWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateMatterWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateProjectWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateReportCardWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateTodoWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/CreateWorkAssignmentWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/DailyBriefing/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/EmailPage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/EventDetailSidePane/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/EventsPage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/FindSimilarCodePage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/InvoiceFiles/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/InvoiceReview/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/LegalWorkspace/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/NavigatorPane/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/Notepad/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/PlaybookLibrary/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/RecordDecisions/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/RecordFamily/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/RecordProcedures/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/Reporting/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/RuleReview/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/SmartTodo/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/SpaarkeAi/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/SpeAdminApp/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/sprk_communicationconversationpage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/sprk_communicationspage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/sprk_invoicespage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/sprk_kpiassessmentspage/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/SummarizeFilesWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+src/solutions/WorkspaceLayoutWizard/tsconfig.node.json | Vite config-file tooling; includes only vite.config.ts and shared vite helpers, no app code
+
+# PCF controls: extend the pcf-scripts base. The census cannot read the untracked node_modules, so strict is unknown; the installed pcf-scripts/tsconfig_base.json sets strict: true
+src/client/pcf/CommunicationActions/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationAttachments/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationConnections/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationConversationPanel/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationMessageActions/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationTimeline/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/CommunicationTimelineRegarding/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/DocumentRelationshipViewer/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/MatterHeader/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/RecordHeader/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/RegardingResolver/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/RelatedDocumentCount/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/RelatedDocumentCount/tsconfig.test.json | PCF jest config; extends ./tsconfig.json, which extends the pcf-scripts base (strict unknown: node_modules untracked)
+src/client/pcf/ScopeConfigEditor/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/SemanticSearchControl/tsconfig.jest.json | PCF jest config; extends ./tsconfig.json, which extends the pcf-scripts base (strict unknown: node_modules untracked)
+src/client/pcf/SemanticSearchControl/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/SpeDocumentViewer/tsconfig.json | PCF config; extends ./node_modules/pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/SpeDocumentViewer/tsconfig.test.json | PCF jest config; extends ./tsconfig.json, which extends the pcf-scripts base (strict unknown: node_modules untracked)
+src/client/pcf/ThemeEnforcer/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/TrackingFieldTrio/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/tsconfig.json | PCF config; extends ./node_modules/pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/UpdateRelatedButton/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/VisualHost/tsconfig.json | PCF control; extends pcf-scripts/tsconfig_base.json (strict unknown: node_modules untracked; installed copy sets strict: true)
+src/client/pcf/VisualHost/tsconfig.test.json | PCF jest config; extends ./tsconfig.json, which extends the pcf-scripts base (strict unknown: node_modules untracked)
