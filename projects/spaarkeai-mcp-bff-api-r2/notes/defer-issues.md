@@ -475,3 +475,9 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-05, while fixing #3757 (same bug class), by reading the code; not seen at runtime.
 - **Suspect:** `AttachmentClassificationJobHandler.cs:~565` (`sprk_invoicereviewstatus`, int) and `:~535` (`sprk_classification`, string) go through `UpdateDocumentFieldsAsync`, which puts values straight onto an SDK `Entity`.
 - **Fix if confirmed:** use `OptionSetValue`, and consider a guard in `UpdateDocumentFieldsAsync`. Not r2's code; filed for its owner.
+
+## D-3615-1 — A playbook run cancelled mid-node is stored as Failed → #3816
+- **Found:** 2026-12-06, the adversarial review of the #3615/#3178 branch. Pre-existing on master.
+- **Failure:** a REST cancel while a node runs stores `playbook_node_failed:CANCELLED` and status Failed (not Cancelled); with #3615 it also reads "transient".
+- **Fix:** store a user-requested cancel as Cancelled; a regression test that reads Cancelled through REST and MCP.
+- **Status:** filed as #3816 (https://github.com/spaarke-dev/spaarke/issues/3816).
