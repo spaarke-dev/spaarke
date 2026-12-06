@@ -122,11 +122,16 @@ public sealed class OntologyAdminRulesService
     /// into the intake group. <see cref="WorkTypeLabels"/> still lists every work type, so the rules read view shows a reserved one.
     /// A future reserved work type is one more entry.
     /// </summary>
-    internal static readonly IReadOnlyDictionary<int, IReadOnlySet<string>> ReservedWorkTypePolicyCodes = new Dictionary<int, IReadOnlySet<string>>
+    internal static readonly IReadOnlyDictionary<int, ReservedWorkType> ReservedWorkTypePolicyCodes = new Dictionary<int, ReservedWorkType>
     {
         // Review intake requests: the two seeded intake policies (config/intake-approval.policies.json).
-        [100000006] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "POL-INTAKE-APPROVAL", "POL-INTAKE-TRIAGE" },
+        [100000006] = new(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "POL-INTAKE-APPROVAL", "POL-INTAKE-TRIAGE" },
+            "the intake policies"),
     };
+
+    /// <summary>A reserved work type: the policy codes allowed to use it, and how the refusal names them.</summary>
+    internal sealed record ReservedWorkType(IReadOnlySet<string> AllowedPolicyCodes, string ReservedFor);
 
     /// <summary>
     /// The refusal message when <paramref name="workType"/> is reserved and <paramref name="policyCode"/> (trimmed, compared without
@@ -134,14 +139,14 @@ public sealed class OntologyAdminRulesService
     /// </summary>
     internal static string? ReservedWorkTypeRefusal(int workType, string? policyCode)
     {
-        if (!ReservedWorkTypePolicyCodes.TryGetValue(workType, out var allowed)
-            || (policyCode is not null && allowed.Contains(policyCode.Trim())))
+        if (!ReservedWorkTypePolicyCodes.TryGetValue(workType, out var reserved)
+            || (policyCode is not null && reserved.AllowedPolicyCodes.Contains(policyCode.Trim())))
         {
             return null;
         }
 
         var label = WorkTypeLabels.TryGetValue(workType, out var name) ? name : "This work type";
-        return $"{label} is reserved for the intake policies.";
+        return $"{label} is reserved for {reserved.ReservedFor}.";
     }
 
     private readonly IDataverseUserClient _user;
