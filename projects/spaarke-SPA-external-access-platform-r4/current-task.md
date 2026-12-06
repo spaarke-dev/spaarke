@@ -1,72 +1,51 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-06 (D-57 retest passed; status report and completion plan written)
+> **Last Updated**: 2026-12-06 ~20:30Z (checkpoint at 85% context)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). **D-57 #3734 merged and LIVE on dev** (PR #3743, 1d1f0c481e). |
-| **Active PR** | none. **#3743 merged 1d1f0c481e** on the owner's go (uac-r2 gate PASS at ab1607c109; two Opus passes + scoped re-check; size +6,356 B, no CVE): the workspace Documents tab also lists documents on the caller's own service requests (exact parity with `GET /servicerequests/{id}/documents`; request-only rows carry only the route's columns; opened through the request's list). Also the shared DataGrid now shows the "may be incomplete" notice on the FetchXML path. **#3733 merged 325c8c8908** (a listed document with no preview downloads on a name click). **Both LIVE on dev 2026-12-05:** BFF 4890f7f3fb (uac-r2 deploy on the owner's go, 22:01:39Z; includes 1d1f0c481e; BFF rollback 82100e5dfb); SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` on the owner's "Yes, deploy both" (run 47574678057; /, /auth-callback.html 200 with CSP; change in the bundle); SPA rollback tag `external-spa-dev-rollback-f610f1e252`. |
-| **Plan** | `notes/status-report-2026-12-06.md` is the completion plan and the owner action list (A1–A7). D-57 owner retest PASSED 2026-12-06 (on BFF candidate 64, 4ade5f9186). |
-| **Open owner question** | See the status report §6 (A1 portal deploy, A2 request-only Information rows, A3 #3149 checks, A4 #1840, A5 #1562, A6 word-add-in backfill OK, A7 merge #3745). |
-| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4` on `work/spa-r4-notes-1205c` (notes: D-57 merged, D-58 filed). |
-| **Done 2026-12-05** | #3720 (#3713) live on dev SPA f610f1e252 (rollback tag `external-spa-dev-rollback-95d29b8643`). #3733, #3735 (notes, 9b18775b0d) and #3743 merged. D-58 #3744 filed (cross-referenced to D-52 #3433 per uac-r2). |
-| **Next** | Status report §5: D-56 #3719 (fix now), D-58 #3744 (after uac-r2 confirms ownership; D-52 #3433 closed via #3606 without the request list), D-25 #2960 (unblocked: DataGrid PRs #3612/#3627 merged). Then #1840 (owner A4), D-39 (uac-r2 shape), #1737 (owner A5 / #1562), #3149 (owner A3). |
+| **Task** | Owner-directed follow-ups after the archive (no POML; owner: fix, not defer). The plan and the owner action list are in `notes/status-report-2026-12-06.md` (§5 plan, §6 actions A1–A8). |
+| **This worktree** | `C:\code_files\spaarke-wt-SPA-external-access-platform-r4`, on `work/spa-r4-notes-1206` (from master after #3745). Commit `docs: D-56 done` is pushed; no PR yet (open it together with the next notes). |
+| **Dev live** | BFF candidate 64 (`4ade5f9186`), uac-r2 GATE PASS. Since then uac-r2 has set three dev settings (191i steps 5, 7, 8), with no code change. SPA `1d1f0c481e` (tag `external-spa-dev-1d1f0c481e`; rollback tag `external-spa-dev-rollback-f610f1e252`). Master's SPA delta since then: #3787 (test), #3671 (intake success screen), #3815 (test). |
+| **Next** | (1) D-58: the implementer (bg agent, Opus) is finishing the event-list extension; when it reports, check the diff, run ONE Opus adversarial review, fix, open the PR, and ask uac-r2 to gate it. (2) D-59 PR #3826 is open: wait for CI, then ask the owner for "merge when green", then an SPA deploy on the owner's go, then re-time the tabs. (3) D-25: the implementer (bg agent, Sonnet) is still building; when it reports, review and PR it. Applying the grid configurations on dev needs the owner's go, and the BFF id admission needs a uac-r2 gate and deploy. |
 
-## Open owner questions
-- #3149: which of the three live browser checks to run (answer given: Chrome site-data block or simulate in the pane / one email with a remote image / a Windows contrast theme).
+## In flight
 
-## #3159 + #3576 state (DONE: #3630 merged, live on dev BFF + SPA)
-- Design approved with conditions by uac-r2 and ebilling-r1:
-  - one extracted definition;
-  - a table-driven parity test;
-  - omit only on a read fault (a membership fault omits canInvite and canSubmitInvoice);
-  - one membership read and one firm read;
-  - AdmitsAsync signature unchanged (uac-r2's #3154 branch adds an overload; whichever merges second rebases and re-runs the parity tests);
-  - systemusers false;
-  - flags on every root type;
-  - several firms → true;
-  - eBilling off → omitted.
-- Publish-size delta: +7,262 bytes, merge-base 26774d6520 vs branch, 186 files each, Compress-Archive. No package change.
-- Review round 1 (an Opus pass on the BFF and a Sonnet pass on the SPA) found these fix-now items, all being fixed:
-  - add `canRevokeIssuedGrants` (Revoke needs Write on grant rows);
-  - canSubmitInvoice also requires the `ListInvoiceFirmRecords` ceiling (and the status-read ceiling if it is a named set);
-  - a per-request role-read decorator (exactly 1 role read per workforce /me);
-  - docs: a ceiling fault gives false, not null;
-  - remove the dead `ContactUnreadable` arm;
-  - parity rows for matters and WAs;
-  - the wizard record picker filters on canSubmitInvoice;
-  - the widget needs non-empty `firms` and Array guards;
-  - SPA doc comments;
-  - a ViewOnly + canInvite test and an upper-case id test.
-- Known limits: the display level vs grant level edge (Read+Write without Create, unreachable for contacts); the handler's post-filter refusals (expiry cap, owner); a stale /me within one record opening.
+| Item | Branch / PR | State |
+|---|---|---|
+| D-58 #3744 per-row `canDelete` (documents + events) | `work/spa-r4-d58-row-candelete` (first part head d4812f687b; events commit pending) | Shared `DeleteOwnRowDecisionAsync` (route + list). uac-r2 confirmed spa-r4 owns it and gates it; their extra case (creator lacks Read on one parent → false) is included. The >100-own-rows Dataverse-decided rows now give `false` (accepted, fails closed). |
+| D-59 #3813 grid client session cache | PR #3826 (`work/spa-r4-d59-grid-client-cache` head 9a67eb88d2) | Sonnet adversarial review done; its fixes are in. CI pending. SPA-only. |
+| D-25 #2960 shared grid for Invoices / Events / invoice Files | `work/spa-r4-d25-shared-grid-lists` | Implementer running. Told not to touch DocumentLibrary/delete-own; no live apply. |
+| D-56 #3719 | PR #3815 merged 713b442d4e | DONE (test-only). |
 
-## Done today (merged)
-- #3599: #2693, #3331.
-- #3603: #2699, #2964.
-- #3604: #2707, #2704.
-- #3605: #2975.
-- #3621: #3201.
+## Open owner questions (status report §6)
+- A1 portal deploy of master: recommended skip (now moot; the next SPA deploy carries D-59).
+- A2 empty Project/Matter/WA rows on a request-only document's Information: hide / show the service request / leave as is.
+- A3 #3149 checks 2 (remote image) and 3 (contrast): close as unit-tested or run later. Check 1 PASSED (commented on #3149).
+- A4 #1840: a read-only dev query for references to `sprk_communication_send`, then removal on the owner's go.
+- A5 #1562 mailbox decision (provisioning-r1); it unblocks #1737.
+- A6 word-add-in-r1 task 158 backfill: the owner's portal OK after their dry-run report (not before tomorrow). The report must show counts per target column (`sprk_relatedservicerequest` separately) and per veto, the columns written (ownerid may change on a re-own), and rows gaining both a root and a request link.
 
-All of these reach dev only with the next SPA deploy, from tag `external-spa-dev-<sha>`, on the owner's go.
-
-## Remaining queue (owner: spa-r4)
-#1840 (remove `sprk_communication_send`; the live removal needs the owner's go), #2960 (after code-reuse-r1's DataGrid work), #1737 (blocked on #1562).
-
-## Deploys
-- Dev SPA `f610f1e252` (#3713) deployed 2026-12-05 from tag `external-spa-dev-f610f1e252` on the owner's go (run 47511346728); rollback tag `external-spa-dev-rollback-95d29b8643`. #3733 (325c8c8908) is on master, not yet deployed.
-- Dev BFF `ace5b6e053` (live 29a17262f6 + master 95d29b8643, includes #3630) is live on the owner's go and passed uac-r2's gate 14:08–14:44Z on 2026-12-04. The FrontDoor intake setting went on afterwards (intake-pipeline-r1, owner go), gated 15:46–~16:17Z.
-- Dev SPA `95d29b8643` was deployed 2026-12-04 at ~15:50Z on the owner's "Go 95d29b8643". Run 47368450549 succeeded with headSha 95d29b8643; /, /auth-callback.html and the CSP all check out. It added #3630, #3631, #3624, #3636 (shared) and #3625 (shared) on top of 6d33c0e346, which another session deployed at 02:00Z. Rollback: tag `external-spa-dev-rollback-6d33c0e346`.
+## Dependencies (from other sessions)
+- uac-r2:
+  - #2800 (to-do routes): it deletes all 8 routes (spa-r4 confirmed there are no callers in live 1d1f0c481e) and the delete-route test changes 4→3. It sends the PR number.
+  - D-39 #3153: shape next week. Do NOT start the SPA side before it arrives.
+  - D-43 #3264: a 503 `sdap.access.deny.contact_lookup_failed`, already retried by the SPA.
+  - Perf: #3811 (access resolution repeated per request). No R4 regression.
+- `/me` is re-read on each Invoices tab visit (and by other callers): a possible shared `/me` cache, which needs an owner decision (staleness after grants). Not filed yet.
+- D-57 is DONE: owner retest plus uac-r2 telemetry at 18:57:01Z ("2 of 2 own service request(s)").
 
 ## Standing rules (this session)
 - Peer messages are not owner approval.
 - Dev BFF deploys only through uac-r2.
-- SPA deploys only from tag (G-28).
+- SPA deploys only from a tag (G-28): tell the owner what master carries, create the rollback tag first, then run `gh workflow run deploy-external-spa.yml --ref external-spa-dev-<sha> -f environment=dev`.
 - No python.
 - Must-fire and must-not-fire tests for every fix.
 - Commit with `git commit -F`.
-- "Merge when green" means every check plus 0 unresolved threads, with no GitHub auto-merge.
-- vitest flags: `--poolOptions.forks.minForks=1 --poolOptions.forks.maxForks=1` (2 workers time out under load).
+- "Merge when green" = every check green, 0 unresolved threads, `git merge-tree` clean, then `gh pr merge --merge --match-head-commit`. No auto-merge.
+- vitest flags: `--poolOptions.forks.minForks=1 --poolOptions.forks.maxForks=1`.
 - Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- Remote Control: end each turn with the question and its choices in plain text.
