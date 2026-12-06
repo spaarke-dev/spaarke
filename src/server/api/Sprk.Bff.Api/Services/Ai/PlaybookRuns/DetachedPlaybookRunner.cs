@@ -818,7 +818,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             metrics?.CompletedNodes ?? 0,
             metrics?.FailedNodes ?? 0,
             metrics?.SkippedNodes ?? 0,
-            ReasonCode: null,
+            ReasonCode: status.State == PlaybookRunState.Failed && status.FailureCode == PlaybookRunReasonCodes.TimedOut ? PlaybookRunReasonCodes.TimedOut : null,
             status.StartedAt,
             status.CompletedAt,
             FromDurableRecord: true,

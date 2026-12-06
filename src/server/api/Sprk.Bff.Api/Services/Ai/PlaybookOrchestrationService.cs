@@ -69,6 +69,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// <summary>Outcome code logged when a durable run record read fails; the run reads as not found (FR-13).</summary>
     internal const string ReadFailedOutcome = "playbook_run_read_failed";
 
+    /// <summary>#3178: logged (run id only) when a read finds a stored Running run past its staleness limit and reports it timed out.</summary>
+    internal const string StaleRunOutcome = "playbook_run_timed_out";
+
     /// <summary>Upper bound on one durable run record call, so a slow Dataverse cannot stall a run or a status read.</summary>
     private static readonly TimeSpan RunRecordCallTimeout = TimeSpan.FromSeconds(5);
 
@@ -80,6 +83,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     /// <summary>FR-13 (task 005): the request whose caller a stored run is read for (owner scope).</summary>
     private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly TimeProvider _time;
 
     public PlaybookOrchestrationService(
         INodeService nodeService,
@@ -91,8 +95,10 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         ILogger<PlaybookOrchestrationService> logger,
         Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter? contextEventEmitter = null,
         PlaybookRuns.PlaybookRunRecordStore? runRecordStore = null,
-        IHttpContextAccessor? httpContextAccessor = null)
+        IHttpContextAccessor? httpContextAccessor = null,
+        TimeProvider? timeProvider = null)
     {
+        _time = timeProvider ?? TimeProvider.System;
         _nodeService = nodeService;
         _executorRegistry = executorRegistry;
         _scopeResolver = scopeResolver;
@@ -472,7 +478,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         }
 
         var stored = await ReadOwnedStoredRunAsync(runId, cancellationToken).ConfigureAwait(false);
-        return stored?.ToStatus(DateTimeOffset.UtcNow);
+        return stored?.ToStatus(_time.GetUtcNow());
     }
 
     /// <inheritdoc />
@@ -561,7 +567,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 return null;
             }
 
-            var storedDetail = stored.ToDetail(DateTimeOffset.UtcNow);
+            var storedDetail = stored.ToDetail(_time.GetUtcNow());
             _logger.LogDebug(
                 "Retrieved stored run detail for {RunId}: {NodeCount} nodes",
                 runId, storedDetail.NodeDetails.Length);
@@ -689,8 +695,21 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
         try
         {
-            return await BoundedAsync(
+            var stored = await BoundedAsync(
                 ct => _runRecordStore.GetOwnedRunAsync(runId, callerOid, ct), cancellationToken).ConfigureAwait(false);
+
+            // #3178: the one read-time staleness rule, shared by the REST status and detail routes and the MCP status tool (both read here).
+            // A Running run with no update past the limit was lost (a restart, a failed final write): it reads Failed, timed out. The row
+            // is not rewritten, and no background worker looks for such runs (ADR-052).
+            var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRunLimits.StaleRunningAfter);
+            if (timedOut is not null)
+            {
+                _logger.LogInformation(
+                    "Stored playbook run read as timed out - Outcome: {Outcome}, RunId: {RunId}", StaleRunOutcome, runId);
+                return timedOut;
+            }
+
+            return stored;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

@@ -40,10 +40,18 @@ public static class PlaybookRunLimits
     public static readonly TimeSpan AcceptBudget = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How long past <see cref="MaxRunDuration"/> a durable record may still say Running before it is read as interrupted (a run lost to
-    /// a restart or a scale-in never writes its final state).
+    /// Slack added to <see cref="MaxRunDuration"/> to make <see cref="StaleRunningAfter"/> (a run lost to a restart or a scale-in never writes
+    /// its final state).
     /// </summary>
     public static readonly TimeSpan InterruptedMargin = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// #3178: how long a stored run may say Running with no update (its row's modifiedon, its start, or its last node row) before a read
+    /// reports it Failed, timed out (<see cref="PlaybookRunReasonCodes.TimedOut"/>). 60 minutes: the longest a detached run can legitimately
+    /// run (<see cref="MaxRunDuration"/>, 50 minutes: the cap ends every run and writes its final state) plus <see cref="InterruptedMargin"/>.
+    /// A read-time rule, so no background worker looks for such runs (ADR-052).
+    /// </summary>
+    public static readonly TimeSpan StaleRunningAfter = MaxRunDuration + InterruptedMargin;
 
     /// <summary>
     /// The most documents one Copilot run takes (<c>spaarke_run_playbook</c>'s cap, constraint 3), and the most of a run's documents the
@@ -80,8 +88,11 @@ public static class PlaybookRunReasonCodes
     /// <summary>The run failed (the engine's own terminal code, <see cref="PlaybookStreamEvent.RunFailedErrorCode"/>).</summary>
     public const string Failed = PlaybookStreamEvent.RunFailedErrorCode;
 
-    /// <summary>A durable record still Running long after the cap: the run was lost to a restart or a scale-in.</summary>
-    public const string Interrupted = "playbook.run-interrupted";
+    /// <summary>
+    /// #3178: a stored run still Running with no update past <see cref="PlaybookRunLimits.StaleRunningAfter"/>: it was lost to a restart, a
+    /// scale-in or a failed final write. Read time only; the row is not rewritten. Category transient.
+    /// </summary>
+    public const string TimedOut = "playbook.run-timed-out";
 
     /// <summary>
     /// Task 032c: a Binding run (<see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/>) produced its output, but saving it onto its record

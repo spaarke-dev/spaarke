@@ -352,7 +352,7 @@ public sealed class PlaybookRunToolsContractTests
         RunPlaybookTool.Description.Length.Should().BeLessThanOrEqualTo(1_024);
     }
 
-    // ---- status: the durable record and the interrupted mapping ---------------------------------------------------------------
+    // ---- status: the durable record and the timed-out outcome (#3178: the stale rule lives in the shared engine read; see Issue3178_StaleRunningRunTests) ----
 
     [Fact(DisplayName = "030 status: a run this process does not hold is read from the engine's status (the durable record) for its starter")]
     public async Task Status_RunNotInMemory_IsReadFromTheDurableRecord()
@@ -382,10 +382,10 @@ public sealed class PlaybookRunToolsContractTests
         result.GetProperty("completedAt").GetString().Should().Be("2026-11-26T08:45:00Z");
     }
 
-    [Theory(DisplayName = "030 status: a durable record still Running past the cap + margin reads failed/interrupted (playbook.run-interrupted); before that, running")]
-    [InlineData(59, "running", null)]
-    [InlineData(61, "failed", PlaybookRunReasonCodes.Interrupted)]
-    public async Task Status_StaleRunningRecord_IsInterrupted(int minutesAgo, string expectedStatus, string? expectedReason)
+    [Theory(DisplayName = "030 status: a run the shared read timed out reads failed/timed_out (playbook.run-timed-out, category transient); a Running one still reads running")]
+    [InlineData(false, "running", null)]
+    [InlineData(true, "failed", PlaybookRunReasonCodes.TimedOut)]
+    public async Task Status_TimedOutRun_IsTimedOut(bool timedOut, string expectedStatus, string? expectedReason)
     {
         await using var world = await PlaybookRunWorld.StartAsync();
         var runId = Guid.NewGuid();
@@ -393,9 +393,11 @@ public sealed class PlaybookRunToolsContractTests
         {
             RunId = runId,
             PlaybookId = Guid.NewGuid(),
-            State = PlaybookRunState.Running,
-            StartedAt = world.Time.GetUtcNow().AddMinutes(-minutesAgo),
+            State = timedOut ? PlaybookRunState.Failed : PlaybookRunState.Running,
+            StartedAt = world.Time.GetUtcNow().AddMinutes(-120),
             StartedByOid = PlaybookRunWorld.CallerOid,
+            FailureCode = timedOut ? PlaybookRunReasonCodes.TimedOut : null,
+            FailureCategory = timedOut ? PlaybookFailureCategories.Transient : null,
         };
 
         var status = await world.GetToolAsync(world.CallerContext(), runId);
@@ -409,14 +411,15 @@ public sealed class PlaybookRunToolsContractTests
         }
         else
         {
-            result.GetProperty("outcome").GetString().Should().Be("interrupted");
+            result.GetProperty("outcome").GetString().Should().Be("timed_out");
             result.GetProperty("reasonCode").GetString().Should().Be(expectedReason);
-            Text(status).Should().Contain("interrupted");
+            result.GetProperty("failureCategory").GetString().Should().Be("transient");
+            Text(status).Should().Contain("timed out").And.Contain("start it again");
         }
     }
 
-    [Fact(DisplayName = "030 status: a durable Running record with no start time (sprk_startedon empty) reads running, never interrupted")]
-    public async Task Status_RunningRecordWithNoStartTime_IsNotInterrupted()
+    [Fact(DisplayName = "030 status: a durable Running record with no start time (sprk_startedon empty) reads running, never timed out")]
+    public async Task Status_RunningRecordWithNoStartTime_IsNotTimedOut()
     {
         await using var world = await PlaybookRunWorld.StartAsync();
         var runId = Guid.NewGuid();
@@ -476,14 +479,16 @@ public sealed class PlaybookRunToolsContractTests
         public string? RunConsoleLink(HttpContext http, Guid? documentId) => throw new InvalidOperationException("link builder fault");
     }
 
-    [Fact(DisplayName = "030 status: a live run in this process is never mapped to interrupted (the mapping is for durable records only)")]
-    public void Status_LiveRun_IsNeverInterrupted()
+    [Fact(DisplayName = "030 status: only a failed view with the timed-out reason is timed out; an old Running view (live or stored) is not")]
+    public void Status_OnlyAFailedTimedOutViewIsTimedOut()
     {
         var old = new PlaybookRunView(Guid.NewGuid(), Guid.NewGuid(), PlaybookRunPhase.Running, 10, 1, 0, 0, null,
             new DateTimeOffset(2026, 11, 26, 7, 0, 0, TimeSpan.Zero), null, FromDurableRecord: false);
 
-        GetPlaybookRunTool.IsInterrupted(old, new DateTimeOffset(2026, 11, 26, 9, 0, 0, TimeSpan.Zero)).Should().BeFalse();
-        GetPlaybookRunTool.IsInterrupted(old with { FromDurableRecord = true }, new DateTimeOffset(2026, 11, 26, 9, 0, 0, TimeSpan.Zero)).Should().BeTrue();
+        GetPlaybookRunTool.IsTimedOut(old).Should().BeFalse();
+        GetPlaybookRunTool.IsTimedOut(old with { FromDurableRecord = true }).Should().BeFalse("the tool no longer derives staleness itself; the shared read does");
+        GetPlaybookRunTool.IsTimedOut(old with { Phase = PlaybookRunPhase.Failed, ReasonCode = PlaybookRunReasonCodes.Failed }).Should().BeFalse();
+        GetPlaybookRunTool.IsTimedOut(old with { Phase = PlaybookRunPhase.Failed, ReasonCode = PlaybookRunReasonCodes.TimedOut }).Should().BeTrue();
     }
 
     // ---- size (NFR-02) and model-visible shape (ADR-015) ----------------------------------------------------------------------
@@ -539,12 +544,12 @@ public sealed class PlaybookRunToolsContractTests
             + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"running\",\"consoleLink\":\"https://spaarke-test.crm.dynamics.com/main.aspx?x=1\"},\"isError\":null}");
     }
 
-    [Fact(DisplayName = "037c frozen: spaarke_get_playbook_run's status results (running, completed, interrupted) are byte-identical to before the widget link")]
+    [Fact(DisplayName = "037c frozen: spaarke_get_playbook_run's status results (running, completed, timed out) are byte-identical to before the widget link")]
     public void Frozen_StatusResults()
     {
         var running = new PlaybookRunView(FrozenRun, FrozenPlaybook, PlaybookRunPhase.Running, 40, 2, 0, 1, null, FrozenStart, null, FromDurableRecord: false);
         var completed = running with { Phase = PlaybookRunPhase.Completed, Progress = 100, CompletedAt = FrozenStart.AddMinutes(3) };
-        var stale = running with { FromDurableRecord = true, Progress = null };
+        var stale = running with { Phase = PlaybookRunPhase.Failed, ReasonCode = PlaybookRunReasonCodes.TimedOut, FailureCategory = "transient", FromDurableRecord = true, Progress = null };
 
         Frozen(GetPlaybookRunTool.StatusResult(running, FrozenStart.AddMinutes(1))).Should().Be(
             "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run is running (40% done). Nodes: 2 completed, 0 failed, 1 skipped. Call spaarke_get_playbook_run again shortly.\","
@@ -553,8 +558,8 @@ public sealed class PlaybookRunToolsContractTests
             "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run completed. Nodes: 2 completed, 0 failed, 1 skipped.\","
             + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"completed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"completed\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedAt\":\"2026-11-27T09:03:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run completed. Nodes: 2 completed, 0 failed, 1 skipped.\"}},\"isError\":null}");
         Frozen(GetPlaybookRunTool.StatusResult(stale, FrozenStart.AddHours(2))).Should().Be(
-            "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run was interrupted (Spaarke restarted while it ran) and did not finish; start it again. Nodes: 2 completed, 0 failed, 1 skipped.\","
-            + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"failed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"interrupted\",\"reasonCode\":\"playbook.run-interrupted\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run was interrupted (Spaarke restarted while it ran) and did not finish; start it again. Nodes: 2 completed, 0 failed, 1 skipped.\"}},\"isError\":null}");
+            "{\"text\":\"JPS playbook run 0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b: The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed. Nodes: 2 completed, 0 failed, 1 skipped.\","
+            + "\"structuredContent\":{\"runId\":\"0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\",\"status\":\"failed\",\"result\":{\"playbookId\":\"11111111-2222-4333-8444-555555555555\",\"outcome\":\"timed_out\",\"reasonCode\":\"playbook.run-timed-out\",\"startedAt\":\"2026-11-27T09:00:00Z\",\"completedNodes\":2,\"failedNodes\":0,\"skippedNodes\":1,\"summary\":\"The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed. Nodes: 2 completed, 0 failed, 1 skipped.\",\"failureCategory\":\"transient\"}},\"isError\":null}");
     }
 
     [Fact(DisplayName = "037c frozen: both descriptors (name, title, description, input schema, annotations) are unchanged by the widget link; _meta.ui carries only the resourceUri")]
@@ -577,8 +582,8 @@ public sealed class PlaybookRunToolsContractTests
     // SHA-256 of each descriptor without _meta, taken before task 037c added the widget link (the model reads all of it).
     private const string FrozenRunDescriptorSha256 = "91F2B0EFCBB0D5B25C7F5885CFC52272C74AB6510003152136439F43256EF127";
 
-    // Re-frozen for #3615: the description now names failureCategory and the retry rule (the schema and annotations are unchanged).
-    private const string FrozenGetDescriptorSha256 = "F0F8A6E6928E683967877472D288CFACEA27C42CDD3896FF19E6F0FEE23ABFC5";
+    // Re-frozen for #3615 and #3178: the description names failureCategory, the retry rule and timed-out runs (the schema and annotations are unchanged).
+    private const string FrozenGetDescriptorSha256 = "23C16497A44677FD254BB905E0399C01540B0744534664B7862D5C99A23B03B8";
 
     [Fact(DisplayName = "030 descriptions: both name a JPS playbook, say use for / not for, fit 1,024 characters; the start's hints are a reversible, idempotent write")]
     public void Descriptions_AndHints()

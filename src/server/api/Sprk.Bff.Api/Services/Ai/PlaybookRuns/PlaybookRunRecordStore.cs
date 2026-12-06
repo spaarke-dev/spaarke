@@ -49,6 +49,7 @@ public sealed class PlaybookRunRecordStore
     internal const string StartedOnColumn = "sprk_startedon";
     internal const string CompletedOnColumn = "sprk_completedon";
     internal const string ErrorMessageColumn = "sprk_errormessage";
+    internal const string ModifiedOnColumn = "modifiedon";
 
     internal const string PlaybookColumn = "sprk_playbookid";
     internal const string TriggeredByColumn = "sprk_triggeredby";
@@ -260,7 +261,7 @@ public sealed class PlaybookRunRecordStore
         {
             ColumnSet = new ColumnSet(
                 PlaybookColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorMessageColumn,
-                TriggeredByColumn, InputContextColumn, ErrorCodeColumn),
+                TriggeredByColumn, InputContextColumn, ErrorCodeColumn, ModifiedOnColumn),
             TopCount = 1,
         };
         runQuery.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
@@ -315,7 +316,9 @@ public sealed class PlaybookRunRecordStore
                 TokensIn: nodeRow.GetAttributeValue<int?>(TokensInColumn),
                 TokensOut: nodeRow.GetAttributeValue<int?>(TokensOutColumn),
                 Confidence: nodeRow.GetAttributeValue<decimal?>(ConfidenceColumn) is { } confidence ? (double)confidence : null,
-                ErrorMessage: nodeRow.GetAttributeValue<string>(ErrorMessageColumn)));
+                ErrorMessage: nodeRow.GetAttributeValue<string>(ErrorMessageColumn),
+                CompletedAt: ToOffset(nodeRow.GetAttributeValue<DateTime?>(CompletedOnColumn)),
+                StartedAt: ToOffset(nodeRow.GetAttributeValue<DateTime?>(StartedOnColumn))));
         }
 
         nodes.Sort((a, b) => a.Sequence.CompareTo(b.Sequence));
@@ -334,7 +337,8 @@ public sealed class PlaybookRunRecordStore
             DocumentIds: ReadDocumentIds(row.GetAttributeValue<string>(InputContextColumn)),
             StartedByOid: startedByOid,
             Nodes: nodes,
-            ErrorCode: row.GetAttributeValue<string>(ErrorCodeColumn));
+            ErrorCode: row.GetAttributeValue<string>(ErrorCodeColumn),
+            ModifiedAt: ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
     }
 
     /// <summary>
@@ -697,7 +701,9 @@ public sealed record StoredPlaybookNodeRun(
     int? TokensIn,
     int? TokensOut,
     double? Confidence,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    DateTimeOffset? CompletedAt = null,
+    DateTimeOffset? StartedAt = null);
 
 /// <summary>
 /// A run read back from Dataverse, mapped to the same response types the in-memory run produces
@@ -715,8 +721,55 @@ public sealed record StoredPlaybookRun(
     Guid[] DocumentIds,
     string? StartedByOid,
     IReadOnlyList<StoredPlaybookNodeRun> Nodes,
-    string? ErrorCode = null)
+    string? ErrorCode = null,
+    DateTimeOffset? ModifiedAt = null)
 {
+    /// <summary>The error text of a run read as timed out (#3178): fixed and non-sensitive.</summary>
+    internal const string TimedOutMessage = "The run did not finish and was marked timed out.";
+
+    /// <summary>
+    /// The latest sign of life of the run: the newest of the run row's <c>modifiedon</c>, its start and completion, and each node row's
+    /// start and completion. <c>null</c> when the record holds no time at all (a record with none is never judged stale).
+    /// </summary>
+    public DateTimeOffset? LastActivityAt
+    {
+        get
+        {
+            DateTimeOffset? latest = null;
+            var candidates = Nodes
+                .SelectMany(n => new[] { n.StartedAt, n.CompletedAt })
+                .Append(ModifiedAt)
+                .Append(CompletedAt)
+                .Append(StartedAt == DateTimeOffset.MinValue ? null : StartedAt);
+            foreach (var candidate in candidates)
+            {
+                if (candidate is { } value && (latest is null || value > latest))
+                {
+                    latest = value;
+                }
+            }
+
+            return latest;
+        }
+    }
+
+    /// <summary>
+    /// #3178: this run as a read reports it. A run still Pending or Running whose <see cref="LastActivityAt"/> is more than
+    /// <paramref name="limit"/> before <paramref name="now"/> was lost (a restart, or a final write that failed): it reads Failed with
+    /// <see cref="PlaybookRunReasonCodes.TimedOut"/> (category transient). <c>null</c> when the run is not stale. Pure: the stored row is
+    /// not changed.
+    /// </summary>
+    public StoredPlaybookRun? AsTimedOutIfStale(DateTimeOffset now, TimeSpan limit) =>
+        State is PlaybookRunState.Running or PlaybookRunState.Pending && LastActivityAt is { } last && now - last > limit
+            ? this with
+            {
+                State = PlaybookRunState.Failed,
+                ErrorMessage = TimedOutMessage,
+                ErrorCode = PlaybookRunReasonCodes.TimedOut,
+                CompletedAt = null,
+            }
+            : null;
+
     /// <summary>
     /// The run's metrics, derived the way <see cref="PlaybookRunContext.GetMetrics"/> counts them: every node that stored
     /// an output (Completed or Failed row) is in the total, tokens are summed over successful nodes, and skipped nodes

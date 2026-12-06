@@ -51,7 +51,7 @@ internal sealed class PlaybookRunReadHarness
     }
 
     /// <summary>A service for <paramref name="reader"/> (the caller whose request reads); a new instance has no in-memory runs, as after a restart.</summary>
-    public PlaybookOrchestrationService NewService(string reader = CallerOid) =>
+    public PlaybookOrchestrationService NewService(string reader = CallerOid, TimeProvider? time = null) =>
         new(
             _nodeService.Object,
             _executorRegistry.Object,
@@ -62,7 +62,8 @@ internal sealed class PlaybookRunReadHarness
             NullLogger<PlaybookOrchestrationService>.Instance,
             contextEventEmitter: null,
             runRecordStore: new PlaybookRunRecordStore(Dataverse),
-            httpContextAccessor: new HttpContextAccessor { HttpContext = CallerContext(reader) }
+            httpContextAccessor: new HttpContextAccessor { HttpContext = CallerContext(reader) },
+            timeProvider: time
 );
 
     public static DefaultHttpContext CallerContext(string oid) => new()
@@ -108,6 +109,42 @@ internal sealed class PlaybookRunReadHarness
             {
                 runId = evt.RunId;
             }
+        }
+
+        return runId;
+    }
+
+    /// <summary>
+    /// A stored run row as a run that was interrupted leaves it (#3178): <paramref name="status"/> (sprk_status option), the given times, and
+    /// one node row per <paramref name="nodeCompletedOn"/>. Times may be null (an empty column). Started by <paramref name="systemUser"/>.
+    /// </summary>
+    public Guid SeedRun(
+        int status, DateTime? startedOn, DateTime? modifiedOn = null, Guid? systemUser = null, string? errorCode = null, params DateTime[] nodeCompletedOn)
+    {
+        var runId = Guid.NewGuid();
+        var run = new Entity("sprk_playbookrun", runId)
+        {
+            ["sprk_playbookid"] = new EntityReference("sprk_analysisplaybook", PlaybookId),
+            ["sprk_status"] = new OptionSetValue(status),
+            ["sprk_triggeredby"] = new EntityReference("systemuser", systemUser ?? CallerSystemUserId),
+        };
+        if (startedOn is { } started) { run["sprk_startedon"] = started; }
+        if (modifiedOn is { } modified) { run["modifiedon"] = modified; }
+        if (errorCode is not null) { run["sprk_errorcode"] = errorCode; }
+        Dataverse.Seed(run);
+
+        var sequence = 0;
+        foreach (var completed in nodeCompletedOn)
+        {
+            Dataverse.Seed(new Entity("sprk_playbooknoderun", Guid.NewGuid())
+            {
+                ["sprk_name"] = "extract",
+                ["sprk_playbookrunid"] = new EntityReference("sprk_playbookrun", runId),
+                ["sprk_status"] = new OptionSetValue(2),
+                ["sprk_sequence"] = sequence++,
+                ["sprk_startedon"] = completed.AddSeconds(-5),
+                ["sprk_completedon"] = completed,
+            });
         }
 
         return runId;

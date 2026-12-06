@@ -100,7 +100,8 @@ public static class PlaybookFailureCategories
                 or PlaybookRunReasonCodes.TimeLimit
                 or PlaybookRunReasonCodes.HostStopping
                 or PlaybookRunReasonCodes.NotAccepted
-                or PlaybookRunReasonCodes.RunLimit => Transient,
+                or PlaybookRunReasonCodes.RunLimit
+                or PlaybookRunReasonCodes.TimedOut => Transient,
 
             // Refused: the caller's delegated access could not be obtained or ended.
             PlaybookRunReasonCodes.AuthUnavailable
