@@ -12,8 +12,8 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. `uac-r2` is the authority: the access gate for peers, and it runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. ≤ 2 agents at once. |
-| **Live** | Dev BFF `4890f7f3fb` (C:/wtdep63), GATE PASS 2026-12-05 22:45Z. Rollback 82100e5dfb (C:/wtdep62). |
-| **Candidate 64** | `4ade5f9186` (C:/wtdep64) = live 4890f7f3fb + master 1d8f6e0a59 (#3730, #3731, #3732, #3767 + master). Patch-ids verified (server/widgets 363548d80d = master range; dev-only 28f83e6137). No 154. Built and green (`build64.log`): BFF 0 warnings, unit tests in the changed areas 31,474 pass, ArchTests 3,014. **ASKED THE OWNER for the exact-SHA go; no answer yet.** On go: BEFORE notice → `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` (background, from C:/wtdep64) → LIVE → gate (copy gate63.sh) → GATE → checkpoint. After LIVE: mcp-r2 re-times #3716/#3714 and checks #3767. |
+| **Live** | Dev BFF `4ade5f9186` (candidate 64, C:/wtdep64) since 2026-12-06 14:01:26Z, owner go in this session; 43.82 MB, hash-verified, healthz 200. GATE pending (gate64.sh, ~14:33Z). Rollback 4890f7f3fb (C:/wtdep63). |
+| **Next candidate (65)** | master incl. 191e (#3786 e92d589816) + #3777 (18c8aa0d1c, task 154) + 158 when merged (word-add-in-r1 says when). Marker column + field security are LIVE on dev (owner go 2026-12-06; both -Verify PASS). Build from a fresh short worktree; keep the spike + mcp-r2 file probe. |
 | **OQ-1 = (a)** | DONE: PR #3784 MERGED as **3b09e06f6a** (scripts keep the External Collaborators team off every profile). Told provisioning-r1 and word-add-in-r1. The every-default-team -Apply hold is lifted on my side. |
 | **#3780 (H7b, provisioning-r1)** | PR #3785 (be10f68435, procedure 15): my ACCESS GATE PASS sent. They merge on green CI + owner OK. #3777 renumbers to 16 if it merges after. |
 | **191e placement guard** | **MERGED** PR #3786 as e92d589816 (2026-12-06). All suites green before PR; CI 45 passing. Not in candidate 64; goes in candidate 65. |
