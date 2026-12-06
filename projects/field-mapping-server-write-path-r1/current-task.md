@@ -1,6 +1,7 @@
 # Current Task — field-mapping-server-write-path-r1
 
-> **Last updated**: 2026-12-05 ~23:05Z: task 081 (#3643) imported on dev with the Add icon; waiting on ONE owner Regenerate (after theme r3 and uac-r2 icon passes). Task 080 live on dev BFF 4890f7f3fb. Desktop session `field-mapping-r1`.
+> **Last updated**: 2026-12-06: theme r3 import running on dev; then ONE owner Regenerate, then an owner browser walk-through of the 8 NativeCreate tables (forms and grids) to agree where New sits (081 follow-up) and the 021 wizard cases. #3778 merged (communication columns must ship secured). Desktop session `field-mapping-r1`.
+> **Completion plan (Tracks A/B/C) and open items: [notes/status-report-2026-12-06.md](notes/status-report-2026-12-06.md).**
 > Previous version (055/056 build, deploy and live checks): `notes/handoff-history/current-task-2026-11-23-pre-024.md`.
 > State only here; decisions in `notes/decisions.md`, standing rules in the project `CLAUDE.md`.
 
