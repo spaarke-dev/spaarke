@@ -2905,8 +2905,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # until it is settled (§7.7): an outsider gets Yes by hand; customer staff go in -InternalUserIds (same list every run).
 # ORDER: in an EXISTING environment this runs BEFORE Phase 6 deploys the BFF carrying task 114 (the BFF before it already
 # treats a blank flag as external, so running this first changes nothing for it). If that BFF was deployed first: run
-# this at once, and allow 10 minutes after -Apply — the identity resolver caches sprk_isexternal for 10 minutes, and that
-# cached answer also decides a licensed user's Restricted-record access on the SPA/Teams plane.
+# this at once. Flagging a user external (what -Apply does) takes effect on the next check, with no wait: the identity
+# resolver never caches an internal answer. Un-flagging (setting a user back to No by hand) can take up to 10 minutes,
+# because an external answer is cached for 10 minutes — and that answer also decides a licensed user's Restricted-record
+# access on the SPA/Teams plane.
 # Within 5 minutes of -Apply the BFF removes each newly flagged guest's share on every Restricted record.
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>"   # Model 1 dry run (read-only)
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>" -Apply
