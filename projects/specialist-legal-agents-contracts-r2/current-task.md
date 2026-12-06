@@ -32,8 +32,7 @@
 
 ## Open owner questions
 
-1. **FR-15/FR-26, overriding unlocked firm positions.** Today a lower layer can replace an unlocked firm position, and the override is listed in `Overrides`. Option: lock firm positions by default instead.
-2. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
+1. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
 
 ---
 

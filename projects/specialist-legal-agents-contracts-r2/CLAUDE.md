@@ -61,6 +61,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5), all Path C (spec.
 - **2026-12-06, profile:** all three pieces are in Phase 1 (tables, ratchet compiler, Code Page). D-A13 rows 25–27 are in Phase 1.
 - **2026-12-06, ownership:** we own the contracts agent and the `IAgreementAi` extension. intake-r1 and mcp-r2's successor review.
 - **2026-12-06, redline reader:** the accelerator markup reader through the engine job is the superior choice (reuse-scan §2). The owner's principle: one component unless a second is technically or product-superior.
+- **2026-12-06, firm positions:** lower layers may override unlocked firm positions; locked ones never. Every override is listed in `CompiledAgentProfile.Overrides` and shown on the profile page (owner: "Keep as is").
 - **2026-12-05, D-A13:** Legal for Cowork is off for Spaarke users; the Word legal plugin stays; recommend, never compose.
 - **2026-12-05, D-A12:** one agent per area plus starters; review id; route code; nothing switches off automatically.
 
