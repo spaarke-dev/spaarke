@@ -1914,6 +1914,35 @@ A code constant (minimum SpaarkeMaster release per procedure version) read by De
 
 ---
 
+### ISS-078 — H7b gives the External Collaborators unit's default team the reader field-security profiles
+
+| Field | Value |
+|---|---|
+| **Status** | In Progress |
+| **Urgency** | now |
+| **Filed** | 2026-12-06 (filed by unified-access-control-r2 as #3780; taken by this project, which owns H7b) |
+| **Source** | uac-r2 task 191d, owner decision OQ-1 (a): the External Collaborators unit's default team holds no field-security profile |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3780 |
+
+**Description**
+
+H7b S11/S16 add every default team except the Ontology Writer unit's to the BFF-managed reader profiles, so on a stamp with an External Collaborators unit its default team gets them too. S24 does not refuse it, and verify demands it. ACME has no such unit (read-only check 2026-12-06), so its stamp is unaffected today.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs` (S11/S16 `allDefaultTeams`, S24, verify)
+- `config/external-collaborator-role.json` (`businessUnit.name`)
+
+**Suggested fix**
+
+Resolve the unit by the config name. Exclude its team at S11/S16 and from verify, and refuse it in any profile at S24. Add a pin test against the config and bump the procedure version, coordinated with #3777.
+
+**Estimated effort**: hours
+**Blockers**: none; the procedure version is coordinated with #3777
+**Related**: #3780, #3777
+
+---
+
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
