@@ -16,7 +16,7 @@ PRACTICES = os.path.join(ROOT, "practices")
 SCHEMA = os.path.join(ROOT, "core", "schemas", "key-term-columns.schema.json")
 CONTRACT_PRACTICES = ("msa", "services", "licence", "dpa")
 TYPES = {"text", "date", "duration", "amount", "percent", "choice", "yes-no"}
-KEYS = {"id", "label", "capture", "type", "values", "topic"}
+KEYS = {"id", "label", "capture", "type", "values", "multiple", "topic"}
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -59,12 +59,19 @@ def problems(practice, data, topics):
             out.append(f"{cid}: type {c.get('type')!r}")
         values = c.get("values")
         if c.get("type") == "choice":
-            if not isinstance(values, list) or len(values) < 2 or len(set(values)) != len(values):
+            if not isinstance(values, list) or len(values) < 2 or len(set(map(str, values))) != len(values):
                 out.append(f"{cid}: choice needs 2+ distinct values")
+            elif not all(isinstance(v, str) and v.strip() for v in values):
+                out.append(f"{cid}: every value must be a string (quote yes/no/on/off in YAML)")
         elif values is not None:
             out.append(f"{cid}: values on a {c.get('type')} column")
+        if "multiple" in c and (c.get("type") != "choice" or c["multiple"] is not True):
+            out.append(f"{cid}: multiple is only 'true', on a choice column")
         if "topic" in c and c["topic"] not in topics:
             out.append(f"{cid}: topic {c['topic']!r} is not a live topic of {practice}")
+    linked = [c["topic"] for c in cols if "topic" in c]
+    for dup in sorted({t for t in linked if linked.count(t) > 1}):
+        out.append(f"topic {dup} is linked from more than one column (one rating per topic per agreement)")
     return out
 
 
@@ -150,6 +157,10 @@ class KeyTermControls(unittest.TestCase):
             (lambda c: next(x for x in c if x["type"] == "choice").pop("values"), "choice needs"),
             (lambda c: c[2].update(topic="msa.no-such-topic"), "not a live topic"),
             (lambda c: c[2].update(topic="svc.acceptance"), "not a live topic"),
+            (lambda c: c[3].update(topic=c[2]["topic"]), "more than one column"),
+            (lambda c: next(x for x in c if x["type"] == "choice")["values"].append(False), "must be a string"),
+            (lambda c: c[0].update(multiple=True), "multiple is only"),
+            (lambda c: next(x for x in c if x["type"] == "choice").update(multiple="yes"), "multiple is only"),
         ]
         for change, needle in cases:
             with self.subTest(needle=needle):

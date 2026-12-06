@@ -16,27 +16,26 @@ columns:
     type: date
   - id: fees-model
     label: Fee basis
-    capture: How fees are set; give any cap or not-to-exceed amount.
+    capture: How fees are set; add any cap or not-to-exceed amount and the expense rule (approval in advance, mark-up).
     type: choice
     values:
       - Fixed fee
-      - Milestone payments
       - Time and materials with a cap
       - Time and materials
+      - Mixed
     topic: svc.fees-expenses
   - id: expenses
     label: Expenses
     capture: Which expenses the customer pays, whether they need approval in advance, and any mark-up.
     type: text
-    topic: svc.fees-expenses
   - id: payment-terms
     label: Payment terms
-    capture: Days from invoice (or acceptance) to payment, whether disputed amounts may be withheld, and any right to stop work over unpaid invoices.
+    capture: Days from invoice (or acceptance) to payment; add whether disputed amounts may be withheld and any right to stop work over unpaid invoices.
     type: duration
     topic: svc.payment-terms
   - id: acceptance
     label: Acceptance
-    capture: The period to test deliverables and whether they are deemed accepted on delivery or after silence.
+    capture: The period to test deliverables against acceptance criteria, and whether they are deemed accepted on delivery or after silence.
     type: text
     topic: svc.acceptance
   - id: key-personnel
@@ -46,22 +45,26 @@ columns:
     topic: svc.personnel
   - id: warranty-period
     label: Warranty period
-    capture: How long the performance warranty lasts and the remedy for a breach of it (re-performance, refund).
+    capture: How long the performance warranty lasts; add the remedy for a breach of it (re-performance, refund).
     type: duration
     topic: svc.warranties
   - id: liability-cap
     label: Liability cap
-    capture: The general cap, as a fixed sum or a formula such as a multiple of the statement-of-work fees, and whether it is mutual.
+    capture: The general cap, as a fixed sum or a formula such as a multiple of the statement-of-work fees; add whether it is mutual and what is outside it.
     type: amount
     topic: svc.liability
   - id: liability-carve-outs
     label: Outside the cap
     capture: The claims outside the cap or the exclusion of indirect loss, such as indemnities, data breach, gross negligence or fraud.
     type: text
-    topic: svc.liability
+  - id: indemnities
+    label: Indemnities
+    capture: Which third-party claims the provider indemnifies against (infringement, injury, property damage, personnel and employment claims, breach of law).
+    type: text
+    topic: svc.indemnities
   - id: ip-ownership
     label: Deliverables ownership
-    capture: Who owns the deliverables, or the licence the customer gets to them, and the rule for the provider's pre-existing materials.
+    capture: Who owns the deliverables, or the licence the customer gets to them; add the rule for the provider's pre-existing materials.
     type: choice
     values:
       - Customer owns
@@ -69,21 +72,25 @@ columns:
       - Licence for the term only
       - Supplier owns with no licence
     topic: svc.ip-deliverables
-  - id: confidentiality-period
-    label: Confidentiality period
-    capture: How long confidentiality lasts after disclosure or termination; note a longer period for trade secrets.
-    type: duration
-    topic: svc.confidentiality-data
   - id: data-use
     label: Own use of customer data
-    capture: The widest use the provider may make of customer information for its own purposes.
+    capture: The widest purpose for which the provider may use customer information for itself; add whether that use is limited to aggregated or de-identified data, the confidentiality period, and whether a data processing agreement applies.
     type: choice
     values:
       - No own use
-      - Aggregated or de-identified only
       - Service or product improvement
       - AI or model training
+      - Any purpose
     topic: svc.confidentiality-data
+  - id: confidentiality-period
+    label: Confidentiality period
+    capture: How long confidentiality lasts after disclosure or termination; add any longer period for trade secrets.
+    type: duration
+  - id: subcontracting
+    label: Subcontracting
+    capture: Whether the provider may subcontract freely, with notice or only with consent, and whether it stays responsible for its subcontractors.
+    type: text
+    topic: svc.subcontractors
   - id: non-solicit
     label: Non-solicitation
     capture: Who may not solicit or hire whose staff, for how long, any fee, and any general-advertising exception.
@@ -91,7 +98,7 @@ columns:
     topic: svc.non-solicit
   - id: termination-convenience
     label: Termination for convenience
-    capture: Which party may terminate the agreement or a statement of work for convenience, on how much notice, and what is paid.
+    capture: Which party may terminate the agreement or a statement of work for convenience, on how much notice, what is paid, and the cure period for termination for breach.
     type: text
     topic: svc.term-termination
   - id: insurance

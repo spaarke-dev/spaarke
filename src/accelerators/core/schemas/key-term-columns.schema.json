@@ -32,11 +32,12 @@
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         },
+        "multiple": { "const": true },
         "topic": { "type": "string", "pattern": "^[a-z]+\\.[a-z0-9]+(-[a-z0-9]+)*$" }
       },
       "if": { "properties": { "type": { "const": "choice" } } },
       "then": { "required": ["values"] },
-      "else": { "not": { "required": ["values"] } }
+      "else": { "allOf": [{ "not": { "required": ["values"] } }, { "not": { "required": ["multiple"] } }] }
     }
   }
 }
