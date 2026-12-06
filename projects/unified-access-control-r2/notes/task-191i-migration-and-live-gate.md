@@ -131,4 +131,23 @@ Result:
 
 Step 7: PASS.
 
-**Next:** ebilling-r1 task 121's written agreement (sent to ebilling-r1 2026-12-06 with conditions; quoted in `notes/decisions.md`). Steps 8–11 (re-own writes and the rest) and 191j each need an owner go.
+**Next (after step 7):** ebilling-r1 task 121's written agreement (sent 2026-12-06; `notes/decisions.md`).
+
+## Step 8: re-own writes on (dev, 2026-12-06)
+
+The owner gave the go in uac-r2 on 2026-12-06 ("yes run step 8").
+
+Before the change:
+- The share job ran a full sweep after mcp-r2's unrelated restart. It reported `sweepPassComplete=True` at 19:19:01Z with `reowns=0 externalTeamOwned=0 directOwnedFlaggedShares=0` in report-only re-own mode, so no record was due to be re-owned.
+- BEFORE notices went to the deploy list.
+
+`ExternalAccess__ExternalTeamShare__ReownWritesEnabled` was set to true at 19:37:59Z, which restarted the BFF; `/healthz` answered 200 at 19:38:59Z. This was a setting change only; the build is still candidate 64 (`4ade5f9186`).
+
+Result:
+- The first heartbeat with the new setting, at 19:41:10Z, reported `writes=True reownWrites=True reowns=0 reowned=0 externalTeamOwned=0 failure=(null)`, with `status=incomplete`: a 3,500-row sweep slice, continuing hourly.
+- Flagged-user placement is unchanged: the 19:38Z and 19:40Z heartbeats show `placed=1 moved=0 failed=0`.
+- As expected, nothing was re-owned, because dev has no record owned by an External team or by a flagged user directly. The setting now keeps it that way going forward.
+
+Step 8: PASS.
+
+**Next:** step 9 (first-sweep check), step 10 (Office item grants, marker gate first) and step 11 (the AC-1..AC-10 live gate), then 191j. Each needs an owner go.
