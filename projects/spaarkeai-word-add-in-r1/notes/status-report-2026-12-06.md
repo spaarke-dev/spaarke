@@ -69,15 +69,16 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 
 | Order | Issue | What fails | Can start now? |
 |---|---|---|---|
-| 1 | #3135 (ISS-040) | Two attachments with the same name in one email overwrite each other's bytes (data loss) | After field-mapping-r1 confirms; it touches the upload-finalization path they coordinate |
+| 1 | #3135 (ISS-040) | Two attachments with the same name in one email overwrite each other's bytes (data loss) | **Yes** (field-mapping-r1 OK 2026-12-06: no collision) |
 | 2 | #3750 (ISS-046) | A re-file checks only the destination records, not the records being left | After 158 merges (same code) |
-| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | **Yes** (client only) |
+| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | **In progress** (`C:\wt3136`, 2026-12-06) |
 | 4 | #3123 (ISS-039) | The architecture doc is wrong on the To Do owner, the invoice save target, the tabs and the package versions | **Yes** (docs only) |
 | 5 | #2306 (ISS-023) | The newest-copy rule can hide the caller's own readable saved copy | After #3135 |
 | 6 | #2307 (ISS-024) | A communication filed to an unsupported record type reads as unfiled | After #3135 |
-| 7 | #1505 (ISS-031) | The Graph fallback sends an EWS item id without converting it | After field-mapping-r1 confirms (email save path) |
+| 7 | #1505 (ISS-031) | The Graph fallback sends an EWS item id without converting it | Yes (field-mapping-r1 OK) |
 | 8 | #2355 (ISS-025) | Inline images lose their cid link in the saved .eml | After #1505 |
-| 9 | #2356 (ISS-026) | Quick-create type parsing accepts numbers and comma-joined names | After field-mapping-r1 confirms (create path) |
+| 9 | #2356 (ISS-026) | Quick-create type parsing accepts numbers and comma-joined names | Yes (field-mapping-r1 OK, with two conditions: the 400 comes before any `RecordCreationService` call, with a test that a refused type never reaches it; rebase if their #3803 merges first) |
+| 11 | Submit Invoice: wire the pane's supporting-files choice to ebilling's `POST /api/finance/invoices/{invoiceId}/files` | It is unwired today | **Yes**: ebilling task 123 is on master (72c416e948); contract in ebilling-r1 `notes/123-invoice-supporting-file-upload.md`. New task |
 | 10 | #1504 (ISS-030) | The Office server test job hits its 20-minute cap and gives no signal | Yes, but CI time is shared; run after the 158 PR |
 | — | #996 (ISS-004) | The office-addins typecheck job reports but does not block | Owner decision (§6) |
 
@@ -88,11 +89,12 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 | #1044 (ISS-012): team-owned To Dos missing from the Daily Briefing | uac-r2 (tasks 141/152) | Status |
 | #3789: re-file write not conditional on its planned version (K-3) | uac-r2 | Status; it touches the same core as 158 |
 | S18: the backfill shows existing inbound mail on the external portal | spa-r4 (external access) | Their OK before the 158 Apply |
-| SpaarkeMaster 1.3.7.0 cut (carries 154's marker), #3779 | provisioning-r1 | Cut date; ACME is held until it is imported |
-| Directory endpoint (240c) + customer selection for the production add-in deploy | provisioning-r1 | Status |
-| `GET /api/communications/templates` (task 189) for the Email tab | ontology-r1 | Status |
-| Upload contract (task 123) for Submit Invoice supporting files | ebilling-r1 | Status |
-| Office create/save paths (W3) for #3135, #1505, #2356 | field-mapping-r1 | Whether we may change `UploadFinalizationWorker` / `OfficeDocumentPersistence` / quick-create parsing |
+| SpaarkeMaster 1.3.7.0 (carries 154's marker) | provisioning-r1 | **Release PR opens 2026-12-06.** Then three owner steps: merge, the CI publish to `dataverse-solutions-latest.json`, and the ACME import (it also changes access, so a separate owner decision). Order: publish, then the Worker, then a BFF containing 154 |
+| #3779: release check in `Deploy-ControlPlane.ps1` | provisioning-r1 | Open, not scheduled; the order is held by hand meanwhile |
+| Directory endpoint (240c) + customer selection for the production add-in deploy | provisioning-r1 | **Not built, no date.** Blocked on 240b (live B2B guest token test in Outlook and Word) and the owner's OK for a service in `rg-spaarke-shared-prod` |
+| `GET /api/communications/templates` (task 189) for the Email tab | ontology-r1 | **Never built**; filed as #3806. The owner must decide who builds it (us as the consumer, or an ontology follow-up). AI draft and template render already exist as BFF routes |
+| Upload contract (task 123) for Submit Invoice supporting files | ebilling-r1 | **Done**: on master (72c416e948), dev check passed. Wiring is our work (§4.2 item 11). Slice C was our #2927, live since 2026-11-21 |
+| Office create/save paths (W3) for #3135, #1505, #2356 | field-mapping-r1 | **OK given 2026-12-06.** Message them before editing `RecordCreationService*` or the create pipeline |
 | #1034, #1035, #1036, #1089 | Their surface owners | No action from us (tracked there) |
 
 ### 4.4 Project close (task 090)
@@ -125,6 +127,8 @@ Once 144 and the owned issues are closed:
 | 6 | Decide #996: should the office-addins typecheck block merges (ruleset change) or keep reporting only? | ISS-004 |
 | 7 | Review the test-diet deletion list (`notes/test-diet-report.md`) and approve or reject it | Task 090 |
 | 8 | Add the production Entra redirect (`brk-…://addins.spaarke.com`) on app `1958aec2` | Production sign-in |
-| 9 | Submit Invoice "Slice C" (remove Invoice from Save and "+ New"): go or no-go | ebilling 096 |
+| 9 | Decide who builds the Email-tab template listing (#3806): this project as the consumer, or an ontology follow-up | Email tab templates (next release) |
+| 12 | Owner steps for SpaarkeMaster 1.3.7.0 (provisioning-r1): merge the release PR, run the CI publish, and decide on the ACME import | 154 + 158 beyond dev |
+| 13 | Provisioning 240b/240c: the B2B guest token live test in Outlook and Word, and the OK for the directory service in shared prod | Production add-in deploy |
 | 10 | Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` | Housekeeping |
 | 11 | Delete `C:\wt137pub` by hand (a locked folder the cleanup script cannot remove) | Housekeeping |
