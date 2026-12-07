@@ -4,7 +4,7 @@
 
 ## Active work
 
-Design phase: `design.md` v0.4 (owner decisions of 2026-12-07 folded in). No spec or tasks yet. Sibling design `spaarke-ip-module-r1` (branch `work/spaarke-ip-module-r1`) owns the IP records; keep aligned (its §11, this §5.3).
+Design phase: `design.md` v0.5.2 (owner decisions of 2026-12-07 folded in). No spec or tasks yet. Sibling design `spaarke-ip-module-r1` (branch `work/spaarke-ip-module-r1`) owns the IP records; keep aligned (its §11, this §5.3).
 
 ## Files (committed on `work/spaarke-rules-engine-r1`)
 
@@ -41,6 +41,12 @@ Owner raised:
 1. Rules and task relationships must use **codes, not subject text** (legacy matched on Activity name). Evidence: `sprk_EventType_Ref` already has `sprk_EventTypeCode`; `sprk_event` has `sprk_eventtypecode` text + `sprk_eventset` lookup (`sprk_EventSet`: name + parameters; usage unchecked). Plan: §6.1a "Identity by code": action/task type codes in a versioned catalog, labels firm-renamable, rules + closure groups + block membership reference codes only.
 2. Chained triggers vs creating all tasks at case setup. Plan §8.8: hybrid. Create now what is computable on the current path (all tiers of a block, long-lead statutory dates like PCT 30-month); show the rest as a **projected timeline computed on read** (no rows); branch tasks created only when an **Action** records the branch; triggers are Action codes, not task completions (a confirm close records an Action). Estimate rows for full upfront generation vs hybrid with the §15.1 reference firm.
 
+## Done in v0.5.2 (2026-12-07, owner)
+
+- Owner: "never on Task completion" was too absolute (TM renewal completed → next renewal). §8.8 revised: Task types declare a **completion Action** per outcome (§6.7); triggers stay Action type codes; closure-group / not-applicable closes start nothing; quick close records it automatically; anchor usually the asset date (term expiry), not the completion date; undo retracts. Cycles after the next one are created by the previous cycle's completion Action, never by horizon.
+- Owner: AI mapping of emails/documents → **§9.0a AI signal interpreter** (D-DK-30): maps to Action type code + right + base date + facts (never to a rule); closed candidate set; engine's expected next steps as prior; per-type calibrated thresholds; R1 never green, always human-confirmed; learns from human confirmations only (like `AffinityConfirmationRecorder`); JPS Action behind a PublicContracts facade (like `ICommunicationTriageAi`).
+- IP module session reports design v0.4 + spec.md (fb44f24467, 865d42d38a); its §11.1 changes still to be checked against this §5.3 / §8.6.
+
 ## Next action
 
-Owner answers D-DK-24, D-DK-25, D-DK-27, D-DK-28, D-DK-29 (auto docketing signal map, §9.0, added v0.5.1); the spec must carry §9.0 as a first-class requirement (owner: auto docketing is integral) (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
+Owner answers D-DK-24, D-DK-25, D-DK-27 (revised), D-DK-28, D-DK-29, D-DK-30 (auto docketing signal map, §9.0, added v0.5.1); the spec must carry §9.0 as a first-class requirement (owner: auto docketing is integral) (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
