@@ -26,13 +26,12 @@ table-name lists in access and lineage code, which read no rows for the summary)
 
 ## The no-data shape
 
-`GetSummaryAsync` returns null (route 404, tool `finance.summary.not_found`, workflow section unavailable) when the matter has **no counted
-invoice**. A budget alone is not a finance position: the Copilot tool's model-visible description says so ("until then the answer is not
-found, even when the matter has a budget"), so returning a budget-only summary would change a contract visible to Copilot (escalation
-trigger 1). This satisfies the acceptance criterion (nothing counted and no budget: no data). The owner may want budget-only matters to
-return a summary; that needs the tool description changed too.
+Superseded by the owner decision of 2026-12-07 (EB-D-275, below). `GetSummaryAsync` returns null (route 404, tool
+`finance.summary.not_found`, workflow section unavailable) when the matter has **neither a counted invoice nor a Budget row**. A matter
+with a budget and no counted invoice gets a summary with spend 0. (Until 2026-12-07 a budget alone returned null, as the tool's description
+then said.)
 
-With no counted invoice the budget and recent-invoice reads are skipped (as the old code skipped them without a snapshot).
+The counted-invoice and budget reads always run; the recent-invoice read is skipped when both are empty.
 
 ## Fail closed
 
@@ -149,3 +148,40 @@ No F-class finding. Known limits (none reachable in today's code; a full scan of
 - K2: the money-word list lacks Rate, Fee, Cost, Price, Balance, Remaining, Expense and Paid; member-access placeholders, `{@Obj}` destructuring and template constants in another file are not resolved.
 - K3: the scan covers `Services/Finance` and `Api/Finance` only (not `Api/Mcp/LegalOperations/Finance`, the Signal evaluator or the AI tools; a spot grep found no money placeholder there).
 - K4: Budget rows that sum to 0 with spend above 0 read as over budget (intended; whether `sprk_totalbudget` can be 0 in practice is unchecked).
+## Owner decisions 2026-12-07 (EB-D-275)
+
+**A. Velocity: keep the rounded figure, label it month to date.** The owner: "yes velocity is good". `VelocityPct` keeps its name and type
+and the `AsStoredPercent` rounding. Labels:
+
+- `GetMatterFinanceTool` text line: `Spend velocity (this month so far vs last month): X%` (was `Spend velocity: X% month over month`), and
+  its description: "the spend velocity (this month so far vs last month)".
+- `FinanceSummaryDto.VelocityPct` XML doc: month to date, this month so far against the whole of last month; it reads low early in a month.
+- `MatterSummaryWorkflow`: no change. Its finance facts are numbers (`velocityPct` in the narrator's JSON operand) with no text describing
+  velocity. The narrator's prompt (`infra/dataverse/actions/sum-matter-narrate-v1.prompt.json`, hot-editable in Dataverse) names the field
+  in its input shape but does not explain it; labelling it there is a prompt change and a deploy, not done here (reported).
+- Architecture doc velocity line says month to date.
+
+**B. Budget-only matters get a summary.** The owner: "better to show budget and $0 spend".
+
+- A matter with a Budget row and no counted invoice (none, or only In Review, held, or Approved without its approve record) returns spend 0,
+  Budget = the sum, BudgetVariance = Budget, velocity null, no active signals.
+- Neither a Budget row nor a counted invoice: null (no data), unchanged.
+- Recent invoices: the summary's one rule, the matter's last 5 invoices of any status (the rule for every summary since before task 198). A
+  budget-only matter with no invoice lists none; a matter with a budget and only uncounted invoices lists them (pinned by
+  `GetSummary_BudgetAndOnlyUncountedInvoices_ReturnsZeroSpend`; reported to the coordinator in case "none" was meant).
+- Tool: description says "There is no data until the matter has a budget or an approved invoice; until then the answer is not found. A
+  matter with a budget and no approved invoice has current spend 0." The not-found text says "No financial data exists for this matter:
+  there is no data until the matter has a budget or an approved invoice." The budget-only text reads "Current spend: 0.00 of budget N" and
+  "Budget variance: N (under budget)", with no velocity line.
+- `MatterSummaryWorkflow` handles it unchanged: the section is available with `currentSpend` 0, the budget and the variance, and no
+  `velocityPct` (nulls are omitted); `BuildFinance_ZeroSpendBudgetOnlySummary_IsAvailableWithZeroSpendAndNoVelocity` pins it.
+- Edge left as is: Budget rows that sum to exactly 0 and no counted invoice give Budget 0 and variance 0, which the tool reads as "No budget
+  is recorded". Not changed (no owner decision; a zero budget is rare).
+
+Tests: `GetSummary_BudgetOnly_ReturnsNoData` became `GetSummary_BudgetOnly_ReturnsZeroSpendAndTheWholeBudget`; `GetSummary_InReviewOnly_ReturnsNoData`
+became `GetSummary_InReviewOnlyAndNoBudget_ReturnsNoData` (still null) plus `GetSummary_BudgetAndOnlyUncountedInvoices_ReturnsZeroSpend` (with a
+budget: spend 0); `GetSummary_NothingCountedAndNoBudget_ReturnsNoData` kept; `GetSummary_Velocity_TheToolLabelsItMonthToDate` added. Against
+the round 1 service and tool, the budget-only, budget-and-uncounted and velocity-label tests fail; the rest pass. The workflow test passes
+before and after (the workflow needed no change).
+
+`ActiveSignals` and its tool text are unchanged (owner decision pending).

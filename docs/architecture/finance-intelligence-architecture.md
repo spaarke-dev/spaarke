@@ -21,7 +21,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 | Component | Path | Responsibility |
 |-----------|------|---------------|
 | InvoiceReviewService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceReviewService.cs` | Human review confirmation/rejection workflow; on confirm it creates an Internal invoice submission and enqueues `InvoiceSubmissionProcessing` (ebilling-r1 050a, D-134); it creates no invoice itself |
-| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | A matter's Redis-cached summary: counted spend from `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses with the approve record, EB-D-208), budget, variance and velocity with the rollup's own reads and formulas (so they equal the rollup's), and the last 5 invoices. No counted invoice = no financial data. Active signals are always empty (no writer; owner decision pending). Task 198, ISS-063 (#3832) |
+| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | A matter's Redis-cached summary: counted spend from `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses with the approve record, EB-D-208), budget, variance and velocity with the rollup's own reads and formulas (so they equal the rollup's), and the last 5 invoices. No counted invoice and no Budget row = no financial data; a budget with no counted invoice gives spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275). Active signals are always empty (no writer; owner decision pending). Task 198, ISS-063 (#3832) |
 | FinanceRollupService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` | Denormalizes financial fields onto Matter/Project entities for VisualHost |
 | InvoiceSearchService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceSearchService.cs` | Hybrid semantic search (vector + keyword + reranking) via Azure AI Search |
 | FinancialCalculationToolHandler | `src/server/api/Sprk.Bff.Api/Services/Finance/Tools/FinancialCalculationToolHandler.cs` | AI tool handler for finance calculations (ADR-013) |
@@ -85,7 +85,7 @@ ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `
 - **sprk_spendsignal**: threshold alerts (no writer since task 197; no reader since task 198)
 
 **Budget variance**: positive = under budget; negative = over budget. The finance summary reports 0 when the matter has no Budget row (no budget is recorded, not over budget; task 198 review F1), while the rollup stores `budget - spend` (negative spend) there.
-**Velocity**: `(current month - prior month) / prior month * 100`. Null when prior = 0 (the rollup stores 0; the finance summary returns null).
+**Velocity**: `(current month - prior month) / prior month * 100`, month to date: this month so far against the whole of last month (the Copilot tool labels it "this month so far vs last month"). Null when prior = 0 (the rollup stores 0; the finance summary returns null).
 
 ---
 
