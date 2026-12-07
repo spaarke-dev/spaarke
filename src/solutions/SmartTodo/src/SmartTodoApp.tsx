@@ -37,7 +37,14 @@
 
 import * as React from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
-import { CreateTodoWizard, createXrmEmailComposeHandlers, thinScrollbarDescendantStyle } from "@spaarke/ui-components";
+import {
+  CreateTodoWizard,
+  createXrmEmailComposeHandlers,
+  thinScrollbarDescendantStyle,
+  getWebApi,
+  getUserId,
+  getSpeContainerIdFromBusinessUnit,
+} from "@spaarke/ui-components";
 import type { Orientation, ToolbarAction } from "@spaarke/ui-components";
 import {
   createXrmDataService,
@@ -66,7 +73,6 @@ import { useSmartTodoBridge } from "./hooks/useSmartTodoBridge";
 // props.
 import { createToolbarActions, OPEN_TODOS_EVENT } from "./components/Toolbar";
 import type { ITodoActionWebApi, OpenTodosEventDetail } from "./components/Toolbar";
-import { getWebApi, getUserId, getSpeContainerIdFromBusinessUnit } from "./services/xrmProvider";
 import { useLaunchContext } from "./hooks/useLaunchContext";
 import { launchNewTaskCreateForm } from "./services/newTaskLauncher";
 import { launchOpenTodoForm } from "./services/openTodoLauncher";

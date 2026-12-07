@@ -1474,11 +1474,6 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/services/xrmProvider.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/solutions/RecordProcedures/src/components/ProcedureList.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
