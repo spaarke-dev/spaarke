@@ -30,6 +30,8 @@
 
 **Dev L2 Worker redeployed 2026-12-07** (owner "Yes, redeploy Worker"): master `b531468657` (contains 18c8aa0d1c / H7b procedure 15+), `Deploy-ControlPlane.ps1 -Environment dev -Target Worker -Confirm:$false` from `C:	mp\wt-l2-fd94`. Exit 0, package 26.07 MB, /healthz OK, queue session+dedup OK, config keys OK. The API was NOT redeployed: it is still `fd94b72588`, because every change since is in Core handler code the Worker runs. #3777 order: (a) satisfied, Worker done; next comes (c), a BFF artifact containing 154. ACME still takes only BFF artifacts from before 18c8aa0d1c until it imports a SpaarkeMaster ≥ 1.3.7.0, which is now 1.3.8.0 because of the MatterHeader hold.
 
+**Dev cascade changed 2026-12-07** (owner "Yes, change it"): spaarkedev1 `sprk_servicerequest_processingjob_servicerequest` Delete Restrict → RemoveLink (PUT RelationshipDefinitions; read back with Consistency: Strong). It now matches the SpaarkeMaster 1.3.7.0 source: Delete and Archive RemoveLink, everything else NoCascade. Owner decisions (4)/(5) in the list below: (5) DONE; (4) ACME import is held for #3864 → expected 1.3.8.0.
+
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
 - `Ebilling__StoredFileReconcileEnabled` is never true.
