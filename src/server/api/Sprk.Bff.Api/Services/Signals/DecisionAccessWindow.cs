@@ -10,11 +10,20 @@ namespace Sprk.Bff.Api.Services.Signals;
 
 /// <summary>
 /// ISS-010 (#3184) part C: ONE decision commit's caller-access answers, kept per request so the commit asks Dataverse each
-/// question once per step instead of once per check. Opened only by <see cref="DecisionCommitService"/> (just before FR-51) and
+/// question once per step instead of once per check. Opened by <see cref="DecisionCommitService"/> (just before FR-51,
+/// <see cref="Open"/>) and, for one record create, by <c>ChildRecordEndpoints.CreateAsync</c> (<see cref="OpenForCreate"/>), and
 /// carried in the request's <see cref="HttpContext.Items"/> under a private key; readers reach it only through <see cref="Of"/>,
-/// which answers null when no commit is open, the commit closed it, or the running step is suspended.
+/// which answers null when no window is open, its opener closed it, or the running step is suspended.
 /// </summary>
 /// <remarks>
+/// <para><b>Two openers (ArchTest <c>DecisionAccessWindowGuardTests</c>).</b> (1) The decision commit, as below. (2) A record create
+/// on the child-records route (create-latency design 2026-12-07, item 2; uac-r2 conditions): only when the request holds no window
+/// (inside a commit the commit's window is used, and none is opened over a suspended step), with the same off switch, keyed to the
+/// one caller (their <c>WhoAmI</c>). It is never stepped: it holds the create's own pre-write asks, and the create pipeline closes
+/// it before its one write (<c>RecordCreationRequest.AccessWindowClosedAtWrite</c>, closed by <c>RecordCreationService.CreateAsync</c>
+/// before step 11; ArchTest <c>PostCreateNoCallerAccessGuardTests</c>), so no post-write step is ever answered from it. The same
+/// rule makes this sound as for the commit: it keeps Dataverse's answers, never a decision, and every caller-access question of a
+/// create precedes its one write.</para>
 /// <para><b>What it keeps (uac-r2 design, approved with amendments 2026-11-25).</b> Dataverse's own answers, never a decision:
 /// each caller still runs its own rule over the answer it is handed.</para>
 /// <list type="bullet">
@@ -151,6 +160,43 @@ internal sealed class DecisionAccessWindow : IDisposable
         }
 
         return window;
+    }
+
+    /// <summary>
+    /// The SECOND opener (create-latency design 2026-12-07, item 2): one record create on the child-records route
+    /// (<c>ChildRecordEndpoints.CreateAsync</c>, ArchTest), for <paramref name="callerSystemUserId"/> (the caller's own
+    /// <c>WhoAmI</c>, answered through <c>CallerWhoAmIMemo</c>). Returns <see langword="null"/> and opens nothing when the request
+    /// already holds a window in any state (a decision commit's, serving or suspended: a create inside a commit never opens a
+    /// second one, and never one over a suspended step), when the off switch (<see cref="EnabledConfigKey"/>, the same one) is
+    /// off, or when there is no proven caller. The create pipeline closes the returned window before its one write
+    /// (<c>RecordCreationRequest.AccessWindowClosedAtWrite</c>); the route disposes it as well on every return path.
+    /// </summary>
+    internal static DecisionAccessWindow? OpenForCreate(HttpContext request, Guid callerSystemUserId, ILogger? logger = null, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!enabled || callerSystemUserId == Guid.Empty)
+            return null;
+
+        try
+        {
+            lock (request)
+            {
+                var items = request.Items;
+                lock (items)
+                {
+                    if (items.TryGetValue(ItemsKey, out var held) && held is DecisionAccessWindow)
+                        return null; // a commit's window (serving or suspended) is the request's; never a second one
+
+                    var window = new DecisionAccessWindow(request, callerSystemUserId, logger);
+                    items[ItemsKey] = window;
+                    return window;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
+        {
+            return null; // an ended request: no window, every ask goes to Dataverse
+        }
     }
 
     /// <summary>

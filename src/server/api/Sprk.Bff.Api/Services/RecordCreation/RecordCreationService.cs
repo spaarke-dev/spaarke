@@ -212,6 +212,12 @@ internal sealed partial class RecordCreationService
                 RecordCreationRefusal.CheckFailedCode,
                 $"A check before the {noun} was created could not be completed, so it was not created."));
         }
+        finally
+        {
+            // Create-latency item 2: the route's access window answers the checks above only. It is closed here, before the one
+            // write, so nothing after the write is answered from it (ArchTest PostCreateNoCallerAccessGuardTests).
+            request.AccessWindowClosedAtWrite?.Close();
+        }
 
         if (decision.Refusal is { } refused)
             return trace.Refused(refused);
@@ -2790,6 +2796,18 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// <c>HttpContext</c> of its own and runs off-request too, so the route that owns the request names the scope. Cost of doing
     /// nothing: the decision commit's four creates read 21 distinct metadata paths 37 times (25 with the scope).</remarks>
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
+
+    /// <summary>
+    /// Create-latency design 2026-12-07, item 2: the access window the child-records route opened for THIS create
+    /// (<see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow.OpenForCreate"/>), which <see cref="RecordCreationService.CreateAsync"/>
+    /// closes when its checks end, before the one write (step 11), so no post-write step is answered from it. <see langword="null"/>
+    /// for every other create, and inside a decision commit (the commit's window is the commit's to step and close).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <see cref="MetadataReads"/> (the route hands the service a
+    /// request-scoped store the same way). Extension: the window is the existing type; this only names it to the service, which has
+    /// no <c>HttpContext</c>. Cost of doing nothing: the route could only close the window after the create returned, so step 12
+    /// would run with it open (uac-r2 condition: it must stop answering at the write).</remarks>
+    internal Sprk.Bff.Api.Services.Signals.DecisionAccessWindow? AccessWindowClosedAtWrite { get; init; }
 
     /// <summary>
     /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
