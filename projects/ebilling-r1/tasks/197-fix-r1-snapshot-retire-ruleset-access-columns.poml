@@ -3,7 +3,7 @@
   <metadata>
     <title>FIX-R1: retire the dormant spend snapshot job; refuse generic writes of the rule set firm-visibility columns</title>
     <phase>3 R1 fix batch (status report 2026-12-06 section 11, issue triage FIX-R1)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs in Sprk.Bff.Api (DI, services, a job handler) and ArchTests; removes surface with several consumers.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -15,6 +15,7 @@
     <deps>165b, 135</deps>
     <tags>bff-api, backend, di, refactoring, testing</tags>
     <estimated-effort>4-6 hours</estimated-effort>
+    <completion>2026-12-07: PR #3848 merged 83275cbe7e (merge commit). rework: fix-round-2 task 197 (the CI guard 025b failure fixed by 9bfcaba128, VelocityPercent moved to FinanceBaseValues; ontology-r1 PASS). Closes #2641, #1923, #2274, #1957. Reaches dev with uac-r2's next BFF candidate.</completion>
   </metadata>
 
   <prompt>From origin/master, in its own worktree and branch (fix/ebilling-fix-r1), make one PR that (A) retires the SpendSnapshotGeneration job type, its handler, SpendSnapshotService and SignalEvaluationService (#2641, which also closes #1923), and (B) adds sprk_ruleset's sprk_visibletofirms, sprk_scope and sprk_firm to InheritedAccessPermission.AccessColumns with a must-fire test (#2274). The PR body also closes #1957, which needs no code change: task 029 (ac920d4184) already hides Activate and Deactivate on sprk_invoice on master.</prompt>

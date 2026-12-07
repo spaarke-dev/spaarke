@@ -282,7 +282,7 @@ For (a) and (b), our submission wizard must be hostable in a SprkModal and accep
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done: PR #3848 (task 197) merged 83275cbe7e on 2026-12-07; issue closed |
 | **Urgency** | someday |
 | **Filed** | 2026-11-08 |
 | **Source** | ebilling-r1 task 165b-4 adversarial review, finding 11 |
@@ -532,7 +532,7 @@ A scheduled sweep (ADR-036 `IScheduledJob`) of `.eml` documents with `sprk_restr
 
 | Field | Value |
 |---|---|
-| **Status** | Open - resolution planned |
+| **Status** | Done: PR #3848 (task 197) merged 83275cbe7e on 2026-12-07; issue closed |
 | **Urgency** | before task 029 (forms and command bar) |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 014 |
@@ -1033,7 +1033,7 @@ Use `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` (prompt text is not HTML) and 
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done: PR #3848 (task 197) merged 83275cbe7e on 2026-12-07; issue closed |
 | **Urgency** | before the first Adjustment line is stored as Invoiced (tasks 014 / 016 / 100) |
 | **Filed** | 2026-10-15 |
 | **Source** | ebilling-r1 task 010 (reader of a column task 010 extended; not changed) |
@@ -1723,7 +1723,7 @@ The BFF routes (`/review`, `/blocked`) are covered by 119.
 
 | Field | Value |
 |---|---|
-| **Status** | Open: FIX-R1 (owner-approved triage 2026-12-06). The first consumer of RuleSetService.GetFirmClauseAsync exists (FinanceModule wiring), so the trigger has fired |
+| **Status** | Done: PR #3848 (task 197) merged 83275cbe7e on 2026-12-07; issue closed |
 | **Urgency** | medium |
 | **Filed** | 2026-10-22 |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2274 |
