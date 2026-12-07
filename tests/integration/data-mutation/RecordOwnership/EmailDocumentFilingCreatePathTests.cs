@@ -36,22 +36,26 @@ public sealed class EmailDocumentFilingCreatePathTests
     private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
 
     /// <summary>C filed to <see cref="OldMatter"/> (its primary) and <see cref="Project"/>, Resolved unless <paramref name="status"/>
-    /// says otherwise; the records hold a Standard Access Permission.</summary>
-    private static EmailFilingMirrorWorld World(int status = AssociationStatusCodes.Resolved, Guid? matter = null)
+    /// says otherwise; the records hold a Standard Access Permission. <paramref name="project"/>: C's project instead of
+    /// <see cref="Project"/>; <see cref="Guid.Empty"/>: no project (the matter is C's only record).</summary>
+    private static EmailFilingMirrorWorld World(int status = AssociationStatusCodes.Resolved, Guid? matter = null, Guid? project = null)
     {
         var world = new EmailFilingMirrorWorld();
         var primary = matter ?? OldMatter;
-        world.EmailCommunication(
-            ("sprk_regardingmatter", MatterRef(primary)),
-            ("sprk_regardingproject", ProjectRef(Project)),
-            ("sprk_regardingrecordid", primary.ToString()),
-            ("sprk_associationstatus", new OptionSetValue(status)));
+        var other = project ?? Project;
+        var columns = new List<(string Column, object Value)> { ("sprk_regardingmatter", MatterRef(primary)) };
+        if (other != Guid.Empty)
+            columns.Add(("sprk_regardingproject", ProjectRef(other)));
+        columns.Add(("sprk_regardingrecordid", primary.ToString()));
+        columns.Add(("sprk_associationstatus", new OptionSetValue(status)));
+        world.EmailCommunication(columns.ToArray());
         world.Stamps
             .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
             .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
             .Add("sprk_matter", SecureMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
             .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(Standard)))
-            .Add("sprk_project", OtherProject, ("sprk_accesspermission", new OptionSetValue(Standard)));
+            .Add("sprk_project", OtherProject, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_project", SecureProject, ("sprk_accesspermission", new OptionSetValue(Standard)));
         return world;
     }
 
@@ -311,6 +315,109 @@ public sealed class EmailDocumentFilingCreatePathTests
         answer.IsRefused.Should().BeFalse(answer.Reason);
         Held(world.Row(NewAttachment), "sprk_matter").Should().Be(NewMatter, "it follows C");
         Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+    }
+
+    // ── round 5d item 6 (uac-r2, option a): stamped means left as built, whatever C's records are ─────────────────────────
+
+    /// <summary>A caller who holds Full Access (Write and Delete) on every record and Write on every email document (as
+    /// EmailDocumentFilingMirrorFloorAndSecureTests): one whom C's gate lets take C off a secure record.</summary>
+    private static SecureRemovalCaller FullAccessCaller() => new(
+        _ => Task.FromResult<Guid?>(OwnershipDirectory.CallerUserId),
+        (_, _) => Task.FromResult(AccessRights.Read | AccessRights.Write | AccessRights.Delete | AccessRights.Append | AccessRights.AppendTo),
+        (set, _, _) => Task.FromResult(set == "sprk_documents" ? ReadAndAppendTo | AccessRights.Write : ReadAndAppendTo));
+
+    /// <summary>C filed to <see cref="SecureMatter"/> only, its .eml filed like it, and the copy of a secure source stamped with
+    /// that same secure matter and owned by the team the resolver answers for it there (as the send's secure-copy staging
+    /// builds it), created through the helper: left as built. Returns the copy's secure owner.</summary>
+    private static async Task<Guid?> CopyOfASecureSourceUnderCsOnlySecureRecordAsync(EmailFilingMirrorWorld world)
+    {
+        world.EmlArchive(("sprk_matter", MatterRef(SecureMatter)));
+        CreateIn(world, NewAttachment, []);
+        var built = SecureSourceCopyRow("sprk_matter", MatterRef(SecureMatter));
+        var secureOwner = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(built), CancellationToken.None);
+        secureOwner.IsSecureOwner.Should().BeTrue("the copy is owned like its secure source");
+        built["ownerid"] = new EntityReference("team", secureOwner.OwningTeamId!.Value);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(built, CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.LeftAsBuilt, "stamped: left as built at create");
+        world.MarkerWrites.Should().BeEmpty();
+        return secureOwner.OwningTeamId;
+    }
+
+    [Fact]
+    public async Task Item6_CopiesOfASecureSource_FollowAPersonsReFileOfTheirEmail_AsTheEmlDoes_TheirOwnerDecidedAgain()
+    {
+        // (1a, uac-r2 2026-12-07, option a) C's only record is the secure matter. Left as built at create, the copy is filed to
+        // exactly C's records, so a person's re-file of C that C's gate lets through moves it with the .eml (rule B), and the
+        // resolver decides its owner again for the new record: it is not left with the secure team. Pins existing behaviour.
+        var world = World(matter: SecureMatter, project: Guid.Empty);
+        var secureTeam = await CopyOfASecureSourceUnderCsOnlySecureRecordAsync(world);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, FullAccessCaller()));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "the .eml follows C");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(NewMatter, "the copy follows C, as the .eml does");
+        var expected = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
+        expected.IsSecureOwner.Should().BeFalse();
+        Held(world.Row(NewAttachment), "ownerid").Should().Be(expected.OwningTeamId, "decided again for the new record");
+        Held(world.Row(NewAttachment), "ownerid").Should().NotBe(secureTeam!.Value, "not left with the secure team");
+    }
+
+    [Fact]
+    public async Task Item6_CopiesOfASecureSource_FollowOnlyAReFileCsGateLetsThrough_ARefusedReFileMovesNeitherItNorTheEml()
+    {
+        // (1b) The same copy and .eml; the person may not take C off the secure matter (no Full Access, not the creator): C's
+        // gate refuses the re-file, and neither document moves. Pins existing behaviour.
+        var world = World(matter: SecureMatter, project: Guid.Empty);
+        await CopyOfASecureSourceUnderCsOnlySecureRecordAsync(world);
+        var copyVersion = world.Directory.Version("sprk_document", NewAttachment);
+        var emlVersion = world.Directory.Version("sprk_document", Eml);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeTrue("C's gate keeps C on its secure record");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(copyVersion);
+        world.Directory.Version("sprk_document", Eml).Should().Be(emlVersion);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(SecureMatter);
+        Held(world.Row(Eml), "sprk_matter").Should().Be(SecureMatter);
+        world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("secure-primary")] // C = the secure matter (primary) + an ordinary project; the copy holds the secure matter
+    [InlineData("secure-other")] // C = an ordinary matter (primary) + the secure project; the copy holds the secure project, direct
+    public async Task Item6_ACopyStampedWithCsSecureRecord_BesideAnOrdinaryOne_IsLeftAsBuilt_WithNoEntry_NoError_AndNoRetryLoop(
+        string shape)
+    {
+        // (2) C holds the secure record plus an ordinary one: the copy is left as built (no Undecided, no entry, no Error), and
+        // the */2 retry has nothing of it to retry.
+        var secureOther = shape == "secure-other";
+        var world = secureOther ? World(project: SecureProject) : World(matter: SecureMatter);
+        var log = world.MirrorLog;
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        var built = secureOther
+            ? SecureSourceCopyRow("sprk_project", ProjectRef(SecureProject))
+            : SecureSourceCopyRow("sprk_matter", MatterRef(SecureMatter));
+        var builtKeys = built.Attributes.Keys.ToList();
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(built, CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.LeftAsBuilt);
+        result.ReasonCode.Should().BeNull("never undecided (no filing_conflict)");
+        creates.Should().ContainSingle().Which.Attributes.Keys.Should().BeEquivalentTo(builtKeys, "nothing of C's filing is added");
+        world.MarkerWrites.Should().BeEmpty("no \"unfiled at create\" entry");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error, "no \"created unfiled\" Error");
+
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned, "nothing is marked: nothing to retry");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version);
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

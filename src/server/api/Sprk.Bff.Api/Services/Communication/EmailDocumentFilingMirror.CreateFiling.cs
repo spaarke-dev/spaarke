@@ -29,8 +29,9 @@ public sealed partial class EmailDocumentFilingMirror
         CreatedUnfiled,
 
         /// <summary>Task 158 round 5b (owner ruling 2026-10-06, outbound archive option A): the row already held a record link
-        /// outside C's filing (the copy of a secure source, carrying the source's secure record). It is as protected as its source
-        /// and was created exactly as the caller built it: no filing of C, no entry, no Error.</summary>
+        /// (the copy of a secure source, carrying the source's secure record; round 5d item 6: any filing link, to any record,
+        /// C's own included). It is as protected as its source and was created exactly as the caller built it: no filing of C,
+        /// no entry, no Error.</summary>
         LeftAsBuilt,
     }
 
@@ -46,8 +47,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// condition 3) and the Access Permission the shared new-document decision gives it
     /// (<see cref="CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync"/>; condition 4), all in the ONE create call
     /// (condition 2). Not Resolved, not an email, an invoice-submission document or a document the classifier does not call an
-    /// email document of C: nothing of C's filing is written (condition 6). A row that already holds a record link outside C's
-    /// filing (a secure source's copy) is created as built (<see cref="CreateFilingOutcome.LeftAsBuilt"/>, round 5b). When filing
+    /// email document of C: nothing of C's filing is written (condition 6). A row that already holds any filing link (a secure
+    /// source's copy; round 5d item 6: to any record, C's own included) is created as built (<see cref="CreateFilingOutcome.LeftAsBuilt"/>, round 5b). When filing
     /// cannot be decided (an owner refused or not read, a secure placement refused, an Access Permission not decided, a read
     /// fault, a staged column already naming another of C's records): the document is created unfiled exactly as the caller built it, C's retry marker gets an "unfiled at create" entry
     /// bound to C's filing then (<see cref="BindingOf"/>; Q1 limits 1-2, this class alone writes one), and an Error naming the
@@ -224,14 +225,12 @@ public sealed partial class EmailDocumentFilingMirror
             if (EmailDocumentClassifier.Classify([document], communicationId)[document.Id] == EmailDocumentClass.LinkedOnly)
                 return Plan.NotConfirmed;
 
-            // Owner ruling 2026-10-06 (outbound archive option A): a row that already holds a filing link (any of them, as the
-            // mirror reads them: FiledRecordsOf) to a record outside C's filing is the copy of a secure source, carrying that
-            // source's secure record. It is as protected as the source and goes to the source's placement only: C's filing is
-            // never added to it (it would then follow C as filed on its own) and it is no undecided filing either.
-            var ofC = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All)
-                .Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id))
-                .ToHashSet();
-            if (FiledRecordsOf(document).Any(r => !ofC.Contains(r)))
+            // Owner ruling 2026-10-06 (outbound archive option A): a row that already holds a filing link (any of them, direct or
+            // related, as the mirror reads them: FiledRecordsOf) is the copy of a secure source, carrying that source's secure
+            // record. It is as protected as the source and goes to the source's placement only: C's filing is never added to it
+            // (it would then follow C as filed on its own) and it is no undecided filing either. Round 5d item 6 (uac-r2, option
+            // a): stamped means left as built, WHATEVER C's records are — also when the stamped record is one of C's own.
+            if (FiledRecordsOf(document).Count > 0)
                 return Plan.LeftAsBuilt;
 
             var staged = new Entity(document.LogicalName, document.Id);
@@ -244,7 +243,9 @@ public sealed partial class EmailDocumentFilingMirror
                 if (target is null)
                     continue; // a create writes only what the filing names
 
-                // A column the caller already set to another record (a secure copy's own record link) is never overwritten.
+                // A column the caller already set to another record is never overwritten. Round 5d item 6: a row holding any real
+                // filing link is left as built above, so this is reached only for a lookup that names no record (an empty id,
+                // which FiledRecordsOf does not count): that row stays undecided, as before.
                 if (staged.GetAttributeValue<EntityReference>(column) is { } held
                     && (held.Id != target.Id || !string.Equals(held.LogicalName, target.LogicalName, StringComparison.OrdinalIgnoreCase)))
                 {
