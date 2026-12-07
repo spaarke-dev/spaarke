@@ -234,7 +234,17 @@ internal static class InternalPlaneDocumentNarrowing
                 "[DOC-NARROWING] {Surface}: the external document narrowing failed for {Count} document(s); hiding all of "
                 + "them (fail closed)",
                 surface, ids.Count);
-            return CallerDocumentVisibility.Shows(new HashSet<Guid>());
+            return CallerDocumentVisibility.Unanswered;
+        }
+
+        if (narrowing.Faulted)
+        {
+            // The decision could not be made (its read failed): nothing is visible because nothing was answered (GitHub #3699).
+            logger?.LogWarning(
+                "[DOC-NARROWING] {Surface}: the external document narrowing could not read {Count} document(s); hiding all of "
+                + "them (fail closed)",
+                surface, ids.Count);
+            return CallerDocumentVisibility.Unanswered;
         }
 
         var visible = ids.Where(narrowing.IsVisible).ToHashSet();
@@ -307,6 +317,15 @@ internal sealed class CallerDocumentVisibility
 
     /// <summary>A narrowed caller: only <paramref name="visible"/> is shown.</summary>
     internal static CallerDocumentVisibility Shows(IReadOnlySet<Guid> visible) => new(true, visible);
+
+    /// <summary>
+    /// The narrowing could not decide (it faulted): a narrowed caller who is shown nothing, marked <see cref="Faulted"/> so a caller
+    /// that tells "hidden" from "could not check" can (GitHub #3699). Every other caller treats it as the empty set it always was.
+    /// </summary>
+    internal static CallerDocumentVisibility Unanswered { get; } = new(true, new HashSet<Guid>()) { Faulted = true };
+
+    /// <summary>True when the narrowing could not decide, so nothing is shown because nothing was answered.</summary>
+    internal bool Faulted { get; private init; }
 
     /// <summary>True when the narrowing applied to this caller.</summary>
     internal bool Narrowed { get; }

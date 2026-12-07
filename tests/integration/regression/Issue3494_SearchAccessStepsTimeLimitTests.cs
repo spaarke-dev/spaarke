@@ -7,7 +7,8 @@
 //   - a scope=all page whose parent checks gave no answer: 200, no rows, ACCESS_CHECK_UNAVAILABLE, no next page (MCP: 503);
 //   - a page whose time ran out after some rows were checked: those rows, PARTIAL_RESULTS;
 //   - a trim that does not finish, even one that ignores its token: 200, no rows, ACCESS_CHECK_UNAVAILABLE;
-//   - a scope=entity parent check that does not finish: denied (403), the search never runs.
+//   - a scope=entity parent check that does not finish: the search never runs; answered 503 ACCESS_CHECK_UNAVAILABLE since #3699
+//     (#3494 answered 403, which read as a claim about the caller's access).
 //
 // WHAT RUNS: the production search route and MCP tool over the real shared access method, substituted only at the module boundaries
 // (tests/integration/contract/Api/Mcp/Search/SearchToolsHost.cs). The time limits run on a FakeTimeProvider the test advances.
@@ -244,7 +245,7 @@ public sealed class Issue3494_SearchAccessStepsTimeLimitTests
     }
 
     [Fact]
-    public async Task RestSearchEntity_WhenTheParentCheckNeverAnswers_IsDeniedAtTheTimeLimit_AndTheSearchNeverRuns()
+    public async Task RestSearchEntity_WhenTheParentCheckNeverAnswers_IsUnavailableAtTheTimeLimit_AndTheSearchNeverRuns()
     {
         var (host, clock, held) = await StartAsync();
         await using var started = host;
@@ -255,12 +256,13 @@ public sealed class Issue3494_SearchAccessStepsTimeLimitTests
         clock.Advance(Limit);
         var rest = await search.WaitAsync(AfterTheLimit);
 
-        rest.Status.Should().Be(HttpStatusCode.Forbidden);
-        rest.Body.GetProperty("code").GetString().Should().Be(SearchErrorCodes.EntityAccessDenied);
+        // GitHub #3699: a check that did not run says nothing about the caller's access, so it is a 503, no longer the 403 #3494 left.
+        rest.Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        rest.Body.GetProperty("code").GetString().Should().Be(SearchErrorCodes.AccessCheckUnavailable);
         host.DocumentIndex.Requests.Should().BeEmpty("the request was not authorized, so nothing was searched");
         var timedOut = Warnings(host, "the parent-record check on").Should().ContainSingle(
-            "an operator sees that the check ran out of time, not only that the caller was denied").Subject;
-        timedOut.Message.Should().Contain("did not finish within");
+            "an operator sees that the check could not be completed, not only that the search was refused").Subject;
+        timedOut.Message.Should().Contain("could not be completed");
         timedOut.Properties["EntitySet"].Should().Be(SearchToolsHost.Matters);
         timedOut.Properties["LimitMs"].Should().Be((long)Limit.TotalMilliseconds);
     }

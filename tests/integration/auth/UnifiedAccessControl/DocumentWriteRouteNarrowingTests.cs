@@ -566,8 +566,9 @@ public sealed class SemanticSearchCountNarrowingTests : IAsyncLifetime
         Counted.SelectMany(c => c).Should().NotContain(hidden.ToString(), "a hidden document is never counted");
         if (@case is HiddenDocumentCases.NarrowingFault)
         {
-            // Fails closed: a fault hides every id, so there is nothing readable — never the untrimmed count.
-            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            // Fails closed: a fault hides every id, so there is nothing readable — never the untrimmed count. A narrowing that could
+            // not decide is "could not check" (503), not a denial (#3699).
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
             Counted.Should().BeEmpty();
             return;
         }
@@ -585,6 +586,18 @@ public sealed class SemanticSearchCountNarrowingTests : IAsyncLifetime
 
         var denied = await CountAsync(hidden);
         var unreadable = await CountAsync(Guid.NewGuid());
+
+        if (@case is HiddenDocumentCases.NarrowingFault)
+        {
+            // A narrowing that could not decide is "could not check" (503 ACCESS_CHECK_UNAVAILABLE), not the 403 of an unreadable
+            // document (#3699): it says nothing about the caller's access. Nothing is counted either way.
+            denied.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString().Should().Be("ACCESS_CHECK_UNAVAILABLE");
+            unreadable.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            Counted.Should().BeEmpty();
+            World.Calls.Should().Be(1, "the unreadable document is never sent to the narrowing");
+            return;
+        }
 
         denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await RouteSweepAuthorizationFixture.NormalizedProblemAsync(denied))

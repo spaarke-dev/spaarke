@@ -1274,11 +1274,39 @@ public class PlaybookRouteAuthorizationContractTests
 
         public void GrantFor(string oid, string set, Guid id, AccessRights rights) => _rights[(oid, set, id)] = rights;
 
+        /// <summary>
+        /// When set, every document-path call is HELD (as <see cref="HeldRecordCalls"/> holds the record path): it answers only when the
+        /// test completes it, or ends cancelled when its token is cancelled. GitHub #3699.
+        /// </summary>
+        public System.Threading.Channels.Channel<TaskCompletionSource<AccessSnapshot>>? HeldDocumentCalls { get; set; }
+
+        /// <summary>Documents whose read faults: they answer <see cref="AccessRights.None"/> marked <see cref="AccessSnapshot.Faulted"/> (no answer). GitHub #3699.</summary>
+        public HashSet<Guid> FaultedDocuments { get; } = new();
+
         public Task<AccessSnapshot> GetUserAccessAsync(
             string userId, string resourceId, string? userAccessToken = null, CancellationToken ct = default)
         {
             var id = Guid.Parse(resourceId);
             Calls.Add(new AccessCall(AccessPath.Document, Documents, id, !string.IsNullOrEmpty(userAccessToken)));
+            if (HeldDocumentCalls is { } held)
+            {
+                var call = new TaskCompletionSource<AccessSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+                ct.Register(() => call.TrySetCanceled(ct));
+                held.Writer.TryWrite(call);
+                return call.Task;
+            }
+
+            if (FaultedDocuments.Contains(id))
+            {
+                return Task.FromResult(new AccessSnapshot
+                {
+                    UserId = userId,
+                    ResourceId = id.ToString(),
+                    AccessRights = AccessRights.None,
+                    Faulted = true,
+                });
+            }
+
             return Answer(userId, Documents, id);
         }
 

@@ -34,6 +34,7 @@ using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -114,7 +115,13 @@ internal sealed class SearchToolsHost : IAsyncDisposable
         builder.Services.AddSingleton<IAccessDataSource>(world.Access);
         builder.Services.AddScoped<IAuthorizationRule, OperationAccessRule>();
         builder.Services.AddScoped<AuthorizationService>();
-        builder.Services.AddStatedNarrowingCaller(() => NarrowingCallerMode.Internal, () => world.NarrowingWorld);
+        builder.Services.AddStatedNarrowingCaller(() => world.NarrowingMode, () => world.NarrowingWorld);
+        if (world.Narrowing is { } narrowing)
+        {
+            // The last registration wins: the narrowing the test states (a hang, a fault) in place of the real predicate over the app-only world.
+            builder.Services.AddScoped<InternalRouteDocumentNarrowing>(_ => narrowing);
+        }
+
         builder.Services.AddSingleton<ISemanticSearchService>(world.DocumentIndex);
         builder.Services.AddSingleton<IRecordSearchService>(world.RecordIndex);
         builder.Services.AddSingleton<IRetrievalAccessTrim>(world.Trim);
@@ -218,6 +225,12 @@ internal sealed class SearchToolsWorld
     public StubTrim Trim { get; } = new();
 
     public AppOnlyDocumentWorld NarrowingWorld { get; } = new();
+
+    /// <summary>Who the caller is for the external document narrowing: Internal (no narrowing call) unless a test says otherwise. GitHub #3699.</summary>
+    public NarrowingCallerMode NarrowingMode { get; init; } = NarrowingCallerMode.Internal;
+
+    /// <summary>When set, THE narrowing the host runs instead of the real predicate over <see cref="NarrowingWorld"/> (a hang or a fault). GitHub #3699.</summary>
+    public InternalRouteDocumentNarrowing? Narrowing { get; init; }
 
     /// <summary>The host's <see cref="TimeProvider"/>. Set a fake clock before the host starts to drive the access time limits.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
