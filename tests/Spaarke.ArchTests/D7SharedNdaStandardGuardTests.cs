@@ -70,7 +70,10 @@ public sealed class D7SharedNdaStandardGuardTests
         @"\bSide:\s*(?<side>[A-Za-z-]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex TopicHeading = new(
-        @"^##\s*topic:\s*(?<id>[a-z]+\.[a-z0-9-]+)\s*$", RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.CultureInvariant);
+        @"^##\s*topic:\s*(?<id>[a-z]+\.[a-z0-9-]+)\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>One D7-1 problem: <see cref="Key"/> is stable (the baseline lists keys); <see cref="Detail"/> says which side says what.</summary>
+    internal sealed record Problem(string Key, string Detail = "");
 
     /// <summary>A standard reduced to what the guard compares: its version and its topics' normalised text.</summary>
     internal sealed record Standard(string? Version, string? Side, IReadOnlyDictionary<string, string> Topics);
@@ -82,54 +85,99 @@ public sealed class D7SharedNdaStandardGuardTests
         var version = VersionHeader.Match(header) is { Success: true } v ? v.Groups["version"].Value : null;
         var side = SideHeader.Match(header) is { Success: true } s ? s.Groups["side"].Value.ToLowerInvariant() : null;
 
+        // The same rule as PinnedNdaStandard.Parse: lines are TrimEnd-ed, a topic runs until the next '## ' line of any kind,
+        // and its text is the lines joined with '\n' and trimmed.
         var topics = new Dictionary<string, string>(StringComparer.Ordinal);
-        var headings = TopicHeading.Matches(text);
-        for (var i = 0; i < headings.Count; i++)
+        string? current = null;
+        var body = new List<string>();
+        void Close()
         {
-            var start = headings[i].Index + headings[i].Length;
-            var end = i + 1 < headings.Count ? headings[i + 1].Index : text.Length;
-            topics[headings[i].Groups["id"].Value] = text[start..end].Trim();
+            if (current is not null)
+            {
+                topics[current] = string.Join('\n', body).Trim();
+            }
+
+            body.Clear();
         }
 
+        foreach (var line in text.Split('\n'))
+        {
+            var heading = TopicHeading.Match(line);
+            if (heading.Success)
+            {
+                Close();
+                current = heading.Groups["id"].Value;
+            }
+            else if (line.StartsWith("## ", StringComparison.Ordinal))
+            {
+                Close();
+                current = null;
+            }
+            else if (current is not null)
+            {
+                body.Add(line);
+            }
+        }
+
+        Close();
         return new Standard(version, side, topics);
     }
 
     /// <summary>The differences between the BFF pin and one accelerator standard, one line each; empty when they agree.</summary>
-    internal static List<string> Differences(Standard pin, Standard candidate, string label)
+    internal static List<Problem> Differences(Standard pin, Standard candidate, string label)
     {
-        var problems = new List<string>();
+        var problems = new List<Problem>();
         if (!string.Equals(pin.Version, candidate.Version, StringComparison.Ordinal))
         {
-            problems.Add($"{label}: version {candidate.Version ?? "(none)"}, BFF pin {pin.Version ?? "(none)"}");
+            problems.Add(new($"{label}: version {candidate.Version ?? "(none)"}, BFF pin {pin.Version ?? "(none)"}"));
         }
 
         foreach (var id in pin.Topics.Keys.Union(candidate.Topics.Keys).OrderBy(k => k, StringComparer.Ordinal))
         {
             if (!candidate.Topics.TryGetValue(id, out var theirs))
             {
-                problems.Add($"{label}: topic {id} is missing (the BFF pin has it)");
+                problems.Add(new($"{label}: topic {id} is missing (the BFF pin has it)"));
             }
             else if (!pin.Topics.TryGetValue(id, out var ours))
             {
-                problems.Add($"{label}: topic {id} is not in the BFF pin");
+                problems.Add(new($"{label}: topic {id} is not in the BFF pin"));
             }
             else if (!string.Equals(ours, theirs, StringComparison.Ordinal))
             {
-                problems.Add($"{label}: topic {id} differs from the BFF pin");
+                problems.Add(new($"{label}: topic {id} differs from the BFF pin", FirstDifference(ours, theirs)));
             }
         }
 
         return problems;
     }
 
+    /// <summary>The first line where the two texts differ, as "BFF pin: '...' / shipped: '...'".</summary>
+    internal static string FirstDifference(string pin, string shipped)
+    {
+        var a = pin.Split('\n');
+        var b = shipped.Split('\n');
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var x = i < a.Length ? a[i] : "(no line)";
+            var y = i < b.Length ? b[i] : "(no line)";
+            if (!string.Equals(x, y, StringComparison.Ordinal))
+            {
+                return $"line {i + 1}: BFF pin '{Clip(x)}' / shipped '{Clip(y)}'";
+            }
+        }
+
+        return string.Empty;
+
+        static string Clip(string s) => s.Length <= 160 ? s : s[..157] + "...";
+    }
+
     /// <summary>
     /// Every D7-1 problem for one accelerator.yaml and the BFF pin. <paramref name="readAcceleratorFile"/> reads a path relative to
     /// <c>src/accelerators/</c> and returns null when the file does not exist.
     /// </summary>
-    internal static List<string> Check(string yaml, string pinMarkdown, Func<string, string?> readAcceleratorFile)
+    internal static List<Problem> Check(string yaml, Standard pin, Func<string, string?> readAcceleratorFile)
     {
-        var problems = new List<string>();
-        var pin = Read(pinMarkdown);
+        var problems = new List<Problem>();
         var referenced = PositionsPath.Matches(yaml).Select(m => m.Value.Trim()).Distinct(StringComparer.Ordinal)
             .OrderBy(p => p, StringComparer.Ordinal).ToList();
 
@@ -142,7 +190,7 @@ public sealed class D7SharedNdaStandardGuardTests
             var text = readAcceleratorFile(declared);
             if (text is null)
             {
-                problems.Add($"accelerator.yaml declares standard {declared}, which does not exist");
+                problems.Add(new($"accelerator.yaml declares standard {declared}, which does not exist"));
                 return problems;
             }
 
@@ -151,7 +199,7 @@ public sealed class D7SharedNdaStandardGuardTests
             {
                 if (readAcceleratorFile(other) is { } otherText && Read(otherText).Side == "mutual")
                 {
-                    problems.Add($"{other}: a mutual NDA standard referenced besides the declared standard {declared}");
+                    problems.Add(new($"{other}: a mutual NDA standard referenced besides the declared standard {declared}"));
                 }
             }
         }
@@ -162,7 +210,7 @@ public sealed class D7SharedNdaStandardGuardTests
                 var text = readAcceleratorFile(path);
                 if (text is null)
                 {
-                    problems.Add($"{path}: referenced by accelerator.yaml but does not exist");
+                    problems.Add(new($"{path}: referenced by accelerator.yaml but does not exist"));
                     continue;
                 }
 
@@ -176,7 +224,7 @@ public sealed class D7SharedNdaStandardGuardTests
 
         if (candidates.Count == 0 && problems.Count == 0)
         {
-            problems.Add("accelerator.yaml references no mutual NDA standard; the guard cannot find what the accelerator ships");
+            problems.Add(new("accelerator.yaml references no mutual NDA standard; the guard cannot find what the accelerator ships"));
         }
 
         foreach (var (path, standard) in candidates)
@@ -191,11 +239,11 @@ public sealed class D7SharedNdaStandardGuardTests
     public void AcceleratorStandard_MatchesTheBffPin()
     {
         var yaml = File.ReadAllText(Path.Combine(RepoRoot, AcceleratorYaml));
-        var pin = PinnedNdaStandard.ReadResource(PinnedNdaStandard.PlaybookResource);
-
-        var problems = Check(yaml, pin, ReadAcceleratorFile);
-        var fresh = problems.Except(KnownDrift, StringComparer.Ordinal).ToList();
-        var stale = KnownDrift.Except(problems, StringComparer.Ordinal).ToList();
+        var problems = Check(yaml, CompiledPin(), ReadAcceleratorFile);
+        var keys = problems.Select(p => p.Key).ToList();
+        var fresh = problems.Where(p => !KnownDrift.Contains(p.Key, StringComparer.Ordinal))
+            .Select(p => p.Detail.Length == 0 ? p.Key : $"{p.Key} ({p.Detail})").ToList();
+        var stale = KnownDrift.Except(keys, StringComparer.Ordinal).ToList();
 
         Assert.True(
             fresh.Count == 0,
@@ -208,12 +256,37 @@ public sealed class D7SharedNdaStandardGuardTests
             string.Join("\n  ", stale));
     }
 
+    /// <summary>The BFF pin exactly as the server reads it: <see cref="PinnedNdaStandard"/>'s version and topics, from the compiled assembly.</summary>
+    private static Standard CompiledPin() => new(
+        PinnedNdaStandard.Version,
+        "mutual",
+        PinnedNdaStandard.Topics.ToDictionary(t => t.Id, t => t.Position, StringComparer.Ordinal));
+
+    [Fact(DisplayName = "D7-1 parity: the guard reads a standard the way PinnedNdaStandard.Parse does (the embedded pin and a fixture)")]
+    public void ReaderMatchesTheServerParser()
+    {
+        foreach (var markdown in new[] { PinnedNdaStandard.ReadResource(PinnedNdaStandard.PlaybookResource), PinFixture + "## Notes\nNot a topic.\n" })
+        {
+            var server = PinnedNdaStandard.Parse(markdown);
+            var guard = Read(markdown);
+            Assert.Equal(server.Version, guard.Version);
+            Assert.Equal(server.Topics.Select(t => t.Id), guard.Topics.Keys);
+            foreach (var topic in server.Topics)
+            {
+                Assert.Equal(topic.Position, guard.Topics[topic.Id]);
+            }
+        }
+    }
+
     // ---- controls --------------------------------------------------------------------------------------------------------------
 
     private const string PinFixture =
         "# Playbook: Spaarke NDA – Mutual v1.2\nVersion: 1.2 | Side: mutual\n\nScope.\n\n" +
         "## topic: nda.term\nPreferred: 2 years.\nFallback: 18 months.\n\n" +
         "## topic: nda.residuals\nPreferred: no residuals clause.\n";
+
+    private static List<string> Keys(string yaml, Func<string, string?> files) =>
+        Check(yaml, Read(PinFixture), files).Select(p => p.Key).ToList();
 
     private static Func<string, string?> Files(params (string Path, string Text)[] files) =>
         path => files.FirstOrDefault(f => f.Path == path).Text;
@@ -228,13 +301,16 @@ public sealed class D7SharedNdaStandardGuardTests
 
         Assert.Contains(
             "practices/nda/positions/a.md: topic nda.term differs from the BFF pin",
-            Check($"references:\n  - {positions}a.md\n", PinFixture, Files(($"{positions}a.md", changedTopic))));
+            Keys($"references:\n  - {positions}a.md\n", Files(($"{positions}a.md", changedTopic))));
+        Assert.Equal(
+            "line 1: BFF pin 'Preferred: 2 years.' / shipped 'Preferred: 3 years.'",
+            Check($"references:\n  - {positions}a.md\n", Read(PinFixture), Files(($"{positions}a.md", changedTopic))).Single().Detail);
         Assert.Contains(
             "practices/nda/positions/a.md: version 1.3, BFF pin 1.2",
-            Check($"references:\n  - {positions}a.md\n", PinFixture, Files(($"{positions}a.md", changedVersion))));
+            Keys($"references:\n  - {positions}a.md\n", Files(($"{positions}a.md", changedVersion))));
         Assert.Contains(
             "practices/nda/positions/a.md: topic nda.residuals is missing (the BFF pin has it)",
-            Check($"references:\n  - {positions}a.md\n", PinFixture, Files(($"{positions}a.md", missingTopic))));
+            Keys($"references:\n  - {positions}a.md\n", Files(($"{positions}a.md", missingTopic))));
 
         // With a declaration, a second mutual standard still referenced elsewhere in the YAML is a problem.
         var declaredYaml =
@@ -242,12 +318,12 @@ public sealed class D7SharedNdaStandardGuardTests
             $"      - {{ from: '{positions}Spaarke NDA – Mutual v1.2.md', as: baseline-mutual.md }}\n";
         Assert.Contains(
             $"{positions}Spaarke NDA – Mutual v1.2.md: a mutual NDA standard referenced besides the declared standard {positions}Spaarke NDA – Mutual v1.3.md",
-            Check(declaredYaml, PinFixture, Files(($"{positions}Spaarke NDA – Mutual v1.3.md", PinFixture), ($"{positions}Spaarke NDA – Mutual v1.2.md", PinFixture))));
+            Keys(declaredYaml, Files(($"{positions}Spaarke NDA – Mutual v1.3.md", PinFixture), ($"{positions}Spaarke NDA – Mutual v1.2.md", PinFixture))));
 
         // A declaration naming a file that does not exist.
         Assert.Contains(
             $"accelerator.yaml declares standard {positions}gone.md, which does not exist",
-            Check($"standard:\n  source: {positions}gone.md\n", PinFixture, Files()));
+            Keys($"standard:\n  source: {positions}gone.md\n", Files()));
     }
 
     [Fact(DisplayName = "D7-1 must-not-fire: line endings, trailing whitespace, unreferenced files and one-sided standards are not reported")]
@@ -255,17 +331,16 @@ public sealed class D7SharedNdaStandardGuardTests
     {
         const string positions = "practices/nda/positions/";
         var crlf = PinFixture.Replace("\n", "  \r\n", StringComparison.Ordinal);
-        Assert.Empty(Check($"references:\n  - {positions}a.md\n", PinFixture, Files(($"{positions}a.md", crlf))));
+        Assert.Empty(Keys($"references:\n  - {positions}a.md\n", Files(($"{positions}a.md", crlf))));
 
         // The declared standard matches; the previous version still sits in positions/ but is not referenced.
         var declared = $"standard: {{ source: \"{positions}v13.md\" }} # the shipped standard\n";
-        Assert.Empty(Check(declared, PinFixture, Files(($"{positions}v13.md", PinFixture), ($"{positions}v12.md", "anything"))));
+        Assert.Empty(Keys(declared, Files(($"{positions}v13.md", PinFixture), ($"{positions}v12.md", "anything"))));
 
         // A one-sided standard referenced without a declaration is skipped (R1 is mutual-only), as long as a mutual one matches.
         var receiving = "# Playbook: Spaarke NDA – Receiving v1.0\nVersion: 1.0 | Side: receiving\n\n## topic: nda.term\nPreferred: 5 years.\n";
-        Assert.Empty(Check(
+        Assert.Empty(Keys(
             $"references:\n  - {positions}mutual.md\n  - {positions}receiving.md\n",
-            PinFixture,
             Files(($"{positions}mutual.md", PinFixture), ($"{positions}receiving.md", receiving))));
     }
 
