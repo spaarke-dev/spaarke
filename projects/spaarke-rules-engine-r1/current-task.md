@@ -43,4 +43,4 @@ Owner raised:
 
 ## Next action
 
-Owner answers D-DK-24, D-DK-25, D-DK-27, D-DK-28 (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
+Owner answers D-DK-24, D-DK-25, D-DK-27, D-DK-28, D-DK-29 (auto docketing signal map, §9.0, added v0.5.1); the spec must carry §9.0 as a first-class requirement (owner: auto docketing is integral) (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
