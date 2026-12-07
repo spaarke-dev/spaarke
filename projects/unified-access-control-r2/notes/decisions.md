@@ -531,3 +531,16 @@ Clarification (2026-12-06, asked by ebilling-r1): condition 3 means **121 adds n
 121 follow-up (2026-12-06, ebilling-r1 review questions):
 - **Q1, condition 6 on the release path: (A).** Core User's O-6 Read is not in the SpaarkeMaster role source; `Deploy-EbillingBillingAdminRole.ps1` applies it per environment. Every run, dev included, first checks mechanically that no role a flagged-external user holds (directly, through a team, or through its unit's default team) is Core User or Billing Administrator, or holds anything on the four tables, and stops before writing if one does. Outside dev a plain run also needs `-FlaggedUserPlacementConfirmed`. Added by uac-r2: `-Verify` reports a missing O-6 grant as drift, and the deployment guide runs the script after every release import, so a release that resets the role is caught.
 - **Q2, config-defined roles: (a).** 121's guard covers source role files only; script-applied roles keep their own guards. This is acceptable because (A)'s runtime check covers every role a flagged user holds, whatever its source.
+
+## 2026-12-06: Round 36 item 2 narrowed: a status-only body on the communication filing route (word-add-in-r1 task 158)
+
+The owner ruled this in word-add-in-r1's session; word-add-in-r1 relayed it, and uac-r2 gave the access agreement. Every association status except Resolved now counts as unconfirmed, no status included: the mirror writes nothing for it, and the backfill skips it and counts it per status. `PATCH /api/communications/{id}/filing` may carry a body whose ONLY key is `sprk_associationstatus`. A body that mixes the status with a filing column or any other key stays 400 `child_record.not_filing`.
+
+Conditions:
+- **Filter:** the same `Refile` filter: the shape check first with no I/O, then Write on the communication as the caller (Read-only 403, unknown 404).
+- **Values:** a defined option value or null. Resolved is the only value with an access effect, because it runs the mirror.
+- **Write:** the status write is the caller's own PATCH, or else an app write of that one column after the caller's Write is checked.
+- **Mirror on Resolved:** M5 (Read/AppendTo on each target as the person) is checked before anything is written. A refusal is 404 and nothing is written. A document the person cannot Write is left and counted in the response, and the status stands. Moved documents take their owner through `RecordOwnershipResolver` and their stamp through the shared path.
+- **Undo:** moves nothing back.
+
+uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fire and must-not-fire tests, and uac-r2 reviews 3b's PR as the access gate.
