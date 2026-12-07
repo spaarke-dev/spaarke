@@ -394,6 +394,100 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
         self.assertIn(f"edits[{reps}] topic nda.representatives", err)
 
 
+class PartialModelLanguageTests(unittest.TestCase):
+    """Review F2: a playbook's If missing line may direct part of the model language (v1.3 whistleblower: the first
+    sentence; governing law: a party's home state in place of Delaware). That is a warning, not a violation; a
+    sentence of new wording, or no model-language sentence, stays a violation."""
+
+    V13 = os.path.join(ACC, "practices", "nda", "positions", "Spaarke NDA – Mutual v1.3.md")
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, "topics.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(nda_catalogue_json())
+            with open(cls.V13, encoding="utf-8") as f:
+                cls.topics = pp.parse(f.read(), pp.load_catalogue(path))["topics"]
+        finally:
+            shutil.rmtree(tmp)
+        cls.ml = {t["id"]: t["model_language"] for t in cls.topics if t.get("model_language")}
+
+    def check(self, topic, text):
+        return pp.check_plan_report({"edits": [{"para": "x", "find": "*", "replace": text, "topic": topic}]},
+                                    self.topics)
+
+    def reasons(self, rep):
+        return [w["reason"] for w in rep["warnings"]]
+
+    def test_sentence_splitting_keeps_abbreviations_sections_and_lists(self):
+        whistle = pp.split_sentences(self.ml["nda.whistleblower-dtsa"])
+        self.assertEqual(len(whistle), 3, whistle)
+        self.assertIn("18 U.S.C. § 1833(b), that an individual", whistle[1])
+        self.assertIn("(a) is made (i) in confidence", whistle[1])
+        self.assertEqual(pp.split_sentences("Under 18 U.S.C. Section 1833 and e.g. Rule 5, i.e. The Act, it holds. "
+                                            "Acme Inc. Beta Ltd. and Gamma Co. agree. (a) The first. Done."),
+                         ["Under 18 U.S.C. Section 1833 and e.g. Rule 5, i.e. The Act, it holds.",
+                          "Acme Inc. Beta Ltd. and Gamma Co. agree.", "(a) The first.", "Done."])
+
+    def test_must_not_fire_the_whistleblower_first_sentence_alone(self):
+        first = pp.split_sentences(self.ml["nda.whistleblower-dtsa"])[0]
+        rep = self.check("nda.whistleblower-dtsa", first)
+        self.assertEqual((rep["checked"], rep["violations"]), (1, []))
+        self.assertEqual(self.reasons(rep), [pp.PARTIAL_WARNING])
+
+    def test_must_not_fire_the_governing_law_clause_in_another_state(self):
+        law = self.ml["nda.governing-law-venue"]
+        rep = self.check("nda.governing-law-venue", law.replace("Delaware", "California"))
+        self.assertEqual(rep["violations"], [])
+        self.assertEqual(len(rep["warnings"]), 1)
+        self.assertIn("jurisdiction swapped: Delaware -> California", rep["warnings"][0]["reason"])
+        # a county beside the state, swapped with it
+        county = "The state and federal courts located in New Castle County, Delaware have exclusive jurisdiction."
+        model = [{"id": "nda.governing-law-venue", "model_language": county}]
+        rep = pp.check_plan_report({"edits": [{"para": "x", "find": "*", "topic": "nda.governing-law-venue",
+                                               "replace": "The state and federal courts located in Travis County, "
+                                                          "Texas have exclusive jurisdiction."}]}, model)
+        self.assertEqual(rep["violations"], [])
+        self.assertEqual([r for r in self.reasons(rep) if "swapped" in r],
+                         ["jurisdiction swapped: New Castle County -> Travis County; confirm the playbook's If missing "
+                          "line directs the home-state change",
+                          "jurisdiction swapped: Delaware -> Texas; confirm the playbook's If missing line directs the "
+                          "home-state change"])
+
+    def test_must_not_fire_the_venue_kept_and_the_state_changed(self):
+        first, second = pp.split_sentences(self.ml["nda.governing-law-venue"])
+        rep = self.check("nda.governing-law-venue", first.replace("Delaware", "New York") + " " + second)
+        self.assertEqual(rep["violations"], [])
+        self.assertEqual(len(rep["warnings"]), 1)
+        self.assertIn("Delaware -> New York", rep["warnings"][0]["reason"])
+
+    def test_must_fire_a_paraphrase_with_no_model_language_sentence(self):
+        rep = self.check("nda.whistleblower-dtsa", "Nothing here stops anyone from talking to a regulator about a "
+                                                   "possible breach of the law, and no consent is needed first.")
+        self.assertEqual([v["topic"] for v in rep["violations"]], ["nda.whistleblower-dtsa"])
+
+    def test_must_fire_one_verbatim_sentence_plus_new_wording(self):
+        first = pp.split_sentences(self.ml["nda.whistleblower-dtsa"])[0]
+        rep = self.check("nda.whistleblower-dtsa", first + " Each party may also tell its auditors anything it likes "
+                                                           "about this Agreement.")
+        self.assertEqual([v["topic"] for v in rep["violations"]], ["nda.whistleblower-dtsa"])
+        self.assertEqual(rep["warnings"], [])
+
+    def test_must_fire_a_state_outside_the_list_or_another_noun(self):
+        first, second = pp.split_sentences(self.ml["nda.governing-law-venue"])
+        for place in ("Ontario", "England"):
+            rep = self.check("nda.governing-law-venue", first.replace("Delaware", place) + " " + second)
+            self.assertEqual(len(rep["violations"]), 1, place)
+
+    def test_role_names_and_a_partial_insert_together(self):
+        sentence = pp.split_sentences(self.ml["nda.representatives"])[0].replace("The Receiving Party", "The Recipient")
+        rep = self.check("nda.representatives", sentence)
+        self.assertEqual(rep["violations"], [])
+        self.assertEqual(sorted(self.reasons(rep)), sorted([pp.PARTIAL_WARNING, pp.ROLE_WARNING]))
+
+
 class CheckPlanCliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

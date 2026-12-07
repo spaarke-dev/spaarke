@@ -44,6 +44,12 @@ whole clause. A whole clause written for a topic with model language must contai
 whitespace, quote and dash styles, zero-width characters and the model language's leading and trailing punctuation
 are ignored. Party role names (Receiving Party / Recipient / Receiver, Disclosing Party / Discloser, with or without
 "the") may follow the agreement's own defined terms: such a difference is listed in "warnings", not a violation.
+A whole clause without the whole model language may still be made only of model-language sentences, as a playbook's
+"If missing" line may direct (its first sentence only; a party's home state in place of the model's state): each
+sentence word for word, or differing only in role names or in U.S. state names (District of Columbia included, with
+a "<Name> County" beside one). That is listed in "warnings" ("partial model language", and each jurisdiction swap);
+a clause with any sentence of new wording, or with no model-language sentence, is a violation. Sentences break at
+. ! or ? before a capital letter; U.S.C., e.g., i.e., Inc., Ltd. and the like, "§" and "(a)" do not end one.
 A whole clause with no topic, or a topic the playbook does not have, is listed in "unchecked". With --profile, a
 topic that has a house position is not held to the playbook's model language: its edits are listed in "skipped".
 Surgical find/replace edits are not checked.
@@ -413,13 +419,103 @@ def _roles(text):
     return ROLE_RE.sub(lambda m: ROLE_TOKEN[m.group(1)], text)
 
 
+# A playbook's "If missing" line may direct the home state of a party in place of the model language's state. Only
+# these names count as a jurisdiction (a fixed list, never any proper noun); a county counts next to a state name.
+US_STATES = (
+    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida",
+    "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland",
+    "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+    "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma",
+    "Oregon", "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont",
+    "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming", "District of Columbia")
+_STATE_ALT = "|".join(re.escape(s) for s in sorted(US_STATES, key=len, reverse=True))
+STATE_RE = re.compile(r"\b(" + _STATE_ALT + r")\b", re.IGNORECASE)
+COUNTY_RE = re.compile(r"\b((?:[A-Z][A-Za-z'-]+\s){1,2}County)(?=,?\s+(?:" + _STATE_ALT + r")\b)")
+# Words that end with a period but do not end a sentence (checked lower case, with the period)
+NOT_SENTENCE_END = {"u.s.c.", "u.s.", "e.g.", "i.e.", "inc.", "ltd.", "co.", "corp.", "no.", "nos.", "etc.",
+                    "v.", "vs.", "jr.", "sr.", "st.", "mr.", "ms.", "dr."}
+SENTENCE_BREAK_RE = re.compile(r"[.!?][\"')\]]*(?=\s+(?:\([A-Za-z0-9]{1,4}\)\s*)?[\"'(\[]*[A-Z]|\s*$)")
+
+
+def split_sentences(text):
+    """The sentences of a clause (normalised wording): a break is '.', '!' or '?' followed by a capital letter or the
+    end. Abbreviations (U.S.C., e.g., i.e., Inc., Ltd. ...) do not end a sentence; '§' and list markers such as '(a)'
+    never do, since they carry no full stop."""
+    t, out, start = normalise_wording(text), [], 0
+    for m in SENTENCE_BREAK_RE.finditer(t):
+        word = t[:m.start() + 1].rsplit(None, 1)[-1].lstrip("\"'([").lower()
+        if word in NOT_SENTENCE_END:
+            continue
+        sentence = t[start:m.end()].strip()
+        if sentence:
+            out.append(sentence)
+        start = m.end()
+    rest = t[start:].strip()
+    if rest:
+        out.append(rest)
+    return out
+
+
+def _jurisdictions(sentence):
+    """The county and state names in a sentence, in order (as written)."""
+    return [m.group(1) for m in COUNTY_RE.finditer(sentence)] + [m.group(1) for m in STATE_RE.finditer(sentence)]
+
+
+def _sentence_keys(sentence):
+    """Comparison keys of one sentence, loosest last: (word for word, party role names as tokens, county and state
+    names as tokens, both). Each is lower case without the sentence's outer punctuation."""
+    exact = _model_key(sentence)
+    places = _model_key(STATE_RE.sub("<state>", COUNTY_RE.sub("<county>", normalise_wording(sentence))))
+    return exact, _roles(exact), places, _roles(places)
+
+
+def partial_model_language(clause_text, model_language):
+    """How a clause that lacks the whole model language uses it sentence by sentence, or None when it does not.
+
+    Every sentence of the clause must be a model-language sentence: word for word, or differing only in party role
+    names, or only in U.S. state names (District of Columbia included) and a county next to one. Returns
+    {"partial": bool (not every model-language sentence is there), "roles": bool, "swaps": [(model place, clause
+    place), ...]}; None when a sentence is new wording or no sentence matches."""
+    model = [(s, _sentence_keys(s)) for s in split_sentences(model_language)]
+    clause = split_sentences(clause_text)
+    if not clause or not model:
+        return None
+    used, roles, swaps = set(), False, []
+    for sentence in clause:
+        keys = _sentence_keys(sentence)
+        level, hit = next(((lv, j) for lv in range(4) for j, (_, mk) in enumerate(model) if mk[lv] == keys[lv]),
+                          (None, None))
+        if hit is None:
+            return None
+        used.add(hit)
+        model_sentence, model_keys = model[hit]
+        if level in (1, 3) and keys[0 if level == 1 else 2] != model_keys[0 if level == 1 else 2]:
+            roles = True  # the role names differ (at level 3, once the places are tokens)
+        if level >= 2 and keys[1] != model_keys[1]:
+            for a, b in zip(_jurisdictions(model_sentence), _jurisdictions(sentence)):
+                if a.lower() != b.lower() and (a, b) not in swaps:
+                    swaps.append((a, b))
+    return {"partial": len(used) < len(model), "roles": roles, "swaps": swaps}
+
+
+ROLE_WARNING = ("the clause uses the model language with other party role names; confirm they are the agreement's own "
+                "defined terms")
+PARTIAL_WARNING = "partial model language: confirm the playbook's If missing allows it"
+
+
 def check_plan_report(plan, topics, house_topics=()):
     """Design rule 5.7-14: a whole clause written for a topic that has model language uses it word for word.
+
+    The whole model language in the clause passes. A clause made only of model-language sentences (word for word, or
+    differing only in party role names or in jurisdiction names) passes with a warning: "partial model language"
+    when some of its sentences are left out (a playbook's If missing line may direct that), and one naming each
+    jurisdiction swap. Anything else, a single new sentence included, is a violation.
 
     topics = the parsed playbook's topics; house_topics = topic ids with a house position (the attorney's position
     replaces the playbook's there, so its model language is not enforced). Returns {checked, violations, warnings,
     unchecked, skipped}; each list entry is {edit, topic, reason} (edit = index in plan['edits'], from 0)."""
     known = {t["id"] for t in topics}
+    raw_model = {t["id"]: t["model_language"] for t in topics if t.get("model_language")}
     model = {t["id"]: _model_key(t["model_language"]) for t in topics if t.get("model_language")}
     house = set(house_topics)
     rep = {"checked": 0, "violations": [], "warnings": [], "unchecked": [], "skipped": []}
@@ -447,8 +543,17 @@ def check_plan_report(plan, topics, house_topics=()):
         if key in clause:
             continue
         if _roles(key) in _roles(clause):
-            rep["warnings"].append({"edit": i, "topic": topic, "reason": "the clause uses the model language with "
-                                    "other party role names; confirm they are the agreement's own defined terms"})
+            rep["warnings"].append({"edit": i, "topic": topic, "reason": ROLE_WARNING})
+            continue
+        part = partial_model_language(text, raw_model[topic])
+        if part is not None:
+            if part["partial"]:
+                rep["warnings"].append({"edit": i, "topic": topic, "reason": PARTIAL_WARNING})
+            if part["roles"]:
+                rep["warnings"].append({"edit": i, "topic": topic, "reason": ROLE_WARNING})
+            for a, b in part["swaps"]:
+                rep["warnings"].append({"edit": i, "topic": topic, "reason": f"jurisdiction swapped: {a} -> {b}; "
+                                        "confirm the playbook's If missing line directs the home-state change"})
             continue
         rep["violations"].append({"edit": i, "topic": topic,
                                   "reason": "the clause does not contain the playbook's model language word for word"})
