@@ -430,6 +430,7 @@ shared/taskpane/components/__tests__/SaveFlow.attachmentsNotStored.test.tsx
 shared/taskpane/components/__tests__/SaveFlow.emailFilingNotice.test.tsx
 shared/taskpane/components/views/__tests__/CreateTodoView.contactSearchError.test.tsx
 shared/taskpane/hooks/__tests__/useDocumentProfile.polling.test.tsx
+shared/taskpane/hooks/__tests__/useDocumentProfile.jobIdentity.test.tsx
 shared/taskpane/hooks/__tests__/useSaveFlow.attachmentsAdded.test.ts
 shared/taskpane/hooks/__tests__/useSaveFlow.attachmentsNotStored.test.ts
 shared/taskpane/hooks/__tests__/useSaveFlow.emailFiling.test.ts
