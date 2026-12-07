@@ -9,9 +9,10 @@ namespace Sprk.Bff.Api.Tests.Auth.Dataverse;
 
 /// <summary>
 /// Create-latency design 2026-12-07, item 3 (uac-r2 condition, §5): <see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/>
-/// reads the target table's ownership type first. An organization- or business-owned target goes straight to the privilege path
-/// and never asks <c>RetrievePrincipalAccess</c> (which Dataverse refuses for those tables); a user- or team-owned target, and a
-/// target whose ownership type could not be read, keep today's order. The answer matrix is unchanged.
+/// uses the target table's ownership type first only when the request's metadata memo already holds it (review F3: no caller makes a
+/// call it did not make before). Then an organization- or business-owned target goes straight to the privilege path and does not ask
+/// <c>RetrievePrincipalAccess</c> (which Dataverse refuses for those tables). Any other client, a table not yet read, a user- or
+/// team-owned target, and a read that failed keep today's order and today's calls. The answer matrix is unchanged.
 /// </summary>
 public sealed class CallerWriteAuthorizationOwnershipFirstTests
 {
@@ -103,59 +104,23 @@ public sealed class CallerWriteAuthorizationOwnershipFirstTests
     private static DataverseWriteItemMapper.MappedLookup Lookup(string table = "sprk_mattertype_ref", string entitySet = "sprk_mattertype_refs") =>
         new("sprk_mattertype", table, entitySet, Record);
 
+    /// <summary>A check through a client that is NOT the request's metadata memo (the PATCH refile and update paths, project
+    /// filing, the chat create tool): exactly today's calls.</summary>
     private Task<OwnedChildWrite.Outcome> AskAsync(DataverseWriteItemMapper.MappedLookup? lookup = null) =>
         CallerWriteAuthorization.CheckCallerMayAppendToAsync(_wire, Me, [lookup ?? Lookup()], default);
 
-    [Fact]
-    public async Task CheckCallerMayAppendTo_OrganizationOwnedTarget_NeverAsksRetrievePrincipalAccess()
-    {
-        _wire.Ownership = "OrganizationOwned";
+    /// <summary>A check through the create's metadata memo over the wire (one memo: a request's checks share it).</summary>
+    private Task<OwnedChildWrite.Outcome> AskThroughAsync(IDataverseUserClient memo, DataverseWriteItemMapper.MappedLookup? lookup = null) =>
+        CallerWriteAuthorization.CheckCallerMayAppendToAsync(memo, Me, [lookup ?? Lookup()], default);
 
-        var outcome = await AskAsync();
+    private IDataverseUserClient Memo() => CallerMetadataReadMemo.For(_wire, requestReads: null);
 
-        outcome.Denied.Should().BeNull("the privilege path answers, as before");
-        _wire.PrincipalAccessAsks.Should().Be(0, "Dataverse refuses RetrievePrincipalAccess for an organization-owned table");
-        _wire.MetadataReads.Should().Be(1, "the ownership read is the privilege path's own read, not a second one");
-    }
+    private static bool IsPrincipalAccess(string path) => path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal);
+
+    // ── A client that is not the memo: today's calls, in today's order ───────────────────────────────────────────
 
     [Fact]
-    public async Task CheckCallerMayAppendTo_BusinessOwnedTarget_NeverAsksRetrievePrincipalAccess()
-    {
-        _wire.Ownership = "BusinessOwned";
-
-        var outcome = await AskAsync(Lookup("team", "teams"));
-
-        outcome.Denied.Should().BeNull();
-        _wire.PrincipalAccessAsks.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task CheckCallerMayAppendTo_OwnershipTypeReadFails_KeepsTodaysOrder_AndFailsClosed()
-    {
-        _wire.Ownership = "OrganizationOwned";
-        _wire.MetadataFails = true;
-
-        var outcome = await AskAsync();
-
-        _wire.Gets.ElementAt(1).Should().Contain("RetrievePrincipalAccess",
-            "a failed ownership read never sends the target to the privilege path first: record rights are asked next, as today");
-        outcome.Denied.Should().NotBeNull("the privilege path cannot read the table either: fail closed");
-    }
-
-    [Fact]
-    public async Task CheckCallerMayAppendTo_OwnershipTypeReadFaults_KeepsTodaysOrder_AndTheFaultStillRefuses()
-    {
-        _wire.Ownership = "OrganizationOwned";
-        _wire.MetadataThrows = true;
-
-        await FluentActions.Awaiting(() => AskAsync()).Should().ThrowAsync<HttpRequestException>(
-            "today's privilege path reads the metadata again and its fault propagates (fail closed)");
-
-        _wire.Gets.ElementAt(1).Should().Contain("RetrievePrincipalAccess");
-    }
-
-    [Fact]
-    public async Task CheckCallerMayAppendTo_UserOwnedTarget_AsksRecordRightsFirst_AsToday()
+    public async Task UnwrappedClient_UserOwnedTarget_MakesExactlyTodaysCalls_NoMetadataRead()
     {
         _wire.Ownership = "UserOwned";
         _wire.RecordRights = "ReadAccess,AppendToAccess";
@@ -163,11 +128,101 @@ public sealed class CallerWriteAuthorizationOwnershipFirstTests
         var outcome = await AskAsync(Lookup("sprk_matter", "sprk_matters"));
 
         outcome.Denied.Should().BeNull();
-        _wire.PrincipalAccessAsks.Should().Be(1);
-        _wire.Gets.Should().NotContain(g => g.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal));
+        _wire.Gets.Should().ContainSingle().Which.Should().Contain("RetrievePrincipalAccess",
+            "record rights answer it: no metadata read is made only to decide the order");
     }
 
-    /// <summary>The answer matrix, unchanged: ownership × what the caller holds → allowed or the uniform refusal.</summary>
+    [Fact]
+    public async Task UnwrappedClient_OrganizationOwnedTarget_KeepsTodaysOrder()
+    {
+        _wire.Ownership = "OrganizationOwned";
+
+        var outcome = await AskAsync();
+
+        outcome.Denied.Should().BeNull("the privilege path answers, as before");
+        IsPrincipalAccess(_wire.Gets.First()).Should().BeTrue("a client that is not the memo asks record rights first, as today");
+        _wire.MetadataReads.Should().Be(1, "the privilege path's own read, once");
+    }
+
+    // ── Through the create's metadata memo: ownership first once the table's metadata is already held ─────────────
+
+    [Fact]
+    public async Task Memo_OrganizationOwnedTarget_AsksRetrievePrincipalAccessOnlyUntilItsMetadataIsHeld()
+    {
+        _wire.Ownership = "OrganizationOwned";
+        var memo = Memo();
+
+        var first = await AskThroughAsync(memo);
+        var asksAfterFirst = _wire.PrincipalAccessAsks;
+        var second = await AskThroughAsync(memo);
+        var third = await AskThroughAsync(memo);
+
+        first.Denied.Should().BeNull();
+        second.Denied.Should().BeNull();
+        third.Denied.Should().BeNull();
+        asksAfterFirst.Should().Be(1, "the first check has nothing remembered: today's order");
+        _wire.PrincipalAccessAsks.Should().Be(1, "later checks read the remembered ownership type and skip RetrievePrincipalAccess");
+        _wire.MetadataReads.Should().Be(1, "the metadata is read once and remembered");
+    }
+
+    [Fact]
+    public async Task Memo_BusinessOwnedTarget_SkipsRetrievePrincipalAccessOnceItsMetadataIsHeld()
+    {
+        _wire.Ownership = "BusinessOwned";
+        var memo = Memo();
+
+        await AskThroughAsync(memo, Lookup("team", "teams"));
+        var outcome = await AskThroughAsync(memo, Lookup("team", "teams"));
+
+        outcome.Denied.Should().BeNull();
+        _wire.PrincipalAccessAsks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Memo_UserOwnedTarget_MakesExactlyTodaysCalls_NoMetadataRead()
+    {
+        _wire.Ownership = "UserOwned";
+        _wire.RecordRights = "ReadAccess,AppendToAccess";
+        var memo = Memo();
+
+        await AskThroughAsync(memo, Lookup("sprk_matter", "sprk_matters"));
+        await AskThroughAsync(memo, Lookup("sprk_matter", "sprk_matters"));
+
+        _wire.Gets.Should().HaveCount(2).And.OnlyContain(g => IsPrincipalAccess(g),
+            "nothing is read only to decide the order, so a memo miss never adds a sequential call");
+    }
+
+    [Fact]
+    public async Task Memo_AFailedMetadataReadIsNotHeld_SoTodaysOrderStays_AndItFailsClosed()
+    {
+        _wire.Ownership = "OrganizationOwned";
+        _wire.MetadataFails = true;
+        var memo = Memo();
+
+        var first = await AskThroughAsync(memo);
+        var second = await AskThroughAsync(memo);
+
+        first.Denied.Should().NotBeNull("the privilege path cannot read the table: fail closed");
+        second.Denied.Should().NotBeNull();
+        _wire.PrincipalAccessAsks.Should().Be(2, "a failed read is never remembered, so each check keeps today's order");
+    }
+
+    [Fact]
+    public async Task Memo_AFaultedMetadataRead_StillRefuses_AndIsNotHeld()
+    {
+        _wire.Ownership = "OrganizationOwned";
+        _wire.MetadataThrows = true;
+        var memo = Memo();
+
+        await FluentActions.Awaiting(() => AskThroughAsync(memo)).Should().ThrowAsync<HttpRequestException>(
+            "today's privilege path reads the metadata and its fault propagates (fail closed)");
+        await FluentActions.Awaiting(() => AskThroughAsync(memo)).Should().ThrowAsync<HttpRequestException>();
+
+        _wire.PrincipalAccessAsks.Should().Be(2);
+    }
+
+    /// <summary>The answer matrix, unchanged: ownership × what the caller holds → allowed or the uniform refusal, through a plain
+    /// client, a memo's first check, and a memo's check once the table's metadata is held.</summary>
     [Theory]
     [InlineData("UserOwned", "ReadAccess,AppendToAccess", true, true, true)]
     [InlineData("UserOwned", "ReadAccess", true, true, false)]
@@ -187,9 +242,14 @@ public sealed class CallerWriteAuthorizationOwnershipFirstTests
         _wire.HoldsAppendToPrivilege = holdsPrivilege;
         _wire.RowExists = rowExists;
         var lookup = ownership == "BusinessOwned" ? Lookup("team", "teams") : Lookup();
+        var memo = Memo();
 
-        var outcome = await AskAsync(lookup);
+        var plain = await AskAsync(lookup);
+        var memoFirst = await AskThroughAsync(memo, lookup);
+        var memoHeld = await AskThroughAsync(memo, lookup);
 
-        (outcome.Denied is null).Should().Be(allowed);
+        (plain.Denied is null).Should().Be(allowed);
+        (memoFirst.Denied is null).Should().Be(allowed);
+        (memoHeld.Denied is null).Should().Be(allowed);
     }
 }

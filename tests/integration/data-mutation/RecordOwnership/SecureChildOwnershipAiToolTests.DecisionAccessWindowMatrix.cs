@@ -166,20 +166,22 @@ public sealed partial class SecureChildOwnershipAiToolTests
     // ── 3. Faults are never kept ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Create-latency item 3 (2026-12-07): the route core reads an organisation-owned lookup target's ownership type first and goes
-    /// straight to the privilege path, so <c>RetrievePrincipalAccess</c> (which Dataverse refuses for <c>sprk_recordtype_ref</c> and
-    /// <c>transactioncurrency</c> with a 400) is never asked for them, with or without the window, and the decision is recorded with
-    /// the same writes. Before item 3 this test pinned that each of those 400s reached the wire with the window as often as without
-    /// it (a non-success answer is never kept); that rule is now pinned on the window itself, per path and status, by
-    /// <c>DecisionAccessWindowTests.ARefusedRead_IsNeverServedFromTheWindowAsASuccess</c> (400 and 403 on the record-access path) and
-    /// <c>AStatusOutsideTwoXx_IsNeverKept_EvenWhenFlaggedASuccess</c>, and for a shared read by <c>SingleFlightCallerReadTests</c>.
+    /// Create-latency item 3 (2026-12-07, review F3): once the request's metadata memo holds an organisation-owned lookup target's
+    /// table metadata, the route core goes straight to the privilege path for it, so <c>RetrievePrincipalAccess</c> (which Dataverse
+    /// refuses for <c>sprk_recordtype_ref</c> and <c>transactioncurrency</c> with a 400) is asked at most ONCE per table per request
+    /// (the first check, in today's order, which reads and remembers the metadata) — with or without the window — and the decision is
+    /// recorded with the same writes. Before item 3 each create asked it again. That a non-success answer is never kept is pinned on
+    /// the window itself, per path and status, by <c>DecisionAccessWindowTests.ARefusedRead_IsNeverServedFromTheWindowAsASuccess</c>
+    /// and <c>AStatusOutsideTwoXx_IsNeverKept_EvenWhenFlaggedASuccess</c>, and for a shared read by <c>SingleFlightCallerReadTests</c>.
     /// </summary>
     [Fact]
-    public async Task Iss010C_OrganisationOwnedTargets_AskNoRecordAccess_WithOrWithoutTheWindow_AndTheWritesAreUnchanged()
+    public async Task Iss010C_OrganisationOwnedTargets_AskRecordAccessAtMostOncePerTable_WithOrWithoutTheWindow_AndTheWritesAreUnchanged()
     {
-        static int OrgOwnedAsks(DecisionCommitCallProfile profile) =>
-            profile.Calls.Count(c => c.Seam == RouteSeam && c.Target.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)
-                && (c.Key.Contains("sprk_recordtype_refs", StringComparison.Ordinal) || c.Key.Contains("transactioncurrencies", StringComparison.Ordinal)));
+        static Dictionary<string, int> OrgOwnedAsks(DecisionCommitCallProfile profile) =>
+            new[] { "sprk_recordtype_refs", "transactioncurrencies" }.ToDictionary(
+                table => table,
+                table => profile.Calls.Count(c => c.Seam == RouteSeam && c.Target.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)
+                    && c.Key.Contains(table, StringComparison.Ordinal)));
         static int OrgOwnedPrivilegeAsks(DecisionCommitCallProfile profile) =>
             profile.Calls.Count(c => c.Seam == RouteSeam && c.Target.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
                 && (c.Key.Contains("sprk_recordtype_ref", StringComparison.Ordinal) || c.Key.Contains("transactioncurrency", StringComparison.Ordinal)));
@@ -187,17 +189,20 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var without = BuildFourActionWorld(withoutAccessWindow: true);
         (await without.CommitAsync()).Status.Should().Be(DecisionCommitStatus.Recorded);
         var expectedWrites = without.Profile.WriteTranscript();
-        OrgOwnedAsks(without.Profile).Should().Be(0, "an organisation-owned target goes straight to the privilege path");
-        OrgOwnedPrivilegeAsks(without.Profile).Should().BeGreaterThan(0, "the privilege path still answers for it");
+        OrgOwnedAsks(without.Profile).Values.Should().OnlyContain(asks => asks <= 1,
+            "after the first check the request remembers the table's ownership and goes straight to the privilege path");
+        OrgOwnedAsks(without.Profile).Values.Sum().Should().BeLessThan(OrgOwnedPrivilegeAsks(without.Profile),
+            "more organisation-owned checks are made than RetrievePrincipalAccess is asked");
         _appCreates.Clear();
 
         var w = BuildFourActionWorld();
         var result = await w.CommitAsync();
 
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
-        OrgOwnedAsks(w.Profile).Should().Be(0);
+        OrgOwnedAsks(w.Profile).Values.Should().OnlyContain(asks => asks <= 1);
         w.Profile.WriteTranscript().Should().Be(expectedWrites);
     }
+
 
     /// <summary>
     /// Must-fire: a probe fault is never kept and never an allow. The probe's privilege wire faults (503) once for the To Do's Create

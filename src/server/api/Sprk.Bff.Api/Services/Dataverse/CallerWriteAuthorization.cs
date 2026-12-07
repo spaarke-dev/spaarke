@@ -461,16 +461,19 @@ internal static class CallerWriteAuthorization
     }
 
     /// <summary>AS THE CALLER, whether they may append to the one record <paramref name="lookup"/> names.</summary>
-    /// <remarks>Create-latency design 2026-12-07, item 3: the target table's ownership type is read first (the same
-    /// <c>EntityDefinitions</c> read the privilege path makes, so a create's metadata memo answers it once per table). An
-    /// ORGANIZATION- or BUSINESS-OWNED target goes straight to the privilege path, where RetrievePrincipalAccess would only
-    /// refuse the table; the answer is the one that path gave before. A user- or team-owned target, an ownership type that
-    /// could not be read (a failure or a fault), or any other value keeps the order below: record rights first, then the
-    /// privilege path. A failed read never sends a target to the privilege path on its own.</remarks>
+    /// <remarks>Create-latency design 2026-12-07, item 3 (review F3): the target table's ownership type is used first only when it
+    /// costs nothing — the caller's client is the request's metadata memo and already holds the target table's metadata read (the
+    /// same <c>EntityDefinitions</c> read the privilege path makes). Then an ORGANIZATION- or BUSINESS-OWNED target goes straight to
+    /// the privilege path, where RetrievePrincipalAccess would only refuse the table; the answer is the one that path gave before.
+    /// Otherwise — any other client, a table not yet read, a user- or team-owned target, any other value — the order below is
+    /// today's: record rights first, then the privilege path (which reads, and the memo remembers, the metadata). No caller makes
+    /// a call it did not make before, and nothing is read only to decide the order.</remarks>
     private static async Task<bool> CallerMayAppendToAsync(
         IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
     {
-        var metadata = await TargetMetadataOrNullAsync(user, lookup, ct).ConfigureAwait(false);
+        var metadata = user is CallerMetadataReadMemo memo && memo.TryRemembered(TargetMetadataPath(lookup), out var remembered)
+            ? remembered
+            : null;
         if (OwnershipTypeOf(metadata) is "OrganizationOwned" or "BusinessOwned")
             return await CallerMayAppendToByPrivilegeAsync(user, me, lookup, metadata, ct).ConfigureAwait(false);
 
@@ -491,24 +494,6 @@ internal static class CallerWriteAuthorization
     /// <summary>The lookup target table's metadata read (ownership type, primary id, privileges) as the caller.</summary>
     private static string TargetMetadataPath(DataverseWriteItemMapper.MappedLookup lookup) =>
         $"EntityDefinitions(LogicalName='{lookup.RelatedTable}')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges";
-
-    /// <summary>
-    /// The target table's metadata when the read succeeded; <see langword="null"/> when it failed or faulted (then the caller keeps
-    /// today's order, and the privilege path reads it again as before). The caller's own cancellation propagates.
-    /// </summary>
-    private static async Task<DataverseUserResponse?> TargetMetadataOrNullAsync(
-        IDataverseUserClient user, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
-    {
-        try
-        {
-            var metadata = await user.GetAsync(TargetMetadataPath(lookup), ct).ConfigureAwait(false);
-            return metadata.IsSuccess ? metadata : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return null; // the ownership type is unknown: today's order decides
-        }
-    }
 
     /// <summary>The <c>OwnershipType</c> a successful metadata read names; <see langword="null"/> otherwise.</summary>
     private static string? OwnershipTypeOf(DataverseUserResponse? metadata) =>

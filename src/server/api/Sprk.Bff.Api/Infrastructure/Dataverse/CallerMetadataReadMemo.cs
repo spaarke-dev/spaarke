@@ -316,6 +316,23 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     internal static bool IsMetadataRead(string relativePath) =>
         relativePath.TrimStart('/').StartsWith("EntityDefinitions(", StringComparison.Ordinal);
 
+    /// <summary>
+    /// The remembered answer to the metadata read <paramref name="relativePath"/>, without asking Dataverse; <see langword="false"/>
+    /// when it has not been read (or not successfully) in this memo's scope. Create-latency item 3: a lookup's ownership type is
+    /// used first only when it costs nothing (<c>CallerWriteAuthorization.CallerMayAppendToAsync</c>).
+    /// </summary>
+    internal bool TryRemembered(string relativePath, out DataverseUserResponse response)
+    {
+        if (IsMetadataRead(relativePath) && _answers.TryGetValue(relativePath, out var known))
+        {
+            response = Answer(known);
+            return true;
+        }
+
+        response = null!;
+        return false;
+    }
+
     public async Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
     {
         if (!IsMetadataRead(relativePath))
