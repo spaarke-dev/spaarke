@@ -97,10 +97,10 @@ Code review, ADR check (incl. ADR-049 scope), repo cleanup, lessons, test diet, 
 
 | Issue | What | Who | Plan |
 |---|---|---|---|
-| #3688 | Every intake continuation loses its first delivery to its own marker write (~1 min each) | us | Fix in progress (2026-12-06) |
-| #3519 | External run status drops output ids silently when the document list is capped | us | Fix queued (2026-12-06) |
-| #3449 | Claim display precision on Decide-lane intake items | us | Fix queued (2026-12-06) |
-| #3451 | Ontology authoring accepts the intake work type for any policy | us + ontology-r1 | Fix queued; ontology-r1 reviews |
+| #3688 | Every intake continuation loses its first delivery to its own marker write (~1 min each) | us | Done: PR #3846, live on dev (candidate 65, gate passed 2026-12-07) |
+| #3519 | External run status drops output ids silently when the document list is capped | us | Done: PR #3846, live on dev (candidate 65, gate passed 2026-12-07) |
+| #3449 | Claim display precision on Decide-lane intake items | us | Done: PR #3846, live on dev (candidate 65, gate passed 2026-12-07) |
+| #3451 | Ontology authoring accepts the intake work type for any policy | us + ontology-r1 | Done: PR #3846, live on dev (candidate 65, gate passed 2026-12-07) |
 | (ADR-013 guard) | Console submit takes the AI-internal indexing enqueuer; must use a PublicContracts facade (#3777 baseline) | us | Fix queued (2026-12-06) |
 | #3340 | Second approval cycle on one request: no new Work Item, claim kept, decision not bound to its run | us (+ ontology-r1 answered) | Before Phase 2 (first door that can start a second run); 1–2 days |
 | #3498 | Analysis routes refuse an analysis filed under a service request | us + uac-r2 (auth) | Needs owner OK (access-control change) |
