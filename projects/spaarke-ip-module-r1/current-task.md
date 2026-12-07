@@ -4,11 +4,11 @@
 
 ## Active work
 
-Design phase complete: `design.md` v0.3.1. **The owner decided every §14 item (D-IP-01 to D-IP-12) on 2026-12-07.** No spec, no tasks. Next is `/design-to-spec`. Sibling `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`, design v0.4) must take in this design's §11.1 fact-contract changes; that session edits its own document.
+Design phase complete: `design.md` v0.4. **The owner decided every §14 item (D-IP-01 to D-IP-14) on 2026-12-07.** No spec, no tasks. Next is `/design-to-spec`. Sibling `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`, design v0.4) must take in this design's §11.1 fact-contract changes; that session edits its own document.
 
 ## Files
 
-- `design.md` v0.3.1
+- `design.md` v0.4
 - `notes/phase0-helios-column-inventory.md`: Helios columns mapped onto the design (width test passed)
 - `notes/research-ip-record-architecture-2026-12.md`, `notes/codebase-record-structure-inventory.md`, `notes/helios-ip-record-structure-inventory.md`
 
@@ -19,6 +19,7 @@ Design phase complete: `design.md` v0.3.1. **The owner decided every §14 item (
 - D-IP-06 (revised by owner): **no generic party table**. `sprk_ipinventor` (not a contact), `sprk_ipinventorlink`, `sprk_ipownership`, and organisation lookups for agent, annuity provider and billing party.
 - D-IP-12 (revised by owner after Helios pain): the user picks **type, office and one filing type** (`sprk_ipfilingtype_ref`), which carries hidden route, kind and subtype codes. There are 47 filing types for the US + international routes + generic national entries (§5.5.4), and the status is lifecycle + stage + closed reason (§5.5.5).
 - D-IP-07 to D-IP-11 accepted as recommended.
+- v0.4 owner review: renewals are calculated only by the rules engine (no renewal rules here, §9.1); the shape comparison is cut to a rationale (§4.2); D-IP-13 numbering (§5.7) is a family token pattern + `{family}-{office}{seq:2}{suffix}`, fixed numbers, an admin renumber that keeps an alias, and imports that keep legacy numbers; D-IP-14 single-class offices give one right per class with a "filed together" link (§5.5.6).
 
 ## Key facts not to re-derive
 
@@ -30,4 +31,4 @@ Design phase complete: `design.md` v0.3.1. **The owner decided every §14 item (
 
 ## Next action
 
-Owner go-ahead for `/design-to-spec` on this design. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
+`/design-to-spec` running (owner asked 2026-12-07); then review spec.md with the owner. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).

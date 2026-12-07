@@ -1,14 +1,19 @@
-# Spaarke IP Module R1 — Design (v0.3.1, all before-spec decisions taken)
+# Spaarke IP Module R1 — Design (v0.4, owner review folded in)
 
-> **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-12). Next: `/design-to-spec`.
+> **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-14). Next: `/design-to-spec`.
 > **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12). · v0.3 (2026-12-07, owner decisions):
 >   - D-IP-02/03/04/05 and D-IP-07 to D-IP-11 accepted as recommended. The **family is the access anchor** (§10.2).
 >   - **Parties (D-IP-06, revised):** no generic party table. Contacts and organisations stay the people and companies. A dedicated **inventor / designer** person record, an inventor link per right or family, an **ownership** row per right or family (the ownership chain), and organisation lookups for single-valued roles (§5.2, §5.6).
 >   - **Classification simplified (D-IP-12, revised):** users choose type, office and **one plain-language filing type**. Route, filing kind and subtype become hidden codes on the filing-type row, replacing the v0.2 "right profile" and its separate dimension pickers (§5.5).
 >   - **Filing-type lists** for US patents, trademarks and designs, the PCT, EP, Madrid, Hague and EU routes, and the generic national entries, plus the **status vocabulary** (§5.5.4, §5.5.5).
->   - **Phase 0 column inventory done** from the Helios tables: about 45 shared and fewer than 30 type-specific columns per type, so one table stays manageable (§4.4, [`notes/phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md)).
+>   - **Phase 0 column inventory done** from the Helios tables: about 45 shared and fewer than 30 type-specific columns per type, so one table stays manageable (§4.3, [`notes/phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md)).
 >   - **The rules engine's fact contract changes** (§11.1).
 > · v0.3.1 (2026-12-07): the Helios rights answer is recorded. Schema, attribute lists and reference data (subtypes, treaties, country data, contact types) may be used as draft seed; legal content stays unverified until it has an official source.
+> · v0.4 (2026-12-07, owner review):
+>   - **Renewals are calculated by the rules engine**, never by annuity rules held in this module (§9.1).
+>   - The comparison of candidate record shapes is cut to a short rationale, so it does not carry into the spec (§4.2).
+>   - **Single-class trademark offices**: one right per class, joined by a "filed together" link (§5.5.6, D-IP-14).
+>   - **Reference numbering**: a firm pattern for families, family + office + sequence + suffix for rights, numbers never change automatically, and imports keep legacy numbers (§5.7, D-IP-13).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -27,7 +32,7 @@
 > - [`phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md): every Helios patent, trademark and design column mapped onto this design's tables (Phase 0 width test)
 >
 > **Helios content rights (answered):** Spaarke holds the rights to the Helios/HIPC files at `C:\code_files\helios ip platform` (owner, 2026-12-07; rules engine D-DK-01 and its §12). This module may use:
-> - their **schema and attribute lists** as prior art (e.g. the Phase 0 column inventory, §4.4);
+> - their **schema and attribute lists** as prior art (e.g. the Phase 0 column inventory, §4.3);
 > - their **reference data** as **draft seed**: subtypes and the 33-value Righthub list (a check on the filing types, §5.5.4), treaties (office treaty flags, §5.4), country data (office reference data, §5.4) and contact types (roles, §5.6). Each seed set is reviewed before it ships, like the rules engine's migrated rules.
 > - **Legal content** in them stays unverified until it has an official source. Annuity rules and holidays belong to the rules engine (`CycleSchedule`, calendars) and are not used here.
 >
@@ -72,7 +77,7 @@ An architecture that gets this wrong is very costly to change once customers hav
 - Office data synchronisation feeds (the rules engine's §9.3 and the Connect project); R1 stores the identifiers they need.
 - Litigation and IP disputes as a practice. Proceedings about a right (oppositions, reexaminations, appeals) are linked records (§6.4), and their depth is a later release.
 - Invention scoring models beyond configurable criteria (§7.2).
-- Domain names, plant varieties, copyrights. The model leaves room for them (§4.4).
+- Domain names, plant varieties, copyrights. The model leaves room for them as types (§4.2).
 
 ## 3. Design stance in one paragraph
 
@@ -80,62 +85,43 @@ An IP right is an **asset**, not an engagement, so it is its own record type and
 
 ---
 
-## 4. The threshold question: how many record types? (D-IP-01)
+## 4. Record shape (D-IP-01, D-IP-02, decided)
 
-### 4.1 Is IP a matter type? No (D-IP-02, decided)
+### 4.1 Is IP a matter type? No (D-IP-02)
 
 A matter is an engagement: a team, a budget and bills. An IP right is an asset with an office identity that outlives any engagement. Over its life one right is touched by several matters (prosecution, an opposition, a licence, a dispute), and one corporate matter can cover a whole portfolio. Making rights matter types would force families, per-country multiplicity, office numbers, classes and renewals onto `sprk_matter`, which has no parent link, no relationship table and no party table today `[Code]`.
 
 Law firms often bill per application, so a right has an **optional lookup to a matter**, created with the right when the firm works that way (§10.3) `[Research §7.0]`.
 
-### 4.2 The three candidate shapes
+### 4.2 One IP right table with a type (D-IP-01)
 
-| | A. One IP right table with a type | B. Separate patent, trademark and design tables (owner's lean) | C. Shared core table + one extension table per type |
-|---|---|---|---|
-| Shape | `sprk_ipright` per country, type column; type-specific repeating data in child tables (classes, design items) | `sprk_patent`, `sprk_trademark`, `sprk_design`, each per country; shared family, renewal and link tables point at all three | Core `sprk_ipright` with common columns; `sprk_patentdetail` etc. one-to-one |
-| Consolidated portfolio list (all rights by owner, country, status) | One view | No view or FetchXML can union tables `[Research §6.7]`: needs Fabric / Power BI or a duplicate index table | One view on the core |
-| Consolidated docket | `sprk_event` across all | `sprk_event` across all (same) | Same |
-| Shared children: tasks, documents, emails, renewals, parties, links, identifiers, costs | One lookup each | **Three lookups on each** (ADR-024 typed lookups; event already has 14) or a multi-table lookup that the maker portal cannot create `[Code]` `[Research §6.1]` | One lookup each |
-| Links between rights, incl. cross-type | Self-referencing | Each end can be any of three tables | Self-referencing on the core |
-| Hierarchy (PCT → national phase, EP → validations) | One hierarchical self-relationship covers all | One per table; cross-type parents impossible | One on the core |
-| Platform wiring: core-record set (`CoreAncestorResolver` + `PolymorphicResolverService`), Console registration, create wizard, BFF write path, field-mapping profiles, AI search index, security joins | Once | **Three times** | Once, plus two-record writes |
-| Column width | Widest (~150–250 columns; within limits) | Narrowest per table, but columns duplicated three times | Narrow |
-| Separate management by type | Separate app areas, views, forms and dashboards per type over one table | Native | Same as A |
-| Per-type security by table privilege | Not possible; by business unit, team or ownership instead | Native | Only on extension columns |
-| Adding a type later (utility model, SPC, domain name) | A type value | A new table and a new lookup on every shared child | A new extension table |
+**Decided (owner, 2026-12-07): one `sprk_ipright` table, one row per office, for every IP type, with a formal family and a typed link table.** Users get "separately" through the experience; "together" comes from the data.
 
-### 4.3 What the evidence says
+Why, in short:
+- **Everything shared is wired once.** Every regarding target in Spaarke needs a typed lookup on each child table (ADR-024), a record-type row, resolver and core-ancestor entries, a Console section and a create wizard `[Code]`. Separate patent, trademark and design tables would need all of that three times, and Dataverse views cannot union tables for a consolidated portfolio list `[Research §6.7]`.
+- **Cross-type relationships are ordinary.** Priority claims and parent links can cross types (a design claiming priority from a utility model), which is only simple on one table.
+- **Systems with a readable schema and the WIPO standards do the same**: one per-office record with a mandatory type of right `[Research §1.3, §2.1]`.
+- **Helios showed the cost of separate tables** `[Helios]`: duplicated column blocks, a family, priority, assignment and renewal table per type, and three apps.
 
-- **Readable systems use one table.** The three systems with readable schemas (phpIP, AppColl, an Anaqua patent) all use one per-country case table with a type. None has separate patent and trademark tables `[Research §1.3]`. The large vendors publish no data models, so this evidence is thinner than it looks.
-- **The standards point the same way.** WIPO ST.27 identifies one record by office, application number and a mandatory "type of IP right". ST.96 is a common core plus per-type components `[Research §2.1]`.
-- **The owner's own Helios platform used shape B, and it shows the cost** `[Helios]`:
-  - `hip_patent` (319 attributes), `hip_trademark` (203) and `hip_design` (167) carry duplicated column blocks;
-  - each type had its own family, priority, assignment and renewal tables;
-  - annuities were patent-only, with separate trademark and design renewal tables;
-  - three model-driven apps;
-  - no supertable, so cross-type work relied on the polymorphic docket tables.
-  
-  It worked, but every cross-cutting feature was built several times, and Spaarke's typed-lookup regarding pattern (ADR-024) would make that tripling more expensive than it was with Dynamics' native regarding.
-- **Spaarke's platform multiplies the cost of B.** Each new parent type needs a lookup on every child table, a `sprk_RecordType_Ref` row, resolver wiring, a core-record entry pinned in C# and TypeScript, a Console registration and a create wizard `[Code]`. With B that is three of everything; with A it is one.
-
-### 4.4 Decision: shape A (D-IP-01, owner, 2026-12-07)
-
-**Shape A: one `sprk_ipright` table per country, with a formal family and a typed link table. Users get "separately" through the experience, and "together" comes from the data.** The owner chose this over the earlier lean to separate tables, on the reasons below. The reversal conditions stay recorded so Phase 0 can check them with design partners.
+The comparison of the alternatives (separate tables; a core table with per-type extension tables) is in [`notes/research-ip-record-architecture-2026-12.md`](notes/research-ip-record-architecture-2026-12.md) §5 and §7, and in this design's v0.2 in the git history.
 
 How "managed separately" is delivered on one table:
 - **Separate app areas and navigation**: Patents, Trademarks, Designs (and an "All IP" area for portfolio managers), each with its own views, dashboards and create entry points.
-- **A main form per type**, switched by the type column, so a trademark user never sees patent fields.
+- **A main form per type**, with sections switched by filing type (§5.5), so a trademark user never sees patent fields.
 - **Type-filtered docket and reports**: every list can be scoped to one type or show all.
 - **Per-type access**, if needed, by business unit or owner team rather than table privilege (§10.4).
 
-What would change the recommendation (any one is enough):
-1. A hard requirement that patent and trademark staff **must not be able to read** each other's records, enforced by table privilege rather than business units or teams. Then shape B, with a Fabric-based consolidated portfolio report.
-2. Type-specific columns growing beyond ~100 per type. Then shape C.
-3. A design partner whose trademark practice needs per-class records as first-class cases.
+What would reverse the decision (any one is enough):
+1. A hard requirement that patent and trademark staff **must not be able to read** each other's records, enforced by table privilege rather than business units or teams. Phase 0 asks design partners.
+2. Type-specific columns growing beyond ~100 in one type. The width check below shows no type near it.
 
-**This is the most expensive decision in the module to reverse once customers have data**, which is why it was taken explicitly. Before any schema ships, Phase 0 asks design partners about per-type table isolation.
+Per-class trademark records are **not** a reversal condition: offices that allow one class per application get one right per class (§5.5.6).
 
-**Width check, done (2026-12-07)** `[Helios]`. Every custom column of `hip_patent` (300), `hip_trademark` (182) and `hip_design` (148) was mapped onto this design ([`notes/phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md)):
+**This is the most expensive decision in the module to reverse once customers have data**, which is why it was taken explicitly.
+
+### 4.3 Width check (done 2026-12-07)
+
+Every custom column of the Helios tables `hip_patent` (300), `hip_trademark` (182) and `hip_design` (148) was mapped onto this design `[Helios]` ([`notes/phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md)):
 
 | Where the Helios columns go | Patent | Trademark | Design |
 |---|---|---|---|
@@ -146,7 +132,7 @@ What would change the recommendation (any one is enough):
 | **Kept on `sprk_ipright`: shared** (numbers, dates, title, references, designations) | 37 | 24 | 23 |
 | **Kept on `sprk_ipright`: type-specific** | **27** | **11** | **2** |
 
-The type-specific row includes each table's primary key and a US-firm reference that belongs on the agent lookup, so the real counts are about 25, 9 and 0. The 45 distinct shared columns, the type-specific columns, about 15 classification and status columns and Dataverse's system columns put `sprk_ipright` at about **110–130 columns**. No type comes near the ~100 type-specific columns that would trigger shape C. The patent block is mostly page, word and claim counts, which could later move to a child row if they grow. Reversal condition 2 is therefore not met.
+The type-specific row includes each table's primary key and a US-firm reference that belongs on the agent lookup, so the real counts are about 25, 9 and 0. The 45 distinct shared columns, the type-specific columns, about 15 classification and status columns and Dataverse's system columns put `sprk_ipright` at about **110–130 columns**. The largest type-specific block is the patent page, word and claim counts, which could move to a child row if they grow.
 
 ---
 
@@ -180,12 +166,12 @@ The type-specific row includes each table's primary key and a US-firm reference 
 | **`sprk_ipright`** (new) | One filing, registration or designation **at one office** | Classified by **type, office and filing type** (§5.5). The user picks one filing type, such as "Continuation" or "Madrid designation"; its row carries the hidden route, filing kind and subtype codes. Type-specific attributes (mark form, kind of mark, entity size) are shown only where relevant. Family. **Parent right** (the one hierarchical self-relationship, procedural parent only). Office / jurisdiction. Numbers (§5.3). Key dates (filing, priority, publication, grant or registration, expiry, next renewal). **Status** as lifecycle (Planned, Pending, In force, Closed; also the rules engine's volume bucket) + stage + closed reason + office status, mapped to the ST.27 shape (§5.5.5). Organisation lookups for agent, annuity provider and billing party, each with a reference (§5.6). Optional matter. Covers application through grant in one record |
 | **`sprk_iprightlink`** (new) | One relationship from a right to another right **or to a filing outside the system** | From right; to right (nullable); link type; outside target's office, number and date; claimed or not. This is also the **priority-claim table**. Cross-type by construction |
 | **`sprk_iplinktype_ref`** (new, reference) | A relationship type | Seeded from the catalogue (§6). Flags the rules engine reads: **affects term**, **affects filing deadline**, **inherits dates from parent**, **renewal handled at parent**, applicable right types |
-| **`sprk_iptrademarkclass`** (new) | One Nice class on one trademark right | Class number, goods and services text, Nice edition, status, **filing basis** (US: 1(a), 1(b), 44(d), 44(e), 66(a)) and use dates where the country needs them. A trademark right is per country, not per class |
+| **`sprk_iptrademarkclass`** (new) | One Nice class on one trademark right | Class number, goods and services text, Nice edition, status, **filing basis** (US: 1(a), 1(b), 44(d), 44(e), 66(a)) and use dates where the country needs them. A trademark right is per office, not per class, except at single-class offices, where each class is its own right with exactly one class row (§5.5.6) |
 | **`sprk_ipdesignitem`** (new) | One design within a design right | Design number in the filing, Locarno class, product indication, status, representation (a document). Needed because one filing holds up to 50 (EU) or 100 (Hague) designs, each renewed or surrendered on its own `[Research §3.3]`. A single-design filing has one item |
 | **`sprk_ipinventor`** (new; D-IP-06) | One inventor or designer, as a person | Not a contact (§5.6). Name, name in original script, nationality, residence, mailing address, employer (organisation), employee or HR id, status (active, left, deceased with legal representative), optional link to a contact when the firm also corresponds with them, privacy flags |
 | **`sprk_ipinventorlink`** (new; D-IP-06) | One inventor or designer on one right or family | Inventor; right or family; order; name, address and nationality **as filed**; share of contribution; remuneration facts where national law requires them (e.g. DE employee inventions); **inherited from family** flag |
 | **`sprk_ipownership`** (new; D-IP-06) | One applicant or owner of one right or family for a period | Organisation or contact; role (applicant, owner); share; from and to dates; recorded-at-office date; **inherited from family** flag. The dated rows are the ownership chain. Assignment documents and recordal deadlines are documents and tasks |
-| **`sprk_iprenewal`** (new) | One annuity or renewal period falling due on one right (and one design item, where per-design) | §9 (D-IP-04, decided) |
+| **`sprk_iprenewal`** (new) | One annuity or renewal period falling due on one right (and one design item, where per-design) Output of the rules engine's renewal calculation; this module holds no renewal rules (§9, D-IP-04, decided) |
 | **`sprk_ipfilingtype_ref`** (new, reference) | One filing type a user can choose | §5.5 |
 | Jurisdiction / office reference (extend existing) | One office or territory | §5.4 |
 
@@ -210,7 +196,7 @@ The type-specific row includes each table's primary key and a US-firm reference 
 ### 5.4 Offices and jurisdictions
 
 - Today `sprk_CountryRegion_Ref` has a name only, and `sprk_jurisdiction_ref` appears in a guide but not in the solution XML `[Code]` `[Open: check the dev environment]`.
-- IP needs **offices, not only countries**: the EPO, WIPO (PCT, Madrid, Hague), EUIPO and national offices. Each carries a WIPO ST.3 code, a kind (national, regional, international), treaty membership flags (PCT, EPC and Unitary Patent, Madrid, Hague, Paris) and a default agent.
+- IP needs **offices, not only countries**: the EPO, WIPO (PCT, Madrid, Hague), EUIPO and national offices. Each carries a WIPO ST.3 code, a kind (national, regional, international), treaty membership flags (PCT, EPC and Unitary Patent, Madrid, Hague, Paris), a default agent, and filing limits: **one class per trademark application**, an optional maximum number of classes, and one design per design application (§5.5.6).
 - **Recommended:** extend the existing country / jurisdiction reference data instead of creating an IP-only table, so matters, the rules engine's calendars and IP share one list (CLAUDE.md §11). One reference row per office; countries reference their office. `[Judgment]` D-IP-07.
 
 ### 5.5 Classifying a right: type, office and one filing type (D-IP-12, decided)
@@ -252,7 +238,7 @@ Each **filing type** is one row in `sprk_ipfilingtype_ref`. The row is what v0.2
 | **Required facts** | Facts needed before the right can leave Planned (e.g. entity size for a US application) | Enforced |
 | **Child rows** | Trademark classes, design items | Form behaviour |
 | **Form sections** | Which sections the form and the Console show | Form behaviour |
-| **Reference-number pattern** | The firm's docket number pattern for this kind of right (firm-editable) | Result only |
+| **Number suffix** | The letter added to the right's reference number, e.g. P (provisional), C (continuation), D (divisional); firm-editable (§5.7) | In the number |
 
 Rules for the model:
 1. **One field says what a record is.** Reports, imports, the rules engine and integrations read the filing-type code. Nobody re-derives it.
@@ -265,7 +251,7 @@ Rules for the model:
 4. **First filing or later filing is not a filing type.** Whether a national application claims priority is shown by its priority links (§6). "National application" covers both, so users need not choose between "first filing" and "Paris filing".
 5. **Not every event is a filing type.** A subsequent Madrid designation is a "Madrid designation" with its own designation date. A Madrid replacement and an EUTM seniority claim are links. A patent term extension is an attribute and a task on the patent. Oppositions, reexaminations and reviews are proceedings (§6.4). Each of these was a subtype in Helios.
 6. **The BFF validates on save** (ADR-002). A right cannot be saved with a filing type that is not valid at its office, or without a required parent, link or fact (a Planned right may lack facts until it is confirmed, §8). An import that produces an invalid right goes to the onboarding project's validation report, not into the table.
-7. **Spaarke maintains the filing types.** They are versioned reference data, like the rules engine's official content, because they carry legal behaviour. A firm can rename, hide and set reference-number patterns. It cannot add filing types.
+7. **Spaarke maintains the filing types.** They are versioned reference data, like the rules engine's official content, because they carry legal behaviour. A firm can rename, hide and change number suffixes. It cannot add filing types.
 
 #### 5.5.3 What the user sees
 
@@ -376,6 +362,16 @@ Status follows the WIPO model of **state + stage + detailed event** (ST.27 for p
 
 "In grace period" is set when a renewal's due date passes unpaid (§9); the right stays In force until the office confirms the lapse. Stages are reference data, so an office-specific stage can be added without a schema change.
 
+#### 5.5.6 Single-class offices: one right per class (D-IP-14, decided)
+
+Some trademark offices accept **one class per application**. A filing in classes 9 and 42 there is two applications, each with its own number, examination, registration and renewal. They are related, but each is its own record (owner, 2026-12-07). Which offices do this, and which have a maximum number of classes, is office reference data `[Counsel]`.
+
+- **The office row carries the limit**: "one class per application" or a maximum number of classes (§5.4).
+- **Each class is its own `sprk_ipright`**, with exactly one class row and its own numbers and reference number. The filing type is unchanged (`XX-TM-APP`, or `XX-TM-MD` for a Madrid designation that the office splits per class). The BFF refuses a second class row on a right at such an office.
+- **The family wizard creates one right per class** there (§8). Its member key is office + class, so a retry never creates a second application for the same class.
+- **A "filed together" link** (a link type, §6) joins the per-class rights of one filing. Lists can show them as one filing, and the docket can group them. Renewals, decisions and status stay per right.
+- **Designs work the same way**: at an office that allows one design per application (e.g. JP), a multi-design instruction becomes one right per design, each with one design item, joined by the same link.
+
 ### 5.6 Parties: inventors, owners and agents (D-IP-06, decided)
 
 **No generic "party" table.** Contacts and organisations are already the people and companies, and organisations carry their metadata (type, contacts, domain). A party table would add nothing beyond them (owner, 2026-12-07). What IP needs is narrower: **link rows for roles that are many per right and change over time**, and its own record for inventors.
@@ -399,6 +395,20 @@ So an inventor is its own record, linked to a contact only when the firm also co
 
 **Inheritance.** Inventor links and ownership rows can sit on the family and be **inherited** by its rights, or sit on a right when that right differs: a divisional with fewer inventors, a country where the assignment is not yet recorded. The family wizard copies them onto new rights (§8), and `UpdateRecordFamily` propagates later changes, never overwriting a local value silently.
 
+### 5.7 Reference numbering (D-IP-13, decided)
+
+The **reference number** is the firm's own docket number for a family or a right. It is separate from the office numbers (§5.3), which the office assigns (owner, 2026-12-07).
+
+| | Rule |
+|---|---|
+| **Family number** | Generated from a **firm pattern** of tokens: `{client}` (client code), `{type}` (P, T, D, U, S, firm-editable), `{yy}` / `{yyyy}`, `{seq:n}`, plus literal text. Example: `{client}-{type}{yyyy}-{seq:4}` → `ACME-P2027-0012`. The pattern sets the **sequence scope**: firm-wide, per client or per type. A user may type a number instead when creating; it must be unique |
+| **Right number** | `{family}-{office}{seq:2}{suffix}`. The sequence runs per family and office; the suffix is the filing type's letter (§5.5.2). Example: the first US continuation in that family → `ACME-P2027-0012-US01C`. Per-class rights at single-class offices (§5.5.6) take consecutive sequence numbers |
+| **Never changes automatically** | Not when the filing type changes, a right moves to another family, or the client changes. Only an **audited administrator renumber** changes a number, and the old number is kept as an **alias** for search and intake matching |
+| **Imports keep their numbers** | Records loaded by the onboarding project keep their legacy reference numbers. The pattern applies to new records only. A legacy number that collides with an existing one is refused and listed in the import's validation report |
+| **Uniqueness** | An alternate key on the reference number (per table). Numbers containing `/` are allowed in the display value but not in the key (§5.3), so the key is on a normalised copy |
+
+**Implementation:** the platform autonumber cannot count per client, type or family, so numbers are computed in the BFF write path. It reuses the existing pattern of computing the next sequence and letting an alternate key settle races, retrying only on a duplicate-key refusal: `Services/Finance/Submission/TrackingNumberAllocator.cs` and the numbered create in `RecordCreationService` `[Code]`. A number is assigned on create, in the same write, so no right exists without one. A Planned right gets its number when it is created.
+
 ---
 
 ## 6. Relationships between records
@@ -421,7 +431,7 @@ A parent lookup alone cannot hold several priority claims; a link table alone ma
 
 ### 6.3 The catalogue (structure; content `[Counsel]`)
 
-The full list, with which links affect deadlines, is in the research note §3: patents and utility models (17 types), trademarks (13), designs (7). The seed for `sprk_iplinktype_ref` and the filing types (§5.5.4) come from it. Treat its legal content as recalled, not verified, until a practitioner reviews it `[Research caveat]`.
+The full list, with which links affect deadlines, is in the research note §3: patents and utility models (17 types), trademarks (13), designs (7). The seed for `sprk_iplinktype_ref` and the filing types (§5.5.4) come from it, plus Spaarke's own **filed together** link for per-class and per-design siblings (§5.5.6). Treat its legal content as recalled, not verified, until a practitioner reviews it `[Research caveat]`.
 
 ### 6.4 Proceedings
 
@@ -473,7 +483,13 @@ One guided process creates a set of country applications, and the rules engine c
 
 ### 9.1 Records, not just tasks
 
-A renewal has money, a decision with an approver, an exchange with an outside payer and a status pipeline of its own; a deadline task has none of these. phpIP started with renewals as tasks and had to add renewal-only columns to its task table `[Research §4.6]`. Helios had separate renewal tables per type, with annuities patent-only `[Helios]`. **Recommended: one `sprk_iprenewal` table for all types** `[Judgment]`.
+A renewal has money, a decision with an approver, an exchange with an outside payer and a status pipeline of its own; a deadline task has none of these. phpIP started with renewals as tasks and had to add renewal-only columns to its task table `[Research §4.6]`. Helios had separate renewal tables per type, with annuities patent-only `[Helios]`. **Decided: one `sprk_iprenewal` table for all types** (D-IP-04).
+
+**The rules engine calculates renewals; this module holds no renewal rules** (owner, 2026-12-07). Helios kept annuity rules as columns on each country row (`hip_annuityrule_*`) and created the next annuity with a workflow when a date changed `[Helios]`. Here:
+- there are **no annuity or renewal rule columns or tables** in this module, on offices or anywhere else, and no process of its own that creates renewals;
+- schedules are the rules engine's `CycleSchedule` rules, in the same official library, versions and release bundles as every other rule (rules engine §5.1, §6.5);
+- `sprk_iprenewal` rows and the right's **next renewal date** are the engine's **output**, written through the BFF;
+- the Helios annuity rules are draft seed for the engine's `CycleSchedule` rules, verified before they ship (rules engine §12).
 
 ### 9.2 The record
 
@@ -489,7 +505,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 
 ### 9.3 Who creates them, and how they reach the docket
 
-- **The rules engine computes the schedule** (`CycleSchedule` rules: annual, 3.5/7.5/11.5 years, 5- or 10-year terms, per design). It creates the **next one or two periods** as renewal records, and later periods are computed for forecasts, not stored `[Research §4.6]`.
+- **The rules engine computes the schedule** (`CycleSchedule` rules: annual, 3.5/7.5/11.5 years, 5- or 10-year terms, per design) from the right's facts: office, filing type, dates, entity size, classes or designs. It creates the **next one or two periods** as renewal records, and later periods are computed for forecasts, not stored `[Research §4.6]`.
 - Each renewal's dates also appear as **tasks** in `sprk_event` (the instruction deadline and the due date), written by the same BFF operation, so the consolidated docket is complete and there is one owner of the dates.
 - The **pay / abandon decision** is a `decision` closure (rules engine §8.7) on the renewal's instruction task, recorded in the Decision Record. Abandoning closes the right's renewal block and, when the office confirms, moves the right to Closed.
 - **Administrator scope** (rules engine §14.1): a client whose renewals an annuity provider handles can have renewal creation switched off or set to "monitor only".
@@ -524,13 +540,13 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 | Need | Delivered by |
 |---|---|
 | Work patents, trademarks or designs separately | App areas per type; type views, forms, dashboards and create entry points; the docket filtered by type |
-| Keep types apart for access | Business units or owner teams per practice group (record-level), and per-type app area security roles. Table-privilege separation is only possible with shape B (§4.4) |
+| Keep types apart for access | Business units or owner teams per practice group (record-level), and per-type app area security roles. Table-privilege separation would need separate tables, which D-IP-01 rejected (§4.2) |
 | Work them together | "All IP" area; portfolio views across types on `sprk_ipright`; the consolidated docket on `sprk_event`; family views that show every right regardless of type |
 | Analytics across everything | Fabric link / Power BI (cross-table unions and history) `[Research §6.7]` |
 
 ### 10.5 Console and creation
 
-- The Console registers sections and create wizards per record type in code `[Code]`. Shape A needs one IP section (filterable by type) and one create wizard whose type, office and filing-type steps follow §5.5.3; shape B would need three of each.
+- The Console registers sections and create wizards per record type in code `[Code]`. One IP section (filterable by type) and one create wizard whose type, office and filing-type steps follow §5.5.3.
 - **Create paths:** new family + first right (direct, or from a request); child applications from a family (§8); a right added to an existing family (one-member flow of §8).
 
 ---
@@ -541,7 +557,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 |---|---|
 | **Fact contract** (rules engine §5.3) | Right: IP type, office (ST.3 code and treaty flags), **filing-type code** and the hidden **route, filing kind and subtype codes** read from the filing-type row (§5.5.2); lifecycle, stage and closed reason (§5.5.5); filing / priority (earliest and per claim) / publication / grant / registration / designation dates; entity size, mark form, kind of mark, language, claims count; classes with **filing basis per class** (trademark class rows); designs (design item rows); designations (child rights of an IR); parent right with its filing type and dates; link types with their flags; current applicants and owners (§5.6) |
 | Records to create in `CreateFamilyMembers` | `sprk_ipright` rows with filing type, parent right, links, inventor links and ownership rows; purpose-keyed field-mapping profiles (§8) |
-| `CycleSchedule` output | `sprk_iprenewal` rows + their tasks (§9.3) |
+| `CycleSchedule` output | `sprk_iprenewal` rows + their tasks + the right's next renewal date (§9.3); the engine is the only source of renewal schedules |
 | Lifecycle split for volume (Active / In force / Closed) | The right's lifecycle column (§5.2) |
 | Asset match for intake | Office + normalised number identity (§5.3) |
 | Task blocks and closures | Tasks regard the right (and family); renewal decisions and child-application creation are `decision` closures |
@@ -549,9 +565,9 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 
 **Ownership rule:** this module owns record shape, relationships and integrity (the BFF write path for rights, families, links, renewals). The rules engine owns dates and the decision to create records. Neither writes the other's invariants (ADR-002, one owner per invariant).
 
-### 11.1 What v0.3 changes for the rules engine
+### 11.1 What v0.3 and v0.4 change for the rules engine
 
-The rules engine design (v0.4, §5.3 and §8.6) was written against this design's v0.1 / v0.2. These v0.3 decisions change what it reads or writes. Its session updates its own document:
+The rules engine design (v0.4, §5.3 and §8.6) was written against this design's v0.1 / v0.2. These v0.3 and v0.4 decisions change what it reads or writes. Its session updates its own document:
 
 | Change | Effect on the rules engine |
 |---|---|
@@ -561,6 +577,8 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 | **Status is lifecycle + stage + closed reason** (§5.5.5) | `FieldDerivation` outcomes (rules engine §6.5) write **stage**, Confirm-gated by default (rules engine §14.1), and lifecycle follows from it. "In grace period" is the stage a missed renewal sets |
 | **Subsequent Madrid designations** are a Madrid designation with a later designation date | Refusal-period and renewal rules anchor on the **designation date** asset fact, not on a separate filing kind |
 | **Parties** (§5.6): inventors and ownership are link rows; agents and annuity providers are organisation lookups | Applicant and owner facts come from the current ownership rows. The annuity provider lookup is what administrator record scope (rules engine §14.1) uses for "provider-managed" renewals |
+| **Renewals** (v0.4, §9.1) | The engine is the **only** source of renewal schedules; this module stores no renewal rules. `CycleSchedule` writes the renewal rows, their tasks and the right's next renewal date |
+| **Single-class offices** (v0.4, §5.5.6) | At an office with "one class per application", the `CreateFamilyMembers` member key is **office + class**, and each member gets one class row. Members of one filing are joined by the **filed together** link type, which affects no deadline |
 | **The family is the access anchor** (§10.2) | Tasks and renewals the engine creates regard the right, and the BFF stamps the family. No engine change beyond writing through the BFF |
 
 **Unchanged:** the office + normalised number identity (§5.3), the link-type flags, trademark class and design item rows, `sprk_iprenewal` for the next one or two periods, and the ownership rule above.
@@ -579,6 +597,8 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 | `sprk_ipinventor` | `contact` (OOB); `sprk_ContactType_Ref` | Contacts rejected (§5.6): inventors are mostly people the firm never writes to, need HR and privacy handling, and would clutter every user's contact list | Inventors become text (Helios' `Inventors` column) or pollute contacts; filings, remuneration and departed inventors cannot be handled |
 | `sprk_ipinventorlink`, `sprk_ipownership` | `sprk_ContactOrganization` (contact ↔ organisation over time); matters use fixed lookup slots; no party table exists `[Code]` | Lookups on the right cannot hold an ordered, many-valued, dated list; a generic party table adds nothing over contacts and organisations (D-IP-06) | No inventor order or as-filed details; no ownership chain; recordal deadlines have nothing to compare against |
 | Agent, annuity provider, billing party | `sprk_organization` | **Extend**: organisation lookups with a reference column on the right | — |
+| Reference-number allocation (§5.7) | `TrackingNumberAllocator` and the numbered create in `RecordCreationService` (compute the sequence, alternate key settles races) `[Code]`; platform autonumber | **Extend** the existing pattern with a token pattern and scope; the platform autonumber cannot count per client, type or family | Families and rights have no firm docket number, which is how firms file, bill and talk about them |
+| Office filing limits (one class or one design per application) | Office reference data (§5.4) | **Extend**: flags on the office row | Single-class filings are stored as one multi-class right and get the wrong numbers, renewals and decisions |
 | `sprk_iprenewal` | `sprk_event` (deadlines) | A task cannot carry decision, payer and money (§9.1) | Renewals reduced to tasks; instruction and payment untracked |
 | Office reference data | `sprk_CountryRegion_Ref` (name only) | **Extend** (§5.4) | No ST.3 codes or treaty flags for routing, calendars and proposals |
 | `sprk_ipfilingtype_ref` (§5.5) and stage reference data (§5.5.5) | `sprk_MatterType_Ref` / `sprk_MatterSubtype_Ref` (matter classification; subtype unused on matter) `[Code]` | Matter type lists describe engagements, not rights; a filing type carries offices, a parent rule, required links and facts and form sections. One table replaces the v0.2 set of dimension tables | Users assemble combinations and get them wrong, and the rules engine has nothing typed to match on (the Helios problem, §5.5.1) |
@@ -600,7 +620,7 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 
 | ADR | Tension | Proposed path |
 |---|---|---|
-| ADR-024 (regarding pattern) | New core types add typed lookups to every child table; shape B triples them | **C (comply)** with shape A; B would need a decision on multi-table lookups (A or B path) |
+| ADR-024 (regarding pattern) | New regarding targets (family, right) add typed lookups to every child table | **C (comply)**: one right table keeps it to two targets (§4.2) |
 | ADR-002 (no plugins, server-side write path) | Hierarchy, inheritance and family propagation are invariants | **C**: BFF owns them; wizards preview only. (Helios used plugins and classic workflows `[Helios]`) |
 | ADR-050 (record modals) / modal standards | Child-application wizard and renewal decisions are multi-step | **C**: follow the modal decision criteria and the Decision wizard pattern |
 | ADR-015 (data in AI calls) | Unpublished applications are confidential, and may be export controlled | **C**: same handling as the rules engine (ids-only messages, tenant model deployments) |
@@ -624,7 +644,7 @@ The rules engine design (v0.4, §5.3 and §8.6) was written against this design'
 
 | Phase | Scope |
 |---|---|
-| **0 — Prove** | ~~Column inventory from Helios~~ **done 2026-12-07** (§4.4: one table stays manageable). Still to do: a Dataverse spike (hierarchy queries, alternate keys on normalised numbers, regarding wiring and the family core-ancestor stamp through an intermediate right (§10.2), one Console section with per-type forms switched by filing type); the filing-type validation on the BFF write path with the §5.5.4 examples as fixtures; the fact contract agreed with the rules engine (§11.1); the office reference data plan; design-partner questions (per-type table isolation, inventor sync from HR, family as ethical-wall root) |
+| **0 — Prove** | ~~Column inventory from Helios~~ **done 2026-12-07** (§4.3: one table stays manageable). Still to do: a Dataverse spike (hierarchy queries, alternate keys on normalised numbers, regarding wiring and the family core-ancestor stamp through an intermediate right (§10.2), one Console section with per-type forms switched by filing type); the filing-type validation on the BFF write path with the §5.5.4 examples as fixtures, including a single-class office (§5.5.6); the reference-number allocator under parallel creates (§5.7); the fact contract agreed with the rules engine (§11.1); the office reference data plan; design-partner questions (per-type table isolation, inventor sync from HR, family as ethical-wall root) |
 | **1 — Patents end to end** | Family, right, links, inventors and ownership, office data, patent filing types; create family + first right; PCT / Paris / continuation / divisional children through the wizard; docket via the rules engine (US first, matching its Phase 1); documents and email regarding; security and ethical walls |
 | **2 — Trademarks and designs** | Trademark classes with filing basis, Madrid IR and designations; design items, Hague IR and designations, EU multi-design filings; their filing types |
 | **3 — Renewals** | `sprk_iprenewal`, pipeline, pay/abandon decisions, provider-managed scope |
@@ -638,7 +658,7 @@ All decided by the owner on 2026-12-07. Nothing blocks `/design-to-spec`.
 
 | ID | Decision | Answer |
 |---|---|---|
-| D-IP-01 | Record shape | **Decided: one `sprk_ipright` table per office with a type**, plus family, link and child tables; "separately" delivered through app areas, forms, views and access (§4.4). Width confirmed by the Phase 0 column inventory |
+| D-IP-01 | Record shape | **Decided: one `sprk_ipright` table per office with a type**, plus family, link and child tables; "separately" delivered through app areas, forms, views and access (§4.2). Width confirmed by the Phase 0 column inventory |
 | D-IP-02 | IP as a matter type | **Decided: no.** Rights and families are their own records with an optional matter link (§4.1) |
 | D-IP-03 | Family for every type, always present | **Decided: yes**, including one-member families (§5.2) |
 | D-IP-04 | Annuities and renewals | **Decided: one `sprk_iprenewal` table for all types**, next 1–2 periods stored, dates also in the docket, pay/abandon as a Decision (§9) |
@@ -650,17 +670,20 @@ All decided by the owner on 2026-12-07. Nothing blocks `/design-to-spec`.
 | D-IP-10 | Utility models, SPCs | **Decided:** types on `sprk_ipright`, with their own filing types; an SPC's parent is its basic patent (§5.5.4) |
 | D-IP-11 | Costs | **Decided:** a separate look with ebilling at how official, agent and provider fees attach to rights and families |
 | D-IP-12 | Classifying rights | **Decided: users choose type, office and one plain-language filing type** (`sprk_ipfilingtype_ref`), which carries the hidden route, filing kind and subtype codes; ordinary fields for mark form, kind of mark, entity size and filing basis; the BFF validates; Spaarke maintains filing types, firms rename or hide. First content: US and international routes (§5.5) |
+| D-IP-13 | Reference numbering | **Decided:** family numbers from a firm token pattern with a per-scope sequence, manual override allowed if unique; right numbers `{family}-{office}{seq:2}{suffix}`; never changed automatically, admin renumber keeps an alias; imports keep legacy numbers (§5.7) |
+| D-IP-14 | Single-class offices | **Decided:** one right per class where the office allows one class per application, created per class by the wizard and joined by a "filed together" link; the same for one-design-per-application offices (§5.5.6) |
 
 ## 15. Risks
 
 | Risk | Mitigation |
 |---|---|
 | The shape is wrong and data already exists | D-IP-01 decided explicitly; column inventory done; the Phase 0 spike before any migration-dependent work |
-| A wide `sprk_ipright` table becomes unmanageable | Inventory shows about 25 / 9 / 0 type-specific columns (§4.4); per-type form sections; shape C stays the fallback if any type passes ~100 |
+| A wide `sprk_ipright` table becomes unmanageable | Inventory shows about 25 / 9 / 0 type-specific columns (§4.3); per-type form sections; per-type extension tables stay the fallback if any type passes ~100 |
 | Filing-type list is incomplete or wrong for an office | Filing types are versioned reference data `[Counsel]`; an office starts on the generic `XX-…` entries and gets its own when its rules are written; an import that meets an unknown kind of filing lands in the validation report, not as free text |
 | Users still mis-classify | One choice, filtered by type and office, mostly set by wizards (§5.5.2); the BFF refuses invalid filing types, parents and missing facts |
 | Relationship catalogue content is wrong | Treated as `[Counsel]`; link types are reference data, correctable without schema change |
 | Customers need per-type table isolation late | Ask design partners in Phase 0; the business-unit / team model covers most firms |
 | Duplicate rights from intake, import and feeds | Identity on office + normalised number + type (§5.3); alternate keys; import validation |
+| Reference numbers collide (an imported legacy number, a manual number, a race) | Alternate key on the normalised number; the BFF retries only a race; a colliding import row goes to the validation report (§5.7) |
 | Duplicate inventors across families | Match on employer and name in the wizard and in import (§5.6) |
 | Platform wiring is missed for a new core type | The resolver pin test, ADR-024 checklist and the servicerequest worked example |
