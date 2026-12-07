@@ -102,10 +102,11 @@ public sealed class EmailDocumentFilingMirror
     /// <summary>
     /// The fixed sentence every writer surfaces for <see cref="UnfinishedReasonCode"/>; it names no record. Review R1-4: it promises
     /// nothing (no automatic retry, and no "try again": re-sending the same filing moves no parent lookup, so it would not run the
-    /// mirror).
+    /// mirror). Task 158 fix round 1 (finding 8): it says the change was SAVED, never "re-filed" — a status-only change answers it
+    /// too.
     /// </summary>
     public const string UnfinishedMessage =
-        "The communication was re-filed, but some of its email documents could not be moved with it ("
+        "The communication's change was saved, but some of its email documents are not filed with it yet ("
         + UnfinishedReasonCode + ").";
 
     /// <summary>

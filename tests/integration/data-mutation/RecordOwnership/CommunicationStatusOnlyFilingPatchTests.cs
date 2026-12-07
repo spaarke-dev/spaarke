@@ -257,6 +257,26 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
         MarkerHeld().Should().BeNull();
     }
 
+    [Fact]
+    public async Task Resolved_WhoseDocumentsCannotAllBeFiled_Is409_AndItsWordsSayTheChangeWasSaved_NotReFiled()
+    {
+        // Finding 8: a status-only change is no re-file; the 409 must not say "re-filed".
+        SuggestedWithItsDocumentsUnfiled();
+        _world.BeforeDocumentWrite = id =>
+        {
+            if (id == Eml)
+                _world.Directory.Write("sprk_document", id, new Dictionary<string, object?> { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+        };
+
+        var result = await StatusPatchAsync(User(), AssociationStatusCodes.Resolved);
+
+        Status(result).Should().Be(StatusCodes.Status409Conflict, Body(result));
+        var detail = result.Should().BeOfType<ProblemHttpResult>().Subject.ProblemDetails.Detail;
+        detail.Should().Contain("was saved").And.Contain(EmailDocumentFilingMirror.UnfinishedReasonCode);
+        detail.Should().NotContain("re-filed");
+        StatusHeld().Should().Be(AssociationStatusCodes.Resolved, "the status stands");
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Fix round 1, finding 4(e): the Undo's clear of the filing counts the documents it left behind
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
