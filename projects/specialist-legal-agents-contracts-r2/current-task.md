@@ -30,6 +30,9 @@
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Agree the schema location `src/accelerators/core/schemas/agent-positions.schema.json`; fix 66 joined seed positions (FR-12); confirm side intent; doc-check engines (024); renderer placement (014) | 2026-12-06, delivery unconfirmed |
 | Consolidation (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | Relay to mcp-r2's successor: confirm six `sprk_playbookrun` column names and name the successor. Relay to intake-r1: confirm the position shape and the `IAgreementAi` member list | 2026-12-06, delivery unconfirmed |
 
+| Consolidation | Log the 011/013 shared-change notice (`notes/shared-change-notice-011-013-2026-12-06.md`, `adc918b3fd`); forward it to the BFF MCP server owner, whose review closes 011 | 2026-12-06, delivery unconfirmed |
+| intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Reply to the same notice (gate floor, ADR-010 ceiling) | 2026-12-06, delivery unconfirmed |
+
 ## Open owner questions
 
 1. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
