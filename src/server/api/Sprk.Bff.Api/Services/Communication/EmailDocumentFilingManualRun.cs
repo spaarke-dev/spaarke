@@ -89,6 +89,6 @@ internal static class EmailDocumentFilingRunReason
     /// <summary><c>afterId</c> is present but is not a (non-empty) GUID.</summary>
     internal const string AfterIdInvalid = "email_document_filing_run.after_id_invalid";
 
-    /// <summary>An apply was requested while the emergency stop (<c>EmailDocumentFilingAlignment:WritesEnabled</c> = false) is on.</summary>
+    /// <summary>An apply was requested while writes are off (<c>EmailDocumentFilingAlignment:WritesEnabled</c> is not true, #3876).</summary>
     internal const string WritesDisabled = "email_document_filing_run.writes_disabled";
 }

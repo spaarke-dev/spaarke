@@ -44,7 +44,8 @@ public sealed class EmailDocumentFilingAlignmentJobTests
     private readonly EmailFilingMirrorWorld _world = new();
     private readonly FakeTimeProvider _time = new(Now);
     private readonly CapturingLogger<EmailDocumentFilingAlignmentJob> _log = new();
-    private readonly Dictionary<string, string?> _config = new();
+    // #3876: the write switch fails closed, so a world that writes says so (a test that reports sets another value).
+    private readonly Dictionary<string, string?> _config = new() { [EmailDocumentFilingAlignmentJob.WritesEnabledKey] = "true" };
     private readonly List<Guid> _communications = new();
     private readonly List<QueryExpression> _listings = new();
     private Exception? _listingFault;
@@ -303,9 +304,9 @@ public sealed class EmailDocumentFilingAlignmentJobTests
 
     [Theory]
     [InlineData("true")]
-    [InlineData(null)]
-    [InlineData("nonsense")]
-    public async Task WritesAreOnByDefault_AndForAnyValueButFalse(string? configured)
+    [InlineData("True")]
+    [InlineData(" true ")]
+    public async Task WritesAreOn_OnlyForTrue(string configured)
     {
         MarkedC(Now.UtcDateTime.AddMinutes(-5));
         _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = configured;
@@ -314,6 +315,36 @@ public sealed class EmailDocumentFilingAlignmentJobTests
 
         json.GetProperty("mode").GetString().Should().Be("apply");
         json.GetProperty("aligned").GetInt32().Should().Be(1);
+        _log.Entries.Should().NotContain(e => e.Level == LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData(null, false)]       // absent
+    [InlineData("", false)]
+    [InlineData("false", false)]
+    [InlineData("0", true)]         // #3876: an unrecognised value was read as writes ON
+    [InlineData("no", true)]
+    [InlineData("off", true)]
+    [InlineData("nonsense", true)]
+    public async Task WritesAreOff_ForAnyValueButTrue_FailClosed(string? configured, bool unrecognised)
+    {
+        // #3876 (K10): the switch fails closed. Absent, empty, false or any value that is not true leaves the run reporting only,
+        // writing nothing; an unrecognised value is logged at Warning (naming the key, never the value).
+        MarkedC(Now.UtcDateTime.AddMinutes(-5));
+        _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = configured;
+
+        var (_, json) = await RunAsync(NewJob());
+
+        json.GetProperty("mode").GetString().Should().Be("report");
+        json.GetProperty("writesEnabled").GetBoolean().Should().BeFalse();
+        json.GetProperty("aligned").GetInt32().Should().Be(0);
+        _world.DocumentWrites.Should().BeEmpty();
+        _world.MarkerWrites.Should().BeEmpty();
+        var warnings = _log.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains(EmailDocumentFilingAlignmentJob.WritesEnabledKey));
+        if (unrecognised)
+            warnings.Should().ContainSingle().Which.Message.Should().NotContain("nonsense", "the value itself is never logged");
+        else
+            warnings.Should().BeEmpty();
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

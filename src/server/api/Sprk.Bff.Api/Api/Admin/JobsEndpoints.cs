@@ -135,7 +135,7 @@ public static class JobsEndpoints
         group.MapPost("/email-document-filing-alignment/runs", StartEmailDocumentFilingRunAsync)
             .WithName("AdminEmailDocumentFilingRun")
             .WithSummary("Run the email-document filing backfill (report or apply) over email communications")
-            .WithDescription("Starts a manual run of the email-document filing job: for each EMAIL communication in id order after the optional afterId (at most EmailDocumentFilingAlignment:ManualMaxPerRun per run, default 200), links the documents saved under its .eml archive that carry no communication link, then files the communication's documents that are filed to no record to its filing (fill empty only; a hand-linked document is never written). Body: { \"mode\": \"report\" | \"apply\", \"afterId\"?: guid }; a missing or unknown mode is report, which writes nothing. Returns 202 Accepted with the run id; the outcome (resumeAfter, passComplete, the per-document findings) is on GET /api/admin/jobs/email-document-filing-alignment/status. 400 with a reasonCode when the body is refused; 409 when the job is already running or an apply is asked while EmailDocumentFilingAlignment:WritesEnabled is false; 503 when the scheduler lease store is unavailable.")
+            .WithDescription("Starts a manual run of the email-document filing job: for each EMAIL communication in id order after the optional afterId (at most EmailDocumentFilingAlignment:ManualMaxPerRun per run, default 200), links the documents saved under its .eml archive that carry no communication link, then files the communication's documents that are filed to no record to its filing (fill empty only; a hand-linked document is never written). Body: { \"mode\": \"report\" | \"apply\", \"afterId\"?: guid }; a missing or unknown mode is report, which writes nothing. Returns 202 Accepted with the run id; the outcome (resumeAfter, passComplete, the per-document findings) is on GET /api/admin/jobs/email-document-filing-alignment/status. 400 with a reasonCode when the body is refused; 409 when the job is already running or an apply is asked while EmailDocumentFilingAlignment:WritesEnabled is not true; 503 when the scheduler lease store is unavailable.")
             .Produces<TriggerResponse>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -530,7 +530,7 @@ public static class JobsEndpoints
     /// <summary>
     /// Handler for <c>POST /api/admin/jobs/email-document-filing-alignment/runs</c> (spaarkeai-word-add-in-r1 task 158 part 2C2; uac-r2
     /// M8): one manual run of the email-document filing backfill. Everything is checked before the job's lease is taken: the job is
-    /// registered, the body parses, <c>afterId</c> is a GUID, and an apply is not asked while the emergency stop is on. Only then is the
+    /// registered, the body parses, <c>afterId</c> is a GUID, and an apply is not asked while writes are off (#3876). Only then is the
     /// run started, with the validated value as its one parameter.
     /// </summary>
     /// <remarks>
@@ -592,12 +592,12 @@ public static class JobsEndpoints
         if (run is null)
             return EmailDocumentFilingRunRefused(StatusCodes.Status400BadRequest, refusal!);
 
-        if (run.Mode == EmailDocumentFilingRunMode.Apply
-            && bool.TryParse(configuration[EmailDocumentFilingAlignmentJob.WritesEnabledKey], out var writesEnabled) && !writesEnabled)
+        // #3876: the switch fails closed — only true lets an apply start (absent, false or unrecognised: 409).
+        if (run.Mode == EmailDocumentFilingRunMode.Apply && !EmailDocumentFilingAlignmentJob.WritesEnabled(configuration, logger))
         {
             return EmailDocumentFilingRunRefused(StatusCodes.Status409Conflict, new EmailDocumentFilingRunRefusal(
                 EmailDocumentFilingRunReason.WritesDisabled,
-                "Writes are switched off (" + EmailDocumentFilingAlignmentJob.WritesEnabledKey + " is false), so no apply run starts."));
+                "Writes are switched off (" + EmailDocumentFilingAlignmentJob.WritesEnabledKey + " is not true), so no apply run starts."));
         }
 
         var startedBy = CallerResolution.ResolveObjectId(user) ?? "(unknown)";

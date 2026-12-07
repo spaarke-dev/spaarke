@@ -270,7 +270,9 @@ public class EmailDocumentFilingRunHostFixture : AdminJobsTestFixture
 
     public List<string> Writes { get; } = [];
 
-    protected virtual string? WritesEnabled => null;
+    /// <summary>#3876: the write switch fails closed, so this host turns writes on; a host of the switch sets another value
+    /// (<see langword="null"/>: the key is absent).</summary>
+    protected virtual string? WritesEnabled => "true";
 
     /// <summary>The report's reads are doubled; the registration test turns that off to prove the real composition resolves.</summary>
     protected virtual bool DoubleEnrichment => true;
@@ -341,6 +343,40 @@ public class EmailDocumentFilingRunHostFixture : AdminJobsTestFixture
 public sealed class EmailDocumentFilingRunWritesDisabledHostFixture : EmailDocumentFilingRunHostFixture
 {
     protected override string? WritesEnabled => "false";
+}
+
+/// <summary>#3876: the same host with the write switch absent — writes are off (fail closed).</summary>
+public sealed class EmailDocumentFilingRunWritesAbsentHostFixture : EmailDocumentFilingRunHostFixture
+{
+    protected override string? WritesEnabled => null;
+}
+
+/// <summary>#3876 (K10): with the write switch absent an apply request is refused like an explicit false; a report still starts.
+/// Before the fix an absent switch let the apply start.</summary>
+[Trait("status", "new")]
+public sealed class EmailDocumentFilingRunWritesAbsentTests : IClassFixture<EmailDocumentFilingRunWritesAbsentHostFixture>
+{
+    private const string Route = "/api/admin/jobs/email-document-filing-alignment/runs";
+
+    private readonly EmailDocumentFilingRunWritesAbsentHostFixture _fixture;
+
+    public EmailDocumentFilingRunWritesAbsentTests(EmailDocumentFilingRunWritesAbsentHostFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    [Fact]
+    public async Task AnApplyRequest_WithTheSwitchAbsent_Gets409WritesDisabled_AndStartsNoRun()
+    {
+        using var client = _fixture.CreateAdminClient();
+
+        var apply = await client.PostAsJsonAsync(Route, new { mode = "apply" });
+        var text = await apply.Content.ReadAsStringAsync();
+
+        apply.StatusCode.Should().Be(HttpStatusCode.Conflict, text);
+        RecordRepairPassTriggerAuthTests.ReasonCode(text).Should().Be(EmailDocumentFilingRunReason.WritesDisabled);
+        _fixture.Store.RunRecords.Should().NotContain(r => r.JobId == EmailDocumentFilingAlignmentJob.JobIdConstant);
+    }
 }
 
 /// <summary>Part 2C2: the same host with the REAL enrichment registration.</summary>

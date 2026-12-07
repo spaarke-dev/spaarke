@@ -35,8 +35,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <para><b>Stale markers</b> (condition l). A marker whose <c>since</c> is older than <see cref="RetryWindowMinutesKey"/>
 /// (default <see cref="DefaultRetryWindowMinutes"/>) is counted and logged at Warning with the communication ids (capped at
 /// <see cref="MaxListedIds"/> in the log and the report): the retry has not cleared it in that long, so a person should look.</para>
-/// <para><b>Emergency stop.</b> <see cref="WritesEnabledKey"/> (default <c>true</c>): when it is <c>false</c> the run only
-/// reports — it lists and classifies the markers by reading them and calls nothing that writes.</para>
+/// <para><b>Write switch.</b> <see cref="WritesEnabledKey"/> fails closed (#3876): only a value that parses to <c>true</c> lets the
+/// run write; absent, empty, <c>false</c> or unrecognised (logged at Warning), the run only reports — it lists and classifies the
+/// markers by reading them and calls nothing that writes.</para>
 /// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/> of the scheduled tick, ids and counts only): <c>examined</c>, <c>retried</c> (the mirror
 /// was run), <c>aligned</c> (no marker left on C), <c>stillPending</c> (the marker stays, valid), <c>invalid</c> (invalid or
 /// overflow marker), <c>stale</c> (an old marker the run did not clear), and <c>failed</c> (the retry threw, so C's state is unknown; counted apart from
@@ -69,10 +70,32 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
     public const string RetryWindowMinutesKey = "EmailDocumentFilingAlignment:RetryWindowMinutes";
 
     /// <summary>
-    /// The emergency stop (<c>EmailDocumentFilingAlignment__WritesEnabled</c>): <c>false</c> = the run only reports. Absent or
-    /// unparseable = writes on.
+    /// The write switch (<c>EmailDocumentFilingAlignment__WritesEnabled</c>). Fails closed (#3876): only <c>true</c> lets a run
+    /// write; absent, empty, <c>false</c> or unrecognised = the run only reports (<see cref="WritesEnabled"/>).
     /// </summary>
     public const string WritesEnabledKey = "EmailDocumentFilingAlignment:WritesEnabled";
+
+    /// <summary>
+    /// #3876: whether <see cref="WritesEnabledKey"/> lets this job write — <see langword="true"/> only for a value that parses to
+    /// <c>true</c>. Absent, empty or <c>false</c> is off; any other value is off too, with a Warning (naming the key, not the value),
+    /// so a typo such as <c>0</c> or <c>no</c> never leaves writes on. The one reading of the switch: the scheduled retry, the
+    /// manual run and the manual run route all ask it.
+    /// </summary>
+    public static bool WritesEnabled(IConfiguration configuration, ILogger? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var value = configuration[WritesEnabledKey];
+        if (bool.TryParse(value, out var enabled))
+            return enabled;
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            logger?.LogWarning(
+                "{Key} holds a value that is neither true nor false; writes are off (fail closed).", WritesEnabledKey);
+        }
+
+        return false;
+    }
 
     internal const int DefaultMaxPerRun = 50;
 
@@ -127,7 +150,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
         "Retries every communication that carries the email-document mirror's retry marker, whenever it was last modified: a "
         + "pass with no person that moves only the documents the marker lists (or that are filed to exactly the communication's "
         + "records), clears the marker once they are aligned, and reports markers older than the retry window. Runs every 2 "
-        + "minutes; report-only while " + WritesEnabledKey + " is false.";
+        + "minutes; report-only unless " + WritesEnabledKey + " is true.";
 
     /// <inheritdoc />
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
@@ -147,7 +170,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
         }
 
         var started = _timeProvider.GetTimestamp();
-        var writes = !bool.TryParse(_configuration[WritesEnabledKey], out var enabled) || enabled;
+        var writes = WritesEnabled(_configuration, _logger);
         var configuredBatch = PositiveInt(_configuration[MaxPerRunKey], DefaultMaxPerRun);
         var batch = Math.Min(configuredBatch, MaxPerRunCeiling);
         var window = TimeSpan.FromMinutes(PositiveInt(_configuration[RetryWindowMinutesKey], DefaultRetryWindowMinutes));

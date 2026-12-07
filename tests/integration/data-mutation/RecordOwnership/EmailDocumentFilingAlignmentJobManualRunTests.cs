@@ -53,7 +53,8 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
     private readonly EmailFilingMirrorWorld _world = new();
     private readonly FakeTimeProvider _time = new(Now);
     private readonly CapturingLogger<EmailDocumentFilingAlignmentJob> _log = new();
-    private readonly Dictionary<string, string?> _config = new();
+    // #3876: the write switch fails closed, so a world that applies says so (a test of the switch sets another value).
+    private readonly Dictionary<string, string?> _config = new() { [EmailDocumentFilingAlignmentJob.WritesEnabledKey] = "true" };
     private readonly List<Guid> _communications = new();
     private readonly List<QueryExpression> _listings = new();
     private readonly Dictionary<Guid, ContainerDecision> _containers = new();
@@ -373,11 +374,14 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
     // The emergency stop; the parameter reaches only a manual run
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-    [Fact]
-    public async Task AnApplyRun_WhileTheEmergencyStopIsOn_ReadsAndWritesNothing_AReportRunStillWorks()
+    [Theory]
+    [InlineData("false")]
+    [InlineData(null)]   // #3876: absent is off
+    [InlineData("0")]    // #3876: an unrecognised value is off
+    public async Task AnApplyRun_WhileWritesAreOff_ReadsAndWritesNothing_AReportRunStillWorks(string? configured)
     {
         CWithEmptyDocuments();
-        _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = "false";
+        _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = configured;
         var attempts = ThrowOnAnyWrite();
         var job = NewJob();
 
@@ -385,7 +389,7 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         var (report, reportJson) = await ManualAsync(job, mode: "report");
 
         apply.Success.Should().BeFalse();
-        apply.ErrorMessage.Should().Contain("emergency stop");
+        apply.ErrorMessage.Should().Contain("writes are off");
         applyJson.GetProperty("examined").GetInt32().Should().Be(0);
         _listings.Should().ContainSingle("the refused apply listed nothing; only the report run did");
         report.Success.Should().BeTrue();

@@ -29,7 +29,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// communication covered), <c>passComplete</c> (the listing ended before the cap), the C-level <c>skips</c>, the <c>stamp</c> and
 /// <c>backfill</c> totals, the <c>enrichment</c> totals with the definitions they use, and <c>communications</c> with each
 /// document's decision and findings. The caller loops <c>afterId</c> = <c>resumeAfter</c> until <c>passComplete</c>.</para>
-/// <para><b>The emergency stop</b> (<see cref="WritesEnabledKey"/> = false) also refuses an apply: the route answers 409, and the
+/// <para><b>The write switch</b> (<see cref="WritesEnabledKey"/> not <c>true</c>, #3876) also refuses an apply: the route answers 409, and the
 /// job fails an apply run that reaches it, so a stopped system is stopped for every writer of this job.</para>
 /// </remarks>
 public sealed partial class EmailDocumentFilingAlignmentJob
@@ -77,7 +77,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
     private async Task<JobRunResult> ExecuteManualAsync(EmailDocumentFilingManualRun run, JobRunContext context, CancellationToken cancellationToken)
     {
         var started = _timeProvider.GetTimestamp();
-        var writesAllowed = !bool.TryParse(_configuration[WritesEnabledKey], out var enabled) || enabled;
+        var writesAllowed = WritesEnabled(_configuration, _logger);
         var apply = run.Mode == EmailDocumentFilingRunMode.Apply;
         var configuredCap = PositiveInt(_configuration[ManualMaxPerRunKey], DefaultManualMaxPerRun);
         var cap = Math.Min(configuredCap, ManualMaxPerRunCeiling);
@@ -88,8 +88,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
         if (apply && !writesAllowed)
         {
             status = StatusError;
-            problems.Add($"An apply run was refused: {WritesEnabledKey} is false (the emergency stop). Nothing was read or written.");
-            _logger.LogWarning("{Prefix} A manual apply run was refused: the emergency stop is on. runId={RunId} correlationId={CorrelationId}",
+            problems.Add($"An apply run was refused: {WritesEnabledKey} is not true (writes are off). Nothing was read or written.");
+            _logger.LogWarning("{Prefix} A manual apply run was refused: writes are off. runId={RunId} correlationId={CorrelationId}",
                 LogPrefix, context.RunId, context.CorrelationId);
         }
         else
