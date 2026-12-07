@@ -173,8 +173,12 @@ public static class CommunicationEndpoints
             .WithName("RefileCommunication")
             .WithDescription("Re-file a communication: its regarding lookups and regarding fields only, as the caller (Write on " +
                 "the communication, AppendTo on every record it is moved under, F3 on a move out of a secure record); the " +
-                "owner follows the records it is filed under, and so do the records filed under it")
+                "owner follows the records it is filed under, and so do the records filed under it. Or change its association " +
+                "status alone (a body whose only property is sprk_associationstatus: a defined option value or null), as the " +
+                "caller's own update; Resolved files the email's documents with it, and the 200 body counts those the caller " +
+                "could not write (documentsLeftBehind)")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<ChildRecordEndpoints.CommunicationStatusChanged>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
