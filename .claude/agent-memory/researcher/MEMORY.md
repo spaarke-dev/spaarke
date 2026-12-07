@@ -75,6 +75,7 @@
 - [Background work hosting](background-work-hosting-best-practice-2026-09-12.md) — separate compute; Durable Task Scheduler GA
 - [Plugins state + alternatives](dataverse-plugins-state-alternatives-2026-09-25.md) — .NET Fx only; input to ADR-002
 - [LOB data INTO Dataverse](dataverse-ingestion-landing-options-2026-09-24.md) — REC own worker on UpsertMultiple
+- [Dataverse bulk load for onboarding](dataverse-bulk-load-onboarding-2026-12-07.md) — xMultiple 100-1,000 rows; 4 exec-s/s per user per server; 25,000/24h app-user pool; SPE migration API
 - [Dataverse env provisioning E2E](dataverse-env-provisioning-e2e-2026-08-22.md) — restrictGuestUserAccess default TRUE
 - [Record restriction / Secure Project](dataverse-record-restriction-secure-project-2026-08-20.md) — no record deny
 - [Cascade-share parent-child](dataverse-cascade-share-parent-child-access-2026-08-18.md) — one parental 1:N Cascade All
