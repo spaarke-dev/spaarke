@@ -32,6 +32,7 @@
 
 | Consolidation | Log the 011/013 shared-change notice (`notes/shared-change-notice-011-013-2026-12-06.md`, `adc918b3fd`); forward it to the BFF MCP server owner, whose review closes 011 | 2026-12-06, delivery unconfirmed |
 | intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Reply to the same notice (gate floor, ADR-010 ceiling) | 2026-12-06, delivery unconfirmed |
+| mcp-r2 (`local_d05d2f6b-4983-425e-8572-fa4d92b27338`) | Review of the 011 MCP change (closes 011); confirm the six `sprk_playbookrun` column names (closes 002) | 2026-12-07, queued |
 
 ## Open owner questions
 
