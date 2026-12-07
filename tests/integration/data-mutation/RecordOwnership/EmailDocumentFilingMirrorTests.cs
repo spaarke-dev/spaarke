@@ -619,7 +619,12 @@ public sealed class EmailDocumentFilingMirrorTests
         };
         var document = new Entity("sprk_document");
 
-        CommunicationService.StageArchiveRecordLink(document, communication).Should().BeTrue();
+        // Task 158 round 4a: the create stages exactly what TargetsOf names (EmailDocumentFilingMirror.CreateFiling.PlanAsync).
+        foreach (var (column, target) in EmailDocumentFilingMirror.TargetsOf(communication)!)
+        {
+            if (target is not null)
+                document[column] = target;
+        }
 
         Held(document, relatedColumn).Should().Be(primary);
         Held(document, "sprk_relatedmatter").Should().Be(NewMatter);

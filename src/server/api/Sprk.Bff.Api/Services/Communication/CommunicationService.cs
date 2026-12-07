@@ -294,7 +294,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "sprk_communication",
                 communicationId,
                 // Ontology task 177 A3: plus the regarding (its typed lookups and the primary's id), from which an outbound
-                // archive chooses its record link (StageArchiveRecordLink).
+                // archive (and its attachment documents) take their filing (EmailDocumentFilingMirror.CreateFiling, task 158 round 4a).
                 // ISS-010 part E (Q2): plus the body format and Bcc, so an outgoing row's .eml matches the one the send would have archived.
                 // Task 158 ruling 1: plus the association status — only a Resolved filing is confirmed (EmailDocumentFilingMirror.TargetsOf),
                 // so without it the archive of a confirmed row would be linked to nothing.
@@ -315,7 +315,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // 2. Archive any attachments that lack a Document — run INDEPENDENTLY of the .eml
         // gate so an attachment added after a prior archive is still picked up on a later
         // call (code-review W3/S5). Each created Document is linked back onto its attachment.
-        var (attachmentsCreated, attachmentsRefused) = await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy);
+        var (attachmentsCreated, attachmentsRefused) = await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy, record);
 
         // 3. Idempotency for the .eml archive — already archived? Return the existing archive
         // Document (plus any newly-archived attachments above), no .eml duplicate.
@@ -601,7 +601,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </para>
     /// </remarks>
     private async Task<(int Created, int RefusedUnverified)> ArchiveExistingAttachmentsAsync(
-        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        DataverseEntity? filedCommunication = null)
     {
         var query = new QueryExpression("sprk_communicationattachment")
         {
@@ -739,7 +740,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 };
                 ApplyContentOwner(attachmentDoc, docOwner); // task 146
 
-                var documentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
+                // its filing, owner and Access Permission in this one create (EmailDocumentFilingMirror.CreateFiling).
+                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, filedCommunication, requestedBy, ct))
+                    .DocumentId;
 
                 // Link the Document back onto the attachment so a later archive skips it (W3). Fix round 2 (F1): once the
                 // document exists the link-back is not cancellable by the caller, so a cancellation cannot orphan it; the
@@ -2862,7 +2866,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
+                            filedCommunication: preparedRecord);
                     }
                     catch (Exception attArchEx)
                     {
@@ -3251,7 +3256,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     {
                         await ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
+                            filedCommunication: preparedRecord);
                     }
                     catch (Exception attArchEx)
                     {
@@ -3985,8 +3991,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </param>
     /// <param name="filedCommunication">
     /// Ontology task 177 A3 (D-218): the communication as written — the row the send created, or the row the on-demand archive
-    /// read — from whose regarding an OUTBOUND archive takes its record link (<see cref="StageArchiveRecordLink"/>). An inbound
-    /// archive is never linked here (its ingestion files it). Null: no link.
+    /// read — from whose filing the archive is filed when it is a Resolved email (task 158 round 4a, either direction:
+    /// <see cref="CreateEmailDocumentAsync"/>). Null: read by the helper.
     /// </param>
     private async Task<Guid> ArchiveToSpeAsync(
         SendCommunicationRequest request,
@@ -4120,13 +4126,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ["sprk_emaildirection"] = new OptionSetValue(emailDirection), // 100000001 Sent (default) / 100000000 Received
             ["sprk_emaildate"] = partialResponse.SentAt.DateTime,
         };
-        ApplyContentOwner(document, archiveOwner); // task 146 — unchanged by the record link below
+        ApplyContentOwner(document, archiveOwner); // task 146 — C's answer, kept unless the document is filed below
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
-
-        // Ontology task 177 A3 (D-218, uac-r2 Option A), widened by task 154 (option A): an outbound archive is linked to the
-        // records its communication is filed to, its governing record in the column D-218's map gives it, in this same create, so
-        // it shows in that record's Documents. Inbound (on-demand re-archive) is not.
-        var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
         // archive of this communication created its Document meanwhile (the lock fails open, #984). No second row is created, and the
@@ -4143,77 +4144,32 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             return racedDocumentId;
         }
 
-        var documentId = await _genericEntityService.CreateAsync(document, ct);
+        // Ontology task 177 A3 (D-218), widened by task 154 (option A) and task 158 round 4a (uac-r2 create-path conditions, Q2):
+        // the archive of a Resolved email — sent or received — is created filed like its communication: its governing record in
+        // the column D-218's map gives it, every other record in its related column, the owner the resolver answers for the
+        // DOCUMENT and its Access Permission, all in this one create (no refresh after it).
+        var documentId = (await CreateEmailDocumentAsync(document, communicationId, filedCommunication, requestedBy, ct)).DocumentId;
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
             documentId, communicationId);
 
-        if (linked)
-            await RefreshLinkedArchiveAccessPermissionAsync(documentId, communicationId, ct);
-
         return documentId;
     }
 
-    /// <summary>The archive document's <c>sprk_emaildirection</c> for a sent email (Received is 100000000).</summary>
-    private const int SentEmailDirection = 100000001;
-
     /// <summary>
-    /// Ontology task 177 A3 (D-218, uac-r2 Option A), kept by spaarkeai-word-add-in-r1 task 154: stages the archived .eml's record
-    /// links onto its create row from the communication as written, through THE shared mapping
-    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>) the
-    /// re-file mirror and task 158 write. D-218's link is unchanged: the communication's governing record
-    /// (<c>EmailDocumentFilingMap.GoverningOf</c> — the first typed regarding, primary first and then in
-    /// <see cref="Engine.RegardingFieldMap.All"/> order, that <see cref="Spaarke.Dataverse.DocumentAssociationMap"/> maps, so a
-    /// budget inquiry filed to a service request and its matter links to the matter) in the column that map gives it: the
-    /// direct column of a matter, project, invoice or work assignment; <c>sprk_relatedevent</c> or <c>sprk_relatedcontact</c>
-    /// for an event or a contact, and then nothing direct. Task 154 adds every other record of a mapped table in its
-    /// <c>sprk_related{type}</c> column. An unconfirmed filing (any status but Resolved, or none: task 158 ruling 1) writes nothing.
+    /// spaarkeai-word-add-in-r1 task 158 round 4a: creates an email document of <paramref name="communicationId"/> (its .eml
+    /// archive or an attachment document) through THE create-time filing helper (<see cref="EmailDocumentFilingMirror.CreateFiling"/>):
+    /// filed like the communication, with the document's own owner and Access Permission, in the one create when it is a Resolved
+    /// email; created as the caller built it otherwise (and marked for the alignment pass when its filing could not be decided).
+    /// <paramref name="communication"/> is the communication as this path holds it (<see langword="null"/>: read by the helper).
     /// </summary>
-    /// <returns>Whether the archive's inherited Access Permission is refreshed at once: when it is linked to a record of a table
-    /// D-218's link could name (<see cref="Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName"/>), as D-218 refreshed it. An
-    /// archive linked only to records D-218 never linked (a service request, an organization) is decided by the secure-child
-    /// reconciliation job within its cycle, as before.</returns>
-    internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        if (communication is null || EmailDocumentFilingMirror.TargetsOf(communication) is not { } targets)
-            return false;
-
-        var refreshes = false;
-        foreach (var (column, target) in targets)
-        {
-            if (target is null)
-                continue; // a create writes only what the filing names
-
-            document[column] = target;
-            refreshes |= Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName(target.LogicalName) is not null;
-        }
-
-        return refreshes;
-    }
-
-    /// <summary>
-    /// Ontology task 177 A3: a linked archive takes its record's inherited Access Permission at once (I-16), as a created child
-    /// does (<c>RecordCreationService</c>'s after-create step, through <c>CoreAncestorRestamper</c>'s pass-through to this same
-    /// <see cref="Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.RefreshInheritedAccessPermissionAsync"/>). The refresh keeps
-    /// max(own, inherited), so it never lowers an own narrowing the create wrote. A failure never fails the archive: it is
-    /// logged, and the secure-child reconciliation job decides the document within its cycle.
-    /// </summary>
-    private async Task RefreshLinkedArchiveAccessPermissionAsync(Guid documentId, Guid communicationId, CancellationToken ct)
-    {
-        try
-        {
-            await _coreAncestors.RefreshInheritedAccessPermissionAsync("sprk_document", documentId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(ex,
-                "The archived .eml's inherited Access Permission was not refreshed after it was linked to its record; the " +
-                "reconciliation job decides it within its cycle | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
-                documentId, communicationId);
-        }
-    }
+    private Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
+        DataverseEntity document, Guid communicationId, DataverseEntity? communication,
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct) =>
+        new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger)
+            .CreateAsync(document, communicationId, communication, requestedBy,
+                (row, token) => _genericEntityService.CreateAsync(row, token), ct);
 
     /// <summary>
     /// Ontology task 177 review F1b (uac-r2 binding addition): the most restrictive OWN <c>sprk_accesspermission</c> of the
@@ -4509,7 +4465,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource> sources,
         string correlationId,
         CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        DataverseEntity? filedCommunication = null)
     {
         // Task 146: each attachment document is owned like its communication. Resolved FIRST, so a refusal leaves
         // neither bytes in SPE nor a row (logged; best-effort — the send is already complete).
@@ -4618,7 +4575,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 attachmentDoc["sprk_graphdriveid"] = driveId;
                 ApplyContentOwner(attachmentDoc, copyOwner);
 
-                var documentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
+                // its filing, owner and Access Permission in this one create. A secure copy's own record link is never overwritten
+                // (a different record in the same column leaves it unfiled and marked: condition 5).
+                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, filedCommunication, requestedBy, ct))
+                    .DocumentId;
 
                 _logger.LogInformation(
                     "Archived outbound attachment as a new file | DocumentId: {DocumentId}, FileName: {FileName}, ItemId: {ItemId}, CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
