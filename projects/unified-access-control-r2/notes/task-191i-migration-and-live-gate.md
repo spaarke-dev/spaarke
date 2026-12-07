@@ -291,6 +291,51 @@ The 24-hour search re-check (F3) is due on 2026-12-07 after ~22:00Z.
 - Revoked the flagged user's seeded share on the visible matter; the sweep had removed the rest. The flagged user holds 0 lineage shares, as before the gate.
 - Read back the restored values: communication `5e87ab6a…` internal-only false; communication `1e6db095…` internal-only true; thread `246db095…` Private. The control holds no share on the thread.
 
-### Part B: waiting for an owner decision
+## Step 11, part B: a flagged user with its own token (dev, 2026-12-07)
 
-AC-7, AC-8, the BFF routes and OBO write tool of AC-3, and the chat tools of AC-10 need a flagged user whose own token is available. The only such test identity on dev is the internal control. Flagging it would re-own the 2 rows it owns (1 matter, 1 memo), revoke those of its 95 per-user lineage shares that fall on rows the predicate hides, move it to the External Collaborators unit and replace its 3 roles. Its full before-state is saved privately for the undo.
+The owner gave the go in uac-r2 ("Yes, run part B"). The only test identity on dev with a usable token is testuser1 (`8d7bad7a…`), so it was flagged for the run and restored afterwards. Its full before-state is saved privately. BEFORE and AFTER notices went to the peer sessions that use testuser1; specialist-legal-agents-r1 holds cross-session messages, and its notice expired.
+
+Timeline: flagged at 03:18:57Z; unflagged at ~03:36Z; restored and read back by 03:45Z.
+
+### AC-7: placement (PASS)
+
+The placement run at 03:20:08Z moved testuser1 to the External Collaborators unit with only the External Collaborator role. Heartbeat: `flagged=2 placed=1 moved=1`, then `placed=2` from 03:22Z. Business Unit 1 kept its 15 unflagged users; the External unit held 0 unflagged users.
+
+### AC-8: Office edit of a secure document (FAIL, filed #3861)
+
+- Read and Write on the secure matter were granted to testuser1 at 03:24:23Z. The secure mirror shared the matter's 2 documents with it by 03:26:19Z.
+- `GET /api/documents/{id}/office` as testuser1 answered 503 `edit_access_unavailable`. The flagged path asks SharePoint Embedded for a per-item writer invite, and Graph refused it: "This sharing scenario is not supported on CSP Container site". A second try gave the same answer.
+- It failed closed: no grant and no container role were made.
+- The 191g spike passed on 2026-11-12 with a B2B guest; testuser1 is a member account. The cause is not established: it may be the recipient kind or a container-type setting.
+- The sibling-refused and removal checks could not run, because no grant was ever made.
+- The 503 text says "try again shortly", which is wrong for a refusal that will not change. Both points are in #3861.
+
+### AC-3, BFF re-file (PASS)
+
+- testuser1 created a test to-do under the secure matter through `POST /api/v1/child-records/sprk_todo` at 03:33:14Z. The mirror gave it Read and Write on the to-do by 03:34:52Z.
+- At 03:35:21Z testuser1 tried to re-file it under a Restricted matter with `PATCH /api/v1/child-records/sprk_todo/{id}`. The BFF refused it with 404 `child_record.not_found` ("A record this to-do is filed under was not found. The to-do was not saved."). An unreadable parent gets the same answer as an unknown one (NFR-01). Read-back: still filed under the secure matter, unmodified.
+- The OBO write tool was not run live. It writes through the same Dataverse field security that refused every lowering in part A.
+
+### AC-10, with testuser1's own token (PASS)
+
+| Row | Own-token read | Dataverse search |
+|---|---|---|
+| Restricted matter `232852f8…` | 403 `0x80048306` | not found (0 hits) |
+| Visible matter `3a785f76…` | 200 | found (1 hit) |
+| Internal-only communication `4243815e…` | 403 `0x80048306` | not found (0 hits) |
+| Communication in a Private thread `1e6db095…` | 403 `0x80048306` | not found (0 hits) |
+
+The Dataverse MCP tools (grid overview, read query) as a flagged user are on the owner's browser checklist.
+
+### Undo (done 03:36–03:45Z, read back)
+
+- Deleted the test to-do (read-back 404). Revoked the secure-matter share (03:36:56Z; rights None).
+- Unflagged testuser1, moved it back to Business Unit 1 and re-added its 3 roles. Its default-team membership is restored.
+- Ownership of its matter and memo was restored to testuser1.
+- The run had removed some of its per-user shares on hidden rows. These were re-granted with their original masks: all 161 share rows now match the before-state exactly, with no extras.
+  - The first re-grant gave Write where the original was Read (a flag-mapping slip in the undo script). It was corrected with `ModifyAccess` and compared for equality.
+- Heartbeats from 03:38Z are back to baseline: placement `flagged=1 placed=1 unflaggedInUnit=0`. The SPE standing-membership counters stayed at 0 the whole time, so there was nothing to restore there.
+
+### Result
+
+Step 11 passes AC-1 to AC-7, AC-3 (both planes) and AC-10. AC-8 is not met on dev (#3861): the flagged-user Office edit fails closed. The owner's browser checks (Word edit, the Dataverse MCP tools) wait on #3861 and stay on the checklist.
