@@ -4,7 +4,7 @@
 |-------|-------|
 | Status | **Accepted** (Revised) |
 | Date | 2025-09-27 |
-| Updated | 2026-11-30 (revision 2.2: theme-menu allowance) |
+| Updated | 2026-12-07 (revision 2.3: theme-menu allowance, item (e) dialog resume) |
 | Authors | Spaarke Engineering |
 
 ---
@@ -162,7 +162,8 @@ PCF controls are essential when you need:
    - (a) reading and writing the `spaarke-theme` choice and its change stamp in `localStorage`;
    - (b) saving the choice to the current user's `sprk_userpreference` theme row through `Xrm.WebApi`, its only remote call;
    - (c) reloading the top-level model-driven app window with the theme URL flag, through a hand-synced copy of the shared routine in `@spaarke/ui-components` that a parity test keeps equal;
-   - (d) swapping the `src` of the Spaarke logo image in the app header between the two Spaarke logo web resources (black for Light, white for Dark), in `Spaarke.Theme.updateLogo` and `initLogo`, failing quietly when the image is not found.
+   - (d) swapping the `src` of the Spaarke logo image in the app header between the two Spaarke logo web resources (black for Light, white for Dark), in `Spaarke.Theme.updateLogo` and `initLogo`, failing quietly when the image is not found;
+   - (e) (revision 2.3) keeping a record dialog open across its own theme reload: when the switch is used on a saved record shown in a dialog over another page, it writes that record's table, id, the new theme and a timestamp to `sessionStorage` (`spaarke-theme-resume-record`) just before the reload; the reloaded page reopens that record once with `Xrm.Navigation.navigateTo` in the standard record dialog (ADR-050), only when the note is at most 30 seconds old and its theme matches the page, and removes the note. It stores nothing else and makes no remote call. A Code Page that hosts its own record dialogs reads the same note through `resumeThemeDialogRecord` in `@spaarke/ui-components`, and a test keeps the writer and that reader on one key and value shape.
    Apart from item (d), it makes no CSS or DOM change to platform chrome: no styles, no other elements, no attributes other than the logo image's `src` (ADR-050). It is plain ES5, framework-free, in one namespace (`Spaarke.Theme`), and covered by jest tests, including the parity test.
 2. **Form-event scripts** (amendment 2026-10-08). Allowed only when no PCF or Code Page can do the job — the platform exposes form/field notifications and per-record field state (`setDisabled`, `setRequiredLevel`, `setVisible`) to form scripts only, and a PCF cannot raise form notifications or change another control. Limits:
    - registered on form events (OnLoad, OnSave, OnChange, data OnLoad); never a ribbon command;
@@ -211,3 +212,4 @@ PCF controls are essential when you need:
 | 2026-03-19 | 2.0 | Reframed as UI Surface Architecture. Code Pages are now the default for all new UI. PCF is specialized for form binding only. Added Power Pages SPA and Office add-ins to surface matrix. Updated React version to 19 per ADR-021. Added guidance on extracting inline PCF dialogs to standalone Code Pages for reusability. | Spaarke Engineering |
 | 2026-10-08 | 2.1 | Amendment: thin **form-event scripts** allowed within stated limits (platform form APIs and the BFF via `Spaarke.BffAuth` only; no own UI; no access decision; tested; registered by an operator script). Owner-approved ADR conflict resolution (path B), unified-access-control-r2 round 86 (tasks 153 and 173). | Spaarke Engineering |
 | 2026-11-30 | 2.2 | Amendment: named **theme-menu allowance** (Exceptions rule 1a). `sprk_ThemeMenu.js` alone may store the Light/Dark choice, save it to the user's `sprk_userpreference` row through `Xrm.WebApi` (its only remote call), reload the app shell with the theme URL flag through a parity-tested copy of the shared routine, and swap the header logo image's `src` between the two Spaarke logos. No other chrome change; every other ribbon script stays invocation-only. Owner-approved ADR conflict resolution (path B), spaarke-mda-darkmode-theme-r3 (task 024; spec FR-23, FR-26). | Spaarke Engineering |
+| 2026-12-07 | 2.3 | Amendment: theme-menu allowance item **(e), dialog resume** (Exceptions rule 1a). When the theme switch is used on a record shown in a dialog, `sprk_ThemeMenu.js` notes that record in `sessionStorage` before the reload and reopens it once with `navigateTo` after it (at most 30 seconds, same theme only); a Code Page reads the same note through `resumeThemeDialogRecord`. No remote call, no chrome change. Owner-approved ADR conflict resolution (path B), spaarke-mda-darkmode-theme-r3 (task 041). | Spaarke Engineering |
