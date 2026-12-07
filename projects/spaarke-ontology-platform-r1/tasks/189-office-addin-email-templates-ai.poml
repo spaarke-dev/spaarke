@@ -4,7 +4,7 @@
     <title>Office add-in email: templates and AI draft (caller-scoped template-list route + EmailView wiring)</title>
     <phase>Post-close follow-up (owner 2026-12-06, issue #3806)</phase>
     <gate>uac-r2 OK'd the design 2026-12-06 with four changes (below); uac-r2 gates the PR before merge</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds a BFF endpoint that reads Dataverse as the caller (bff-api, auth) and changes shared client code.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -97,6 +97,15 @@
     <criterion testable="true">BFF builds; publish-size delta recorded; filtered tests, ArchTests, jest, tsc and ESLint in touched packages pass.</criterion>
   </acceptance-criteria>
   <notes>Issue #3806. D-220. Coordination: word-add-in-r1 (handed over the add-in files 2026-12-06), uac-r2 (design OK with changes 1-4 on 2026-12-06; gates the PR).</notes>
+  <completion>
+    <date>2026-12-07</date>
+    <result>PR #3827 merged to master 2026-12-07T02:17Z as 538434d248 (auto-merge on the owner's go); issue #3806 closed by the merge. Notes: notes/task-189-notes.md.</result>
+    <criteria>All ten pass. Contract tests 24/24 (CommunicationTemplateListContractTests); route ledger HandlerDecision CallerScopedOnly with RouteAuthorizationGuardTests green; EmailView.test.tsx 25/25 locally, including the regarding-record pin (2c2745b80c, fails when the composer drops associations[0]); CI 23 pass, 0 fail.</criteria>
+    <gates>Two independent reviews; fix-now items (lookup fault to 503, strict app-only mock, truncation off-by-one, silent render failure) fixed with tests that fail before and pass after. uac-r2 access gate PASS on 04bcfe36e9 (the later commit is test-only). word-add-in-r1 reviewed the add-in part: no changes.</gates>
+    <publish-size>+3,694 B zipped against a fresh master build.</publish-size>
+    <deferred>#3841: the global exception handler returns MSAL/Graph error text in response bodies (found in review, pre-existing, filed).</deferred>
+    <pending>Dev BFF deploy rides uac-r2 candidate 65. Office add-in deploy: owner decision.</pending>
+  </completion>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Work in a fresh worktree from origin/master; PR to master.</protocol>
