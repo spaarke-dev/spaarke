@@ -12,13 +12,13 @@ namespace Spaarke.ArchTests;
 /// Read in task 120; Console, Ontology Administrator, Ontology Service and every other role hold none).</item>
 /// <item>"Spaarke Billing Administrator" holds exactly Read at Deep (EB-D-162) and Create, Write, Append and AppendTo at Basic on
 /// <c>sprk_ruleset</c>, <c>sprk_Policy</c> and <c>sprk_PolicyVersion</c>, and nothing else beyond the platform defaults every Spaarke role
-/// export carries, plus Read on <c>sprk_procedure</c> at Deep (task 089e, owner 2026-11-04: the Procedure override removal and preview ask the
-/// caller's Read on that Procedure; the depth of the rule-set Read), plus Read on <c>sprk_procedureversion</c> and
+/// export carries, plus the Procedure grants: Create, Read and Write on <c>sprk_procedure</c> and Read on <c>sprk_procedureversion</c>, all
+/// at Global (task 121, D-76, after uac-r2 task 191; uac-r2 e876f5b6ff; they replace the 089e and 084f Reads at Deep), and Read on
 /// <c>sprk_procedureassignment</c> at Deep (task 084f, EB-D-220: the record-level Procedure routes ask the caller's Read on every row they
-/// expose). No Delete, Assign or Share; nothing else on the Procedure tables (task
-/// 121 adds those after uac-r2 task 191). Basic, not
-/// Global (uac-r2 review of task 120): the BFF asks for Create / Write only as markers at any depth (D-108) and writes these tables
-/// app-only (D-173); at Global a billing admin could create or edit any rule set or policy natively, past RuleSetService (ADR-002).</item>
+/// expose; 121 adds nothing there, uac-r2 ca894866e3). No Delete, Assign or Share; nothing else on the Procedure tables
+/// (<see cref="ProcedureRolePrivilegeGuardTests"/> pins the same grants). Basic, not
+/// Global, on the rule tables (uac-r2 review of task 120): the BFF asks for Create / Write only as markers at any depth (D-108) and writes
+/// these tables app-only (D-173); at Global a billing admin could create or edit any rule set or policy natively, past RuleSetService (ADR-002).</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -56,10 +56,13 @@ public class RuleSetRolePrivilegeGuardTests
         ["prvWritesprk_PolicyVersion"] = "Basic",
         ["prvAppendsprk_PolicyVersion"] = "Basic",
         ["prvAppendTosprk_PolicyVersion"] = "Basic",
-        // Task 089e (owner 2026-11-04, "Add to role file + apply on dev"): Read on the Procedure, at the rule-set Read's depth.
-        ["prvReadsprk_procedure"] = "Deep",
-        // Task 084f (EB-D-220, owner 2026-11-12; uac-r2 agreed): Read on the Procedure Version and the Procedure Assignment, at Deep.
-        ["prvReadsprk_procedureversion"] = "Deep",
+        // Task 121 (D-76; uac-r2 e876f5b6ff, after uac-r2 task 191): Create, Read and Write on the Procedure and Read on the Procedure
+        // Version, at Global. They replace the 089e and 084f Reads at Deep.
+        ["prvCreatesprk_procedure"] = "Global",
+        ["prvReadsprk_procedure"] = "Global",
+        ["prvWritesprk_procedure"] = "Global",
+        ["prvReadsprk_procedureversion"] = "Global",
+        // Task 084f (EB-D-220, owner 2026-11-12; uac-r2 agreed): Read on the Procedure Assignment, at Deep. Kept by 121 (uac-r2 ca894866e3).
         ["prvReadsprk_procedureassignment"] = "Deep",
     };
 
@@ -97,8 +100,8 @@ public class RuleSetRolePrivilegeGuardTests
         Assert.True(missing.Count == 0 && extra.Count == 0,
             $"{role.RelativePath} must hold exactly Read at Deep (EB-D-162) and Create, Write, Append and AppendTo at Basic on sprk_ruleset, sprk_Policy "
             + "and sprk_PolicyVersion (live name casing; uac-r2: Global markers would let a billing admin write past RuleSetService), plus only "
-            + "the platform defaults and Read at Deep on sprk_procedure (089e), sprk_procedureversion and sprk_procedureassignment (084f); no Delete, Assign or Share, and nothing else on the Procedure "
-            + "tables until task 121.\n  missing or at another "
+            + "the platform defaults, Create/Read/Write on sprk_procedure and Read on sprk_procedureversion at Global (121), and Read at Deep on "
+            + "sprk_procedureassignment (084f); no Delete, Assign or Share, and nothing else on the Procedure tables.\n  missing or at another "
             + "depth: " + string.Join(", ", missing)
             + "\n  not allowed: " + string.Join(", ", extra));
     }
@@ -140,25 +143,28 @@ public class RuleSetRolePrivilegeGuardTests
         Assert.Empty(extraPrivilege.Missing);
         Assert.Equal("prvDeletesprk_ruleset (Basic)", Assert.Single(extraPrivilege.Extra));
 
-        // Task 089e: the Procedure Read is part of the set: missing, or at Global, it is reported; Write on the Procedure is an extra.
-        var noProcedureRead = ExactSetFindings(BillingAdminRole(exact.Where(p => p.Item1 != "prvReadsprk_procedure").ToList()));
-        Assert.Equal("prvReadsprk_procedure at Deep", Assert.Single(noProcedureRead.Missing));
-        var globalProcedureRead = ExactSetFindings(BillingAdminRole(exact.Select(p => p.Item1 == "prvReadsprk_procedure" ? (p.Item1, "Global") : p).ToList()));
-        Assert.Equal("prvReadsprk_procedure at Deep (held at Global)", Assert.Single(globalProcedureRead.Missing));
-        var procedureWrite = ExactSetFindings(BillingAdminRole(exact.Append(("prvWritesprk_procedure", "Basic")).ToList()));
-        Assert.Equal("prvWritesprk_procedure (Basic)", Assert.Single(procedureWrite.Extra));
-
-        // Task 084f: the Procedure Version and Procedure Assignment Reads are part of the set too: missing, or at Global, they are reported;
-        // any other privilege on them is an extra.
-        foreach (var table in new[] { "sprk_procedureversion", "sprk_procedureassignment" })
+        // Task 121: each Procedure grant is part of the set: missing, or at another depth (the old Deep included), it is reported.
+        foreach (var (privilege, depth, other) in new[]
         {
-            var read = "prvRead" + table;
-            var missingRead = ExactSetFindings(BillingAdminRole(exact.Where(p => p.Item1 != read).ToList()));
-            Assert.Equal(read + " at Deep", Assert.Single(missingRead.Missing));
-            var globalRead = ExactSetFindings(BillingAdminRole(exact.Select(p => p.Item1 == read ? (p.Item1, "Global") : p).ToList()));
-            Assert.Equal(read + " at Deep (held at Global)", Assert.Single(globalRead.Missing));
-            var write = ExactSetFindings(BillingAdminRole(exact.Append(("prvWrite" + table, "Basic")).ToList()));
-            Assert.Equal("prvWrite" + table + " (Basic)", Assert.Single(write.Extra));
+            ("prvCreatesprk_procedure", "Global", "Deep"),
+            ("prvReadsprk_procedure", "Global", "Deep"),
+            ("prvWritesprk_procedure", "Global", "Basic"),
+            ("prvReadsprk_procedureversion", "Global", "Deep"),
+            ("prvReadsprk_procedureassignment", "Deep", "Global"),
+        })
+        {
+            var missingGrant = ExactSetFindings(BillingAdminRole(exact.Where(p => p.Item1 != privilege).ToList()));
+            Assert.Equal($"{privilege} at {depth}", Assert.Single(missingGrant.Missing));
+            Assert.Empty(missingGrant.Extra);
+            var otherDepth = ExactSetFindings(BillingAdminRole(exact.Select(p => p.Item1 == privilege ? (p.Item1, other) : p).ToList()));
+            Assert.Equal($"{privilege} at {depth} (held at {other})", Assert.Single(otherDepth.Missing));
+        }
+
+        // ... and any other privilege on the Procedure tables is an extra (Delete on the Procedure; Write on the Version or the Assignment).
+        foreach (var privilege in new[] { "prvDeletesprk_procedure", "prvWritesprk_procedureversion", "prvWritesprk_procedureassignment", "prvCreatesprk_procedureassignment" })
+        {
+            var extra = ExactSetFindings(BillingAdminRole(exact.Append((privilege, "Basic")).ToList()));
+            Assert.Equal($"{privilege} (Basic)", Assert.Single(extra.Extra));
         }
     }
 

@@ -32,7 +32,7 @@ import {
   priorityChoiceToScore,
   effortChoiceToScore,
 } from '../../services/todoChoices';
-import { MicrosoftToDoIcon } from '../icons/MicrosoftToDoIcon';
+import { MicrosoftToDoIcon } from '@spaarke/ui-components/microsoft-todo-icon';
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { openRecord } from '../../services/openRecordLauncher';
 

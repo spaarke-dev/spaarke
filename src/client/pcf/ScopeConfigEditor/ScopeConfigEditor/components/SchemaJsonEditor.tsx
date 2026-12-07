@@ -15,7 +15,7 @@
 
 import * as React from 'react';
 import { makeStyles, tokens, Field, Label, Text, Textarea, Badge } from '@fluentui/react-components';
-import { validateSchemaForAuthoring } from '../utils/openAiSchemaValidator';
+import { validateSchemaForAuthoring } from '@spaarke/ui-components/dist/utils/openAiSchemaValidator';
 
 export interface ISchemaJsonEditorProps {
   /** Logical name of the bound column (drives the label/guidance). */

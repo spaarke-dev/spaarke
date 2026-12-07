@@ -55,6 +55,18 @@ public class OfficeJobStatusService
     /// </summary>
     internal static readonly TimeSpan MaxSaveDuration = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// The longest a Generate Profile request can still be running (<see cref="JobType.AiProcessing"/>). It is a queued job, not
+    /// a request held open: the profile's own deliveries wait <see cref="Sprk.Bff.Api.Services.Jobs.JobContract.RetryWindow"/> (1 + 2 + 4 + 8 minutes) between
+    /// them before the last, plus the time they take, so five minutes read a profile that is still retrying as failed (#3136
+    /// review). Fifteen minutes of back-off plus a five-minute margin.
+    /// </summary>
+    internal static readonly TimeSpan MaxProfileDuration = Sprk.Bff.Api.Services.Jobs.JobContract.RetryWindow + TimeSpan.FromMinutes(5);
+
+    /// <summary>The age past which a non-terminal job of this kind is abandoned: <see cref="MaxProfileDuration"/> for a profile, <see cref="MaxSaveDuration"/> for the rest.</summary>
+    internal static TimeSpan MaxDurationFor(JobType jobType) =>
+        jobType == JobType.AiProcessing ? MaxProfileDuration : MaxSaveDuration;
+
     /// <summary><c>sprk_payload</c>'s maximum length. A longer value makes Dataverse refuse the create.</summary>
     internal const int PayloadMaxLength = 50_000;
 
@@ -302,8 +314,9 @@ public class OfficeJobStatusService
     /// result artifact, because none was ever stored.</item>
     /// <item><b>The creator</b> is the OID the save authenticated (in the view). A row without one falls back to task
     /// 067's <c>sprk_initiatedby</c> join. A row with neither has no creator, and ownership checks refuse it.</item>
-    /// <item><b>Abandoned</b>: a non-terminal job older than <see cref="MaxSaveDuration"/> belongs to a request that no
-    /// longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs.</item>
+    /// <item><b>Abandoned</b>: a non-terminal job older than <see cref="MaxDurationFor"/> (<see cref="MaxSaveDuration"/> for a save,
+    /// <see cref="MaxProfileDuration"/> for a Generate Profile request) belongs to a request that no longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs. Its message
+    /// names the job's own kind (<see cref="AbandonedMessage"/>): a save, or a Generate Profile request.</item>
     /// </list>
     /// </remarks>
     internal static JobStatusResponse ToEffectiveView(ProcessingJobRecord row, DateTimeOffset now)
@@ -327,7 +340,7 @@ public class OfficeJobStatusService
             view = WithAttachmentsAddOutcome(view, row);
         }
 
-        if (view.Status is JobStatus.Queued or JobStatus.Running && now - createdAt > MaxSaveDuration)
+        if (view.Status is JobStatus.Queued or JobStatus.Running && now - createdAt > MaxDurationFor(view.JobType))
         {
             return view with
             {
@@ -336,7 +349,7 @@ public class OfficeJobStatusService
                 Error = new JobError
                 {
                     Code = "OFFICE_INTERNAL",
-                    Message = "This save did not finish. Check whether the document was saved, then try again.",
+                    Message = AbandonedMessage(view.JobType),
                     Retryable = true,
                 },
             };
@@ -344,6 +357,14 @@ public class OfficeJobStatusService
 
         return view;
     }
+
+    /// <summary>
+    /// What an abandoned job's row says (issue #3136). A save's text is unchanged; a Generate Profile request (<see cref="JobType.AiProcessing"/>)
+    /// has no document to check, so it must not claim a save.
+    /// </summary>
+    internal static string AbandonedMessage(JobType jobType) => jobType == JobType.AiProcessing
+        ? "This profile request did not finish. Try again."
+        : "This save did not finish. Check whether the document was saved, then try again.";
 
     /// <summary>
     /// Task 141 review (F2): an attachments add's job (task 138 and 141) is recorded Completed by the SAVE when it queues the

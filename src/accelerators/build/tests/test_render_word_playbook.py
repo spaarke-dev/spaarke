@@ -16,7 +16,7 @@ import build_accelerator  # noqa: E402
 import playbook_parse  # noqa: E402
 import render_word_playbook as rw  # noqa: E402
 
-BASELINE = os.path.join(ROOT, "practices", "nda", "positions", "baseline-mutual.md")
+BASELINE = os.path.join(ROOT, "practices", "nda", "positions", "Spaarke NDA \u2013 Mutual v1.2.md")  # the skills' baseline too
 
 
 class WordTableTests(unittest.TestCase):
@@ -53,12 +53,12 @@ class WordTableTests(unittest.TestCase):
         self.assertNotIn("MUST", "".join(p.text for p in d.paragraphs))  # no run-rule narrative (backlog 3-5)
 
     def test_name_scope_and_example_text(self):
-        self.assertEqual(rw.word_name(self.pb), "NDA - Mutual (Spaarke baseline) v0.1.0")
+        self.assertEqual(rw.word_name(self.pb), "Spaarke NDA \u2013 Mutual v1.2")
         self.assertEqual(rw.word_name({"title": "Acme NDA – Mutual v1.1", "meta": {"version": "1.1"}}),
                          "Acme NDA – Mutual v1.1")
         scope = rw.scope_paragraph(self.pb)
-        self.assertTrue(scope.startswith("These are balanced positions"))
-        self.assertIn("Side: mutual (apply every position to both parties)", scope)
+        self.assertTrue(scope.startswith("Scope. Agreement family: non-disclosure agreement"))
+        self.assertIn("Represented side: mutual (apply every position to both parties)", scope)
         self.assertEqual(rw.example_text(", or that a reasonable person"), "…or that a reasonable person")
         self.assertEqual(rw.example_text("Each party is responsible"), "Each party is responsible")
         self.assertEqual(rw.example_text(None), "")
@@ -134,7 +134,7 @@ class WordTableTests(unittest.TestCase):
         self.assertEqual(heads[0], f"1. {title} ({first['id']})")
         body = [p.text for p in d.paragraphs if p.text.strip()]
         self.assertEqual([p.style.name for p in d.paragraphs[:2]], ["Title", "Normal"])
-        self.assertTrue(body[1].startswith("Version 0.1.0"), body[1])
+        self.assertTrue(body[1].startswith("Version 1.2"), body[1])
         self.assertIn(f"Instructions: {first['preferred']}", body)
 
     def test_readable_copy_lists_only_the_fields_a_topic_has(self):
@@ -173,8 +173,8 @@ class WordTableTests(unittest.TestCase):
         self.assertTrue(rw.check_readable(table_layout, self.pb, self.cat))  # the four-column copy is not readable
 
     def test_parser_keeps_the_introduction(self):
-        self.assertTrue(self.pb["intro"].startswith("These are balanced positions for a mutual NDA"))
-        self.assertTrue(self.pb["intro"].endswith("reported as silent."))
+        self.assertTrue(self.pb["intro"].startswith("Scope. Agreement family: non-disclosure agreement"))
+        self.assertTrue(self.pb["intro"].endswith("employee confidentiality agreements."))
 
 
 if __name__ == "__main__":

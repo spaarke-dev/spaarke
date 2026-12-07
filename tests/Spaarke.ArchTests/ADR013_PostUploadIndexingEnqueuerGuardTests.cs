@@ -18,7 +18,9 @@ namespace Spaarke.ArchTests;
 /// their outermost type. <b>Limit:</b> a type chosen at run time (reflection by name) is beyond a static scan.</para>
 /// <para><b>Ratchet.</b> <see cref="Baseline"/> lists the types that depended on the enqueuer before this guard, each with a reason.
 /// A NEW dependency fails; a baseline entry that no longer depends on it fails as STALE (remove it: the list only shrinks).
-/// <c>EmailDocumentFilingMirror</c> is not in it: task 154 moved it onto the facade.</para>
+/// <c>EmailDocumentFilingMirror</c> is not in it: task 154 moved it onto the facade. Nor are <c>ExternalProjectDataEndpoints</c> and
+/// <c>IntakeRequestSubmitService</c>: both moved onto <see cref="IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/> through the shared
+/// <c>PostUploadFollowUp</c> (spaarke-intake-pipeline-r1).</para>
 /// <para><b>Controls.</b> Must-fire: a type that takes the enqueuer by constructor, by a static method parameter, and through a
 /// scope's <c>GetRequiredService</c>. Must-not-fire: a type that takes the facade, and the facade's own implementation in
 /// <c>Services.Ai</c> (which does take the enqueuer, in the sanctioned zone).</para>
@@ -40,16 +42,12 @@ public class ADR013_PostUploadIndexingEnqueuerGuardTests
     {
         ["Sprk.Bff.Api.Api.Ai.AnalysisEndpoints"] =
             "AI API surface (Api/Ai): its post-analysis re-index takes the enqueuer as a handler parameter; move it into an AI facade method.",
-        ["Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints"] =
-            "External SPA upload endpoints enqueue the app-only index job for the BFF-written file as handler parameters; needs a facade method.",
         ["Sprk.Bff.Api.Services.Communication.CommunicationEnrichmentService"] =
             "Enrichment indexes a communication's documents through a per-operation scope (GetRequiredService), the Phase 1 enqueue pattern; needs a facade method.",
         ["Sprk.Bff.Api.Services.Communication.IncomingCommunicationProcessor"] =
             "Inbound email-to-document indexing, resolved from a per-operation scope (GetRequiredService); needs a facade method.",
         ["Sprk.Bff.Api.Services.Compose.ComposeService"] =
             "Compose save re-indexes the saved version (constructor-injected enqueuer, VersionDiscriminator per save); needs a facade method.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRequestSubmitService"] =
-            "Console intake (merged from master with FR-14 after this guard was written): passes the enqueuer, constructor-injected, to the shared document-create helper for the chat upload it turns into a request; needs a facade method.",
         ["Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker"] =
             "Office add-in finalize indexes the MI-written file, resolved from a per-operation scope (GetRequiredService); needs a facade method.",
     };

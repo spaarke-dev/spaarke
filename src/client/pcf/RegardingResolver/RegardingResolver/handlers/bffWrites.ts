@@ -6,34 +6,12 @@
  *   `PATCH /api/v1/child-records/{table}/{id}`, `/api/v1/events/{id}/filing` or `/api/communications/{id}/filing`.
  * - `isSecureRoot`: whether a project / matter / work assignment is secure, read as the user through `context.webAPI`.
  *
- * MSAL is bootstrapped lazily through `@spaarke/auth` (config from the Dataverse environment variables), on the first
- * re-file; `initAuth` coalesces a duplicate init for the same client id.
+ * MSAL is bootstrapped lazily through `@spaarke/auth`'s `ensureAuthFromRuntimeConfig` (config from the Dataverse
+ * environment variables), on the first re-file.
  */
 
-import { authenticatedFetch, initAuth, resolveRuntimeConfig } from '@spaarke/auth';
+import { authenticatedFetch, ensureAuthFromRuntimeConfig } from '@spaarke/auth';
 import { updateChildRecordViaBff } from '@spaarke/ui-components/dist/utils/adapters/bffChildWriteAdapter';
-
-let bffBaseUrlPromise: Promise<string> | null = null;
-
-function ensureBffBaseUrl(): Promise<string> {
-  if (!bffBaseUrlPromise) {
-    bffBaseUrlPromise = (async () => {
-      const config = await resolveRuntimeConfig();
-      await initAuth({
-        clientId: config.msalClientId,
-        bffBaseUrl: config.bffBaseUrl,
-        bffApiScope: config.bffOAuthScope,
-        tenantId: config.tenantId || undefined,
-        proactiveRefresh: true,
-      });
-      return config.bffBaseUrl;
-    })();
-    bffBaseUrlPromise.catch(() => {
-      bffBaseUrlPromise = null;
-    });
-  }
-  return bffBaseUrlPromise;
-}
 
 /** Re-files a saved child host through the BFF. Rejects with the server's message (nothing written). */
 export async function refileThroughBff(
@@ -41,7 +19,7 @@ export async function refileThroughBff(
   hostRecordId: string,
   payload: Record<string, unknown>
 ): Promise<void> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   await updateChildRecordViaBff(authenticatedFetch, bffBaseUrl, hostEntity, hostRecordId, payload);
 }
 

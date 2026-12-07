@@ -1,6 +1,6 @@
 # NDA behaviour cases (tenant)
 
-Pre-registered 2026-10-31. Run in Cowork after installing `spaarke-nda-mvp.zip`. Record each run in
+Pre-registered 2026-10-31. Run in Cowork after installing `spaarke-nda.zip`. Record each run in
 `projects/spaarke-legal-ai-accelerator-r1/notes/mvp-nda/run-log.md` (test id in brackets).
 Corpus: `evals/corpus/` (synthetic) plus, in the tenant only, the POC RPX NDA and a Common Paper
 Mutual NDA from the owner's OneDrive. Expected issues by topic: `evals/expected/`.

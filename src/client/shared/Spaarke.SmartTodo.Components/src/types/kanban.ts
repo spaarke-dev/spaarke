@@ -56,7 +56,7 @@ export interface IKanbanTodoLike {
  * Card-side superset of `IKanbanTodoLike` — adds the fields the hoisted
  * `<KanbanCard>` renders (title, status/state, assigned-to display name).
  *
- * Both the Code Page's `ITodo` (`src/solutions/SmartTodo/src/types/entities.ts`)
+ * Both the package's `ITodo` (`./entities.ts`, used by the Code Page too)
  * and the widget's `ITodoRecord` (`./todo.ts`) are structural supertypes of
  * this contract — the card consumes them without any transform.
  *

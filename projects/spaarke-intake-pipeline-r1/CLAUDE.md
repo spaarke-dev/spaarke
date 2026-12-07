@@ -81,7 +81,7 @@ All dated 2026-11-25; rationale in `design.md` §13/§10.1, `spec.md` "Owner Cla
 - Q3: Python engines in a Container Apps Job; the C# port and ComposeShadowPatchEngine were rejected.
 - Q4: invoices in Phase 3, only after eBilling UAT sign-off.
 - Q5: the sending identity is the shared legal mailbox.
-- Q6: the NDA standard is the accelerator's, consumed pinned at v1.2. Counsel ratification gates customer rollout.
+- Q6: the NDA standard is the accelerator's, consumed pinned at v1.2. Counsel ratification gates customer rollout. **Superseded 2026-12-06:** move the pin to "Spaarke NDA – Mutual v1.3" after the accelerator's content PR merges, aligning every resource (embedded file, stamp, tests, fixtures, prompt, dev Action, docs); mutual-only for r1 (`notes/decisions.md`).
 - Q7: intake mailboxes, plus suggest-only Job B at other mailboxes.
 
 **Scope and workflow (spec interview)**

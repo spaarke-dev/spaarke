@@ -2,6 +2,8 @@
 
 Usage: C:\\Python313\\python.exe run_local_e2e.py ENGINES_DIR OUT_DIR
 
+ENGINES_DIR is a built skill's scripts/ folder: the model-language step (playbook_parse.py --check-plan) reads the
+skill's references/baseline-mutual.md and references/topics.json next to it.
 Runs the same scripts and flags as spaarke-nda-review's SKILL.md steps 3, 5, 6 and 7 (copied by hand; the
 build's cli-drift gate checks that every flag SKILL.md uses exists in the script), on:
   nda-01 (clean source), nda-02 (counterparty tracked changes + comment), nda-03 (injection line,
@@ -53,8 +55,12 @@ def main(argv):
         internal = os.path.join(out, f"{stem} - Redline with Comments (internal).docx")
         external = os.path.join(out, f"{stem} - Redline.docx")
         clean = os.path.join(out, f"{stem} - Clean Revised.docx")
+        refs = os.path.join(os.path.dirname(os.path.abspath(engines)), "references")
         steps = [
             ("segment", "segment_clauses.py", [src]),
+            ("wording", "playbook_parse.py", [os.path.join(refs, "baseline-mutual.md"), "--topics",
+                                              os.path.join(refs, "topics.json"), "--side", "mutual",
+                                              "--check-plan", plan_path]),
             ("dry-run", "ooxml_redline.py", [plan_path, src, red, "--dry-run"]),
             ("redline", "ooxml_redline.py", [plan_path, src, red, "--external", external, "--clean", clean]),
             ("summary", "summary_table.py", [plan_path, red, "--out", internal,
@@ -65,6 +71,10 @@ def main(argv):
             rc, so, se = sh(engines, script, *args)
             ok = rc == 0
             detail = so.strip()[-400:] if label != "segment" else f"{len(json.loads(so)['sections'])} sections"
+            if label == "wording" and so.strip():
+                res = json.loads(so)
+                detail = (f"checked {res['checked']}, violations {len(res['violations'])}, "
+                          f"warnings {len(res['warnings'])}, unchecked {len(res['unchecked'])}")
             if label == "check":
                 res = json.loads(so)
                 detail = ", ".join(f"{c['name']}={'ok' if c['ok'] else 'FAIL: ' + c['detail']}" for c in res["checks"])
