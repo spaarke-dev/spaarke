@@ -28,6 +28,7 @@ import type {
   SearchState,
 } from '../types';
 import type { SearchRequestFragment } from '../services/targetEntityNormalize';
+import { accessNoticeOf, isAccessCheckUnavailable, warningCodesOf, type AccessNotice } from '../utils/accessNotice';
 
 /** Number of results fetched per page */
 const PAGE_SIZE = 20;
@@ -47,6 +48,11 @@ export interface UseRecordSearchReturn {
   searchState: SearchState;
   /** Whether more results can be loaded via loadMore() */
   hasMore: boolean;
+  /**
+   * Set when the server could not confirm which records the user may open (#3528): `unavailable` for an empty page,
+   * `partial` when some rows may be withheld. Read from `metadata.warnings`, which the server may not send yet.
+   */
+  accessNotice: AccessNotice | null;
   /** User-friendly error message when searchState is "error", otherwise null */
   errorMessage: string | null;
   /** Search execution duration in milliseconds, or null if no search has completed */
@@ -182,6 +188,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
   const [totalCount, setTotalCount] = useState(0);
   const [searchState, setSearchState] = useState<SearchState>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   const [searchTime, setSearchTime] = useState<number | null>(null);
 
   // --- Refs (stable across renders, used by loadMore) ---
@@ -230,6 +237,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
       setResults([]);
       setTotalCount(0);
       setErrorMessage(null);
+      setAccessNotice(null);
       setSearchTime(null);
       setSearchState('loading');
 
@@ -260,6 +268,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
           // If this request was cancelled, discard the result
           if (controller.signal.aborted) return;
 
+          setAccessNotice(accessNoticeOf(warningCodesOf(response.metadata?.warnings), response.results.length));
           setResults(response.results);
           setTotalCount(response.metadata.totalCount);
           setSearchTime(response.metadata.searchTime);
@@ -268,6 +277,13 @@ export function useRecordSearch(): UseRecordSearchReturn {
         .catch((err: unknown) => {
           // If this request was cancelled, do not surface the error
           if (controller.signal.aborted) return;
+
+          // #3528: the server could not check which records the user may open: say so, offer a retry.
+          if (isAccessCheckUnavailable(err)) {
+            setAccessNotice('unavailable');
+            setSearchState('success');
+            return;
+          }
 
           setErrorMessage(extractErrorMessage(err));
           setSearchState('error');
@@ -321,12 +337,25 @@ export function useRecordSearch(): UseRecordSearchReturn {
       .then((response: RecordSearchResponse) => {
         if (controller.signal.aborted) return;
 
+        const loaded = results.length + response.results.length;
+        setAccessNotice(prev =>
+          prev === 'partial' ? prev : accessNoticeOf(warningCodesOf(response.metadata?.warnings), loaded)
+        );
         setResults(prev => [...prev, ...response.results]);
         setTotalCount(response.metadata.totalCount);
         setSearchState('success');
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
+
+        // #3528: the check for a further page could not run. Keep what is shown, say some may be missing, and load no
+        // more (a total at what is loaded ends the paging).
+        if (isAccessCheckUnavailable(err)) {
+          setAccessNotice('partial');
+          setTotalCount(results.length);
+          setSearchState('success');
+          return;
+        }
 
         setErrorMessage(extractErrorMessage(err));
         setSearchState('error');
@@ -349,6 +378,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
     setTotalCount(0);
     setSearchState('idle');
     setErrorMessage(null);
+    setAccessNotice(null);
     setSearchTime(null);
   }, []);
 
@@ -357,6 +387,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
     totalCount,
     searchState,
     hasMore,
+    accessNotice,
     errorMessage,
     searchTime,
     search,
