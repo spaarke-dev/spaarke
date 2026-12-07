@@ -2757,9 +2757,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// re-file core, re-aligned up to a bound, and an unfinished result answered <see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>
     /// with the retry marker on the communication. Before the change is written, a caller's Read and AppendTo on every record the
     /// documents would be filed to is confirmed (review M5); a "no" refuses with nothing written
-    /// (<see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>). A change to non-parent regarding lookups only (a contact, an
-    /// organization, an account), a thread join, and every other table run no mirror: a document's own re-file never re-enters it
-    /// (review N2).
+    /// (<see cref="RecordOwnerResolution.MirrorTargetUnavailable"/>). Task 158 part 3 (owner 2026-12-06, option A): a change that
+    /// sets or clears only regarding lookups that are no ownership parent (a contact, an organization, an account) runs the same
+    /// session around its write. A change that moves none of the communication's regarding lookups (a thread join, a cleared column
+    /// that is no lookup) and every other table run no mirror: a document's own re-file never re-enters it (review N2).
     /// </remarks>
     public async Task<RecordOwnerResolution> ReparentAsync(
         RecordReparent request, Func<CancellationToken, Task> applyChange, CancellationToken ct)
@@ -3016,6 +3017,69 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                     && (link.Value?.Id ?? Guid.Empty) != Held(row, link.Key));
         }
 
+        // spaarkeai-word-add-in-r1 task 158 part 3 (gap 2): a typed regarding lookup of the communication (RegardingFieldMap, the
+        // lookups the email-document mirror reads; from ParentChanges or RegardingLinksSet, one that files under no ownership parent
+        // included) set, moved or cleared. A value equal to the one the row holds, or a clear of a column the row does not hold,
+        // moves nothing.
+        static bool MovesARegardingLookup(RecordReparent change, Entity row)
+        {
+            static Guid Held(Entity on, string column) =>
+                on.GetAttributeValue<EntityReference>(
+                    Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(column))?.Id ?? Guid.Empty;
+
+            return change.ParentChanges.Any(link =>
+                       RecordReparent.IsRegardingColumn(link.Key) && (link.Value?.Id ?? Guid.Empty) != Held(row, link.Key))
+                   || change.RegardingLinksSet.Any(link =>
+                       RecordReparent.IsRegardingColumn(link.Key) && link.Value.Id != Held(row, link.Key));
+        }
+
+        // Task 154 (option B): the mirror runs when the change moves one of the row's own ownership-parent lookups. Task 158 part 3
+        // (gap 2; owner 2026-12-06, option A): and when it sets or clears a regarding lookup that is no ownership parent (an
+        // organization, a contact), which the resolver writes as a change that sets no parent — a filing PATCH that clears the
+        // organization reaches only this method. One session per write: such a change is never also a plain write
+        // (OwnedChildWrite.PlainUpdateAsync runs only when no change reaches this method). A change that moves none of C's filing
+        // runs no session, so its outcome is as before.
+        var mirrors = mirror is not null && (movesAnOwnParentLookup || MovesARegardingLookup(request, current));
+
+        // Task 154 (review M5) — the last check before the change is written — and review F2 / uac-r2 gate K1 around the write. A
+        // caller changing a communication's filing must hold Read and AppendTo on every record its email documents would be filed
+        // to; a "no" refuses with nothing written (the communication included). Attempted is set BEFORE the write, so a write that
+        // commits and then throws still aligns C's email documents (ReparentAsync's catch); written is set after it returns. A write
+        // the caller's own change was refused for (or that wrote nothing) clears attempted again, so nothing is aligned or marked.
+        // Returns the mirror's refusal (nothing written), or null once the change is written.
+        async Task<RecordOwnerResolution?> WriteChangeAsync()
+        {
+            if (mirrors && await mirror!.RefuseBeforeWriteAsync(current!, ct).ConfigureAwait(false) is { } mirrorRefusal)
+            {
+                _logger.LogWarning(
+                    "Refusing to re-file {Entity} {RecordId}: {Reason} ({Code}). The change was NOT written.",
+                    request.EntityLogicalName, request.RecordId, mirrorRefusal.Reason, mirrorRefusal.RefusalCode);
+                return mirrorRefusal;
+            }
+
+            if (mirrors)
+            {
+                mirror!.ParentMoveAttempted = true;
+            }
+
+            try
+            {
+                await applyChange(ct).ConfigureAwait(false);
+            }
+            catch (Exception refused) when (mirrors && OwnedChildWrite.IsCallerChangeNotWritten(refused))
+            {
+                mirror!.ParentMoveAttempted = false;
+                throw;
+            }
+
+            if (mirrors)
+            {
+                mirror!.ParentMoveWritten = true;
+            }
+
+            return null;
+        }
+
         if (!changesAParent)
         {
             // Nothing the row is filed under changes, so its owner does not either: write the change and decide nothing
@@ -3063,7 +3127,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 if (answer.DirectUnfile is not null)
                 {
                     // The message returns to the Direct team: the writer moves it and runs the step after a re-file.
-                    await applyChange(ct).ConfigureAwait(false);
+                    if (await WriteChangeAsync().ConfigureAwait(false) is { } directMirrorRefusal)
+                        return directMirrorRefusal;
                     return answer with { ParentsUnchanged = false };
                 }
 
@@ -3083,7 +3148,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                     {
                         Unfiled = regardingOnlyUnfiledFrom,
                     };
-                    await applyChange(ct).ConfigureAwait(false);
+                    if (await WriteChangeAsync().ConfigureAwait(false) is { } ownedMirrorRefusal)
+                        return ownedMirrorRefusal;
                     try
                     {
                         var (settledOwner, _) = await SettleOwnerAsync(
@@ -3104,7 +3170,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 }
             }
 
-            await applyChange(ct).ConfigureAwait(false);
+            if (await WriteChangeAsync().ConfigureAwait(false) is { } unchangedMirrorRefusal)
+                return unchangedMirrorRefusal;
             return unchanged with { ParentsUnchanged = !movesALineageLookup };
         }
 
@@ -3236,38 +3303,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             Unfiled = unfiledFrom,
         };
 
-        // Task 154 (review M5): the last check before the change is written. A caller re-filing a communication must hold Read
-        // and AppendTo on every record its email documents would be filed to; a "no" refuses with nothing written (the
-        // communication included).
-        var mirrors = mirror is not null && movesAnOwnParentLookup;
-        if (mirrors && await mirror!.RefuseBeforeWriteAsync(current, ct).ConfigureAwait(false) is { } mirrorRefusal)
+        // Task 154 (review M5): the last check before the change is written, then the write (WriteChangeAsync).
+        if (await WriteChangeAsync().ConfigureAwait(false) is { } mirrorRefusal)
         {
-            _logger.LogWarning(
-                "Refusing to re-file {Entity} {RecordId}: {Reason} ({Code}). The change was NOT written.",
-                request.EntityLogicalName, request.RecordId, mirrorRefusal.Reason, mirrorRefusal.RefusalCode);
             return mirrorRefusal;
-        }
-
-        // Review F2 (task 154): attempted is set BEFORE the write, so a write that commits and then throws still aligns C's email
-        // documents (ReparentAsync's catch); written is set after it returns. Uac-r2 gate K1: a write the caller's own change was
-        // refused for (or that wrote nothing) clears it again, so nothing of C's documents is aligned or marked.
-        if (mirrors)
-        {
-            mirror!.ParentMoveAttempted = true;
-        }
-
-        try
-        {
-            await applyChange(ct).ConfigureAwait(false);
-        }
-        catch (Exception refused) when (mirrors && OwnedChildWrite.IsCallerChangeNotWritten(refused))
-        {
-            mirror!.ParentMoveAttempted = false;
-            throw;
-        }
-        if (mirrors)
-        {
-            mirror!.ParentMoveWritten = true;
         }
 
         if (!resolution.IsOwned)

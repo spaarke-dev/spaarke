@@ -802,10 +802,11 @@ public sealed class EmailDocumentFilingMirrorTests
     }
 
     [Fact]
-    public async Task AChangeThatMovesNoOwnParentLookup_RunsNoMirror_EvenWithItsDocumentsMisaligned()
+    public async Task AChangeThatSetsOnlyANonParentRegardingLookup_RunsTheMirror_AndAlignsItsDocuments()
     {
-        // Owner 2026-12-05, option B: the mirror runs only after a move of the communication's own ownership-parent lookups. An
-        // organization link files nothing (no ownership parent), so the documents wait for task 158's pass.
+        // Owner 2026-12-06, option A (task 158 part 3; supersedes the 2026-12-05 option B this case first pinned): a change that
+        // reaches the resolver and sets only a regarding lookup that is no ownership parent (an organization) runs the same
+        // session as a parent move — the person's rights are asked before the write and the documents that follow C are aligned.
         var rig = new Rig().StandardDocuments();
 
         var answer = await rig.RefileAsync(new RecordReparent
@@ -823,10 +824,11 @@ public sealed class EmailDocumentFilingMirrorTests
 
         answer.IsRefused.Should().BeFalse(answer.Reason);
         Held(rig.CommunicationRow, "sprk_regardingorganization").Should().Be(Organization, "the change itself was written");
-        rig.DocumentListings.Should().BeEmpty("no mirror ran: its documents were not even listed");
-        rig.DocumentWrites.Should().BeEmpty();
-        rig.RightsAsked.Should().BeEmpty();
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        rig.DocumentListings.Should().NotBeEmpty("the mirror ran: its documents were listed");
+        rig.RightsAsked.Should().NotBeEmpty("the person's rights were asked before the write");
         Held(rig.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+        Held(rig.Row(Eml), "sprk_relatedorganization").Should().Be(Organization, "the .eml follows C");
     }
 
     [Fact]
