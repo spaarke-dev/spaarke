@@ -1,3 +1,5 @@
+> **Portfolio**: GitHub Issue [#3911](https://github.com/spaarke-dev/spaarke/issues/3911) · Epic: [#1300](https://github.com/spaarke-dev/spaarke/issues/1300) · Status: Active (initialized; execution not started) · [Portfolio board view](https://github.com/users/spaarke-dev/projects/2)
+
 # Spaarke Data Onboarding R1
 
 > **Last Updated**: 2026-12-07
