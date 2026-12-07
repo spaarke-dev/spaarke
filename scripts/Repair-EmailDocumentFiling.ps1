@@ -40,6 +40,8 @@
         is confirmed with `APPLY <first 12 characters of the commit>` (-ConfirmApply, or typed at the prompt); the owner's
         Apply go is for that exact commit. Before any call, -Apply is refused when:
           - the script has local changes against the commit (the commit would not name the script that runs);
+          - the checkout is not clean anywhere (`git -C <root> status --porcelain` lists a change or an untracked file, or
+            cannot be read);
           - the commit is not on origin/master (`git -C <root> fetch origin master --quiet`, then
             `git -C <root> merge-base --is-ancestor <commit> origin/master`);
           - origin/master cannot be fetched or the check cannot be made (fail closed).
@@ -147,7 +149,11 @@ function Get-ScriptIdentity([string] $Root) {
     if ($LASTEXITCODE -ne 0 -or $blob -notmatch '^[0-9a-f]{40}$') { $blob = $null }
     $changes = & git -C $Root status --porcelain -- $PSCommandPath 2>$null
     $modified = ($LASTEXITCODE -ne 0) -or [bool]$changes
-    return [pscustomobject]@{ Commit = $commit; BlobSha = $blob; Modified = $modified }
+    # Task 158 round 6 (item 5, uac-r2 condition n): -Apply needs the WHOLE checkout clean, not only this file — any tracked change
+    # or untracked file anywhere in it (git status --porcelain not empty), or a status that cannot be read, is not clean.
+    $anywhere = & git -C $Root status --porcelain 2>$null
+    $dirty = ($LASTEXITCODE -ne 0) -or [bool]$anywhere
+    return [pscustomobject]@{ Commit = $commit; BlobSha = $blob; Modified = $modified; Dirty = $dirty }
 }
 
 function Get-BffToken {
@@ -414,6 +420,9 @@ Write-Host "Mode: $mode"
 if ($Apply) {
     if ($identity.Modified) {
         throw "Apply refused: the script has local changes against commit $($identity.Commit), so that commit does not name it. Run from a clean checkout of the deployed commit. Nothing was sent."
+    }
+    if ($identity.Dirty) {
+        throw "Apply refused: the checkout at '$repoRoot' is not clean (git status --porcelain lists changes or untracked files, or could not be read), so commit $($identity.Commit) does not name what runs. Run from a clean checkout of the deployed commit. Nothing was sent."
     }
     Assert-CommitOnOriginMaster $repoRoot $identity.Commit
     $expected = "APPLY $($identity.Commit.Substring(0, 12))"

@@ -284,6 +284,44 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             $global:RepairGitAsked.Count | Should -Be 0 -Because 'report mode makes no origin check'
         }
 
+        It 'refuses -Apply from a checkout with a change elsewhere (an untracked file, or a modified tracked file), before any call (round 6 item 5)' {
+            # uac-r2 condition n: the WHOLE checkout must be clean, not only the script file.
+            $copy = New-ScriptCopy -InACheckout
+            $root = Split-Path (Split-Path $copy -Parent) -Parent
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+            Set-Content -LiteralPath (Join-Path $root 'notes.txt') -Value 'untracked'
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy } |
+                Should -Throw '*is not clean*'
+            $global:RepairCalls.Count | Should -Be 0
+
+            # A tracked file elsewhere, committed and then changed (the script itself untouched).
+            & git -C $root add -A 2>&1 | Out-Null
+            & git -C $root -c user.name=pester -c user.email= -c commit.gpgsign=false commit -q -m 'notes' 2>&1 | Out-Null
+            $commit = ([string](& git -C $root rev-parse HEAD)).Trim()
+            Add-Content -LiteralPath (Join-Path $root 'notes.txt') -Value 'changed'
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($commit.Substring(0, 12))" } $copy } |
+                Should -Throw '*is not clean*'
+            $global:RepairCalls.Count | Should -Be 0
+            @($global:RepairGitAsked | Where-Object { $_ -like '*fetch*' }).Count | Should -Be 0 -Because 'refused before the origin check'
+        }
+
+        It '-Apply from a clean checkout holding other committed files, on origin/master, proceeds (round 6 item 5, must-not-fire)' {
+            $copy = New-ScriptCopy -InACheckout
+            $root = Split-Path (Split-Path $copy -Parent) -Parent
+            Set-Content -LiteralPath (Join-Path $root 'notes.txt') -Value 'committed'
+            & git -C $root add -A 2>&1 | Out-Null
+            & git -C $root -c user.name=pester -c user.email= -c commit.gpgsign=false commit -q -m 'notes' 2>&1 | Out-Null
+            $commit = ([string](& git -C $root rev-parse HEAD)).Trim()
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($commit.Substring(0, 12))" } $copy | Out-Null
+
+            @($global:RepairCalls | Where-Object Method -eq 'Post').Count | Should -Be 1
+            @($global:RepairGitAsked | Where-Object { $_ -like "*merge-base --is-ancestor $commit origin/master" }).Count | Should -Be 1
+        }
+
         It 'refuses -Apply when the script has local changes against the commit, before any call' {
             $copy = New-ScriptCopy -InACheckout
             Add-Content -LiteralPath $copy -Value '# a local change'
