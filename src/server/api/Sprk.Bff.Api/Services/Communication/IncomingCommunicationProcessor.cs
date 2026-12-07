@@ -1365,9 +1365,10 @@ public sealed class IncomingCommunicationProcessor
                         [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
                         ["sprk_graphdriveid"] = driveId,
                     };
-                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication
+                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication (kept when it is not filed below)
 
-                    attachmentDocumentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                    // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+                    attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);
 
                     _logger.LogInformation(
                         "Created sprk_document for inbound attachment | DocumentId: {DocumentId}, FileName: {FileName}, CommunicationId: {CommunicationId}",
@@ -1529,7 +1530,7 @@ public sealed class IncomingCommunicationProcessor
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
     /// Follows the same pattern as CommunicationService.ArchiveToSpeAsync.
     /// </summary>
-    private async Task ArchiveEmlAsync(
+    internal async Task ArchiveEmlAsync(
         Message message, string mailboxEmail, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1569,7 +1570,8 @@ public sealed class IncomingCommunicationProcessor
         // Create sprk_document record linking to the archived file
         var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, fileHandle?.Id, driveId, owner);
 
-        var documentId = await _genericEntityService.CreateAsync(document, ct);
+        // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+        var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, " +
@@ -1593,6 +1595,26 @@ public sealed class IncomingCommunicationProcessor
             }
             await EnqueueRagIndexingAsync(driveId, fileHandle.Id, documentId, emlResult.FileName, communicationId, parentEntity, ct);
         }
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 4b (uac-r2 create-path conditions 1-6, Q1/Q2): an inbound email document — an
+    /// attachment (step 5) or the archived <c>.eml</c> (step 6) — is created through THE create-time helper
+    /// (<see cref="EmailDocumentFilingMirror.CreateFiling"/>), which reads C as steps 4 and 4.5 left it: a Resolved email's
+    /// document is created filed like it (filing, the resolver's owner for the document and its Access Permission in the one
+    /// create); otherwise it is created as built (owned like C), and an undecidable filing marks C for the retry. App-only, no
+    /// person. Never throws for the filing; only the create itself can.
+    /// </summary>
+    private async Task<Guid> CreateEmailDocumentAsync(
+        IServiceScope scope, DataverseEntity document, Guid communicationId, CancellationToken ct)
+    {
+        var filing = new EmailDocumentFilingMirror.CreateFiling(
+            _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
+            _genericEntityService, _logger);
+        var result = await filing.CreateAsync(
+            document, communicationId, current: null, requestedBy: null,
+            (row, token) => _genericEntityService.CreateAsync(row, token), ct).ConfigureAwait(false);
+        return result.DocumentId;
     }
 
     /// <summary>

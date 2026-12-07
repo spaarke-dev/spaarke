@@ -102,6 +102,8 @@ public class InboundIngestionCreatorsGuardTests
         (IncomingProcessorFile, "sprk_communication rows", CommunicationLiteral, 1),
         (IncomingProcessorFile, "sprk_document rows", DocumentLiteral, 2),
         (IncomingProcessorFile, "sprk_communicationattachment rows", AttachmentRowLiteral, 1),
+        // Task 158 round 4b: the attachment row's create, plus the two document creates (attachment and .eml) now made once, in
+        // CreateEmailDocumentAsync, through the create-filing helper (its CreateAsync call and the plain create it is handed).
         (IncomingProcessorFile, "generic creates", GenericCreateCall, 3),
         (IncomingProcessorFile, "race-proof creates", RaceProofCall, 1),
         (UploadCaptureFile, "sprk_communication rows", CommunicationLiteral, 1),
@@ -338,7 +340,7 @@ public class InboundIngestionCreatorsGuardTests
     internal static IReadOnlyList<string> CarriedOwnerViolations(string code)
     {
         var violations = new List<string>();
-        violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentDoc, owner)", "CreateAsync(attachmentDoc,"));
+        violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentDoc, owner)", "CreateEmailDocumentAsync(scope, attachmentDoc,"));
         violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentRecord, owner)", "CreateAsync(attachmentRecord,"));
         violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(document, owner)", "return document;"));
         if (!Regex.IsMatch(code, @"ArchivedEmlDocument\(\s*message\s*,[^;]*\bowner\)\s*;"))
@@ -640,6 +642,8 @@ public class InboundIngestionCreatorsGuardTests
         { IncomingProcessorFile, "ApplyOwner(attachmentRecord, owner); // task 146 — owned like its communication", "// dropped", "ApplyOwner(attachmentRecord, owner)" },
         { IncomingProcessorFile, "ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication", "var again = await _ownership.ResolveOwnerAsync(null!, ct); ApplyOwner(attachmentDoc, again);", "calls ResolveOwnerAsync 2 times" },
         { IncomingProcessorFile, "ApplyOwner(document, owner); // task 146 — owned like its communication", "// dropped", "ApplyOwner(document, owner)" },
+        // Task 158 round 4b: the attachment document is created through the create-filing helper, not a plain create.
+        { IncomingProcessorFile, "attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);", "attachmentDocumentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);", "CreateEmailDocumentAsync(scope, attachmentDoc," },
         { IncomingProcessorFile, "await ArchiveEmlAsync(message, mailboxEmail, communicationId, owner, ct);", "await ArchiveEmlAsync(message, mailboxEmail, communicationId, default!, ct);", "archives the .eml without" },
         // Principal: an inbound sender never becomes a requester.
         { IncomingProcessorFile, "communication[\"sprk_cc\"] = string.Join(\"; \", ccRecipients);", "communication[\"sprk_cc\"] = string.Join(\"; \", ccRecipients); var q = new Ctx { RequestedBy = Requester.Of(message.From) };", "names RequestedBy" },
@@ -703,7 +707,7 @@ public class InboundIngestionCreatorsGuardTests
     public void ClosedSetCreateCounts_FireOnAnExtraCreate()
     {
         var source = Read(IncomingProcessorFile);
-        var from = "var documentId = await _genericEntityService.CreateAsync(document, ct);";
+        var from = "var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);";
         Assert.True(source.Contains(from, StringComparison.Ordinal), "control is vacuous");
         var mutated = source.Replace(from, from + " var extra = await _genericEntityService.CreateAsync(document, ct);", StringComparison.Ordinal);
 
