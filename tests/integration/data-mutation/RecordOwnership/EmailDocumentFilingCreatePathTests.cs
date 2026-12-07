@@ -874,6 +874,38 @@ public sealed class EmailDocumentFilingCreatePathTests
         Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matter")]
+    [InlineData("sprk_project", "sprk_project")]
+    public async Task Round5e_Item5a_ACopyOfASecureSource_CreatedWhileCIsNotResolved_ThenCConfirmedDuringTheCreate_GetsNoEntry_AndStaysAsBuilt(
+        string column, string table)
+    {
+        // Round 5e item 5(a), pins behaviour (passes before): the plan sees C not Resolved (NotYetConfirmed, decided before the
+        // stamped check), C is confirmed during the create, and the one look after the create reads the document as stamped with
+        // its secure record: DocumentAlreadyFiled, so no "unfiled at create" entry, and the copy stays on its secure record.
+        var world = World(AssociationStatusCodes.Suggested);
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => SetStatus(world, AssociationStatusCodes.Resolved));
+        var secure = new EntityReference(table, table == "sprk_matter" ? SecureMatter : SecureProject);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(
+            SecureSourceCopyRow(column, secure), CommunicationId, null, null, CancellationToken.None);
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed, "C was not Resolved for the plan");
+        world.MarkerWrites.Should().BeEmpty("no entry: the document is already filed (DocumentAlreadyFiled)");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        world.MirrorLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning && e.Message.Contains(NewAttachment.ToString()),
+            "no entry, so no 'marked' Warning, and no Error or Critical");
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned, "nothing is marked");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "never written");
+        Held(world.Row(NewAttachment), column).Should().Be(secure.Id, "stays as built, on its secure record");
+        Held(world.Row(NewAttachment), table == "sprk_matter" ? "sprk_relatedproject" : "sprk_matter").Should().BeNull("C's filing never added");
+    }
+
     [Fact]
     public async Task Item1_CConfirmedThenReFiledBeforeTheRetry_TheEntryIsVoid_AndTheDocumentIsNotMovedByIt()
     {
