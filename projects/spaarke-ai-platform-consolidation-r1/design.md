@@ -203,7 +203,23 @@ Each move: an inventory of the playbooks that caller runs (#3661 seed and dev ro
 
 ### 5.6 Where the durable runs execute: BFF runner or Durable Task (decided 2026-12-06)
 
-> **Owner, 2026-12-06:** "Azure Durable Tasks will be in the rules engine project but it has not been spec'ed yet." So the durable host is **Azure Durable Task, owned by the rules engine project**, not a hand-rolled runner in the BFF. This project does not build a generalised BFF kernel (Phase 6 extraction is dropped). It writes the host-neutral durable-workflow contract (steps, inputs, waits, cancel, run record) from `IIntakeHarness`, keeps intake's runner as it is, and moves the node-engine callers that need durability only once the rules engine's Durable Task host exists. Callers that need no durability move in Phase 6 as planned. The spike in item 4 below becomes a joint task with the rules engine project once it is spec'd. The text below is the reasoning as written on 2026-12-04.
+> **Owner, 2026-12-06:** "Azure Durable Tasks will be in the rules engine project but it has not been spec'ed yet." So the durable host is **Azure Durable Task, owned by the rules engine project**, not a hand-rolled runner in the BFF. This project does not build a generalised BFF kernel (Phase 6 extraction is dropped). It writes the host-neutral durable-workflow contract (steps, inputs, waits, cancel, run record) from `IIntakeHarness`, keeps intake's runner as it is, and moves the node-engine callers that need durability only once the rules engine's Durable Task host exists. Callers that need no durability move in Phase 6 as planned. The spike in item 4 below becomes a joint task with the rules engine project once it is spec'd.
+>
+> **Owner, 2026-12-06 (refinement): two hosts, one contract.** The owner agreed that the BFF keeps running multi-step work where it is the most efficient place, and that the Durable Task service takes the high-volume and complex work. Concretely:
+> - **In request** (chat, briefing, pre-fill): the BFF, as today, with no durability.
+> - **Light durable** (sequential steps, few of them, short waits, low to moderate volume): intake's BFF runner, sanctioned as a host rather than a stopgap.
+> - **Heavy durable** (fan-out and fan-in, waits of hours or days, many runs waiting at once, durable timers, high volume): Azure Durable Task, owned by the rules engine project. It orchestrates outside the BFF, but the AI steps still execute in the BFF as Service Bus jobs ("Durable orchestrates, the BFF executes", below), because the facades, `ActionRunner`, Dataverse and SPE access live there. What leaves the BFF is the run state, the scheduling, the waits and timers, and the fan-out bookkeeping.
+>
+> Conditions, so that two hosts do not become two engines (the spec carries them as requirements, and an ADR-052 amendment carries the routing rule):
+> 1. **One contract.** Steps, inputs including "on behalf of", waits, cancel and results are defined once, host-neutral, from `IIntakeHarness`. Each workflow declares its host. Moving it is configuration plus a parity test, not a rewrite.
+> 2. **One run record and one status API.** Both hosts write `sprk_playbookrun` through `PlaybookRunRecordStore`, with the same failure categories and the same cancel. Callers cannot tell which host ran a workflow.
+> 3. **A written routing rule** for which host a workflow uses; thresholds are set in the spec.
+> 4. **The BFF runner's features are frozen** at the contract: arguments, cancel and the run record, and nothing beyond. No fan-out, timers or new kinds of wait; work that needs them goes to Durable Task.
+> 5. **No third host.** A shrink-only ArchTest, like the node-engine ratchet, stops new ad-hoc runners.
+>
+> Intake's attorney-approval wait can last days, so under rule 3 it points to Durable Task eventually. It stays on the BFF runner while it ships and moves later behind the same contract, with its tests as the parity suite.
+>
+> The text below is the reasoning as written on 2026-12-04.
 
 Found while preparing the spec. ADR-052 signal F5 ("multi-step durable orchestration: waits, human gates, fan-out/fan-in") points to **Durable Task** in its own host (§7). A hand-rolled Service Bus state machine in the BFF is allowed only with a written reason. §5 did not weigh Durable Task. The owner then raised three facts:
 - a planned **task rules engine** project will likely use the Azure Durable Task Scheduler;
@@ -215,7 +231,7 @@ Found while preparing the spec. ADR-052 signal F5 ("multi-step durable orchestra
 | Factor | BFF runner (intake's, generalised) | Durable Task Scheduler, own host |
 |---|---|---|
 | Already built | Yes: intake, ~450 tests, live on dev | No: a new worker deployable, a task hub per customer stamp (ADR-052 amendment), pipeline, identity, monitoring |
-| Shared with the rules engine | No: two durable orchestrators below the line, which the platform model forbids | Yes, if the rules engine adopts it: one orchestration host for Spaarke |
+| Shared with the rules engine | No: a second durable host. The platform model (PR #3665) allows that, since sequencing, state and waits belong to the orchestrator and only the layer below must be one set; the cost is two places to run and debug (corrected 2026-12-06) | Yes, if the rules engine adopts it: one orchestration host for Spaarke |
 | Volume | Every step writes `sprk_processingjob` under the app identity; at high volume Dataverse service-protection limits bite first. Strictly sequential: no fan-out | State in the scheduler's own store; fan-out/fan-in, durable timers and replay built in; workers scale on their own |
 | Redis's part | Can take the claim, heartbeat, cancel flag and idempotency off Dataverse (it is already the scheduled-job lease, `Infrastructure/Scheduling/RedisScheduledJobLease.cs:30`). That narrows the volume gap. It is not a store for state that waits for days (eviction, persistence tier), so step results and waits stay in Dataverse or blob | Not needed for orchestration state; still the BFF cache |
 | AI code location | In the BFF (facades, `ActionRunner`, Dataverse, SPE) | A Durable worker cannot reference `Sprk.Bff.Api` (signal B2). The workable pattern: **Durable orchestrates, the BFF executes**. Each activity is a Service Bus job to an existing BFF `IJobHandler`, and its result returns as an external event. The cost is one more hop and two places to debug |
@@ -390,7 +406,7 @@ The register wins where this summary differs.
 | 1 | **The engine** (§5) | **Approved: (b), intake's stage runner, generalised**, as the durable run mode for coded workflows, with the §5.2 refinement (owner: "yes approve option (b) for the engine; proceed as per recommendations"). Carried out per §5.3–§5.5: the extraction is done together with intake-pipeline-r1 after its Phase 1 closes; callers move in the §5.4 order, each behind a parity test; the ADR-039 Path-B amendment (§9) goes in with the first kernel PR |
 | 2 | **Coordination** (§10) | Fold-in confirmed; go for the move PR (#3670); the register-only standing OK carries over |
 | 3 | **#3654** | Per the recommendation ("proceed as per recommendations"): delete `AutoEnqueueAi` and `AutoIndexToRag` and their deployment settings, **unless** a customer stamp sets either to false today. Checked in Phase 3, before the PR |
-| 5 | **Durable host** (§5.6) | **Decided 2026-12-06: Azure Durable Task, in the rules engine project** (not spec'd yet). No BFF kernel; host-neutral contract here; durable caller moves wait for that host |
+| 5 | **Durable host** (§5.6) | **Decided 2026-12-06: two hosts, one contract.** Intake's BFF runner for light durable work, its features frozen at the contract; Azure Durable Task, in the rules engine project (not spec'd yet), for heavy durable work. One run record, one status API, a written routing rule, no third host. No generalised BFF kernel |
 | 4 | **PR #3665** | **Still open**: approve it so PR #3213 can be rebased and merged with it |
 
 ## Sources
