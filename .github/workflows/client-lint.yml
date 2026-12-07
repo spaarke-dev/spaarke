@@ -39,6 +39,8 @@ on:
       - 'src/solutions/RecordProcedures/**'
       - 'src/solutions/_ebilling-shared/**'
       - 'src/client/code-pages/SemanticSearch/**'
+      - 'src/solutions/SpeAdminApp/**'
+      - 'src/client/code-pages/PlaybookBuilder/**'
       - 'scripts/quality/client-lint/**'
       - '.github/workflows/client-lint.yml'
   workflow_dispatch:
@@ -79,6 +81,8 @@ jobs:
               - 'src/solutions/RecordProcedures/**'
               - 'src/solutions/_ebilling-shared/**'
               - 'src/client/code-pages/SemanticSearch/**'
+              - 'src/solutions/SpeAdminApp/**'
+              - 'src/client/code-pages/PlaybookBuilder/**'
               - 'scripts/quality/client-lint/**'
               - '.github/workflows/client-lint.yml'
 
@@ -116,7 +120,7 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
+          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/solutions/DocumentUploadWizard/package-lock.json', 'src/solutions/SpeAdminApp/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'src/client/code-pages/PlaybookBuilder/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-client-lint-
 

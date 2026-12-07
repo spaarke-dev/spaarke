@@ -40,6 +40,9 @@ export const PACKAGES = [
   { id: "compose-components", dir: "src/client/shared/Spaarke.Compose.Components" },
   { id: "communication-components", dir: "src/client/shared/Spaarke.Communication.Components" },
   { id: "daily-briefing-components", dir: "src/client/shared/Spaarke.DailyBriefing.Components" },
+  { id: "smarttodo-components", dir: "src/client/shared/Spaarke.SmartTodo.Components" },
+  { id: "events-components", dir: "src/client/shared/Spaarke.Events.Components" },
+  { id: "visuals", dir: "src/client/shared/Spaarke.Visuals" },
   { id: "spaarkeai", dir: "src/solutions/SpaarkeAi" },
   { id: "legal-workspace-app", dir: "src/solutions/LegalWorkspace" },
   { id: "reporting", dir: "src/solutions/Reporting" },
@@ -48,7 +51,10 @@ export const PACKAGES = [
   { id: "create-invoice-wizard", dir: "src/solutions/CreateInvoiceWizard" },
   { id: "rule-review", dir: "src/solutions/RuleReview", extraDirs: EBILLING_SHARED },
   { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
+  { id: "document-upload-wizard", dir: "src/solutions/DocumentUploadWizard" },
+  { id: "spe-admin-app", dir: "src/solutions/SpeAdminApp" },
   { id: "semantic-search", dir: "src/client/code-pages/SemanticSearch" },
+  { id: "playbook-builder", dir: "src/client/code-pages/PlaybookBuilder" },
 ];
 
 /** Packages whose source is only read for types (siblings that the covered ones import). Installed, not linted. */
