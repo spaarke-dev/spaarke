@@ -704,7 +704,13 @@ Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with cond
 
 **Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
 
-**Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
+**Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
+
+**Status: Done in code (2026-12-07), not yet deployed.**
+- PR #3854 merged as bbc9e42040; issue #3744 closed. Two Opus adversarial reviews and the uac-r2 gate (no findings).
+- Document lists (project, matter, WA, SR), event lists and `GET /events/{id}` answer a per-row `canDelete` from the delete route's own decision (`DeleteOwnRowDecisionAsync`), including for a narrower #3154 principal. The SPA offers Delete only on `canDelete === true`.
+- Deploy: in uac-r2's next dev candidate, on the owner's go; BFF before SPA.
+
 ## D-59 — External SPA: every list tab takes about 3 s, because grid configuration and metadata are re-read in series on each visit (https://github.com/spaarke-dev/spaarke/issues/3813)
 
 **Found.** 2026-12-06, by spa-r4 in the dev portal as Tony Howe, measured in the browser after the owner reported the portal "seems a little slow".
@@ -723,4 +729,6 @@ So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats
 - Then measure. Parallelizing metadata with the fetch inside the shared DataGrid (first visit about 3 s → about 2 s) is a separate, shared-lib change, offered to its owners.
 - The server-side cost per call is uac-r2's #3811.
 
-Status: Open (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
+Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
+
+**Status: Done in code (2026-12-07), not yet deployed.** PR #3826 merged as 4c916ceaff. The SPA's grid client caches grid configuration records and entity metadata per session and per backend key (failed reads are not cached; cleared on sign-out). Next: an SPA deploy on the owner's go, then re-time the tabs.
