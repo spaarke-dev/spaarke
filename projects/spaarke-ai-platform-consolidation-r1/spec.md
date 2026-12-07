@@ -12,7 +12,7 @@ Spaarke has one AI platform with several orchestrators (Copilot, the Spaarke eng
 
 ### In Scope
 
-- **Phase 1, user-visible defects**: #3650 (Console playbook picker), #3651 (Send to Index), #3655 (one records-index writer), #3658 (cancel), #3615 (failure category), #3662 (three docs).
+- **Phase 1, user-visible defects**: #3650 (Console playbook picker), #3651 (Send to Index), #3655 (one records-index writer), #3658 (cancel), #3662 (three docs). #3615 (failure category) shipped before this spec and is recorded as done (FR-05).
 - **Phase 2, ratchets**: no new node-engine caller (#3663 guard part); MCP tools and Assistant handlers call facades only (#3664 guard part); no third durable host.
 - **Phase 2b, D7 shared-source checks** (decision D7): D7-1 one NDA standard (**done**, PR #3851, `55819dfa64`); D7-2 intake's engine image built from `src/accelerators`; D7-3 the accelerator profile validates against the server positions schema (after specialist's schema); D7-4 one review-rule list for the skill text and the `agreement-edit-plan` prompt.
 - **Phase 3, run record**: #3660 System and scheduled runs write `sprk_playbookrun`; who can read those rows; #3652 empty analysis row; #3653 dead code (same PR, same files); #3654 the two unread settings.
@@ -60,11 +60,11 @@ Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they start with anot
 
 **Phase 1: user-visible defects**
 
-1. **FR-01** (#3650): Picking a playbook in the Console runs it through the current chat dispatch path, as a Binding run in the conversation. Nothing calls `/api/ai/playbook-dispatch/execute`. - Acceptance: picking a seeded playbook in the Console produces its output in the conversation; a unit test of `usePlaybookOptions` asserts the dispatch request; a grep finds no reference to the removed route.
+1. **FR-01** (#3650): Picking a playbook in the Console runs it through the current chat dispatch path, as a Binding run in the conversation. Nothing calls `/api/ai/playbook-dispatch/execute`. The server route is already deleted (`Api/Ai/ChatEndpoints.cs:404-408`), so the fix is client-side: `usePlaybookOptions.ts` sends through `POST /api/ai/chat/sessions/{sessionId}/messages` (`SessionDispatchOrchestrator`), and comments naming the old route are corrected. Coordinate with `chatendpoints-decomposition-r1` if it has started. - Acceptance: picking a seeded playbook in the Console produces its output in the conversation; a unit test of `usePlaybookOptions` asserts the dispatch request; a grep finds no reference to the removed route.
 2. **FR-02** (#3651): "Send to Index" indexes the document without re-profiling it. When nothing can be indexed, or indexing fails, the user sees a message saying so. The 7-day silent no-op is gone. - Acceptance: a test proves a document profiled within the last 7 days is indexed; a failure path test shows the message; no call to re-profile from this action.
 3. **FR-03** (#3655): One writer produces records-index documents, with one set of field names. Admin re-sync uses it. - Acceptance: a test proves admin re-sync and the scheduled sync emit identical field names for the same record; record search matches a re-synced row in dev.
 4. **FR-04** (#3658): A person or Copilot can cancel a run they started, through `IPlaybookRunAi` and the REST route, from any BFF instance. Cancel takes effect between steps: a running AI call finishes and its result is dropped. The run ends Cancelled. The REST route checks the caller owns the run. - Acceptance: a test cancels a run started on another instance (shared state, not the per-instance map); a test proves a non-owner gets 403/404; the run row shows Cancelled.
-5. **FR-05** (#3615): Every failed run carries one failure category, `invalid-configuration`, `transient` or `internal`, stored in `sprk_errorcode` and returned by the run status read and `spaarke_get_playbook_run`. Copilot offers a retry only for `transient`. mcp-r2 agrees the tool output change before merge. - Acceptance: a test per category maps a representative fault to it; the MCP tool output contract test includes the category.
+5. **FR-05** (#3615, **done**: issue closed before this spec): every failed run already carries a failure category from `PublicContracts/PlaybookFailureCategories.cs` (`configuration`, `transient`, `access`, `input`, `unknown`), stored in `sprk_errorcode` and returned by `GetOwnedRunAsync` and `spaarke_get_playbook_run`. This project keeps that vocabulary and adds no task. Any new run kind (FR-14) and the BFF runner (FR-25) map their failures into it. - Acceptance: `tests/integration/regression/Issue3615_PlaybookRunFailureCategoryTests.cs` keeps passing; new run kinds are covered by FR-14's tests.
 6. **FR-06** (#3662): Deployment guide §7.12, the wiring guide and the canonical AI architecture doc describe the code as it is: no retired per-customer agent, current runtimes. - Acceptance: `Test-InstructionPaths.ps1` passes; each doc cites the files it describes.
 
 **Phase 2: ratchets**
@@ -82,9 +82,9 @@ Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they start with anot
 
 **Phase 3: run record**
 
-14. **FR-14** (#3660): Every run kind writes a `sprk_playbookrun` row through `PlaybookRunRecordStore`, including System, scheduled and app-only runs, with the run's trigger source. A write failure never fails the run. intake-r1 and specialist-legal-agents-r1 are told when this merges (D3, D-A7). - Acceptance: a test per run kind; a test that a failed write leaves the run succeeding.
+14. **FR-14** (#3660): Every run kind writes a `sprk_playbookrun` row through `PlaybookRunRecordStore`, including System, scheduled and app-only runs, with the run's trigger source. `sprk_triggeredby` is `RequiredLevel=required` in the solution (`sprk_playbookrun/Entity.xml:1111`) and no trigger-source column exists, so this changes the schema: agreed with mcp-r2 (owner of the run columns) before the PR. A write failure never fails the run. intake-r1 and specialist-legal-agents-r1 are told when this merges (D3, D-A7). - Acceptance: a test per run kind; a test that a failed write leaves the run succeeding.
 15. **FR-15**: Run rows are readable by admins (all runs), by the person who started a run or on whose behalf it ran, and, for System runs, by anyone who can open the document or matter the run worked on, who sees its status and failure reason. - Acceptance: tests for each reader and for a user without document access (denied).
-16. **FR-16** (#3652, #3653): Profiling a document app-only leaves no empty `sprk_analysis` row. `AnalyzeEmailAsync`, `AnalyzeDocumentFromStreamAsync` and `AttachmentClassificationJobHandler` are deleted in the same PR. - Acceptance: a test proves no row is created; the build has no references to the deleted members.
+16. **FR-16** (#3652, #3653): Profiling a document app-only leaves no empty `sprk_analysis` row. `AnalyzeEmailAsync`, `AnalyzeDocumentFromStreamAsync` and `AttachmentClassificationJobHandler` are deleted in the same PR. The handler is registered in `FinanceModule.cs:432` and referenced by finance options, `InvoiceAiContracts`, `RecordMatchService` and several ArchTests: confirm no finance path enqueues it before deleting, and escalate if one does. - Acceptance: a test proves no row is created; the build has no references to the deleted members.
 17. **FR-17** (#3654): `AutoEnqueueAi` and `AutoIndexToRag` and their deployment settings are deleted, unless a customer stamp sets either to false, which is checked before the PR. - Acceptance: the stamp check is recorded in the PR; no references remain.
 
 **Phase 4: D6**
@@ -206,7 +206,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 | New component | Existing overlap (`notes/reuse-scan.md`) | Can extend instead? | Cost-of-doing-nothing (concrete failure) |
 |---|---|---|---|
 | `IPlaybookRunAi` cancel member (FR-04) | `PlaybookOrchestrationService.CancelAsync:477` (per-instance), `DetachedPlaybookRunner` | Yes: extend the facade and the runner, which holds live runs | A user or Copilot cannot stop a 50-minute run, which also holds one of the caller's three run slots |
-| Failure category on the run read (FR-05) | `sprk_errorcode` (`PlaybookRunRecordStore.cs:56`), `PlaybookRunReasonCodes` | Yes: extend the read and the status contract; no new column | Copilot offers retries for configuration faults |
+| Failure category on the run read (FR-05, done) | `PlaybookFailureCategories.cs`, `sprk_errorcode` | Already built under #3615; nothing new | Copilot offers retries for configuration faults |
 | System-run read rule (FR-15) | `PlaybookRunRecordStore.GetOwnedRunAsync` (owner only) | Yes: extend the read with admin and document-access branches | System run rows are unreadable by anyone |
 | Similar-documents caller check (FR-18) | `VisualizationAuthorizationFilter`, `SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync` | Yes: lift the filter's check into an `...AsCallerAsync` method | NDA review and intake cannot find precedent, or copy the check |
 | Party fields on the files index (FR-19) | `spaarke-files-index.json` (parent-entity fields only), `DocumentProfileOutputMapper.cs:70` | Yes: extend the index schema and `FileIndexingService` | No counterparty filter for precedent search |
@@ -246,12 +246,12 @@ Searches and candidates: `notes/reuse-scan.md`.
 - Owner approval of PR #3665 (Phase 0b; PR #3213 merges with it).
 - intake-r1's Phase 1 closed before the runner extraction (FR-25).
 - specialist-legal-agents-r1's Phase 1 positions schema before D7-3 (FR-12).
-- #3615 merged before Phase 3; #3655 merged before Phase 4; Phase 2 guards before Phase 5.
+- #3615 (done); #3655 merged before Phase 4; Phase 2 guards before Phase 5.
 
 ### External Dependencies
 
 - intake-r1: agrees every `Services/Intake/**` change, D7-2 and D7-4.
-- mcp-r2: agrees the `spaarke_get_playbook_run` output change (FR-05); told before any `spaarke_run_playbook` or `sprk_playbookrun` change.
+- mcp-r2: agrees the `sprk_playbookrun` schema changes (FR-14 trigger source and `sprk_triggeredby`, FR-24a "on behalf of"); told before any `spaarke_run_playbook` or `sprk_playbookrun` change.
 - accelerator-r1: agrees D7-2 and D7-4.
 - uac-r2: dev deploys and dev setting changes, with the owner's go per SHA.
 - The rules engine project: the Durable Task host for heavy durable work (not spec'd yet). Nothing in r1 waits on it.
@@ -275,7 +275,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 
 ## Assumptions
 
-- **Failure categories**: Assuming `invalid-configuration`, `transient`, `internal`, agreed with mcp-r2 first - affects FR-05 and the MCP tool contract. (Owner accepted, 2026-12-06.)
+- **Failure categories**: Withdrawn 2026-12-07. The owner accepted `invalid-configuration`/`transient`/`internal` on 2026-12-06, but #3615 had already shipped `configuration`/`transient`/`access`/`input`/`unknown`; renaming would change mcp-r2's tool contract for no gain, so the shipped vocabulary stays (pipeline discovery).
 - **Send to Index**: Assuming index without re-profile, with a message when it cannot - affects FR-02. (Accepted.)
 - **Cancel timing**: Assuming cancel between steps; a running AI call finishes and its result is dropped - affects FR-04, FR-25. (Accepted.)
 - **Party data**: Assuming the profile's extracted names as text, not linked records - affects FR-19. (Accepted.)
