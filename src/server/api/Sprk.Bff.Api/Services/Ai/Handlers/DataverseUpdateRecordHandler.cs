@@ -582,6 +582,16 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                     stopwatch);
             }
 
+            // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+            // re-filed with it is a failed call (the communication's change stands; it is marked for task 158's pass). Names nothing.
+            if (refile.Resolution?.DocumentFilingUnfinished == true)
+            {
+                return LogOutcome(context, tablename, recordId,
+                    Error(tool, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode, startedAt),
+                    stopwatch);
+            }
+
             return LogOutcome(context, tablename, recordId, Updated(tool, tablename, recordId, mapped.Item!, startedAt), stopwatch);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

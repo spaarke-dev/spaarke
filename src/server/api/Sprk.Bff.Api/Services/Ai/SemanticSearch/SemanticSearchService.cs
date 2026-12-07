@@ -38,17 +38,25 @@ public sealed class SemanticSearchService : ISemanticSearchService
     private readonly IDocumentDataverseService _documentService;
     private readonly ILogger<SemanticSearchService> _logger;
 
-    // GitHub #3488: the time limit for ONE Dataverse enrichment read. The shared Dataverse client waits up to 4 minutes, and the
-    // reads run one after another, so a single hung read held the whole search (and the caller) for that long.
+    // GitHub #3488: the time limit for ONE Dataverse enrichment read (since #3500, one batch of documents). The shared Dataverse
+    // client waits up to 4 minutes, and the reads run one after another, so a single hung read held the whole search (and the
+    // caller) for that long.
     internal static readonly TimeSpan DefaultEnrichmentReadTimeout = TimeSpan.FromSeconds(5);
 
     // GitHub #3488: the time limit for ALL enrichment reads of one search. A page holds up to 150 rows (scope=all draws a deeper
-    // pool), so a per-read limit alone still allows minutes when many reads hang. Rows left when it is spent keep their search
-    // result without the Dataverse details; the endpoint's caller-scoped document trim still decides whether each row is returned.
+    // pool), so a per-read limit alone still allows more than one limit's worth when several reads hang. Rows left when it is
+    // spent keep their search result without the Dataverse details; the endpoint's caller-scoped document trim still decides
+    // whether each row is returned.
     internal static readonly TimeSpan DefaultEnrichmentBudget = TimeSpan.FromSeconds(15);
+
+    // GitHub #3500: how many documents one enrichment read covers. One read per row took a round trip per row (up to 150 for
+    // scope=all, about 16 s on DEV); a batch makes that at most 3 queries. A batch that times out or fails costs its rows their
+    // details only, so the size also bounds what one slow read loses.
+    internal const int EnrichmentBatchSize = 50;
 
     private readonly TimeSpan _enrichmentReadTimeout;
     private readonly TimeSpan _enrichmentBudget;
+    private readonly int _enrichmentBatchSize;
 
     /// <summary>Test seam: the limits this instance applies, so a test can pin what the public constructor wires.</summary>
     internal (TimeSpan PerRead, TimeSpan Total) EnrichmentLimits => (_enrichmentReadTimeout, _enrichmentBudget);
@@ -92,10 +100,13 @@ public sealed class SemanticSearchService : ISemanticSearchService
         IDocumentDataverseService documentService,
         ILogger<SemanticSearchService> logger,
         TimeSpan enrichmentReadTimeout,
-        TimeSpan enrichmentBudget)
+        TimeSpan enrichmentBudget,
+        int enrichmentBatchSize = EnrichmentBatchSize)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(enrichmentBatchSize, 1);
         _enrichmentReadTimeout = enrichmentReadTimeout;
         _enrichmentBudget = enrichmentBudget;
+        _enrichmentBatchSize = enrichmentBatchSize;
         _deploymentService = deploymentService;
         _openAiClient = openAiClient;
         _embeddingCache = embeddingCache;
@@ -785,8 +796,10 @@ public sealed class SemanticSearchService : ISemanticSearchService
     }
 
     /// <summary>
-    /// Enriches search results with Dataverse metadata (createdBy, summary, tldr).
-    /// Performs a post-search lookup for each result with a documentId.
+    /// Enriches search results with Dataverse details (created/modified by and on, file size, summary, TL;DR, SPE ids).
+    /// GitHub #3500: the details are read in batches (<see cref="EnrichmentBatchSize"/> documents), one query per batch, not
+    /// one read per row. A row whose document is absent from a batch that was read no longer exists and is dropped; a row
+    /// whose batch timed out, failed or was not reached keeps its search result without the details.
     /// </summary>
     private async Task<IReadOnlyList<SearchResult>> EnrichResultsWithDataverseMetadataAsync(
         IReadOnlyList<SearchResult> results,
@@ -794,67 +807,49 @@ public sealed class SemanticSearchService : ISemanticSearchService
     {
         if (results.Count == 0) return results;
 
-        var enriched = new List<SearchResult>(results.Count);
+        // A document id that is not a GUID cannot name a Dataverse document: its row keeps its search result as it is
+        // (before #3500 its read failed and the row was kept the same way).
+        var documentIds = results
+            .Select(r => Guid.TryParse(r.DocumentId, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+
+        var details = new Dictionary<Guid, DocumentEntity>();
+        var notRead = new HashSet<Guid>();
         var elapsed = Stopwatch.StartNew();
-        var rowsLeftUnread = 0;
+        var documentsLeftUnread = 0;
         var budgetSpent = false;
 
-        foreach (var result in results)
+        foreach (var batch in documentIds.Chunk(_enrichmentBatchSize))
         {
-            // The caller gave up (GitHub #3488): stop at the first row, with no read and no warning for the rows after it.
+            // The caller gave up (GitHub #3488): stop before the next read, with no warning for the rows after it.
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (string.IsNullOrEmpty(result.DocumentId))
-            {
-                enriched.Add(result);
-                continue;
-            }
-
-            // GitHub #3488: once the budget for this search is spent, the remaining rows are not read. They keep their
-            // search result without the Dataverse details (one summary warning below).
+            // GitHub #3488: once the budget for this search is spent, the remaining batches are not read. Their rows keep
+            // their search result without the Dataverse details (one summary warning below).
             var remaining = _enrichmentBudget - elapsed.Elapsed;
             if (budgetSpent || remaining <= TimeSpan.Zero)
             {
-                rowsLeftUnread++;
-                enriched.Add(result);
+                documentsLeftUnread += batch.Length;
+                notRead.UnionWith(batch);
                 continue;
             }
 
             // A read capped by what is left of the budget that then times out has spent the budget, whatever the stopwatch
-            // says: a timer can fire a few milliseconds before the stopwatch reaches the limit, which otherwise started more
-            // reads of a few milliseconds each at the end of the budget.
+            // says: a timer can fire a few milliseconds before the stopwatch reaches the limit.
             var cappedByBudget = remaining < _enrichmentReadTimeout;
             var readLimit = cappedByBudget ? remaining : _enrichmentReadTimeout;
 
             try
             {
-                var doc = await ReadDocumentWithTimeLimitAsync(result.DocumentId, readLimit, cancellationToken);
-                if (doc != null)
+                var docs = await ReadDetailsWithTimeLimitAsync(batch, readLimit, cancellationToken);
+                foreach (var doc in docs)
                 {
-                    enriched.Add(result with
+                    if (Guid.TryParse(doc.Id, out var id))
                     {
-                        CreatedBy = doc.CreatedBy,
-                        // FR-BFF-01: populate ModifiedAt / ModifiedBy from Dataverse system
-                        // fields (`modifiedon`, `_modifiedby_value` formatted-value). Mirrors
-                        // the CreatedBy enrichment pattern. Dataverse is authoritative; the
-                        // earlier AI-Search-sourced ModifiedAt is overwritten here.
-                        ModifiedAt = doc.ModifiedOn,
-                        ModifiedBy = doc.ModifiedBy,
-                        // FileSize from sprk_filesize — enables the Documents PCF email
-                        // wizard's 25 MB attachment-cap warning.
-                        FileSize = doc.FileSize,
-                        Summary = doc.Summary,
-                        Tldr = doc.Tldr,
-                        // Populate SPE drive + item IDs so the client can invoke AI
-                        // analysis (Document Profile playbook) per result.
-                        DriveId = result.DriveId ?? doc.GraphDriveId,
-                        SpeFileId = result.SpeFileId ?? doc.GraphItemId,
-                    });
-                }
-                else
-                {
-                    // The document no longer exists in Dataverse: the index still holds chunks of it, but it is not a result.
-                    _logger.LogDebug("Dropped search result for document {DocumentId}: it no longer exists in Dataverse", result.DocumentId);
+                        details[id] = doc;
+                    }
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -865,47 +860,84 @@ public sealed class SemanticSearchService : ISemanticSearchService
             catch (EnrichmentReadTimedOutException)
             {
                 budgetSpent = cappedByBudget;
-                // The row keeps its search result without the Dataverse details, as for any failed read. Any later per-row
-                // authorization still applies to it. Only the document id is logged.
+                // The rows keep their search result without the Dataverse details, as for any failed read. Any later per-row
+                // authorization still applies to them.
                 _logger.LogWarning(
-                    "Dataverse metadata read for document {DocumentId} timed out after {TimeoutMs} ms; returning the result without it",
-                    result.DocumentId, (long)readLimit.TotalMilliseconds);
-                enriched.Add(result);
+                    "Dataverse metadata read for {DocumentCount} documents timed out after {TimeoutMs} ms; returning those results without it",
+                    batch.Length, (long)readLimit.TotalMilliseconds);
+                notRead.UnionWith(batch);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to enrich result {DocumentId} with Dataverse metadata", result.DocumentId);
-                enriched.Add(result);
+                _logger.LogWarning(ex, "Failed to read Dataverse metadata for {DocumentCount} documents; returning those results without it", batch.Length);
+                notRead.UnionWith(batch);
             }
         }
 
-        if (rowsLeftUnread > 0)
+        if (documentsLeftUnread > 0)
         {
             _logger.LogWarning(
                 "Dataverse metadata enrichment stopped after {BudgetMs} ms; {RowCount} results are returned without it",
-                (long)_enrichmentBudget.TotalMilliseconds, rowsLeftUnread);
+                (long)_enrichmentBudget.TotalMilliseconds, documentsLeftUnread);
+        }
+
+        var enriched = new List<SearchResult>(results.Count);
+        foreach (var result in results)
+        {
+            if (!Guid.TryParse(result.DocumentId, out var documentId) || documentId == Guid.Empty || notRead.Contains(documentId))
+            {
+                enriched.Add(result);
+                continue;
+            }
+
+            if (details.TryGetValue(documentId, out var doc))
+            {
+                enriched.Add(result with
+                {
+                    // CreatedBy / ModifiedBy: the detail read does not fill them, so they stay empty (GitHub #3677).
+                    CreatedBy = doc.CreatedBy,
+                    // FR-BFF-01: ModifiedAt from the Dataverse system field `modifiedon`. Dataverse is authoritative; the
+                    // earlier AI-Search-sourced ModifiedAt is overwritten here.
+                    ModifiedAt = doc.ModifiedOn,
+                    ModifiedBy = doc.ModifiedBy,
+                    // FileSize from sprk_filesize — enables the Documents PCF email wizard's 25 MB attachment-cap warning.
+                    FileSize = doc.FileSize,
+                    Summary = doc.Summary,
+                    Tldr = doc.Tldr,
+                    // Populate SPE drive + item IDs so the client can invoke AI analysis (Document Profile playbook) per result.
+                    DriveId = result.DriveId ?? doc.GraphDriveId,
+                    SpeFileId = result.SpeFileId ?? doc.GraphItemId,
+                });
+            }
+            else
+            {
+                // The document no longer exists in Dataverse: the index still holds chunks of it, but it is not a result.
+                _logger.LogDebug("Dropped search result for document {DocumentId}: it no longer exists in Dataverse", result.DocumentId);
+            }
         }
 
         return enriched;
     }
 
     /// <summary>
-    /// One enrichment read with its own time limit. The token handed to the read is cancelled at the limit, and the wait is
-    /// bounded as well, because the Dataverse SDK call may never observe its token. On a timeout the read is abandoned: its
-    /// token is cancelled so it stops at its next check, and its later fault (if any) is observed. The caller's own
+    /// One batched enrichment read with its own time limit. The token handed to the read is cancelled at the limit, and the
+    /// wait is bounded as well, because the Dataverse SDK call may never observe its token. On a timeout the read is abandoned:
+    /// its token is cancelled so it stops at its next check, and its later fault (if any) is observed. The caller's own
     /// cancellation is kept separate: it surfaces as an <see cref="OperationCanceledException"/> on the caller's token.
     /// </summary>
-    private async Task<DocumentEntity?> ReadDocumentWithTimeLimitAsync(
-        string documentId, TimeSpan readLimit, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<DocumentEntity>> ReadDetailsWithTimeLimitAsync(
+        IReadOnlyCollection<Guid> documentIds, TimeSpan readLimit, CancellationToken cancellationToken)
     {
         using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         readCts.CancelAfter(readLimit);
 
         // Same pattern as InvoiceSubmissionService.PrecheckHoldWarningAsync.
-        var read = _documentService.GetDocumentAsync(documentId, readCts.Token);
+        var read = _documentService.GetDocumentSearchDetailsAsync(documentIds, readCts.Token);
         try
         {
-            return await read.WaitAsync(readLimit, cancellationToken);
+            // No list is a failed read (the rows are kept), never "none of these documents exist" (the rows would be dropped).
+            return await read.WaitAsync(readLimit, cancellationToken)
+                ?? throw new InvalidOperationException("The document detail read returned no list.");
         }
         catch (TimeoutException)
         {
@@ -923,7 +955,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // The read observed the per-row limit before the wait did.
+            // The read observed its time limit before the wait did.
             throw new EnrichmentReadTimedOutException();
         }
     }
@@ -995,7 +1027,7 @@ public sealed class SemanticSearchService : ISemanticSearchService
         // since the PCF caller and BFF contract both occur in the wild.
         IEnumerable<DocumentEntity> documents = request.EntityType.ToLowerInvariant() switch
         {
-            "matter" or "sprk_matter" => await _documentService.GetDocumentsByMatterAsync(parentGuid, null, cancellationToken),
+            "matter" or "sprk_matter" => await _documentService.GetDocumentsByMatterAsync(parentGuid, null, ct: cancellationToken),
             "project" or "sprk_project" => await _documentService.GetDocumentsByProjectAsync(parentGuid, null, cancellationToken),
             "invoice" or "sprk_invoice" => await _documentService.GetDocumentsByInvoiceAsync(parentGuid, null, cancellationToken),
             "workassignment" or "sprk_workassignment" => await _documentService.GetDocumentsByWorkAssignmentAsync(parentGuid, null, cancellationToken),

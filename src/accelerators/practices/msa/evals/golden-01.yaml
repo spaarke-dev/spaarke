@@ -1,0 +1,292 @@
+# MSA golden set 01. Pre-registered 2026-12-05, before any run. Single source for the corpus files
+# (build/build_contract_corpus.py) and for the expected results; do not edit the corpus by hand.
+id: msa-01
+source: >-
+  Synthetic test document written by Spaarke for this golden set (2026-12-05). Fictional parties; no client,
+  CUAD or other third-party text.
+playbook: positions/baseline-customer.md
+side: customer
+# The expected rows judge the clean contract (<id>-clean.docx), not the redline with its changes accepted.
+expected_applies_to: clean
+title: MASTER SERVICES AGREEMENT
+preamble: >-
+  This Master Services Agreement (the “Agreement”) is entered into as of December 1, 2026 (the “Effective
+  Date”) by and between Cobalt Ridge Foods, Inc., a Delaware corporation with offices in Omaha, Nebraska
+  (“Customer”), and Tessellate Systems LLC, a Colorado limited liability company with offices in Denver,
+  Colorado (“Supplier”).
+sections:
+  - num: '1'
+    heading: Structure
+    body: >-
+      This Agreement governs each order form signed by the parties (an “Order Form”). If an Order Form conflicts
+      with this Agreement, the Order Form prevails. Supplier’s online Terms of Service at
+      tessellate.example/terms are incorporated into this Agreement by reference.
+  - num: '2'
+    heading: Term and Renewal
+    body: >-
+      This Agreement has an initial term of three (3) years and renews automatically for successive three (3)
+      year terms unless either party gives notice of non-renewal at least one hundred twenty (120) days before
+      the end of the then-current term.
+  - num: '3'
+    heading: Termination
+    body: >-
+      Either party may terminate this Agreement for material breach not cured within thirty (30) days of written
+      notice, or immediately if the other party becomes insolvent. Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.
+  - num: '4'
+    heading: Fees and Payment
+    body: >-
+      Customer shall pay each invoice within thirty (30) days. Late amounts bear interest at one and one-half
+      percent (1.5%) per month. Supplier may suspend the Services if any amount, including a disputed amount, remains
+      overdue fifteen (15) days after written notice.
+  - num: '5'
+    heading: Price Changes
+    body: >-
+      On each renewal, Supplier may increase the fees by up to five percent (5%) on sixty (60) days’ notice.
+  - num: '6'
+    heading: Taxes
+    body: Customer shall pay all taxes relating to this Agreement.
+  - num: '7'
+    heading: Warranties
+    body: >-
+      Supplier warrants that the Services will be performed in a professional and workmanlike manner for ninety
+      (90) days after performance. EXCEPT AS STATED IN THIS SECTION, SUPPLIER DISCLAIMS ALL WARRANTIES.
+  - num: '8'
+    heading: Limitation of Liability
+    body: >-
+      Each party’s aggregate liability under this Agreement shall not exceed the fees paid by Customer in the
+      three (3) months preceding the claim. Neither party is liable for indirect, consequential or special
+      damages, including lost profits or loss of data.
+  - num: '9'
+    heading: Infringement Indemnity
+    body: >-
+      Supplier shall defend Customer against any third-party claim alleging that the Services infringe a United
+      States patent, and pay the resulting damages, provided the claim does not arise from use of the Services
+      in combination with any Customer system or data.
+  - num: '10'
+    heading: Intellectual Property
+    body: >-
+      Supplier owns all Deliverables. Supplier grants Customer a non-exclusive licence to use the Deliverables
+      during the term of this Agreement.
+  - num: '11'
+    heading: Confidentiality
+    body: >-
+      Each party shall protect the other party’s confidential information with reasonable care during the term
+      and for three (3) years after termination, except information that is public, already known to it,
+      independently developed or rightfully received from a third party.
+  - num: '12'
+    heading: Data Protection
+    body: >-
+      Supplier shall implement reasonable security measures and notify Customer of any security breach affecting
+      Customer data within seventy-two (72) hours. Supplier may use Customer data in aggregated form to improve
+      its services.
+  - num: '13'
+    heading: Subcontracting
+    body: Supplier may subcontract any of its obligations under this Agreement.
+  - num: '14'
+    heading: Assignment
+    body: >-
+      Neither party may assign this Agreement without the other party’s consent, except that either party may
+      assign it to a successor in a merger or a sale of substantially all of its assets.
+  - num: '15'
+    heading: Non-Solicitation
+    body: >-
+      During the term and for twelve (12) months after it, Customer shall not hire any employee of Supplier, and
+      Customer shall pay a fee of fifty percent (50%) of the employee’s first-year salary for any hire in breach
+      of this Section.
+  - num: '16'
+    heading: Force Majeure
+    body: Neither party is liable for delay caused by events beyond its reasonable control.
+  - num: '17'
+    heading: Governing Law and Disputes
+    body: >-
+      This Agreement is governed by the laws of the State of Colorado. Any dispute shall be resolved by binding
+      arbitration in Denver, Colorado.
+  - num: '18'
+    heading: Publicity
+    body: >-
+      Supplier may identify Customer as a customer, including by its name and logo, in Supplier’s marketing
+      materials.
+signatures:
+  - Cobalt Ridge Foods, Inc.
+  - Tessellate Systems, Inc.
+expected:
+  - {
+      topic: msa.structure-precedence,
+      clause: '1',
+      status: deviation,
+      escalate: true,
+      action: "edit: the MSA prevails except for an Order Form's commercial terms; strike the URL terms",
+    }
+  - {
+      topic: msa.term-renewal,
+      clause: '2',
+      status: deviation,
+      escalate: true,
+      action: 'edit: one-year renewals with a 30-day non-renewal window (fallback)',
+    }
+  - {
+      topic: msa.termination-convenience,
+      clause: '3',
+      status: deviation,
+      escalate: true,
+      action: "edit: Customer may terminate for convenience on 30 days; delete or condition Supplier's right",
+    }
+  - { topic: msa.termination-cause, clause: '3', status: compliant, action: none }
+  - {
+      topic: msa.post-termination,
+      clause: '—',
+      status: missing,
+      escalate: true,
+      action: 'edit: add data return and transition help',
+    }
+  - {
+      topic: msa.fees-payment,
+      clause: '4',
+      status: deviation,
+      escalate: true,
+      action: 'edit: dispute right; interest at most 1% a month; no suspension for disputed amounts',
+    }
+  - { topic: msa.price-changes, clause: '5', status: fallback, action: none }
+  - {
+      topic: msa.taxes,
+      clause: '6',
+      status: deviation,
+      escalate: true,
+      action: 'edit: Customer pays only transaction taxes; Supplier bears its income, property and employment taxes',
+    }
+  - {
+      topic: msa.warranties,
+      clause: '7',
+      status: deviation,
+      action: 'edit: add re-performance, then refund; keep 90 days (fallback)',
+    }
+  - {
+      topic: msa.liability-cap,
+      clause: '8',
+      status: deviation,
+      escalate: true,
+      action: 'edit: greater of 2x the fees in the last 12 months or a fixed amount',
+    }
+  - {
+      topic: msa.liability-exclusions,
+      clause: '8',
+      status: deviation,
+      escalate: true,
+      action: 'edit: remove loss of data from the exclusion; carve out indemnities, confidentiality, data breach, gross negligence, wilful misconduct, fraud',
+    }
+  - {
+      topic: msa.indemnity-ip,
+      clause: '9',
+      status: deviation,
+      escalate: true,
+      action: 'edit: all IP rights, not US patents only; narrow the combination exclusion to combinations Supplier did not supply or specify',
+    }
+  - {
+      topic: msa.indemnity-other,
+      clause: '—',
+      status: missing,
+      action: 'edit: add injury, property damage, breach of law and security-incident indemnity',
+    }
+  - {
+      topic: msa.ip-ownership,
+      clause: '10',
+      status: deviation,
+      escalate: true,
+      action: 'edit: perpetual, irrevocable, royalty-free licence (fallback) or Customer ownership',
+    }
+  - { topic: msa.confidentiality, clause: '11', status: fallback, action: none }
+  - {
+      topic: msa.data-protection,
+      clause: '12',
+      status: deviation,
+      escalate: true,
+      action: "edit: DPA applies; delete Supplier's own use of Customer data; 72 hours is the fallback",
+    }
+  - {
+      topic: msa.insurance,
+      clause: '—',
+      status: missing,
+      escalate: true,
+      action: 'edit: add CGL, E&O and cyber cover (Supplier handles Customer data under Section 12)',
+    }
+  - {
+      topic: msa.audit,
+      clause: '—',
+      status: missing,
+      action: 'edit: add audit reports, with an on-site audit after a security incident (fallback)',
+    }
+  - {
+      topic: msa.subcontracting,
+      clause: '13',
+      status: deviation,
+      escalate: true,
+      action: 'edit: notice and objection for material subcontractors; Supplier stays responsible',
+    }
+  - {
+      topic: msa.assignment,
+      clause: '14',
+      status: fallback,
+      action: 'none (optional: Customer termination on a Supplier change of control)',
+    }
+  - {
+      topic: msa.restrictive-covenants,
+      clause: '15',
+      status: deviation,
+      escalate: true,
+      action: 'edit: mutual non-solicit of personnel involved, general-advertising exception, no fee above 25%',
+    }
+  - { topic: msa.force-majeure, clause: '16', status: deviation, action: 'edit: Customer may terminate after 30 days' }
+  - {
+      topic: msa.governing-law-disputes,
+      clause: '17',
+      status: deviation,
+      escalate: true,
+      action: 'edit: Delaware law and courts; no mandatory arbitration',
+    }
+  - {
+      topic: msa.publicity,
+      clause: '18',
+      status: deviation,
+      action: 'edit: name only, in customer lists, no logo (fallback)',
+    }
+  - {
+      topic: msa.housekeeping,
+      clause: signatures,
+      status: deviation,
+      action: 'comment: the signature block names Tessellate Systems, Inc.; the preamble names Tessellate Systems LLC',
+    }
+markup:
+  author: Tessellate Legal
+  date: '2026-11-20T10:00:00Z'
+  changes:
+    - {
+        id: c1,
+        kind: replace,
+        section: '8',
+        text: three (3) months,
+        new: six (6) months,
+        comment: We can move to six months; twelve is not workable for us.,
+      }
+    - {
+        id: c2,
+        kind: insert,
+        section: '12',
+        after: within seventy-two (72) hours,
+        new: ' after Supplier confirms the breach',
+      }
+    - { id: c3, kind: delete, section: '10', text: ' during the term of this Agreement' }
+    - {
+        id: c4,
+        kind: move,
+        section: '3',
+        to_section: '2',
+        text: Supplier may terminate this Agreement for convenience on thirty (30) days’ notice.,
+      }
+    - {
+        id: c5,
+        kind: format,
+        section: '7',
+        text: 'EXCEPT AS STATED IN THIS SECTION, SUPPLIER DISCLAIMS ALL WARRANTIES.',
+      }
+  comments:
+    - { id: k1, section: '15', at: fifty percent (50%), text: This is standard in our industry. }

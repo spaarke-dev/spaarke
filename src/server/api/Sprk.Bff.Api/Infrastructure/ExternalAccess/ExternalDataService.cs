@@ -44,9 +44,10 @@ public class ExternalDataService
     private readonly SemaphoreSlim _tokenSemaphore = new(1, 1);
     private AccessToken? _currentToken;
 
-    // Per-instance cache of sprk_recordtype_ref lookups (entity logical name → GUID + display name).
+    // Per-instance cache of sprk_recordtype_ref lookups (entity logical name → GUID + display name + the type's
+    // reference-number column, which the row names in sprk_regardingrecordnumberfield).
     // Mirrors TodoRegardingBuilder's _recordTypeRefCache.
-    private readonly Dictionary<string, (Guid Id, string DisplayName)?> _recordTypeRefCache = new();
+    private readonly Dictionary<string, (Guid Id, string DisplayName, string? NumberField)?> _recordTypeRefCache = new();
     private readonly SemaphoreSlim _recordTypeCacheSemaphore = new(1, 1);
 
     // ---------------------------------------------------------------------------
@@ -417,6 +418,7 @@ public class ExternalDataService
     {
         [JsonPropertyName("sprk_recordtype_refid")] public string? Id { get; set; }
         [JsonPropertyName("sprk_recorddisplayname")] public string? DisplayName { get; set; }
+        [JsonPropertyName(RegardingRecordType.RecordNumberFieldColumn)] public string? NumberField { get; set; }
     }
 
     // ---------------------------------------------------------------------------
@@ -1914,7 +1916,11 @@ public class ExternalDataService
     /// <summary>An app-only Dataverse read could not be completed (not a 404): the caller reports it as a 503.</summary>
     public sealed class DataverseUnavailableException : Exception
     {
-        public DataverseUnavailableException(string message, Exception? inner = null) : base(message, inner) { }
+        public DataverseUnavailableException(string message, Exception? inner = null, int? statusCode = null)
+            : base(message, inner) => StatusCode = statusCode;
+
+        /// <summary>The HTTP status Dataverse answered, when it answered; null for a transport failure or timeout.</summary>
+        public int? StatusCode { get; }
     }
 
     /// <summary>A GUID-valued column of a dictionary row, or null when it is absent, null or not a GUID.</summary>
@@ -3496,9 +3502,10 @@ public class ExternalDataService
 
         var token = await GetAppOnlyTokenAsync(ct);
 
-        // ADR-024 (task 077, #2686): the root's display name and its sprk_recordtype_ref, as CreateTodoAsync reads them.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, EventRootRefusal, ct);
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, EventRecordTypeRefusal, ct);
+        // ADR-024 (task 077, #2686): the root's display name, its reference number (DI-058) and its sprk_recordtype_ref, as
+        // CreateTodoAsync reads them.
+        var (rootDisplayName, rootRecordNumber, recordTypeRef) =
+            await ReadRegardingInputsAsync(binding, rootId, EventRootRefusal, EventRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -3507,7 +3514,8 @@ public class ExternalDataService
         }
 
         // The root bind and the four resolver fields are written ATOMICALLY in this one request — never a follow-up PATCH.
-        var body = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, rootDisplayName, recordTypeRef?.Id);
+        var body = BuildEventCreatePayload(
+            rootKind, rootId, request, owningTeamId, rootDisplayName, recordTypeRef?.Id, rootRecordNumber);
         StampCreator(body, creator); // FR-25 (task 030)
 
         var url = $"{GetApiUrl()}/sprk_events";
@@ -3660,7 +3668,7 @@ public class ExternalDataService
     /// </summary>
     internal static Dictionary<string, object?> BuildEventCreatePayload(
         TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId,
-        string rootDisplayName, Guid? recordTypeRefId)
+        string rootDisplayName, Guid? recordTypeRefId, string? rootRecordNumber = null)
     {
         var binding = TryGetRootBinding(rootKind)
             ?? throw new ArgumentOutOfRangeException(nameof(rootKind), rootKind,
@@ -3705,8 +3713,8 @@ public class ExternalDataService
         // and the entity set come from the same binding row (R4 task 002).
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
 
-        // Task 077 (#2686): the four ADR-024 resolver fields, naming the route root's own table, in this same request.
-        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId);
+        // Task 077 (#2686): the ADR-024 resolver fields, naming the route root's own table, in this same request.
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId, rootRecordNumber);
 
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
@@ -3920,12 +3928,13 @@ public class ExternalDataService
         // empty name; a read that FAILED refuses the create with a 503 (#1409), before anything is written.
         // ⚠️ The column differs per root (sprk_projectname / sprk_mattername / sprk_name) and is NOT
         // the PrimaryNameAttribute for project or matter — see TodoRootBinding's remarks.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, TodoRootRefusal, ct);
-
-        // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
+        // The same read carries the root's reference number (DI-058), in the column its sprk_recordtype_ref row names.
+        //
+        // The other genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
         // that DECIDES anything about the payload is synchronous and directly testable.
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, TodoRecordTypeRefusal, ct);
+        var (rootDisplayName, rootRecordNumber, recordTypeRef) =
+            await ReadRegardingInputsAsync(binding, rootId, TodoRootRefusal, TodoRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -3936,7 +3945,7 @@ public class ExternalDataService
         // ADR-024: the specific regarding lookup + the 4 resolver fields are written ATOMICALLY in
         // this one request — never in a follow-up PATCH.
         var body = BuildTodoCreatePayload(
-            request, binding, rootId, rootDisplayName, recordTypeRef?.Id, owningTeamId, callerContactId);
+            request, binding, rootId, rootDisplayName, recordTypeRef?.Id, owningTeamId, callerContactId, rootRecordNumber);
         StampCreator(body, creator); // FR-25 (task 030)
         if (!body.ContainsKey(AssignedToBindKey))
         {
@@ -4000,7 +4009,8 @@ public class ExternalDataService
         string rootDisplayName,
         Guid? recordTypeRefId,
         Guid owningTeamId,
-        Guid? assignedToContactId = null)
+        Guid? assignedToContactId = null,
+        string? rootRecordNumber = null)
     {
         // Task 146: the owner the route resolved from the ROOT (the named Secure team for a secure root, else the
         // root's business-unit default team). Checked first, so a payload without one is never built.
@@ -4029,8 +4039,8 @@ public class ExternalDataService
         // navigation property can never be paired with another root's entity set.
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
 
-        // The four ADR-024 resolver fields, in the same request as the bind (task 077: one writer for to-do and event).
-        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId);
+        // The ADR-024 resolver fields, in the same request as the bind (task 077: one writer for to-do and event).
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId, rootRecordNumber);
 
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
@@ -4047,7 +4057,7 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// THE four ADR-024 resolver fields of an external child create (<see cref="BuildTodoCreatePayload"/> and
+    /// THE ADR-024 resolver fields of an external child create (<see cref="BuildTodoCreatePayload"/> and
     /// <see cref="BuildEventCreatePayload"/>), written into <paramref name="body"/> alongside the root's own regarding
     /// bind, so both go to Dataverse in ONE request — never a follow-up PATCH.
     /// </summary>
@@ -4058,18 +4068,25 @@ public class ExternalDataService
     /// <para><paramref name="recordTypeRefId"/> <see langword="null"/> (no active <c>sprk_recordtype_ref</c> row) leaves the
     /// type bind out and writes the three text fields: non-fatal, mirroring the SDK path — correctness is intact, only the
     /// cross-entity-view icon is lost. The caller logs the warning (it owns the lookup).</para>
+    /// <para><paramref name="rootRecordNumber"/> is the root's reference number, read by the caller in the same read as the
+    /// display name from the column the type's catalog row names. A root with no number column, or an empty number, passes
+    /// <see langword="null"/> or blank and <c>sprk_regardingrecordnumber</c> is left out of the body (the fifth field,
+    /// ADR-024); it is never an error.</para>
     /// </remarks>
     internal static void WriteRegardingResolverFields(
         IDictionary<string, object?> body,
         TodoRootBinding binding,
         Guid rootId,
         string? rootDisplayName,
-        Guid? recordTypeRefId)
+        Guid? recordTypeRefId,
+        string? rootRecordNumber = null)
     {
         var cleanId = rootId.ToString("D").ToLowerInvariant();
         body["sprk_regardingrecordid"] = cleanId;
         body["sprk_regardingrecordname"] = rootDisplayName ?? string.Empty;
         body["sprk_regardingrecordurl"] = BuildRecordUrl(binding.EntityLogicalName, cleanId);
+        if (!string.IsNullOrWhiteSpace(rootRecordNumber))
+            body["sprk_regardingrecordnumber"] = rootRecordNumber;
 
         if (recordTypeRefId.HasValue)
         {
@@ -4126,15 +4143,36 @@ public class ExternalDataService
     /// <param name="refusal">Names the row being created in the 503 (<see cref="TodoRootRefusal"/> /
     /// <see cref="EventRootRefusal"/>), so an event refusal never says a to-do failed.</param>
     /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the read failed; nothing was created.</exception>
-    private async Task<string> GetRootDisplayNameAsync(
-        TodoRootBinding binding, Guid rootId, (string Code, string Noun) refusal, CancellationToken ct)
+    private async Task<(string Name, string? Number)> GetRootDisplayNameAsync(
+        TodoRootBinding binding, Guid rootId, (string Code, string Noun) refusal, string? numberField, CancellationToken ct)
     {
-        var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}";
+        // The root's reference number rides on this same read (ADR-024's fifth resolver field): its column is the one the
+        // type's catalog row names, so no second round trip and no per-root column table kept here.
+        // The column is read app-only and copied into a row external users can read, so the catalog must never name a
+        // field-secured column (UAC-r2 note).
+        var select = numberField is null ? binding.DisplayNameAttribute : $"{binding.DisplayNameAttribute},{numberField}";
+        var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={select}";
 
         Dictionary<string, JsonElement>? row;
         try
         {
-            row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+            try
+            {
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+            }
+            catch (DataverseUnavailableException bad) when (numberField is not null && bad.StatusCode == StatusCodes.Status400BadRequest)
+            {
+                // Dataverse answered 400: the catalog names a number column the root table does not have. The number is
+                // display-only, so degrade to the name alone (the same app-only read, after the access gate) instead of
+                // refusing the create. A timeout, a 5xx or any other failure is not this case and gets no second read.
+                _logger.LogWarning(
+                    "[EXT-DATA] The number column '{NumberField}' named by the catalog for '{Entity}' was refused (HTTP 400); "
+                    + "the regarding number is left unset and the display name is read alone.",
+                    numberField, binding.EntityLogicalName);
+                numberField = null;
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+                    $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}", ct);
+            }
         }
         catch (DataverseUnavailableException ex)
         {
@@ -4149,10 +4187,74 @@ public class ExternalDataService
                 StatusCodes.Status503ServiceUnavailable);
         }
 
-        if (row is null || !row.TryGetValue(binding.DisplayNameAttribute, out var value))
-            return string.Empty;
+        if (row is null)
+            return (string.Empty, null);
 
-        return value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+        var name = row.TryGetValue(binding.DisplayNameAttribute, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty
+            : string.Empty;
+
+        // An empty or missing number writes nothing for the field (never an error), as the internal create does.
+        string? number = null;
+        if (numberField is not null
+            && row.TryGetValue(numberField, out var numberValue)
+            && numberValue.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(numberValue.GetString()))
+        {
+            number = numberValue.GetString();
+        }
+
+        return (name, number);
+    }
+
+    /// <summary>
+    /// The one read both external creates make of their root: its display name, its reference number, and the root's
+    /// <c>sprk_recordtype_ref</c> row. The type row comes first because it NAMES the number column (the catalog is the one
+    /// source of the root-table to number-column mapping); a refused type read is held while the root is read, so a failed
+    /// root read still refuses with its own 503 code first, as before (#1409), and the type refusal follows when the root
+    /// read succeeded.
+    /// </summary>
+    private async Task<(string Name, string? Number, (Guid Id, string DisplayName, string? NumberField)? RecordType)>
+        ReadRegardingInputsAsync(
+            TodoRootBinding binding, Guid rootId, (string Code, string Noun) rootRefusal,
+            (string Code, string Noun) typeRefusal, CancellationToken ct)
+    {
+        (Guid Id, string DisplayName, string? NumberField)? recordType = null;
+        SdapProblemException? typeRefused = null;
+        try
+        {
+            recordType = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, typeRefusal, ct);
+        }
+        catch (SdapProblemException ex)
+        {
+            typeRefused = ex;
+        }
+
+        var (name, number) = await GetRootDisplayNameAsync(binding, rootId, rootRefusal, recordType?.NumberField, ct);
+
+        if (typeRefused is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(typeRefused).Throw();
+
+        return (name, number, recordType);
+    }
+
+    /// <summary>
+    /// A number column the catalog names, or null when it names none or something that is not a Dataverse logical name
+    /// (it goes into a <c>$select</c>, so only a plain logical name is used).
+    /// </summary>
+    private string? UsableNumberColumn(string? column, string entityLogicalName)
+    {
+        var trimmed = column?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+        if (LookupNamePattern.IsMatch(trimmed))
+            return trimmed;
+
+        _logger.LogWarning(
+            "[EXT-DATA] The number column the catalog names for '{Entity}' is not a plain logical name and is not used; "
+            + "the regarding number is left unset.",
+            entityLogicalName);
+        return null;
     }
 
     /// <summary>
@@ -4520,10 +4622,13 @@ public class ExternalDataService
 
     /// <summary>
     /// EVERY 1:N relationship from <c>sprk_servicerequest</c> (solution source
-    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 relationships, all
-    /// <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
-    /// blocks the delete. A relationship added to the solution must be added here; the pinned test
-    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c> reads the solution XML and fails until it is.
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 filed-child relationships,
+    /// all <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
+    /// blocks the delete. A relationship added to the solution must be added here or named as an exclusion in the pinned test
+    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c>, which reads the solution XML and fails until it
+    /// is. Its one exclusion is <c>sprk_processingjob.sprk_servicerequest</c> (an intake run: processing history, not a filed
+    /// child; RemoveLink, so the delete goes ahead and the run is kept, unlinked). This list also feeds RecordFamilyEdges,
+    /// SecureChildReconciler and RecordOwnershipResolver.FilingParentOf, so a run must not be listed here.
     /// </summary>
     internal static readonly IReadOnlyList<ServiceRequestRelation> ServiceRequestRelations = new ServiceRequestRelation[]
     {
@@ -4762,7 +4867,7 @@ public class ExternalDataService
     /// </remarks>
     /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the lookup failed; nothing was
     /// created.</exception>
-    private async Task<(Guid Id, string DisplayName)?> ResolveRecordTypeRefAsync(
+    private async Task<(Guid Id, string DisplayName, string? NumberField)?> ResolveRecordTypeRefAsync(
         string entityLogicalName, (string Code, string Noun) refusal, CancellationToken ct)
     {
         if (_recordTypeRefCache.TryGetValue(entityLogicalName, out var cached))
@@ -4784,7 +4889,8 @@ public class ExternalDataService
             // Task 105: no $top=1 — GetCollectionAsync refuses $top (it suppresses @odata.nextLink). The filter names one
             // entity, so this is one row on one page; the first is taken, as before.
             var url = $"{GetApiUrl()}/sprk_recordtype_refs?$filter={filter}" +
-                      "&$select=sprk_recordtype_refid,sprk_recorddisplayname&$orderby=sprk_recordtype_refid asc";
+                      $"&$select=sprk_recordtype_refid,sprk_recorddisplayname,{RegardingRecordType.RecordNumberFieldColumn}" +
+                      "&$orderby=sprk_recordtype_refid asc";
 
             var read = await GetCollectionAsync<RecordTypeRefRow>(url, ct);
             if (read.Outcome != CollectionReadOutcome.Complete)
@@ -4805,7 +4911,8 @@ public class ExternalDataService
             {
                 var entry = (
                     Id: refId,
-                    DisplayName: row.DisplayName ?? entityLogicalName
+                    DisplayName: row.DisplayName ?? entityLogicalName,
+                    NumberField: UsableNumberColumn(row.NumberField, entityLogicalName)
                 );
                 _recordTypeRefCache[entityLogicalName] = entry;
                 return entry;
@@ -5076,7 +5183,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("[EXT-DATA] GET single failed: {Status} — {Url}", response.StatusCode, url);
-                throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode}.");
+                throw new DataverseUnavailableException(
+                    $"Dataverse answered {(int)response.StatusCode}.", statusCode: (int)response.StatusCode);
             }
 
             return await response.Content.ReadFromJsonAsync<TRow>(ct);

@@ -268,6 +268,9 @@ public static class EndpointMappingExtensions
         // spaarke-intake-pipeline-r1 task 024 (FR-16): the internal run status of a request (Read on the request, as the caller).
         // Unconditional: IntakeRunStatusService is registered unconditionally (JobProcessingModule).
         app.MapIntakeRunStatusEndpoints();
+        // spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door, POST /api/intake/requests. Unconditional: IntakeRequestSubmitService is
+        // registered unconditionally (JobProcessingModule); the door switch is IntakePipeline:Doors:Console (ADR-032).
+        app.MapIntakeSubmitEndpoints();
         app.MapScorecardCalculatorEndpoints();
 
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled") &&

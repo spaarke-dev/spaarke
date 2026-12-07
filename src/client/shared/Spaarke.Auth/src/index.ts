@@ -49,6 +49,9 @@ export { buildBffApiUrl } from './buildBffApiUrl';
 // Public init API
 export { initAuth, getAuthProvider } from './initAuth';
 
+// Lazy bootstrap for hosts that call the BFF only on a write (#3097) — runtime config, initAuth once, BFF base URL.
+export { ensureAuthFromRuntimeConfig } from './ensureAuthFromRuntimeConfig';
+
 // Function-based React hook (v2 — task 013). Primary public API for Phase B consumers.
 export { useAuth } from './useAuth';
 export type { UseAuthResult } from './useAuth';

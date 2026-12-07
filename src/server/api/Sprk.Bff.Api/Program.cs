@@ -11,6 +11,9 @@ using Sprk.Bff.Api.Workers.Office;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// #3801: quiet SDK log categories that duplicate dependency telemetry; lowest-precedence config source.
+builder.Configuration.AddTelemetryLogLevelDefaults();
+
 // ---- Configuration Validation ----
 builder.Services.AddConfigurationModule(builder.Configuration);
 
@@ -33,6 +36,8 @@ var aiConnString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"
     ?? Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
 if (AzureMonitorGuard.ShouldWireExporter(builder.Environment.EnvironmentName, aiConnString))
 {
+    // Keep this BEFORE AddTelemetryModule: that module's request-first sampler (#2158) must be registered after
+    // the distro's so it replaces it (Telemetry:Sampling; proven by Issue2158_RequestFirstSamplerTests).
     builder.Services.AddOpenTelemetry().UseAzureMonitor();
 }
 

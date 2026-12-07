@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -354,7 +355,9 @@ public class PlaybookRunContext
             ErrorMessage = ErrorMessage,
             Metrics = GetMetrics(totalNodes),
             Outputs = NodeOutputs,
-            StartedByOid = StartedByOid
+            StartedByOid = StartedByOid,
+            FailureCode = State == PlaybookRunState.Failed ? FailureCode : null,
+            FailureCategory = State == PlaybookRunState.Failed ? PlaybookFailureCategories.FromCode(FailureCode) : null
         };
     }
 

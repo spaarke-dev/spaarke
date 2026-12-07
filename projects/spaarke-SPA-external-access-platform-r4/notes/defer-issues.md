@@ -659,4 +659,68 @@ The fix would change principal precedence, which is escalation trigger 3 for tas
 
 **Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
 
-**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (board Type=Bug).
+**Fix.** A per-project `canInvite` on `/me` from the grant route's own grantor evaluation (this also stops a grant decision from leaning on an invoice field), or an always-populated organization signal. Needs a UAC review. About half a day plus a BFF deploy. Status: **Done** — `/me` per-entry `canInvite` (with `canListIssuedGrants`, `canRevokeIssuedGrants`, `canSubmitInvoice`) shipped in #3630 (merged 608b7b7cb9, 2026-12-04), live on dev BFF and SPA. Issue: https://github.com/spaarke-dev/spaarke/issues/3576 (closed; board Type=Bug).
+
+## D-55 — External SPA: a document filed only on a service request is listed but cannot be opened (https://github.com/spaarke-dev/spaarke/issues/3713)
+
+**Found.** 2026-12-04, by intake-pipeline-r1 on dev (a service request, signed in as its requester); handed to spa-r4 with the owner's go. uac-r2 agreed the approach.
+
+**What.** The request's Documents section lists the document (the list comes from the request's own documents route). Selecting the name opens the document record, which reads itself through the module fetch seam. The documents module reaches a document only through a project, matter or work assignment, so a request-only document is not in the caller's set and the view says "You don't have access to this record". Download and Preview inside the opened document also try only the project, matter and work-assignment routes (`documentParentCandidates`). The failure is closed: nothing is exposed.
+
+**Why it matters.** FR-06/FR-07: the UI must not offer an action it cannot complete.
+
+**Fix (agreed with uac-r2, 2026-12-04).** SPA only, no access-rule change. The document opened from a record's Documents list is read again through that list (a per-opening reader, R4 task 015's pattern), and its Download and Preview go through that record's documents route. **Not** a service-request scope dimension on the documents module: uac-r2's binding rule (task 028) is that a service request is a core record, never grantable to a contact, with no service-request root set. If the list-based read cannot work, take it to uac-r2 before writing code. Status: **Done** in code: PR #3720 merged (f610f1e252, 2026-12-05); **live on dev** 2026-12-05: SPA f610f1e252 deployed from tag `external-spa-dev-f610f1e252` on the owner's go (run 47511346728; rollback tag `external-spa-dev-rollback-95d29b8643`). Issue: https://github.com/spaarke-dev/spaarke/issues/3713 (closed; board Type=Bug).
+
+## D-56 — External SPA: OutsideCounselDashboard truncated-list test fails intermittently (https://github.com/spaarke-dev/spaarke/issues/3719)
+
+**Found.** 2026-12-05, running the full external-spa suite for #3713. Pre-existing on master (reproduced with master's SPA source).
+
+**What.**
+- `tests/OutsideCounselDashboard.truncated.test.tsx` "a COMPLETE empty list keeps its empty states and shows no notice" sometimes waits out its timeout for the empty-state text. It passes 5/5 alone (`-t "COMPLETE empty"`) but fails about 1 run in 3 with the whole file, which points to state leaking between cases (the file has no `afterEach(cleanup)` and resets only two mocks).
+- A second case ("a cut-short document list ... N+") failed every run (`getByText` right after the heading). It is fixed in the #3713 PR (`findByText`, as d6dc437943 did for the sibling case), plus load-tolerant waits.
+
+**Why it matters.** A red external-spa suite hides real regressions.
+
+**Fix.** Find the leak (explicit cleanup, reset every mocked reader), then check whether the dashboard can show an empty state before a list settles. About 1-2 hours. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3719 (board Type=Bug).
+## D-57 — External SPA: the Documents tab leaves out documents on the caller's service requests (https://github.com/spaarke-dev/spaarke/issues/3734)
+
+**Found.** 2026-12-05, by the owner on dev while retesting #3713 (a requester's two service requests carry returned documents; the Documents tab shows only two matter documents).
+
+**What.** The workspace Documents tab (`widgets/DocumentsWidget.tsx`, grid 3af4102c) reads the `documents` module, whose scope dimensions are project, matter and work assignment (`ExternalAccessModule.cs` ~:540-573). A document filed on a service request is listed only by that request's own Documents route (`GET /servicerequests/{id}/documents`, `ExternalProjectDataEndpoints.cs` ~:346). Owner: "a user expects to see all Documents from across whatever records they have access to".
+
+**Why it matters.** The tab reads as "all my documents" but silently leaves out the outputs returned on the user's requests.
+
+**Fix.** Needs a uac-r2 ruling first: uac-r2's rule (task 028) is that a service request is not a contact access root, and the #3713 fix deliberately added no service-request dimension to the documents module.
+- A (recommended): the documents module also lists what the caller's own request Documents routes would list (same requester rule and withholding), and those rows open through the request's route (the #3713 opener). BFF + grid column + SPA opener; uac-r2 review and dev BFF deploy. About 1 day.
+- B: SPA only, the tab adds the rows from each of the caller's requests' Documents routes. No access change; one call per request. About half a day.
+
+Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with conditions (exact parity with the request route, no per-row bypass, read-only, per-request resolution, fail closed) and gated the PR (PASS at ab1607c109). PR #3743 merged 1d1f0c481e (2026-12-05); **live on dev** 2026-12-05: BFF 4890f7f3fb (uac-r2, owner's go; rollback 82100e5dfb), SPA 1d1f0c481e from tag `external-spa-dev-1d1f0c481e` (run 47574678057; rollback tag `external-spa-dev-rollback-f610f1e252`). uac-r2 GATE PASS. **Owner retest passed 2026-12-06** (Tony Howe: the request documents show in the Documents tab and open/download), on BFF candidate 64 (4ade5f9186). Issue: https://github.com/spaarke-dev/spaarke/issues/3734 (board Type=Bug, closed).
+
+## D-58 — External SPA: a request's Documents section can offer Delete that answers 403 (https://github.com/spaarke-dev/spaarke/issues/3744)
+
+**Found.** 2026-12-05, by the D-57 gate-fix implementer. Pre-existing.
+
+**What.** A service request's own Documents section (`DocumentLibrary`) offers Delete on the caller's own upload from the list's `canDelete` (creator stamp). When staff have also filed that document under a matter (or project / work assignment) the caller cannot read, `DELETE /api/v1/external/documents/{id}` (`AuthorizeDeleteOwnAsync`, which needs Read on every parent) answers 403. The 403 is the correct fail-closed answer: nothing is exposed, but the UI offers an action it cannot complete.
+
+**Why it matters.** FR-06/FR-07: no action the UI offers may answer 403.
+
+**Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Status: Open (urgency: next-round). Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
+## D-59 — External SPA: every list tab takes about 3 s, because grid configuration and metadata are re-read in series on each visit (https://github.com/spaarke-dev/spaarke/issues/3813)
+
+**Found.** 2026-12-06, by spa-r4 in the dev portal as Tony Howe, measured in the browser after the owner reported the portal "seems a little slow".
+
+**What.** Opening a list tab (Service Requests, Projects, Matters, Work Assignments, Documents, Invoices) makes three BFF calls strictly in series, each about 1 s:
+1. `GET /api/dataverse/record/sprk_gridconfiguration/{id}`;
+2. `GET /api/dataverse/metadata/{entity}`;
+3. `POST /api/dataverse/fetch`.
+
+So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats all three calls. The grid configuration and the entity metadata do not change during a session, but the SPA's grid client (`services/gridDataverseClient.ts`) caches neither. The BFF caches metadata for 6 h, but each call still pays the per-request access resolution, which is about 1 s (uac-r2's #3811). The Invoices tab also calls `/me` again.
+
+**Why it matters.** Every tab switch costs about 3 s of waiting, and about 2 s of that is re-reading data that has not changed.
+
+**Fix.**
+- Session-scoped cache in the SPA's grid client adapter for grid configuration records and entity metadata, keyed by id or entity plus the requested attributes. A failed read is not cached. This is SPA-local, with no shared-lib or BFF change. Expected: a revisit costs about 1 s (the fetch only).
+- Then measure. Parallelizing metadata with the fetch inside the shared DataGrid (first visit about 3 s → about 2 s) is a separate, shared-lib change, offered to its owners.
+- The server-side cost per call is uac-r2's #3811.
+
+Status: Open (urgency: now). Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).

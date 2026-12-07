@@ -11,8 +11,8 @@ Two layouts:
                   Topic | Instructions | Example Text | Compromise Positions; repeating header row;
                   rows that do not split; page numbers. No fifth column, no narrative sections.
                   The Markdown master stays the superset: Priority and Rationale are not rendered.
-  render()        Transitional heading layout (Heading 2 per topic, labelled lines). Kept until the
-                  Word test set (runbook Act 2, R1-R7 and A/B) confirms the table (backlog X3).
+  render()        The old heading layout (Heading 2 per topic, labelled lines). The build no longer writes it (X3);
+                  the tests keep it as the layout check_table() must refuse.
 
   render_readable()  Table-free copy for an agent's knowledge (Title, version line, introduction, then per topic a
                   Heading 2 "<n>. <title> (<topic id>)" and labelled paragraphs). No tables.
@@ -85,7 +85,7 @@ def render(playbook, catalogue, out_path, fallback_label="Acceptable fallback"):
     props.subject = "Contract review playbook"
     props.comments = ("Attach in Word: Copilot > Review this contract using a playbook > Attach from Cloud. "
                       "Generated from the Markdown playbook by the Spaarke accelerator build; edit the "
-                      "Markdown source, not this file. Draft for attorney review; not legal advice.")
+                      "Markdown source, not this file.")
     d.add_heading(playbook["title"], level=1)
     d.add_paragraph(" | ".join(f"{k.replace('_', ' ').capitalize()}: {v}" for k, v in meta.items() if v))
     d.add_heading("General guidelines", level=2)
@@ -280,11 +280,10 @@ def render_table(playbook, catalogue, out_path, topic_ids="none", preface=None):
     if preface:
         props.comments = ("Word copy of a legal playbook, with its review method first. In Word: attach it in Copilot "
                           "chat (agent mode, Chat only). Generated from the Markdown master; edit the master, not this "
-                          "file. Draft for attorney review; not legal advice.")
+                          "file.")
     else:
         props.comments = ("Word copy of a legal playbook. In Word: Copilot > Review contract > New playbook > Attach "
-                          "from Cloud. Generated from the Markdown master; edit the master, not this file. Draft for "
-                          "attorney review; not legal advice.")
+                          "from Cloud. Generated from the Markdown master; edit the master, not this file.")
 
     d.add_paragraph(name, style="Title")
     _add_preface(d, preface or [])
@@ -345,7 +344,7 @@ def render_readable(playbook, catalogue, out_path, created=None):
     props.title, props.subject, props.author = name, "Playbook (readable copy)", "Spaarke accelerator build"
     props.last_modified_by, props.created, props.modified = "Spaarke accelerator build", when, when
     props.comments = ("Readable (table-free) copy of a legal playbook, for an agent's knowledge. Generated from the "
-                      "Markdown master; edit the master, not this file. Draft for attorney review; not legal advice.")
+                      "Markdown master; edit the master, not this file.")
     d.add_paragraph(name, style="Title")
     line = [f"Version {meta['version']}"] if meta.get("version") else []
     line += [f"{label}: {meta[key]}" for key, label in (("owner", "Owner"), ("effective", "Effective"),

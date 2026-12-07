@@ -22,7 +22,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// no-op Success, a row that is not this request's intake run is Poisoned without a write; (c) <b>terminal first</b>: a
 /// Completed, Failed or Cancelled run is a no-op Success; (d) the <b>atomic claim</b> (<see cref="IntakeRunStore.TryClaimAsync"/>,
 /// a write conditional on the row version read; never <c>IIdempotencyService</c> alone, #984): a delivery that cannot take
-/// it writes nothing and returns Failure (Poisoned on the final delivery); the holder refreshes the claim during every long
+/// it writes nothing and returns Failure (Poisoned on the final delivery; a refusal on the row version with no live claim, the
+/// sender's own marker write, is re-read and retried once first, #3688); the holder refreshes the claim during every long
 /// await (<see cref="WhileHeartbeatingAsync{T}"/>, review F1), so the same message redelivered mid AI call cannot take the
 /// run over while the first delivery is alive; (e) the kill switch is read after the terminal
 /// rule, before the harness is called; (f) <b>resume from stored state</b>: each stage's result is stored on the run
@@ -154,10 +155,51 @@ public sealed class IntakeRunJobHandler : IJobHandler
             }
 
             // 0d. The atomic claim (ADR-004 A1 §4).
+            // Decided before the claim: TryClaimAsync stamps this delivery's claim on the snapshot's state.
+            var claimedByAnother = _store.IsClaimedByAnother(run, delivery.Owner);
             var state = await _store.TryClaimAsync(run, delivery.Owner, ct).ConfigureAwait(false);
+            var notClaimedBecause = claimedByAnother ? "a live claim holds it"
+                : run.RowVersion is null ? "no row version was read"
+                : "the row changed since it was read";
+            if (state is null && run.RowVersion is not null && !claimedByAnother)
+            {
+                // #3688: refused on the row version, not on a live claim. The usual writer is this job's own sender, still writing
+                // its "continuation enqueued" marker when the job arrives milliseconds later. One re-read and at most one retry
+                // against the fresh version (never a loop); a live claim or a second conflict is still Busy.
+                var fresh = await _store.ReadRunAsync(payload.RunId, ct).ConfigureAwait(false);
+                if (fresh is null)
+                {
+                    _logger.LogInformation("Intake run {RunId} no longer exists; nothing to do", payload.RunId);
+                    return Done(delivery);
+                }
+
+                if (IntakeRunStore.IsTerminalStatus(fresh.Status))
+                {
+                    _logger.LogInformation("Intake run {RunId} is already terminal ({Status}); nothing to do", payload.RunId, fresh.Status);
+                    return Done(delivery);
+                }
+
+                if (_store.IsClaimedByAnother(fresh, delivery.Owner))
+                {
+                    notClaimedBecause = "a live claim holds it (seen on the re-read)";
+                }
+                else
+                {
+                    state = await _store.TryClaimAsync(fresh, delivery.Owner, ct).ConfigureAwait(false);
+                    if (state is not null)
+                    {
+                        _logger.LogInformation("Intake run {RunId}: written since it was read, with no live claim; claimed on the re-read", payload.RunId);
+                    }
+                    else
+                    {
+                        notClaimedBecause = "the row changed again on the re-read";
+                    }
+                }
+            }
+
             if (state is null)
             {
-                return Busy(delivery);
+                return Busy(delivery, notClaimedBecause);
             }
 
             claimed = true;
@@ -171,7 +213,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         {
             // Another delivery took the run over: write nothing more.
             claimed = false;
-            return Busy(delivery);
+            return Busy(delivery, "the claim was taken over during the run");
         }
         catch (Exception ex)
         {
@@ -828,10 +870,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
         }
     }
 
-    /// <summary>Another delivery holds the run: write nothing, retry later (Poisoned on the final delivery, as the invoice lock).</summary>
-    private JobOutcome Busy(Delivery d)
+    /// <summary>The run was not claimed by this delivery (a live claim, or its row changed): write nothing, retry later (Poisoned on the final
+    /// delivery, as the invoice lock). <paramref name="reason"/> is a fixed phrase, never content.</summary>
+    private JobOutcome Busy(Delivery d, string reason)
     {
-        _logger.LogWarning("Intake run job {JobId}: another delivery holds run {RunId}", d.Job.JobId, d.RunId);
+        _logger.LogWarning("Intake run job {JobId}: run {RunId} was not claimed ({Reason}); retried later", d.Job.JobId, d.RunId, reason);
         return d.Job.IsFinalDelivery
             ? JobOutcome.Poisoned(d.Job.JobId, JobType, "another delivery is processing this run", d.Job.Attempt, d.Stopwatch.Elapsed)
             : JobOutcome.Failure(d.Job.JobId, JobType, "another delivery is processing this run", d.Job.Attempt, d.Stopwatch.Elapsed);

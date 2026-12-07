@@ -43,8 +43,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 /// document is opened (<see cref="GetDocumentTool"/>) and when it is attached to a send (task 040's filter).</para>
 /// <para><b>Caller (ADR-028 A10).</b> The request context is <c>IHttpContextAccessor.HttpContext</c>, passed through unchanged; a null
 /// context or an unauthenticated caller is <c>UserContextRequired</c> before anything is read, and nothing falls back to app-only.</para>
-/// <para><b>Result.</b> <c>structuredContent</c> is <c>{ regarding, documents, count, hasMore }</c>, newest first. <c>hasMore</c> is true when
-/// the service returned its row limit, so the matter may hold more documents than listed. <c>content</c> is one line per document. No
+/// <para><b>Result.</b> <c>structuredContent</c> is <c>{ regarding, documents, count, hasMore }</c>: the matter's newest 50, newest first. <c>hasMore</c> is true when
+/// the matter holds more documents than listed (the read asks for one more row, #3206). <c>content</c> is one line per document. No
 /// document content, storage pointer or summary is returned (ADR-015), and a name is clipped so 50 rows stay under 64 KiB.</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
@@ -60,10 +60,10 @@ internal sealed class ListDocumentsTool : McpToolDefinition
     internal const string MatterEntityType = "sprk_matter";
 
     /// <summary>
-    /// How many rows <c>IDocumentDataverseService.GetDocumentsByMatterAsync</c> returns at most (its query's TopCount): a result of exactly
-    /// this many may be cut. Keep it equal to <c>DataverseServiceClientImpl.GetDocumentsByLookupAsync</c>'s TopCount.
+    /// How many of a matter's documents are listed at most: the newest this many, in the service's order (<c>modifiedon</c> descending, then
+    /// the id; #3206). The read asks the service for one row more, so <c>hasMore</c> is true only when the matter holds more than this.
     /// </summary>
-    internal const int ServiceRowLimit = 50;
+    internal const int ServiceRowLimit = IDocumentDataverseService.DocumentsByRecordDefaultLimit;
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -191,12 +191,12 @@ internal sealed class ListDocumentsTool : McpToolDefinition
     /// <summary>
     /// THE caller's view of one matter's documents: the source of <c>spaarke_list_documents</c>, shared with the email tools (task 040:
     /// <c>spaarke_compose_email</c> keeps only these as suggestions; <c>spaarke_send_email</c> does NOT use this list: it checks each
-    /// attachment's own <c>DocumentEntity.MatterId</c>, because this source is cut at 50 rows, #3206). 1. Read on the matter, as the caller (the list route's owning-record gate): not allowed, not found and a probe fault
+    /// attachment's own <c>DocumentEntity.MatterId</c>, because this source lists only the newest 50, #3206). 1. Read on the matter, as the caller (the list route's owning-record gate): not allowed, not found and a probe fault
     /// are one <see cref="MatterDocumentsOutcome.NotFound"/>. 2. The matter's documents, then the external document narrowing once over the
     /// whole list (the list route's second gate); <see cref="MatterDocumentsResult.Shown"/> is newest first. A fault in either read is
     /// <see cref="MatterDocumentsOutcome.Fault"/> ("could not answer", never an empty list and never an escaped exception); only the
     /// caller's own cancellation propagates (a timeout that is not theirs, such as an HttpClient's TaskCanceledException, is a fault).
-    /// The service returns at most <see cref="ServiceRowLimit"/> rows (<see cref="MatterDocumentsResult.MayHaveMore"/>).
+    /// At most the newest <see cref="ServiceRowLimit"/> are read; <see cref="MatterDocumentsResult.MayHaveMore"/> says the matter holds more.
     /// </summary>
     internal static async Task<MatterDocumentsResult> ReadMatterDocumentsAsCallerAsync(
         HttpContext http,
@@ -217,14 +217,17 @@ internal sealed class ListDocumentsTool : McpToolDefinition
 
         try
         {
-            var rows = (await documents.GetDocumentsByMatterAsync(matterId, null, cancellationToken)).ToList();
+            // One row more than is listed, so "more" is known rather than guessed at exactly the limit (#3206). The service's order is
+            // newest first and stable, so the rows kept are the matter's newest ServiceRowLimit on every call.
+            var read = (await documents.GetDocumentsByMatterAsync(matterId, null, ServiceRowLimit + 1, cancellationToken)).ToList();
+            var rows = read.Take(ServiceRowLimit).ToList();
             var visibility = await InternalPlaneDocumentNarrowing.ForCallerAsync(http, rows.Select(d => d.Id), narrowingPurpose, logger);
             var shown = (visibility.Narrowed ? rows.Where(d => visibility.IsShown(d.Id)) : rows)
                 .OrderByDescending(d => d.ModifiedOn)
                 .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(d => d.Id, StringComparer.Ordinal)
                 .ToList();
-            return new MatterDocumentsResult(MatterDocumentsOutcome.Listed, shown, rows.Count >= ServiceRowLimit, null);
+            return new MatterDocumentsResult(MatterDocumentsOutcome.Listed, shown, read.Count > ServiceRowLimit, null);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -256,6 +259,6 @@ internal enum MatterDocumentsOutcome
     Fault,
 }
 
-/// <summary>The caller's view of a matter's documents (newest first), whether the service's row limit was reached, and a fault.</summary>
+/// <summary>The caller's view of a matter's documents (newest first), whether the matter holds more than were read, and a fault.</summary>
 internal sealed record MatterDocumentsResult(
     MatterDocumentsOutcome Outcome, IReadOnlyList<DocumentEntity> Shown, bool MayHaveMore, Exception? Fault);

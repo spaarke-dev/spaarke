@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -86,7 +87,18 @@ def generate_topic_files(practice_dir, gen_dir):
 
 
 # ---------- skills ----------
-def assemble_skill(spec, gen_dir, out_dir):
+def check_model_language(parsed, status, label):
+    """Model-language completeness (design 5.7-14): fails a release build, warns on any other status."""
+    level, msg = gates.model_language_gate(parsed, status, label)
+    if level == "fail":
+        raise GateFailure(f"model language ({status}): {msg}")
+    if level == "warn":
+        log(f"  WARNING: {msg}")
+    return level
+
+
+def assemble_skill(spec, gen_dir, out_dir, version=None):
+    """Copy one skill and its engines/references/assets; version = the accelerator's version, stamped into it."""
     dst = os.path.join(out_dir, spec["name"])
     if os.path.exists(dst):
         shutil.rmtree(dst)
@@ -103,6 +115,8 @@ def assemble_skill(spec, gen_dir, out_dir):
                 else os.path.join(ROOT, src)
             os.makedirs(os.path.join(dst, kind), exist_ok=True)
             shutil.copy2(src_path, os.path.join(dst, kind, name))
+    if version is not None:
+        gates.stamp_version(dst, version)
     return dst
 
 
@@ -153,14 +167,32 @@ def make_icons(folder):
 
 
 # ---------- plugin ----------
+FINAL_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+RC_VERSION_RE = re.compile(r"^(\d+)\.0\.0-rc\.(\d+)$")
+
+
+def manifest_version(version):
+    """The Teams manifest version (major.minor.patch, numbers only) for an accelerator version, ordered so that every
+    release candidate sorts above the uploads before it and below its final release: '1.0.0-rc.N' -> '0.99.N',
+    '1.0.0' -> '1.0.0' (uploads before were 0.1.x). Any other pre-release shape fails the build rather than collide."""
+    if FINAL_VERSION_RE.match(version):
+        return ".".join(str(int(n)) for n in version.split("."))
+    m = RC_VERSION_RE.match(version)
+    if m and int(m.group(1)) >= 1:
+        return f"{int(m.group(1)) - 1}.99.{int(m.group(2))}"
+    raise GateFailure(f"accelerator.yaml version {version!r} has no manifest version: use <major>.<minor>.<patch> or "
+                      "<major>.0.0-rc.<n> (major 1 or more)")
+
+
 def build_plugins(acc, skill_dirs, t0, topic_ids):
     # lint again: tests ran in between, and what ships is what must pass
-    problems = [f"{os.path.basename(d)}: {r}: {m}" for d in skill_dirs for r, m in gates.lint_skill(d, topic_ids)]
+    problems = [f"{os.path.basename(d)}: {r}: {m}" for d in skill_dirs
+                for r, m in gates.lint_skill(d, topic_ids, str(acc["version"]))]
     if problems:
         raise GateFailure("lint before packaging:\n    " + "\n    ".join(problems))
     p = acc["plugin"]
     pkg = p["package"]
-    version = acc["version"].split("-")[0]
+    version = manifest_version(str(acc["version"]))
     plug = os.path.join(t0, "plugin")
     if os.path.exists(plug):
         shutil.rmtree(plug)
@@ -192,8 +224,8 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
         shutil.rmtree(os.path.dirname(claude))
     os.makedirs(os.path.join(claude, ".claude-plugin"))
     shutil.copytree(os.path.join(plug, "skills"), os.path.join(claude, "skills"))
-    write(os.path.join(claude, ".claude-plugin", "plugin.json"), json.dumps({
-        "name": pkg, "version": version, "description": p["description_short"],
+    write(os.path.join(claude, ".claude-plugin", "plugin.json"), json.dumps({  # semver: the skills' own version
+        "name": pkg, "version": str(acc["version"]), "description": p["description_short"],
         "author": {"name": p["developer"]["name"], "url": p["developer"]["website"]},
         "homepage": p["developer"]["website"], "license": "Proprietary"}, indent=2))
     claude_zip = zip_dir(claude, os.path.join(t0, f"{pkg}-claude-format.zip"))
@@ -202,6 +234,20 @@ def build_plugins(acc, skill_dirs, t0, topic_ids):
 
 REPO = os.path.dirname(os.path.dirname(ROOT))
 COPILOT_GUARD = os.path.join(REPO, "scripts", "quality", "check-copilot-packages.py")
+
+
+PRODUCT_STATUSES = ("release-candidate", gates.RELEASE_STATUS)  # accelerator.yaml status: named and checked as product
+
+
+def practice_has_evals(practice_dir, status):
+    """True when the practice has an evals/ folder (corpus builder + local end-to-end). A practice without one
+    (Legal Hold today) builds only as mvp-test: a release-candidate or release must carry its evals."""
+    if os.path.isdir(os.path.join(practice_dir, "evals")):
+        return True
+    if status in PRODUCT_STATUSES:
+        raise GateFailure(f"{os.path.basename(practice_dir)}: status {status} needs an evals/ folder "
+                          "(build_corpus.py + run_local_e2e.py); only an mvp-test practice may build without one")
+    return False
 
 
 def copilot_guard(package, product=False, register=None):
@@ -246,6 +292,10 @@ def main(argv=None):
         os.makedirs(d, exist_ok=True)
     results = {"practice": a.practice, "version": acc["version"], "gates": {}}
     try:
+        bad_status = gates.status_problem(acc.get("status"), f"practices/{a.practice}/accelerator.yaml")
+        if bad_status:
+            raise GateFailure(bad_status)
+        manifest_version(str(acc["version"]))  # an unmappable version fails before anything is built
         log(f"[1/8] topic catalogue ({a.practice})")
         cat = generate_topic_files(practice_dir, gen)
         topic_sides = {t["id"]: set(t["sides"]) for t in cat["topics"] if t.get("status") != "retired"}
@@ -262,31 +312,36 @@ def main(argv=None):
             except playbook_parse.FormatError as ex:
                 raise GateFailure(f"{pb['source']}: " + "; ".join(ex.args[0])) from None
             log(f"  - {pb['source']}: {len(parsed['topics'])} topics, silent {parsed['silent_topics']}")
-            # Primary Word copy: Microsoft's four-column shape (design §5.3, OD-39), checked like
-            # create-playbook's verify-playbook.py. The heading layout stays until the Word tests settle X3.
+            if not pb.get("sample"):  # a sample customer playbook is not a standard we ship
+                check_model_language(parsed, acc.get("status"), pb["source"])
+            # Word copy: Microsoft's four-column shape (design §5.3, OD-39), checked like
+            # create-playbook's verify-playbook.py.
             word_path = render_word_playbook.render_table(parsed, cat, os.path.join(wp_dir, pb["word"]))
             problems = render_word_playbook.check_table(word_path, parsed, cat)
             if problems:
                 raise GateFailure(f"{pb['word']}: " + "; ".join(problems))
             rendered.append(word_path)
-            stem, ext = os.path.splitext(pb["word"])
-            rendered.append(render_word_playbook.render(parsed, cat, os.path.join(wp_dir, f"{stem} (headings){ext}")))
         results["gates"]["topic-alignment"] = "ok"
 
         log("[3/8] eval corpus")
-        corpus = os.path.join(practice_dir, "evals", "corpus")
-        if a.regen_corpus or not os.path.isdir(corpus) or not os.listdir(corpus):
-            run_py([os.path.join(practice_dir, "evals", "build_corpus.py"), corpus], "build_corpus.py")
+        has_evals = practice_has_evals(practice_dir, acc.get("status"))
+        if not has_evals:
+            log("  - none: this practice has no evals/ folder (allowed only for an mvp-test practice)")
+        else:
+            corpus = os.path.join(practice_dir, "evals", "corpus")
+            if a.regen_corpus or not os.path.isdir(corpus) or not os.listdir(corpus):
+                run_py([os.path.join(practice_dir, "evals", "build_corpus.py"), corpus], "build_corpus.py")
 
         log("[4/8] assemble skills")
         skills_out = os.path.join(t0, "skills")
         os.makedirs(skills_out, exist_ok=True)
-        skill_dirs = [assemble_skill(s, gen, skills_out) for s in acc["skills"]]
+        version = str(acc["version"])
+        skill_dirs = [assemble_skill(s, gen, skills_out, version) for s in acc["skills"]]
 
         log("[5/8] lint gates")
         all_problems = []
         for d in skill_dirs:
-            probs = gates.lint_skill(d, topic_ids)
+            probs = gates.lint_skill(d, topic_ids, version)
             files = sum(len(fn) for _, _, fn in os.walk(d)) - 1
             log(f"  - {os.path.basename(d)}: {files} companion files, {len(probs)} problem(s)")
             all_problems += [f"{os.path.basename(d)}: {r}: {m}" for r, m in probs]
@@ -301,10 +356,14 @@ def main(argv=None):
             results["gates"]["gate-tests"] = run_py(
                 ["-m", "unittest", "discover", "-s", os.path.join(BUILD, "tests")], "gate tests")[-1]
             log("[7/8] local end-to-end")
-            e2e = os.path.join(out, "e2e")
-            run_py([os.path.join(practice_dir, "evals", "run_local_e2e.py"),
-                    os.path.join(skill_dirs[0], "scripts"), e2e], "run_local_e2e.py (shipped scripts)")
-            results["gates"]["e2e"] = "ok"
+            if has_evals:
+                e2e = os.path.join(out, "e2e")
+                run_py([os.path.join(practice_dir, "evals", "run_local_e2e.py"),
+                        os.path.join(skill_dirs[0], "scripts"), e2e], "run_local_e2e.py (shipped scripts)")
+                results["gates"]["e2e"] = "ok"
+            else:
+                log("  - none: no evals for this practice")
+                results["gates"]["e2e"] = "none (practice has no evals; mvp-test only)"
         else:
             log("[6-7/8] tests SKIPPED (--skip-tests)")
             results["gates"]["tests"] = "skipped"
@@ -313,21 +372,28 @@ def main(argv=None):
         # in_plugin: false = a personal skill (OneDrive folder or single-skill upload), zipped but not in the plugin
         plugin_dirs = [d for s, d in zip(acc["skills"], skill_dirs) if s.get("in_plugin", True)]
         results["personal_skills"] = [os.path.basename(d) for d in skill_dirs if d not in plugin_dirs]
-        manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
         skill_zips = [zip_dir(d, d + ".zip", arc_prefix=os.path.basename(d) + "/") for d in skill_dirs]
+        if "plugin" not in acc:
+            # A practice with no plugin section (Legal Hold) ships personal skills only; nothing to register (R4).
+            log("  - no plugin: this practice ships personal skills only")
+            manifest, zips = None, []
+            results["copilot_guard"] = {"passed": True, "for_upload": a.for_upload, "output": ["no plugin built"]}
+        else:
+            manifest, zips = build_plugins(acc, plugin_dirs, t0, topic_ids)
 
-        # Copilot registration guard on the plugin zip (zips[0]). An accelerator build is a test build: its name
-        # carries "test" (R3). Recorded on every build; it stops only a build for upload, because R4 asks for the
+        # Copilot registration guard on the plugin zip (zips[0]), when there is one. A build whose status is mvp-test is a test build: its
+        # name carries "test" (R3); release-candidate and release are product and carry none. Recorded on every build; it stops only a build for upload, because R4 asks for the
         # register row before the upload, not before the build.
-        passed, lines = copilot_guard(zips[0])
-        results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
+        passed, lines = (True, []) if not zips else copilot_guard(zips[0], product=acc.get("status") in PRODUCT_STATUSES)
+        if zips:
+            results["copilot_guard"] = {"passed": passed, "for_upload": a.for_upload, "output": lines}
         log(f"  - Copilot registration guard: {'pass' if passed else 'FAIL'}"
             + ("" if passed or a.for_upload else " (recorded; not uploadable until it passes)"))
         for ln in lines if not passed else []:
             log(f"      {ln}")
         if a.for_upload and not passed:
             raise GateFailure("Copilot registration guard (--for-upload): fix the findings above, or send the "
-                              "register row to copilot-platform-coordination first (R4)")
+                              "register row to the AI coordination session (spaarke-ai-platform-consolidation-r1) first (R4)")
     except GateFailure as ex:
         log(f"\nBUILD FAILED: {ex}")
         return 1
@@ -337,7 +403,8 @@ def main(argv=None):
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git_commit": subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
                                      cwd=ROOT).stdout.strip() or None,
-        "plugin": {"id": manifest["id"], "version": manifest["version"], "skills": [s["folder"] for s in manifest["agentSkills"]]},
+        "plugin": None if manifest is None else
+                  {"id": manifest["id"], "version": manifest["version"], "skills": [s["folder"] for s in manifest["agentSkills"]]},
         "topic_catalogue": cat["version"],
         "outputs": {os.path.relpath(o, out).replace("\\", "/"): sha256(o) for o in outputs},
     })

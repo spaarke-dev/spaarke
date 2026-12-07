@@ -4,8 +4,8 @@
     <title>Budget inquiry: the shared EmailComposer in compose-only mode, To from the outside firm, a record link chosen by recipient, and a footer that names the record (D-179, D-181, UAT round 1)</title>
     <phase>11 UAT</phase>
     <gate>startable (D-179, D-181, owner 2026-10-22)</gate>
-    <status>in-progress</status>
-    <status-note>Steps 1-3 done on task/160-budget-inquiry-composer (PR #2305 merged to docs `f2fa840474`). Step 4 (merge, dev BFF + Console deploy, dev check of the three recipient cases) PENDING, main session.</status-note>
+    <status>completed</status>
+    <status-note>Done 2026-12-04: dev check of all recipient cases passed in UAT round 5 (items 1-4) on dev BFF 29a17262f6 / ace5b6e053.</status-note>
     <rigor>FULL</rigor>
     <rigor-reason>Shared UI component + wizard (.tsx) and BFF send path (.cs); touches an R3-owned file (GrantAccessNotifier).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -79,6 +79,7 @@
     <criterion testable="true">On dev, the three recipient cases are checked and recorded in notes/deploy-log.md and notes/uat-v4-log.md; zz- rows deleted.</criterion>
     <criterion testable="true">Test scope: the cases above. Anything beyond needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+  <completion>Done 2026-12-04 (owner go 'Yes, close 160'): code merged to docs f2fa840474 (PR #2305) and to master 58ffc37da3 (PR #2313, with uac-r2's #2314 label rule). Dev check, UAT round 5 (notes/uat-v4-log.md, notes/deploy-log.md 2026-12-04): internal-only recipient gets the app link and the footer '{name} ({number})' (item 1); external-only gets one portal line and no app line (item 2); mixed To gets both labelled lines (item 3); a reply resolves the inquiry (item 4, also #3625 / DI-195). Deviation from criterion 76 (by later design, uac-r2 F1 and task 190 D-222): the footer names the record only when every recipient is a confirmed internal user; with any external recipient it names the approved subject. zz- test data deleted and confirmed by query. Follow-up found in UAT: DI-197 #3639 (archive opt-out worded as a failure).</completion>
 
   <escalation>
     <trigger>If EmailComposer cannot run without a send handler, or hostOwnsChrome does not remove Send, STOP and report. Do not fork the composer. (Resolved owner 2026-10-23: hostOwnsChrome does not remove Send; the opt-in composeOnly prop does.)</trigger>

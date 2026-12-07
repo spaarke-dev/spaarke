@@ -1720,53 +1720,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
-    /// Dataverse error <c>0x80041103</c> (QueryBuilderNoAttribute) as a signed 32-bit integer, which is how
-    /// <see cref="Microsoft.Xrm.Sdk.OrganizationServiceFault.ErrorCode"/> exposes it: the table has no such attribute. The house idiom
-    /// (<c>RecordOwnershipResolver.AttributeDoesNotExistErrorCode</c>): typed on the code, which is locale-independent.
-    /// </summary>
-    private const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
-
-    /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse refusing a write because <paramref name="column"/> does not
-    /// exist on the table. Two signals, either is enough, both must name the column (a fault about another column is not one, and a
-    /// retry without this column would not fix it):
-    /// <list type="bullet">
-    /// <item>the typed fault: a <c>FaultException&lt;OrganizationServiceFault&gt;</c> whose error code is <c>0x80041103</c> and whose message
-    /// names the column (localized messages still carry the attribute name);</item>
-    /// <item>the text: the message says the table has no such attribute / property ("doesn't contain attribute", "does not contain
-    /// attribute / an attribute", "Could not find a property named", "Invalid property", "does not exist on type").</item>
-    /// </list>
-    /// A fault that merely mentions the column (a privilege, a bad value) is neither. Task 151c-2.
+    /// exist on the table (task 151c-2). The classifier lives in <see cref="DataverseSchemaFaults.IsMissingColumnFault"/>, shared with the
+    /// signal evaluator (ISS-064); this keeps the callers working.
     /// </summary>
-    internal static bool IsMissingColumnFault(Exception? ex, string column)
-    {
-        for (var e = ex; e is not null; e = e.InnerException)
-        {
-            var message = e.Message;
-            if (!message.Contains(column, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (e is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> fault
-                && fault.Detail?.ErrorCode == AttributeDoesNotExistErrorCode)
-            {
-                return true;
-            }
-
-            if (message.Contains("doesn't contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not contain an attribute", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("Invalid property", StringComparison.OrdinalIgnoreCase)
-                || message.Contains("does not exist on type", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    internal static bool IsMissingColumnFault(Exception? ex, string column) => DataverseSchemaFaults.IsMissingColumnFault(ex, column);
 
     /// <summary>
     /// Marks the outbound ACS message id processed on the shared <see cref="IIdempotencyService"/> using the
@@ -4163,8 +4121,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ApplyContentOwner(document, archiveOwner); // task 146 — unchanged by the record link below
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
-        // Ontology task 177 A3 (D-218, uac-r2 Option A): an outbound archive is linked to the record its communication is
-        // filed to, in this same create, so it shows in that record's Documents. Inbound (on-demand re-archive) is not.
+        // Ontology task 177 A3 (D-218, uac-r2 Option A), widened by task 154 (option A): an outbound archive is linked to the
+        // records its communication is filed to, its governing record in the column D-218's map gives it, in this same create, so
+        // it shows in that record's Documents. Inbound (on-demand re-archive) is not.
         var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
@@ -4198,34 +4157,38 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private const int SentEmailDirection = 100000001;
 
     /// <summary>
-    /// Ontology task 177 A3 (D-218, uac-r2 Option A): stages the archived .eml's record link onto its create row from the
-    /// communication as written: the primary regarding (the typed lookup whose id is <c>sprk_regardingrecordid</c>) when the
-    /// document association map maps its table, otherwise the first typed regarding lookup, in
-    /// <see cref="Engine.RegardingFieldMap.All"/> order, that it maps (a budget inquiry filed to a service request and its matter
-    /// links to the matter). <see cref="Spaarke.Dataverse.DocumentAssociationMap.TryApply(Microsoft.Xrm.Sdk.Entity, string?, Guid?)"/>
-    /// alone chooses the column and its target. No mappable regarding: nothing is written.
+    /// Ontology task 177 A3 (D-218, uac-r2 Option A), kept by spaarkeai-word-add-in-r1 task 154: stages the archived .eml's record
+    /// links onto its create row from the communication as written, through THE shared mapping
+    /// (<see cref="Spaarke.Dataverse.EmailDocumentFilingMap"/>, read through <see cref="EmailDocumentFilingMirror.TargetsOf"/>) the
+    /// re-file mirror and task 158 write. D-218's link is unchanged: the communication's governing record
+    /// (<c>EmailDocumentFilingMap.GoverningOf</c> — the first typed regarding, primary first and then in
+    /// <see cref="Engine.RegardingFieldMap.All"/> order, that <see cref="Spaarke.Dataverse.DocumentAssociationMap"/> maps, so a
+    /// budget inquiry filed to a service request and its matter links to the matter) in the column that map gives it: the
+    /// direct column of a matter, project, invoice or work assignment; <c>sprk_relatedevent</c> or <c>sprk_relatedcontact</c>
+    /// for an event or a contact, and then nothing direct. Task 154 adds every other record of a mapped table in its
+    /// <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing writes nothing.
     /// </summary>
-    /// <returns>Whether a link was written.</returns>
+    /// <returns>Whether the archive's inherited Access Permission is refreshed at once: when it is linked to a record of a table
+    /// D-218's link could name (<see cref="Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName"/>), as D-218 refreshed it. An
+    /// archive linked only to records D-218 never linked (a service request, an organization) is decided by the secure-child
+    /// reconciliation job within its cycle, as before.</returns>
     internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (communication is null)
+        if (communication is null || EmailDocumentFilingMirror.TargetsOf(communication) is not { } targets)
             return false;
 
-        var filed = Engine.RegardingFieldMap.All
-            .Select(m => (Table: m.EntityLogicalName, Id: communication.GetAttributeValue<EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
-            .Where(r => r.Id != Guid.Empty)
-            .ToList();
-        var primaryId = communication.GetAttributeValue<string>("sprk_regardingrecordid");
-        var primaryFirst = filed.Where(r => SameRecord(primaryId, r.Id.ToString())).Concat(filed);
-
-        foreach (var (table, id) in primaryFirst)
+        var refreshes = false;
+        foreach (var (column, target) in targets)
         {
-            if (Spaarke.Dataverse.DocumentAssociationMap.TryApply(document, table, id))
-                return true;
+            if (target is null)
+                continue; // a create writes only what the filing names
+
+            document[column] = target;
+            refreshes |= Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName(target.LogicalName) is not null;
         }
 
-        return false;
+        return refreshes;
     }
 
     /// <summary>

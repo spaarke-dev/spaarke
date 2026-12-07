@@ -77,14 +77,18 @@ internal static class InternalPlaneDocumentNarrowing
     /// <summary>
     /// Task 188 round 4b (F1-2): THE document-resource decision for every site outside
     /// <see cref="DocumentAuthorizationFilter"/>. The root-grant decision (<see cref="IAuthorizationService.AuthorizeAsync"/>,
-    /// the caller's own rights, one call per id as before) and then ONE <see cref="ForCallerAsync"/> call over every id it
+    /// the caller's own rights for every id) and then ONE <see cref="ForCallerAsync"/> call over every id it
     /// allowed. The first id the root grants deny is returned as-is (the site's deny shape is unchanged); a document the
     /// narrowing hides (or a narrowing fault) answers a denial with <see cref="HiddenReasonCode"/> — the reason
     /// <c>OperationAccessRule</c> gives a caller without the operation's right — so a hidden document cannot be told from an
     /// unreadable one. Internal systemusers: no narrowing call and no app-only read. An empty list is allowed with no call.
     /// </summary>
     /// <remarks>Enforced by the ArchTest <c>EveryDocumentResourceGrant_GoesThroughTheNarrowingHelper</c>: a direct
-    /// document-resource <c>AuthorizeAsync</c> anywhere else in the BFF fails it.</remarks>
+    /// document-resource <c>AuthorizeAsync</c> or <c>AuthorizeManyAsync</c> anywhere else in the BFF fails it. #3730: with
+    /// the production <see cref="AuthorizationService"/> the root grants are read as ONE batch
+    /// (<see cref="AuthorizationService.AuthorizeManyAsync"/>); the answer is unchanged. On that path every id is read,
+    /// decided and audit-logged, including the ids after the first deny (the per-id loop below stops at the first deny);
+    /// the aggregate is the same either way: the first deny in input order, else the first allow.</remarks>
     internal static async Task<AuthorizationResult> AuthorizeDocumentsAsync(
         HttpContext httpContext,
         IAuthorizationService authorizationService,
@@ -101,22 +105,41 @@ internal static class InternalPlaneDocumentNarrowing
         ArgumentNullException.ThrowIfNull(documentIds);
 
         AuthorizationResult? allowed = null;
-        foreach (var documentId in documentIds)
+        if (authorizationService is AuthorizationService batch)
         {
-            var result = await authorizationService.AuthorizeAsync(new AuthorizationContext
+            // #3730: ONE batch (one token exchange, one user lookup, the documents read at bounded concurrency), decided per
+            // id by the same rules, in input order. The answer is the loop's below: the first deny in input order, else the
+            // first allow. Every other IAuthorizationService (test doubles) keeps the loop.
+            var results = await batch.AuthorizeManyAsync(
+                userId, documentIds.Select(id => id.ToString()).ToList(), operation, userAccessToken,
+                httpContext.TraceIdentifier, ct).ConfigureAwait(false);
+            var decision = FirstDenyElseFirstAllow(results, documentIds.Count);
+            if (decision is { IsAllowed: false })
             {
-                UserId = userId,
-                ResourceId = documentId.ToString(),
-                Operation = operation,
-                CorrelationId = httpContext.TraceIdentifier,
-                UserAccessToken = userAccessToken,
-            }, ct).ConfigureAwait(false);
-            if (!result.IsAllowed)
-            {
-                return result;
+                return decision;
             }
 
-            allowed ??= result;
+            allowed = decision;
+        }
+        else
+        {
+            foreach (var documentId in documentIds)
+            {
+                var result = await authorizationService.AuthorizeAsync(new AuthorizationContext
+                {
+                    UserId = userId,
+                    ResourceId = documentId.ToString(),
+                    Operation = operation,
+                    CorrelationId = httpContext.TraceIdentifier,
+                    UserAccessToken = userAccessToken,
+                }, ct).ConfigureAwait(false);
+                if (!result.IsAllowed)
+                {
+                    return result;
+                }
+
+                allowed ??= result;
+            }
         }
 
         if (allowed is null)
@@ -132,6 +155,41 @@ internal static class InternalPlaneDocumentNarrowing
         }
 
         return new AuthorizationResult { IsAllowed = false, ReasonCode = HiddenReasonCode, RuleName = HiddenRuleName };
+    }
+
+    /// <summary>
+    /// The one answer for a batch of root-grant results (<see cref="AuthorizationService.AuthorizeManyAsync"/>), the same
+    /// the per-id loop of <see cref="AuthorizeDocumentsAsync"/> gives: the first deny in input order, else the first allow;
+    /// <see langword="null"/> when there are no results and none were expected. A batch that does not answer for every id
+    /// (<paramref name="results"/> not <paramref name="expectedCount"/> long) is denied as a system failure: a partial answer
+    /// is never an allow. The production batch answers once per id by construction, so that branch is reachable only from a
+    /// test (mutation alert #1821).
+    /// </summary>
+    internal static AuthorizationResult? FirstDenyElseFirstAllow(IReadOnlyList<AuthorizationResult> results, int expectedCount)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        if (results.Count != expectedCount)
+        {
+            return new AuthorizationResult
+            {
+                IsAllowed = false,
+                ReasonCode = AuthorizationResult.SystemFailureReasonCode,
+                RuleName = "SystemError",
+            };
+        }
+
+        AuthorizationResult? allowed = null;
+        foreach (var result in results)
+        {
+            if (!result.IsAllowed)
+            {
+                return result;
+            }
+
+            allowed ??= result;
+        }
+
+        return allowed;
     }
 
     /// <summary>

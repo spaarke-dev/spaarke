@@ -46,6 +46,10 @@ name: CI Standalone Checks
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
+#   accelerator-tests       (new)                                  The src/accelerators suites (build/tests and
+#                                                                 core/engines/tests): the packaging lints, the
+#                                                                 contract catalogues, golden sets and key-term
+#                                                                 columns, and the review engines (#3772).
 #   trivy-fs                Security Scan (Trivy, SARIF)           Per-change Security-tab updates; reports only.
 #
 # NOT REQUIRED. The master ruleset requires `Router` and `Client lint (type-aware ratchet)`
@@ -524,7 +528,9 @@ jobs:
   # config/*-owner-role.json; nothing talks to Dataverse. Pester is pinned to 5.7.1: under 6.x a container can fail
   # with "Export-ModuleMember ... can only be called from inside a module", which would turn this job red on a release.
   # Also tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1 (field-mapping-server-write-path-r1 task 054b): the script
-  # refuses, in every mode and before any write, unless each of its eight target columns exists (same mocked shape).
+  # refuses, in every mode and before any write, unless each of its nine target columns exists (same mocked shape).
+  # Also tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1 (spaarkeai-word-add-in-r1 task 154): the retry-marker schema script refuses a dry run
+  # or -Apply where the managed SpaarkeMaster is installed, and its -Verify fails on a wrong behaviour, format or requirement level.
   # Also tests/scripts/Set-PrivateContextSchema.Tests.ps1 (task 056b): the private-context schema script's -Verify fails on any non-NoCascade
   # Assign/Share/Unshare/Reparent or a Delete that is not RemoveLink, over the same kind of mock.
   # Also scripts/Migrate-DirectMessagesToOwnerTeam.ps1 (field-mapping-server-write-path-r1 task 054c): the field-security
@@ -548,7 +554,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -595,6 +601,55 @@ jobs:
           Import-Module Pester -RequiredVersion 5.7.1
           $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+  # --------------------------------------------------------------------------
+  # accelerator-tests: the Spaarke legal AI accelerator's own unittest suites (#3772). Without
+  # this job the guards in src/accelerators (practice prefixes, golden-set builder, key-term
+  # columns, description-handoff lint, the engines intake's job image runs) were checked only on
+  # a developer's machine. Ubuntu, because intake's engine image runs the engines on Linux.
+  # The golden-set corpus is in Git LFS; a pointer file would make those tests skip, so the job
+  # fails if any .docx under src/accelerators is still a pointer after the pull.
+  # --------------------------------------------------------------------------
+  accelerator-tests:
+    name: Accelerator tests (build + engines)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            src/accelerators
+            scripts/quality
+
+      - name: Pull the accelerator LFS files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git lfs install --local
+          git lfs pull --include "src/accelerators/**"
+          pointers="$(grep -rlI --include='*.docx' '^version https://git-lfs' src/accelerators || true)"
+          if [ -n "$pointers" ]; then
+            echo "::error::Git LFS pointers left after the pull:"; echo "$pointers"; exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install test dependencies
+        # Pinned to the versions the suites are run with locally; python-docx 1.2+ is required by
+        # build_contract_corpus.py (Document.add_comment).
+        run: python -m pip install --quiet "lxml==6.1.3" "python-docx==1.2.0" "PyYAML==6.0.3" "jsonschema==4.26.0"
+
+      - name: Build tests
+        working-directory: src/accelerators/build/tests
+        run: python -B -m unittest discover -s . -v
+
+      - name: Engine tests
+        working-directory: src/accelerators/core/engines
+        run: python -B -m unittest discover -s tests -v
 
   # --------------------------------------------------------------------------
   # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job,
@@ -652,7 +707,7 @@ jobs:
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -668,7 +723,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests accelerator-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -686,7 +741,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -721,6 +776,8 @@ jobs:
             job: owner-teams-script-tests
           - check: ci-standalone/agent-guard-tests
             job: agent-guard-tests
+          - check: ci-standalone/accelerator-tests
+            job: accelerator-tests
           # Alerts only when the SCAN errors (the job is red); findings never turn it red.
           - check: ci-standalone/trivy-fs
             job: trivy-fs

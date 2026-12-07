@@ -251,6 +251,45 @@ internal sealed class IntakeRunTestBed
         Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
     }
 
+    /// <summary>Issue #3519: the run's persisted outputs gain one more released document (by role), so a run can release two output ids.</summary>
+    public void AddOutputDocument(Guid runId, string role, Guid documentId)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var outputs = state.Outputs!;
+        state.Outputs = outputs with { DocumentIdsByRole = new Dictionary<string, Guid>(outputs.DocumentIdsByRole) { [role] = documentId } };
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
+    /// <summary>Issue #3519: the run's persisted outputs lose the role entries that name <paramref name="documentId"/>.</summary>
+    public void RemoveOutputDocument(Guid runId, Guid documentId)
+    {
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        var outputs = state.Outputs!;
+        state.Outputs = outputs with
+        {
+            DocumentIdsByRole = outputs.DocumentIdsByRole.Where(p => p.Value != documentId).ToDictionary(p => p.Key, p => p.Value),
+        };
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+    }
+
+    /// <summary>
+    /// Issue #3519: a second run of the request that is approved and released the same outputs as <paramref name="fromRunId"/> (so one request
+    /// can hold a run that lost an output id and a run that lost none). Returns the new run's id.
+    /// </summary>
+    public async Task<Guid> CreateApprovedRunWithOutputsOfAsync(Guid fromRunId, string passKey)
+    {
+        var runId = await CreateRunAsync(passKey);
+        var source = IntakeRunState.Parse(Dataverse.Get(IntakeRunStore.RunEntity, fromRunId).GetAttributeValue<string>(IntakeRunStore.RunState));
+        var row = Dataverse.Get(IntakeRunStore.RunEntity, runId);
+        var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.Outputs = source.Outputs;
+        state.ApprovedOn = Time.GetUtcNow();
+        Dataverse.Seed(Clone(row, (IntakeRunStore.RunState, state.Serialize())));
+        return runId;
+    }
+
     private static Entity Clone(Entity row, params (string Column, object Value)[] set)
     {
         var copy = new Entity(row.LogicalName, row.Id);
@@ -412,6 +451,12 @@ internal sealed class InMemoryDataverse
     /// </summary>
     public EntityReference? CreatedBy { get; set; }
 
+    /// <summary>
+    /// Task 022: columns the platform fills on a create (a team-owned row's <c>owningbusinessunit</c>, which the container resolver reads),
+    /// by table. Applied to the stored row only, never to <see cref="Writes"/>, and never over a column the create sent.
+    /// </summary>
+    public Dictionary<string, Action<Entity>> PlatformDefaults { get; } = new(StringComparer.Ordinal);
+
     public Mock<IGenericEntityService> Mock { get; } = new();
     public IGenericEntityService Object => Mock.Object;
 
@@ -465,6 +510,17 @@ internal sealed class InMemoryDataverse
                     if (!row.Contains("createdon"))
                     {
                         row["createdon"] = DateTime.UtcNow; // the platform stamps it; a test that needs an order seeds its own
+                    }
+
+                    if (PlatformDefaults.TryGetValue(entity.LogicalName, out var defaults))
+                    {
+                        var sent = row.Attributes.Keys.ToHashSet(StringComparer.Ordinal);
+                        var stamped = Copy(row);
+                        defaults(stamped);
+                        foreach (var attribute in stamped.Attributes.Where(a => !sent.Contains(a.Key)))
+                        {
+                            row[attribute.Key] = attribute.Value;
+                        }
                     }
 
                     if (CreatedBy is { } creator && !row.Contains("createdby"))

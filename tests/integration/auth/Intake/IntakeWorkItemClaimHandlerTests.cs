@@ -168,13 +168,44 @@ public sealed class IntakeWorkItemClaimHandlerTests
     [InlineData(IntakeRequestStages.InReview)]
     [InlineData(IntakeRequestStages.Returned)]
     [InlineData(IntakeRequestStages.Closed)]
-    public async Task DescribeAsync_AnUnclaimedRequestAtAStageThatCannotBeClaimed_CannotClaim_AndNothingIsAskedOfTheCaller(int stage)
+    public async Task DescribeAsync_ARequestAtAStageThatCannotBeClaimed_NeedsNoClaim_AndNothingIsAskedOfTheCaller(int stage)
     {
+        // Issue #3449: "needs a claim" is keyed on the stages a claim is possible in, not on the table and a non-null stage.
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, new OptionSetValue(stage));
 
-        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed));
+        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
+
+        claims.Should().NotBeNull("the read was answered");
+        claims!.Should().NotContainKey(IntakeRunTestBed.RequestId, "a request past approval has nothing to claim, so no Claim and no prerequisite");
         bed.RightsBatches.Should().BeEmpty("a row at a stage nobody can claim is not a candidate");
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.InReview)]
+    [InlineData(IntakeRequestStages.Returned)]
+    [InlineData(IntakeRequestStages.Closed)]
+    public async Task DescribeAsync_AClaimedRequestAtAStageThatCannotBeClaimed_NeedsNoClaim_AndNoIdentityIsResolved(int stage)
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Alice.ContactId);
+        bed.SetRequestColumn(IntakeRunStore.RequestIntakeStage, new OptionSetValue(stage));
+
+        (await DescribeAsync(bed, new CallerReads(bed, Alice))).Should().NotContainKey(IntakeRunTestBed.RequestId);
+        (await DescribeAsync(bed, new CallerReads(bed, Bob))).Should().NotContainKey(IntakeRunTestBed.RequestId);
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AClaimedRequestAtAClaimableStage_StillShowsTheHolder()
+    {
+        // Must-not-fire: the stage key only drops the stages a claim cannot happen in; approval and triage keep showing who holds them.
+        var approval = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        approval.SetClaimer(Alice.ContactId);
+        OnlyClaim(await DescribeAsync(approval, new CallerReads(approval, Alice))).State.Should().Be(WorkItemClaimStates.Mine);
+
+        var triage = await new IntakeApprovalTestBed().NeedsTriageAsync();
+        triage.SetClaimer(Alice.ContactId);
+        OnlyClaim(await DescribeAsync(triage, new CallerReads(triage, Bob))).State.Should().Be(WorkItemClaimStates.Other);
     }
 
     [Fact]

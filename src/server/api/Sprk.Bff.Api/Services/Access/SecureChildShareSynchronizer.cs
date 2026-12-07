@@ -1247,8 +1247,10 @@ public sealed class SecureChildShareSynchronizer
         };
         rootQuery.Criteria.AddCondition(rootTable + "id", ConditionOperator.Equal, rootId);
         var rootRow = (await _dataverse.RetrieveMultipleAsync(rootQuery, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        var isRestricted = rootRow?.GetAttributeValue<OptionSetValue>(AccessPermissionColumn)?.Value
-                           == ExternalParticipationService.AccessPermissionRestricted;
+        // #3705: an own value that is no known level ranks as Restricted.
+        var isRestricted = rootRow is not null
+                           && InheritedAccessPermission.RanksAsRestricted(
+                               rootRow.GetAttributeValue<OptionSetValue>(AccessPermissionColumn)?.Value);
 
         // #1478 (task 175): Restricted THROUGH a parent counts (task 174's effective rule), so the mirror never shares a
         // child of a Restricted matter with a person flagged external while the child's own column catches up. A chain that

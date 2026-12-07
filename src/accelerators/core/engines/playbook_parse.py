@@ -3,7 +3,14 @@
 Python 3 standard library only.
 
 Usage:
-  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side mutual | --no-side] > playbook.json
+  python playbook_parse.py PLAYBOOK.md --topics topics.json [--side <side> | --no-side] [--profile legal-profile.md]
+         [--baseline] [--check-plan EDIT_PLAN.json] > playbook.json
+
+House positions (--profile): the attorney's own positions, recorded by spaarke-accelerator-setup in the profile's
+"## House positions" section, one per line as "<topic id>: <position>". They override the playbook's position on
+their topic. A line whose id belongs to another practice (another prefix) is not for this review and is skipped; a
+line with no topic id, or an unknown id of this practice, is reported under "unmapped_house_positions" for the skill
+to place by judgment. Problems in the profile never fail the parse: the playbook is still valid.
 
 Format (see references/playbook-format.md):
   # Playbook: NDA - Mutual
@@ -22,12 +29,33 @@ Rules (closed sets; ambiguous input is rejected, never guessed):
   - every topic id must exist in the catalogue; duplicates are errors;
   - field labels are exactly those above; each topic needs Preferred and Priority;
   - Priority is High, Medium or Low;
-  - header needs Version and Side; Side is mutual, disclosing or receiving.
+  - header needs Version and Side; Side is one of the catalogue's sides, the union of its topics' sides (mutual,
+    disclosing or receiving for NDAs; customer/supplier, customer/provider, licensor/licensee or controller/processor
+    for other contract types). A catalogue whose topics declare no sides falls back to the NDA sides.
 Catalogue topics the playbook does not cover are reported as "silent" (the skill must say so).
-Exit codes: 0 ok, 2 bad input, 3 playbook violates the format.
+A field that holds only "n/a", "none" or "-" (any case) is empty. For Model language the topic then also carries
+"model_language_na": true (set on purpose: the release gate treats it as complete, not missing).
+
+Verbatim model language (--check-plan EDIT_PLAN.json): prints {"checked", "violations", "warnings", "unchecked",
+"skipped"} instead of the playbook. A whole clause is find "*" with a replacement other than a deletion idiom
+("Intentionally Omitted.", "[Intentionally Omitted]", "Reserved."), or an insertion ("after" + "insert") that adds
+at least one full sentence (a capitalised run of 8 or more words ending in . ! or ?); an inserted phrase is not a
+whole clause. A whole clause written for a topic with model language must contain it word for word: case,
+whitespace, quote and dash styles, zero-width characters and the model language's leading and trailing punctuation
+are ignored. Party role names (Receiving Party / Recipient / Receiver, Disclosing Party / Discloser, with or without
+"the") may follow the agreement's own defined terms: such a difference is listed in "warnings", not a violation.
+A whole clause with no topic, or a topic the playbook does not have, is listed in "unchecked". With --profile, a
+topic that has a house position is not held to the playbook's model language: its edits are listed in "skipped".
+Surgical find/replace edits are not checked.
+
+Baseline (--baseline, or automatically for a shipped references/baseline-*.md): the standards_line is the Spaarke
+baseline line, "Spaarke baseline positions (not tailored) v<version>" (+ ", applied to a <side> review" when --side
+differs from the baseline's side), and the output carries "baseline": true.
+Exit codes: 0 ok, 2 bad input, 3 playbook violates the format, 4 --check-plan found violations.
 """
 import argparse
 import json
+import os
 import re
 import sys
 
@@ -42,14 +70,27 @@ FIELDS = {
 }
 HEADER_KEYS = {"version": "version", "owner": "owner", "effective": "effective",
                "jurisdiction default": "jurisdiction_default", "side": "side", "status": "status"}
-SIDES = {"mutual", "disclosing", "receiving"}
+SIDES = {"mutual", "disclosing", "receiving"}  # NDA sides; the fallback when a catalogue declares none
 PRIORITIES = {"High", "Medium", "Low"}
 TOPIC_RE = re.compile(r"^##\s+topic:\s*(?P<id>\S+)\s*$")
 FIELD_RE = re.compile(r"^(?P<label>[A-Za-z][A-Za-z /]*?):\s*(?P<value>.*)$")
 
 
+NA_VALUES = ("n/a", "none", "-")  # a field holding only one of these (any case) is empty on purpose
+
+
+def is_na(value):
+    return bool(value) and value.strip().lower() in NA_VALUES
+
+
 class FormatError(Exception):
     pass
+
+
+def allowed_sides(catalogue_ids):
+    """The sides a playbook for this catalogue may name: the union of its topics' sides, or SIDES when none."""
+    found = set().union(*catalogue_ids.values()) if catalogue_ids else set()
+    return found or set(SIDES)
 
 
 REPEATED_VERSION_RE = re.compile(r"(?i)\b(v\d+(?:\.\d+)*)(?:\s+\1(?!\.?\d))+")  # 'v1 v1.2' is not a repeat
@@ -64,6 +105,24 @@ def standards_line(title, version):
     if v and not re.search(r"(?i)(?:^|[\s(])(?:v|version\s*)?" + re.escape(v) + r"\)?$", t):
         t = f"{t} v{v}"
     return f"{t} (customer playbook)"
+
+
+BASELINE_FILE_RE = re.compile(r"^baseline-[a-z0-9-]+\.md$", re.IGNORECASE)
+
+
+def is_shipped_baseline(path):
+    """True for the Spaarke baseline a skill ships: references/baseline-<side>.md."""
+    full = os.path.abspath(path)
+    return bool(BASELINE_FILE_RE.match(os.path.basename(full))) and \
+        os.path.basename(os.path.dirname(full)).lower() == "references"
+
+
+def baseline_standards_line(version, baseline_side=None, review_side=None):
+    """The provenance 'Standards:' text for the Spaarke baseline (standards-protocol.md), never 'customer playbook'."""
+    line = f"Spaarke baseline positions (not tailored) v{(version or '').strip()}"
+    if review_side and baseline_side and review_side.lower() != baseline_side.lower():
+        line += f", applied to a {review_side.lower()} review"
+    return line
 
 
 def collapse_repeated_version(text):
@@ -133,8 +192,14 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
     for k in ("version", "side") if require_side else ("version",):
         if k not in meta:
             errors.append(f"header is missing {k!r}")
-    if meta.get("side") and meta["side"].lower() not in SIDES:
-        errors.append(f"side {meta['side']!r} is not one of {sorted(SIDES)}")
+    sides = allowed_sides(catalogue_ids)
+    if meta.get("side") and meta["side"].lower() not in sides:
+        errors.append(f"side {meta['side']!r} is not one of {sorted(sides)}")
+    elif (side_filter and meta.get("side") and meta["side"].lower() not in SIDES
+          and side_filter.lower() != meta["side"].lower()):
+        # A one-sided contract playbook (customer, licensee, ...) holds that side's positions only; using it for the
+        # other side would apply the wrong positions silently. NDA sides keep their old behaviour (mutual playbooks).
+        errors.append(f"playbook is for side {meta['side'].lower()!r}; it cannot be used for side {side_filter!r}")
     seen = set()
     for t in topics:
         tid = t["id"]
@@ -147,10 +212,13 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
             errors.append(f"line {t['line']}: topic {tid} has no Preferred position")
         if t.get("priority") not in PRIORITIES:
             errors.append(f"line {t['line']}: topic {tid} priority {t.get('priority')!r} is not High/Medium/Low")
-        t["model_language"] = t.get("model_language", "").strip().strip('"“”') or None
+        ml = t.get("model_language", "").strip().strip('"“”').strip()
+        t["model_language"] = None if is_na(ml) else (ml or None)
+        if is_na(ml):
+            t["model_language_na"] = True  # deliberately "n/a": no model wording is meant to exist (release gate)
         for f in ("fallback", "escalate", "if_missing", "rationale"):
             t.setdefault(f, None)
-            if t[f] and t[f].strip().lower() in ("n/a", "none", "-"):
+            if t[f] and is_na(t[f]):
                 t[f] = None
     if errors:
         raise FormatError(errors)
@@ -166,19 +234,212 @@ def parse(text, catalogue_ids, side_filter=None, require_side=True):
             "intro": " ".join(intro), "topics": topics, "silent_topics": silent}
 
 
+HOUSE_HEADING_RE = re.compile(r"^##\s+House positions\s*$", re.IGNORECASE)
+SECTION_END_RE = re.compile(r"^#{1,2}\s")  # a '###' line inside the section is a note, not the end of it
+# The id may come wrapped in Markdown emphasis or code (`nda.x`, **nda.x**) and in any case; it is normalised.
+HOUSE_LINE_RE = re.compile(r"^[`*_]*(?P<id>[A-Za-z][A-Za-z0-9]*\.[A-Za-z0-9][A-Za-z0-9-]*)[`*_]*\s*:\s*(?P<text>\S.*)$")
+LIST_MARKER_RE = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
+HOUSE_NONE = {"(none)", "none", "n/a", "-", "[pending]", "[default]"}
+# Every practice the accelerator ships (topics.yaml id prefixes). A line whose prefix is one of these but not this
+# review's belongs to another practice and is skipped quietly; any other prefix is a typo and is reported.
+PRACTICE_PREFIXES = {"nda", "lh", "msa", "svc", "lic", "dpa"}
+
+
+def house_positions(profile_text, catalogue_ids):
+    """The profile's '## House positions' entries for this catalogue's practice.
+
+    Returns (positions, unmapped, warnings): positions = [{topic, position}] in profile order (a repeated topic keeps
+    the last line, with a warning); unmapped = lines the skill must place by judgment (no topic id, or an id of this
+    practice that the catalogue does not know). Ids of another practice (prefix not in the catalogue) are skipped."""
+    prefixes = {i.split(".", 1)[0] for i in catalogue_ids}
+    by_topic, unmapped, warnings, inside = {}, [], [], False
+    for raw in profile_text.splitlines():
+        line = raw.strip()
+        if HOUSE_HEADING_RE.match(line):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if SECTION_END_RE.match(line):
+            break  # the next section ends it
+        if line.startswith((">", "#")):
+            continue  # a note (the template's explanation) or a sub-heading, never a position
+        line = LIST_MARKER_RE.sub("", line).strip()
+        line = re.sub(r"\s*\[(?:DEFAULT|PENDING)\]\s*$", "", line, flags=re.IGNORECASE).strip()  # setup's markers
+        if not line or line.lower() in HOUSE_NONE:
+            continue
+        m = HOUSE_LINE_RE.match(line)
+        if not m:
+            unmapped.append(line)
+            continue
+        tid, text = m.group("id").lower(), m.group("text").strip()
+        prefix = tid.split(".", 1)[0]
+        if prefix not in prefixes:
+            if prefix in PRACTICE_PREFIXES:
+                continue  # another practice's house position
+            warnings.append(f"house position {tid!r} has no known practice prefix ({', '.join(sorted(prefixes))}); "
+                            f"check the topic id")
+            unmapped.append(line)
+            continue
+        if tid not in catalogue_ids:
+            warnings.append(f"house position topic {tid} is not in the topics catalogue")
+            unmapped.append(line)
+            continue
+        if tid in by_topic:
+            warnings.append(f"house position topic {tid} appears twice; the later line is used")
+            del by_topic[tid]
+        by_topic[tid] = text
+    return [{"topic": t, "position": p} for t, p in by_topic.items()], unmapped, warnings
+
+
+def apply_house_positions(result, positions, unmapped, warnings):
+    """Add the house positions to a parse result: each matching topic carries 'house_position', and 'house_suffix'
+    is the text the provenance line appends after the standards text (empty when there are none)."""
+    by_topic = {h["topic"]: h["position"] for h in positions}
+    for t in result["topics"]:
+        if t["id"] in by_topic:
+            t["house_position"] = by_topic[t["id"]]
+    result["house_positions"] = positions
+    result["unmapped_house_positions"] = unmapped
+    result["house_position_warnings"] = warnings
+    n = len(positions) + len(unmapped)
+    result["house_suffix"] = (f" + {n} house position{'s' if n != 1 else ''}"
+                              + (f" ({', '.join(h['topic'] for h in positions)})" if positions else "")) if n else ""
+    return result
+
+
 def load_catalogue(path):
     with open(path, encoding="utf-8") as f:
         cat = json.load(f)
     return {t["id"]: set(t.get("sides", [])) for t in cat["topics"] if t.get("status", "active") != "retired"}
 
 
+_NORMALISE = str.maketrans({
+    "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'", "‹": "'", "›": "'",  # quotes, prime, single guillemets
+    "“": '"', "”": '"', "„": '"', "‟": '"', "″": '"', "«": '"', "»": '"',  # double quotes, double prime, guillemets
+    "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", "−": "-",  # hyphens, en/em dashes, minus
+    "​": None, "‌": None, "‍": None, "⁠": None, "﻿": None, "­": None,  # invisible
+})
+DASH_SPACE_RE = re.compile(r"\s*-\s*")  # 'a — b', 'a—b' and 'a - b' read the same
+# Deletion idioms: 'Intentionally Omitted.', '[Intentionally Omitted]', 'Reserved.', '[Reserved]' (any case)
+OMITTED_RE = re.compile(r"^\[?\s*(?:intentionally\s+omitted|reserved)\s*\.?\s*\]?\s*\.?$", re.IGNORECASE)
+SENTENCE_END_RE = re.compile(r"[.!?][\"')\]]*(?=\s|$)")
+SENTENCE_START_RE = re.compile(r"^(?:\([A-Za-z0-9]{1,4}\)\s*)?[\"'(\[]*[A-Z]")  # '(a) The ...' starts a sentence
+WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*")
+MIN_SENTENCE_WORDS = 8
+# Party role names an agreement may define in its own words; normalised to one token per role for the comparison
+ROLE_RE = re.compile(r"\b(?:the\s+)?(receiving party|recipient|receiver|disclosing party|discloser)\b")
+ROLE_TOKEN = {"receiving party": "<receiving-party>", "recipient": "<receiving-party>",
+              "receiver": "<receiving-party>", "disclosing party": "<disclosing-party>",
+              "discloser": "<disclosing-party>"}
+
+
+def normalise_wording(text):
+    """Whitespace collapsed; quote, prime, guillemet and dash styles unified; zero-width characters removed: wording
+    compares the way a reader reads it."""
+    return DASH_SPACE_RE.sub("-", " ".join((text or "").translate(_NORMALISE).split()))
+
+
+def adds_full_sentence(text):
+    """True when the text holds at least one full sentence: a capitalised run of MIN_SENTENCE_WORDS or more words
+    ending in . ! or ?. A phrase completing the agreement's own sentence is not one."""
+    t, start = normalise_wording(text), 0
+    for m in SENTENCE_END_RE.finditer(t):
+        segment, start = t[start:m.end()].strip(), m.end()
+        if SENTENCE_START_RE.match(segment) and len(WORD_RE.findall(segment)) >= MIN_SENTENCE_WORDS:
+            return True
+    return False
+
+
+def whole_clause_text(edit):
+    """The new text of an edit that writes a whole clause, else None.
+
+    A whole clause is a whole-paragraph replacement ('find' '*' with a non-empty 'replace') or an insertion ('after' +
+    'insert') that adds at least one full sentence. An inserted phrase, a surgical find/replace inside a paragraph, a
+    deletion, a comment-only entry and the deletion idioms (OMITTED_RE) are not whole-clause wording."""
+    if edit.get("after") and isinstance(edit.get("insert"), str) and adds_full_sentence(edit["insert"]):
+        return edit["insert"]
+    if edit.get("find") == "*" and isinstance(edit.get("replace"), str) and edit["replace"].strip() \
+            and not OMITTED_RE.match(edit["replace"].strip()):
+        return edit["replace"]
+    return None
+
+
+def _comparable(text):
+    return normalise_wording(text).lower()
+
+
+def _model_key(model_language):
+    """The model language as compared: lower case, without its leading and trailing punctuation and whitespace."""
+    return re.sub(r"^[\W_]+|[\W_]+$", "", _comparable(model_language))
+
+
+def _roles(text):
+    return ROLE_RE.sub(lambda m: ROLE_TOKEN[m.group(1)], text)
+
+
+def check_plan_report(plan, topics, house_topics=()):
+    """Design rule 5.7-14: a whole clause written for a topic that has model language uses it word for word.
+
+    topics = the parsed playbook's topics; house_topics = topic ids with a house position (the attorney's position
+    replaces the playbook's there, so its model language is not enforced). Returns {checked, violations, warnings,
+    unchecked, skipped}; each list entry is {edit, topic, reason} (edit = index in plan['edits'], from 0)."""
+    known = {t["id"] for t in topics}
+    model = {t["id"]: _model_key(t["model_language"]) for t in topics if t.get("model_language")}
+    house = set(house_topics)
+    rep = {"checked": 0, "violations": [], "warnings": [], "unchecked": [], "skipped": []}
+    for i, edit in enumerate(plan.get("edits", [])):
+        text = whole_clause_text(edit)
+        if text is None:
+            continue
+        topic = edit.get("topic")
+        if not topic:
+            rep["unchecked"].append({"edit": i, "topic": None, "reason": "the whole clause has no topic, so its "
+                                     "wording cannot be checked against the playbook's model language"})
+            continue
+        if topic not in known:
+            rep["unchecked"].append({"edit": i, "topic": topic, "reason": f"topic {topic} is not in the playbook, so "
+                                     "the clause's wording cannot be checked against model language"})
+            continue
+        if topic not in model or not model[topic]:
+            continue  # no model language for the topic: drafted wording is allowed (the comment says so)
+        if topic in house:
+            rep["skipped"].append({"edit": i, "topic": topic, "reason": "the topic has a house position, which "
+                                   "replaces the playbook's position and its model language"})
+            continue
+        rep["checked"] += 1
+        clause, key = _comparable(text), model[topic]
+        if key in clause:
+            continue
+        if _roles(key) in _roles(clause):
+            rep["warnings"].append({"edit": i, "topic": topic, "reason": "the clause uses the model language with "
+                                    "other party role names; confirm they are the agreement's own defined terms"})
+            continue
+        rep["violations"].append({"edit": i, "topic": topic,
+                                  "reason": "the clause does not contain the playbook's model language word for word"})
+    return rep
+
+
+def check_plan(plan, topics, house_topics=()):
+    """(checked, violations) of check_plan_report."""
+    rep = check_plan_report(plan, topics, house_topics)
+    return rep["checked"], rep["violations"]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Parse and validate a Markdown legal playbook.")
     ap.add_argument("playbook")
     ap.add_argument("--topics", required=True, help="topics.json catalogue shipped in the skill's references/")
-    ap.add_argument("--side", choices=sorted(SIDES), help="report silent topics for this side")
+    ap.add_argument("--side", help="report silent topics for this side (one of the catalogue's sides)")
     ap.add_argument("--no-side", action="store_true",
                     help="non-contract document type (for example a legal hold notice): the header needs no Side")
+    ap.add_argument("--profile", help="the attorney profile (legal-profile.md): apply its '## House positions'")
+    ap.add_argument("--check-plan", metavar="EDIT_PLAN.json",
+                    help="instead of printing the playbook, check the edit plan: every whole clause written for a topic "
+                         "with model language must contain it verbatim (exit 4 lists the violations)")
+    ap.add_argument("--baseline", action="store_true",
+                    help="the playbook is the Spaarke baseline: standards_line is the baseline line (automatic for a "
+                         "shipped references/baseline-*.md)")
     a = ap.parse_args(argv)
     try:
         with open(a.playbook, encoding="utf-8-sig") as f:
@@ -187,11 +448,52 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as ex:
         print(json.dumps({"error": str(ex)}), file=sys.stderr)
         return 2
+    if a.side is not None:
+        a.side = a.side.lower()
+        if a.side not in allowed_sides(cat):
+            print(json.dumps({"error": f"--side {a.side!r} is not one of {sorted(allowed_sides(cat))}"}),
+                  file=sys.stderr)
+            return 2
     try:
         result = parse(text, cat, a.side, require_side=not a.no_side)
     except FormatError as ex:
         print(json.dumps({"error": "playbook format", "details": ex.args[0]}, indent=1), file=sys.stderr)
         return 3
+    if a.baseline or is_shipped_baseline(a.playbook):
+        result["baseline"] = True
+        result["standards_line"] = baseline_standards_line(result["meta"].get("version"), result["meta"].get("side"),
+                                                           a.side)
+    plan = None
+    if a.check_plan:
+        try:
+            with open(a.check_plan, encoding="utf-8-sig") as f:
+                plan = json.load(f)
+            if not isinstance(plan, dict) or not isinstance(plan.get("edits", []), list):
+                raise ValueError("the edit plan must be an object with an 'edits' list")
+            bad = [i for i, e in enumerate(plan.get("edits", [])) if not isinstance(e, dict)]
+            if bad:
+                raise ValueError(f"edits {bad} are not objects")
+        except (OSError, ValueError) as ex:
+            print(json.dumps({"error": f"edit plan {a.check_plan}: {ex}"}), file=sys.stderr)
+            return 2
+    if a.profile:
+        # Problems in the profile never fail the parse: the playbook is valid, so the review goes on without them.
+        try:
+            with open(a.profile, encoding="utf-8-sig") as f:
+                found = house_positions(f.read(), cat)
+        except (OSError, UnicodeDecodeError) as ex:
+            found = ([], [], [f"profile {a.profile} could not be read ({type(ex).__name__}: {ex}); "
+                              f"no house positions applied"])
+        apply_house_positions(result, *found)
+    if plan is not None:
+        rep = check_plan_report(plan, result["topics"], [h["topic"] for h in result.get("house_positions", [])])
+        if a.profile:
+            rep["house_position_warnings"] = result["house_position_warnings"]
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(json.dumps(rep, ensure_ascii=False, indent=1))
+        for v in rep["violations"]:
+            print(f"edits[{v['edit']}] topic {v['topic']}: {v['reason']}", file=sys.stderr)
+        return 4 if rep["violations"] else 0
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0

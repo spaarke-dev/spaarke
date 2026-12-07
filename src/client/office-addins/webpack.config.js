@@ -255,7 +255,7 @@ module.exports = async (env, options) => {
         // (`EmailComposer`), through its pane wrapper `SendEmailPane` (ADR-045: every send UX goes
         // through a thin wrapper over the one engine). Exact ($) match to the WRAPPER FILE only —
         // never the `@spaarke/ui-components` barrel, which would pull in the library's Xrm-bound
-        // components (the ADR-012 Path A reason this package does not consume the barrel). The
+        // components (why this package takes ui-components only through exact-path aliases). The
         // wrapper's import closure (22 files) has no Xrm/host dependency; its third-party imports
         // (react, Fluent v9, lexical) resolve from THIS package's node_modules — see the first rule
         // under `module.rules`.
@@ -272,6 +272,12 @@ module.exports = async (env, options) => {
         '@spaarke/ui-components/lookup-field$': path.resolve(
           __dirname,
           '../shared/Spaarke.UI.Components/src/components/LookupField/LookupField.tsx'
+        ),
+        // #3102: the Microsoft To Do mark on the "To Do" tab is the shared icon (host-agnostic: Fluent tokens + an inline
+        // SVG, no Xrm), not a local copy. Exact ($) match to the icon FILE, never the barrel.
+        '@spaarke/ui-components/microsoft-todo-icon$': path.resolve(
+          __dirname,
+          '../shared/Spaarke.UI.Components/src/icons/MicrosoftToDoIcon.tsx'
         ),
       },
     },

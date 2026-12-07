@@ -24,9 +24,9 @@
 
 import * as React from 'react';
 import { Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
-import { AddCircleRegular } from '@fluentui/react-icons';
+import { AddCircleRegular, CheckmarkCircleFilled } from '@fluentui/react-icons';
 import { WizardShell } from '../Wizard/WizardShell';
-import type { IWizardShellHandle, IWizardStepConfig } from '../Wizard/wizardShellTypes';
+import type { IWizardShellHandle, IWizardStepConfig, IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 import type { SprkModalNav } from '../SprkModal/SprkModal.types';
 import type { FollowOnCardConfig } from '../WizardFollowOns/followOnTypes';
 import { followOnStepId } from '../WizardFollowOns/followOnTypes';
@@ -46,7 +46,8 @@ import {
 } from './decisionDraft';
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
-import { canRecordWithoutSending, needsSendChoice } from './decisionRecording';
+import { canRecordWithoutSending, leftOpenDetail, needsSendChoice } from './decisionRecording';
+import { createdNextStepLabels, recordWarnings } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
   DecisionLookup,
@@ -350,6 +351,12 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   // Loading, an unreadable item, a ready item, and that item once recorded (it reopens on its Confirm step, and the steps it
   // listed while being decided can differ from the steps a closed item lists) each get their own.
   const resetKey = ready ? `${itemId}${justRecorded ? ':recorded' : ''}` : `${itemId}:${view.status}`;
+
+  // A just-recorded item shows the finish screen, as the other wizards do; "Review decision" there goes back to the read-only
+  // steps. Kept per `resetKey`, so the next item recorded starts on its finish screen. (The same item recorded a second time in
+  // one dialog would keep the same key and stay on the steps; a recorded item has no Record button, so that does not happen.)
+  const [reviewingKey, setReviewingKey] = React.useState<string | null>(null);
+  const reviewing = reviewingKey === resetKey;
 
   // Latest values for predicates and effects that outlive a render (dynamic steps keep their first closure). Kept from the
   // last ready render: the predicates are only reached from a ready item's steps.
@@ -661,6 +668,80 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
     [onRecord]
   );
 
+  // ---- The finish screen (owner 2026-12-05: "same as others with finish screen", "follow same pattern") -----------------
+  // Shown in place of the steps once the item is recorded here, in the other wizards' success-screen pattern (Create Matter,
+  // Project, Event, Work Assignment): "<thing> recorded" (+ "with warnings"), one sentence naming the item in brand colour that
+  // ends "See details below." when there are warnings, short notes below it (here: the next steps created, owner "Yes, list
+  // them"), and the warnings in the success screen's own warnings section. The status bar stays above it (the shell's slot).
+  const recordResult = ready?.recordResult ?? null;
+  const finishScreen: IWizardSuccessConfig | null =
+    ready && plan && justRecorded && resolution && !reviewing
+      ? (() => {
+          const warnings = recordWarnings(recordResult);
+          const hasWarnings = warnings.length > 0;
+          const dismissed = resolution.resolutionType === 'Dismissed';
+          const outcome = dismissed
+            ? 'has been dismissed'
+            : resolution.leftOpen
+              ? 'has been decided'
+              : 'has been decided and closed';
+          const created = createdNextStepLabels(resolution.followOns, plan.nextSteps);
+          return {
+            icon: <CheckmarkCircleFilled fontSize={64} style={{ color: tokens.colorPaletteGreenForeground1 }} />,
+            title: `${dismissed ? 'Dismissal' : 'Decision'} recorded${hasWarnings ? ' with warnings' : ''}`,
+            body: (
+              <div data-testid="decision-finish">
+                <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+                  <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>&ldquo;{title}&rdquo;</span>{' '}
+                  {outcome}
+                  {hasWarnings ? ', with warnings. See details below.' : '.'}
+                </Text>
+                {resolution.leftOpen ? (
+                  <Text block size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+                    {leftOpenDetail(resolution.steps)}
+                  </Text>
+                ) : null}
+                {created.length > 0 ? (
+                  <Text
+                    block
+                    size={300}
+                    style={{ color: tokens.colorNeutralForeground2 }}
+                    data-testid="finish-next-steps"
+                  >
+                    Next steps created: {created.join(', ')}.
+                  </Text>
+                ) : null}
+              </div>
+            ),
+            warnings,
+            // Right-aligned like the others: the way on is primary, then the secondary ways out.
+            actions: (
+              <>
+                {onNextOpenItem ? (
+                  <Button appearance="primary" onClick={onNextOpenItem}>
+                    Next open item
+                  </Button>
+                ) : (
+                  <Button appearance="primary" onClick={onClose} data-testid="decision-done">
+                    Done
+                  </Button>
+                )}
+                {replayable ? (
+                  <Button appearance="secondary" onClick={() => setReviewingKey(resetKey)}>
+                    Review decision
+                  </Button>
+                ) : null}
+                {onNextOpenItem ? (
+                  <Button appearance="secondary" onClick={onClose}>
+                    Close
+                  </Button>
+                ) : null}
+              </>
+            ),
+          };
+        })()
+      : null;
+
   return (
     <DecisionItemContext.Provider value={contextValue}>
       {contentHeader ? contentHeader({ title, requestClose: onClose }) : null}
@@ -671,6 +752,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
         steps={stepConfigs}
         initialStepId={readOnly ? lastStepId : undefined}
         resetKey={resetKey}
+        successScreen={finishScreen}
         onClose={onClose}
         onFinish={onFinish}
         finishLabel={ready ? finishLabel : undefined}
@@ -726,11 +808,14 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
               })
             : ready && readOnly
               ? context => ({
-                  start: (
+                  // A recorded (or already decided) item is done: like the other wizards' finish screens, the footer
+                  // ends in a primary Close. When there is another open item to move on to, that is the primary
+                  // action and Close stays a secondary button at the start.
+                  start: onNextOpenItem ? (
                     <Button appearance="secondary" onClick={context.close}>
                       Close
                     </Button>
-                  ),
+                  ) : undefined,
                   end: (
                     <>
                       {!context.isFirstStep ? (
@@ -747,7 +832,11 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
                         <Button appearance="primary" onClick={onNextOpenItem}>
                           Next open item
                         </Button>
-                      ) : null}
+                      ) : (
+                        <Button appearance="primary" onClick={context.close} data-testid="decision-done-close">
+                          Close
+                        </Button>
+                      )}
                     </>
                   ),
                 })

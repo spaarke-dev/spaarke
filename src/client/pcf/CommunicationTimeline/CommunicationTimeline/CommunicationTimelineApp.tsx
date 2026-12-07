@@ -26,18 +26,19 @@
  */
 
 import * as React from 'react';
-import { makeStyles, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   createHostContext,
-  timelineShellStyles,
+  PcfShellFrame,
+  resolveThreadId,
+  resolveThreadIsPrivate,
   type IHostFormPage,
+  type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveThreadId, resolveThreadIsPrivate } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
 /** The environment-variable readers the shared auth bootstrap resolves its settings with. */
@@ -64,17 +65,12 @@ const { getHostRecordId, getHostEntityName, getHostAttributeValue } = createHost
   cleanGuid,
 });
 
-// The timeline frame is shared with the other timeline PCF (#2866).
-const useStyles = makeStyles(timelineShellStyles);
-
 export interface ICommunicationTimelineAppProps {
   context: ComponentFramework.Context<IInputs>;
   version: string;
 }
 
 export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> = ({ context, version }) => {
-  const s = useStyles();
-
   const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
@@ -138,40 +134,23 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
     [hostEntityName]
   );
 
+  // The frame (loading / error / unavailable notice, version footer) is shared with the other PCFs (#3096).
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversation…" />
-      </div>
-    );
-  }
-
-  if (!threadId) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Timeline unavailable — place this control on the sprk_communicationthread form, or on a sprk_communication
-            record with a thread.
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
+    notice = { kind: 'loading', label: 'Loading conversation…' };
+  } else if (!threadId) {
+    notice = {
+      kind: 'info',
+      message:
+        'Timeline unavailable — place this control on the sprk_communicationthread form, or on a sprk_communication record with a thread.',
+    };
   }
 
   return (
-    <div className={s.root}>
-      <div className={s.content}>
+    <PcfShellFrame notice={notice} version={showVersionFooter ? version : undefined} fillContent>
+      {threadId && (
         <CommunicationTimelineR16
           threadId={threadId}
           threadIsPrivate={threadIsPrivate}
@@ -182,12 +161,7 @@ export const CommunicationTimelineApp: React.FC<ICommunicationTimelineAppProps> 
           // NOT wired — deferred to a host-owned dialog (out of R1 scope; see
           // file header + task 061 spec §5, HARD RULE 5).
         />
-      </div>
-      {showVersionFooter && (
-        <div className={s.footer}>
-          <Text className={s.versionText}>v{version}</Text>
-        </div>
       )}
-    </div>
+    </PcfShellFrame>
   );
 };

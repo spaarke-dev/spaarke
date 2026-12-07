@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Jobs;
@@ -745,29 +746,40 @@ public static class ExternalProjectDataEndpoints
     /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
     /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
     /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// Issue #3519: the result also says whether the list was cut short (<see cref="ExternalCollectionResponse{T}.Truncated"/>: it hit its row
+    /// cap, or a narrowing, invoice-hiding or ancestor read failed part-way and dropped rows), so a caller does not read an id the list did
+    /// not reach as one the list would not show. A complete list (a ceiling or Read refusal included) says <c>false</c>.
     /// </summary>
-    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+    internal static async Task<ListedDocumentIds?> ListedDocumentIdsAsync(
         ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
         ExternalModuleRegistry modules, IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, ILogger logger,
         CancellationToken ct)
     {
         // Review 2 F4: the list route's ceiling first — a caller the list would refuse (403) sees none of its ids here either.
         if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, ReadCeiling(parentKind), ct))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
             caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
         if (upstreamFault is not null)
             return null;
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
-        return documents.Value
-            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
-            .Where(id => id != Guid.Empty)
-            .ToHashSet();
+        return new ListedDocumentIds(
+            documents.Value
+                .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .ToHashSet(),
+            documents.Truncated);
     }
+
+    /// <summary>The ids <see cref="ListedDocumentIdsAsync"/> found, and whether the list they came from was cut short (issue #3519).</summary>
+    /// <param name="Ids">The ids the caller's own document list returned.</param>
+    /// <param name="Truncated">The list was cut short (it hit its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way),
+    /// so it may hold more than <paramref name="Ids"/>.</param>
+    internal sealed record ListedDocumentIds(IReadOnlySet<Guid> Ids, bool Truncated);
 
     /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
     /// route and <see cref="ListedDocumentIdsAsync"/> read one definition.</summary>
@@ -1980,35 +1992,35 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Project, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadMatterDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Matter, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadWorkAssignmentDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.WorkAssignment, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadServiceRequestDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.ServiceRequest, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct, hideInvoices);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct, hideInvoices);
 
     private static Task<IResult> GetDocumentVersions(
         Guid id, Guid documentId, HttpContext httpContext, ExternalDataService dataService,
@@ -2140,9 +2152,8 @@ public static class ExternalProjectDataEndpoints
         RecordContainerResolver containerResolver,
         ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         CallerRecordAccessProbe probe,
         ILogger<Program> logger,
         CancellationToken ct,
@@ -2299,9 +2310,12 @@ public static class ExternalProjectDataEndpoints
 
         // Task 063 (owner decision 2026-10-13): index AND profile the new document, both app-only. Only reached once
         // the bytes and the row exist; neither queue can change the 201.
-        await QueueIndexingAndProfileAsync(
-            parentKind, id, created.SprkDocumentid, pointers, file.ContentType,
-            indexing, jobs, configuration, httpContext.TraceIdentifier, logger);
+        // Task 022: the follow-up moved to the shared PostUploadFollowUp (the Console door runs the same one).
+        await PostUploadFollowUp.QueueIndexingAndProfileAsync(
+            parentKind.ToString(), id, created.SprkDocumentid,
+            new PostUploadFilePointers(pointers.DriveId, pointers.ItemId, pointers.FileName, pointers.FileSizeBytes, pointers.WebUrl),
+            file.ContentType, ExternalUploadSource, "[EXT-UPLOAD]",
+            indexing, jobs, httpContext.TraceIdentifier, logger);
 
         // Response carries the document row only — Graph pointers are never surfaced on this surface.
         // #2687 (R4 D-2): Location names a route that exists — the document's content read under the same parent (no
@@ -2310,129 +2324,8 @@ public static class ExternalProjectDataEndpoints
             $"/api/v1/external/{DocumentParentSegment(parentKind)}/{id}/documents/{created.SprkDocumentid}/content", created);
     }
 
-    /// <summary>
-    /// Task 063 (owner decision 2026-10-13): queues app-only AI Search indexing and the document profile for a document an
-    /// external caller just uploaded, so it is searchable and profiled like an MDA upload. Best-effort: never throws.
-    /// </summary>
-    /// <remarks>
-    /// <para><b>App-only is correct for both.</b> The bytes were written by <see cref="ISpeFileOperations.UploadSmallAsync"/>
-    /// (the BFF's app identity), so this is an MI-written file, the precondition of
-    /// <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/> (<c>.claude/constraints/auth.md</c>). The
-    /// external plane has no user token to queue, and neither job needs one: the profile job
-    /// (<see cref="AppOnlyDocumentAnalysisJobHandler"/>) reads the row and downloads the file app-only.</para>
-    /// <para><b>Each queue is independent</b>: the two run side by side, and an indexing failure does not stop the
-    /// profile. A failure is logged (identifiers and the queue's exception, no content — ADR-015) and never reaches the
-    /// response.</para>
-    /// <para><b>Bounded, and not cancelled with the request.</b> The bytes and the row are committed, so a caller that
-    /// disconnects now must not leave the document un-indexed and un-profiled (the reasoning of <c>OfficeProfileQueue</c>).
-    /// But the Service Bus client's default retry budget can hold a send for minutes when the namespace hangs; holding the
-    /// 201 that long would time the SPA out on an upload that DID land, and its retry would then meet the route's 409.
-    /// So both share one <see cref="PostUploadQueueBudget"/> of their own: a timeout is logged like any other queue
-    /// failure, and the 201 goes out.</para>
-    /// <para><b>Tenant</b> is the Spaarke tenant from configuration, as every app-only producer reads it — never the
-    /// caller token's <c>tid</c>, which names a CIAM directory or a customer's home directory.</para>
-    /// </remarks>
-    private static async Task QueueIndexingAndProfileAsync(
-        ExternalDataService.DocumentParentKind parentKind,
-        Guid parentId,
-        string? documentId,
-        ExternalUploadedFilePointers pointers,
-        string? contentType,
-        IPostUploadIndexingEnqueuer indexing,
-        JobSubmissionService jobs,
-        IConfiguration configuration,
-        string correlationId,
-        ILogger logger)
-    {
-        using var budget = new CancellationTokenSource(PostUploadQueueBudget);
-        await Task.WhenAll(QueueIndexingAsync(budget.Token), QueueProfileAsync(budget.Token));
-
-        async Task QueueIndexingAsync(CancellationToken queueCt)
-        {
-            try
-            {
-                var result = await indexing.EnqueueAppOnlyIfApplicableAsync(
-                    new PostUploadIndexingRequest(
-                        TenantId: configuration["TENANT_ID"] ?? configuration["AzureAd:TenantId"] ?? "",
-                        DriveId: pointers.DriveId,
-                        ItemId: pointers.ItemId,
-                        FileName: pointers.FileName,
-                        FileSizeBytes: pointers.FileSizeBytes,
-                        ContentType: contentType,
-                        DocumentId: documentId,
-                        ParentEntity: null, // the app-only handler resolves the governing parent from the document row
-                        Source: ExternalUploadSource,
-                        CorrelationId: correlationId),
-                    queueCt);
-
-                // The production enqueuer reports its own failure as a result rather than throwing; surface it here with the
-                // document and parent ids so a failed enqueue is findable from the route's log. The 201 is unchanged.
-                if (result.FailureReason is not null)
-                {
-                    logger.LogWarning(
-                        "[EXT-UPLOAD] Queueing indexing for document {DocumentId} ({ParentKind} {ParentId}) failed ({FailureReason}); the upload stands",
-                        documentId, parentKind, parentId, result.FailureReason);
-                }
-            }
-            catch (Exception ex)
-            {
-                // Defensive: the enqueuer catches and logs its own failures; this keeps a throw from ever reaching the 201.
-                logger.LogWarning(ex,
-                    "[EXT-UPLOAD] Queueing indexing for document {DocumentId} ({ParentKind} {ParentId}) failed; the upload stands",
-                    documentId, parentKind, parentId);
-            }
-        }
-
-        async Task QueueProfileAsync(CancellationToken queueCt)
-        {
-            if (!Guid.TryParse(documentId, out var documentGuid))
-            {
-                logger.LogWarning(
-                    "[EXT-UPLOAD] Not queueing the profile: the created document id '{DocumentId}' ({ParentKind} {ParentId}) is not a GUID",
-                    documentId, parentKind, parentId);
-                return;
-            }
-
-            try
-            {
-                await jobs.SubmitJobAsync(
-                    new JobContract
-                    {
-                        JobId = Guid.NewGuid(),
-                        JobType = AppOnlyDocumentAnalysisJobHandler.JobTypeName,
-                        SubjectId = documentGuid.ToString(),
-                        CorrelationId = correlationId,
-                        IdempotencyKey = AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey(documentGuid),
-                        Attempt = 1,
-                        MaxAttempts = 3,
-                        CreatedAt = DateTimeOffset.UtcNow,
-                        Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
-                        {
-                            DocumentId = documentGuid,
-                            Source = ExternalUploadSource,
-                            EnqueuedAt = DateTimeOffset.UtcNow,
-                        })),
-                    },
-                    queueCt);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "[EXT-UPLOAD] Queueing the document profile for document {DocumentId} ({ParentKind} {ParentId}) failed; the upload stands",
-                    documentId, parentKind, parentId);
-            }
-        }
-    }
-
     /// <summary>The <c>Source</c> the external upload's index request and profile job carry (telemetry only).</summary>
     private const string ExternalUploadSource = "ExternalUpload";
-
-    /// <summary>
-    /// How long an external upload's response waits for its two post-upload queues (task 063). A healthy Service Bus send
-    /// takes well under a second and the client's transient retries a few seconds; past this the namespace is degraded,
-    /// and the upload's 201 must not wait on it.
-    /// </summary>
-    private static readonly TimeSpan PostUploadQueueBudget = TimeSpan.FromSeconds(15);
 
     /// <summary>The route segment of a document parent, for the Location of a created document.</summary>
     private static string DocumentParentSegment(ExternalDataService.DocumentParentKind parentKind) => parentKind switch
@@ -4570,8 +4463,11 @@ public static class ExternalProjectDataEndpoints
     /// nothing deleted.</para>
     /// <para><b>3. Option A.</b> If ANY row is related (every 1:N relationship from <c>sprk_servicerequest</c>:
     /// documents, messages, threads, events, to-dos, memos, analyses, signals - active or not), nothing is deleted and the
-    /// answer is 409 <c>has_related_records</c>: all eight relationships are <c>RemoveLink</c>, so a delete would orphan
-    /// staff records. The relationship probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
+    /// answer is 409 <c>has_related_records</c>: the nine listed relationships (<c>ExternalDataService.ServiceRequestRelations</c>)
+    /// are <c>RemoveLink</c>, so a delete would orphan staff records. The processing-job link (an intake run,
+    /// <c>sprk_processingjob.sprk_servicerequest</c>) is <c>RemoveLink</c> too but is not probed: a run is processing history,
+    /// not a filed child, so the delete goes ahead and the run is kept, unlinked (owner decision 2026-12-05). The relationship
+    /// probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
     /// <para><b>4. Recall.</b> The 409 tells the user to ask legal to recall it. That request is a plain message posted on
     /// the request's own thread, <c>POST /api/v1/external/servicerequests/{id}/messages</c> (task 034, requester only, no
     /// email) - no endpoint or column of its own.</para>

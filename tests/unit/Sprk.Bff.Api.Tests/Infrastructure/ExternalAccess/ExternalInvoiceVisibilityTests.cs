@@ -915,10 +915,14 @@ public sealed partial class ExternalInvoiceVisibilityTests
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Callback<QueryExpression, CancellationToken>((q, _) => flagReads.Add(q))
             .ReturnsAsync(new EntityCollection(new List<Entity> { row }));
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
         var resolver = new SystemUserIdentityResolver(
             dataverse.Object,
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
-            NullLogger<SystemUserIdentityResolver>.Instance);
+            cache,
+            NullLogger<SystemUserIdentityResolver>.Instance,
+            // #3732 review K3: required. No HttpContext, so no tid: every check reads live, as before.
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
         var invoice = _world.OwnedInvoice();
         _world.Source(invoice, permission: Restricted);
 
@@ -2178,6 +2182,10 @@ internal sealed class InvoiceWorld : HttpMessageHandler
             ["sprk_communicationid"] = id.ToString(),
             ["sprk_isinternalonly"] = internalOnly,
             ["_sprk_communicationthread_value"] = thread?.ToString(),
+            // Task 160: the Web API answers a selected, unset choice as an explicit null (an ABSENT one hides).
+            ["sprk_accesspermission"] = null,
+            // Task 154 (R1-2): the retry marker rides in the same read; unset is an explicit null (an ABSENT one hides).
+            ["sprk_documentfilingpending"] = null,
         });
         Filed("sprk_communication", id, thread is { } t
             ? new[] { ("sprk_communicationthread", "sprk_communicationthread", t) }

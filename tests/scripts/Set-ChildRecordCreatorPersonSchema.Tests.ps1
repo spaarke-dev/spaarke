@@ -160,6 +160,8 @@ Describe 'a simulated run' {
             # Task 267 (#2618): the business units named 'Spaarke Ontology Writer', every default team, and the teams on the reader
             # profile. 'ok' has none of them (as before task 267); a scenario sets them.
             $global:SimCpWriterUnits = @()
+            # OQ-1 (a), 2026-12-06: the business units named 'External Collaborators' (none in 'ok').
+            $global:SimCpExternalUnits = @()
             $global:SimCpDefaultTeams = @()
             $global:SimCpReaderTeams = @()
         }
@@ -240,6 +242,7 @@ Describe 'a simulated run' {
             if ($path -like 'systemusers?*applicationid eq *') { return @{ value = @(@{ systemuserid = $bff; fullname = 'BFF' }) } }
             if ($path -like 'systemusers?*applicationid ne null*') { return @{ value = @() } }
             if ($path -like "businessunits?*name eq 'Spaarke Ontology Writer'*") { return @{ value = @($global:SimCpWriterUnits | ForEach-Object { @{ businessunitid = $_; name = 'Spaarke Ontology Writer' } }) } }
+            if ($path -like "businessunits?*name eq 'External Collaborators'*") { return @{ value = @($global:SimCpExternalUnits | ForEach-Object { @{ businessunitid = $_; name = 'External Collaborators' } }) } }
             if ($path -like 'teams?*') {
                 if ($path -notlike '*_businessunitid_value*') { throw "simulation: the default-team read must select _businessunitid_value ($path)" }
                 return @{ value = @($global:SimCpDefaultTeams) }
@@ -352,7 +355,7 @@ Describe 'a simulated run' {
     }
     AfterAll {
         foreach ($f in 'az', 'Invoke-RestMethod', 'SimCp-Guid', 'SimCp-Rel', 'SimCp-Reset', 'Start-Sleep') { Remove-Item "function:global:$f" -ErrorAction SilentlyContinue }
-        Remove-Variable SimCpTables, SimCpHomeTables, SimCpMasterOnlyTables, SimCpScenario, SimCpWrites, SimCpNarrowExists, SimCpNarrow, SimCpNarrowUsers, SimCpNarrowTeams, SimCpNarrowExtra, SimCpPermissionPosts, SimCpWriterUnits, SimCpDefaultTeams, SimCpReaderTeams -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable SimCpTables, SimCpHomeTables, SimCpMasterOnlyTables, SimCpScenario, SimCpWrites, SimCpNarrowExists, SimCpNarrow, SimCpNarrowUsers, SimCpNarrowTeams, SimCpNarrowExtra, SimCpPermissionPosts, SimCpWriterUnits, SimCpExternalUnits, SimCpDefaultTeams, SimCpReaderTeams -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'passes: the maker relationship name is accepted, and the column is found in SpaarkeMaster and OntologyPlatformSolution, not reported missing from SpaarkeCore' {
@@ -488,6 +491,84 @@ Describe 'a simulated run' {
         $global:SimCpWriterUnits = @((SimCp-Guid 'bu-writer'), (SimCp-Guid 'bu-writer-2'))
         $global:SimCpDefaultTeams = @(@{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') })
         { Invoke-SimulatedRun @{ Apply = $true } } | Should -Throw -ExpectedMessage "*Found 2 business units named 'Spaarke Ontology Writer'*"
+        @($global:SimCpWrites | Where-Object { $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
+    }
+
+    # ── OQ-1 (a), 2026-12-06: the External Collaborators unit's default team holds NO field-security profile ─────────
+    # The same reserved-unit rule as the ontology writer's (scripts/common/OntologyWriterUnit.ps1).
+    It 'OQ-1 must fire: -Apply never adds the External Collaborators team to the reader profile, and adds the others' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $run = Invoke-SimulatedRun @{ Apply = $true }
+        @($run.Writes | Where-Object { $_ -like 'POST fieldsecurityprofiles(*)/teamprofiles_association/$ref' }).Count | Should -Be 1
+        $run.Text | Should -Match "DONE\s+added default team 'Root team' to Spaarke BFF-Managed Field Readers"
+        $run.Text | Should -Not -Match "default team 'External team'"
+    }
+
+    It 'OQ-1 must fire: -Verify does not demand the External Collaborators team (it passes without it)' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Not -Match 'External team'
+        $run.Text | Should -Match 'VERIFY PASS'
+        $run.ExitCode | Should -Be 0
+    }
+
+    It 'OQ-1 must fire: -Verify FAILs when the External Collaborators team IS on the reader profile, names the decision, and removes nothing' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'), (SimCp-Guid 'team-external'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "FAIL\s+default team 'External team' of the 'External Collaborators' business unit is on Spaarke BFF-Managed Field Readers -- the External Collaborators unit's team must be in NO field-security profile \(owner decision OQ-1 \(a\), 2026-12-06\)"
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+        $run.Writes.Count | Should -Be 0
+    }
+
+    It 'OQ-1 must fire: -Apply FAILs (and removes nothing) when the External Collaborators team is already on the reader profile' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'), (SimCp-Guid 'team-external'))
+        $run = Invoke-SimulatedRun @{ Apply = $true }
+        $run.Text | Should -Match "FAIL\s+default team 'External team' of the 'External Collaborators' business unit is on Spaarke BFF-Managed Field Readers"
+        @($run.Writes | Where-Object { $_ -like 'DELETE *' -or $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
+    }
+
+    It 'OQ-1 must not fire: both reserved units present, the other teams are still demanded' {
+        SimCp-Reset
+        $global:SimCpWriterUnits = @((SimCp-Guid 'bu-writer'))
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'))
+        $global:SimCpDefaultTeams = @(
+            @{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') },
+            @{ teamid = (SimCp-Guid 'team-other'); name = 'Other team'; _businessunitid_value = (SimCp-Guid 'bu-other') },
+            @{ teamid = (SimCp-Guid 'team-writer'); name = 'Writer team'; _businessunitid_value = (SimCp-Guid 'bu-writer') },
+            @{ teamid = (SimCp-Guid 'team-external'); name = 'External team'; _businessunitid_value = (SimCp-Guid 'bu-external') })
+        $global:SimCpReaderTeams = @((SimCp-Guid 'team-root'))
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "MISSING\s+Spaarke BFF-Managed Field Readers member: default team 'Other team'"
+        $run.Text | Should -Not -Match "member: default team 'Writer team'"
+        $run.Text | Should -Not -Match "member: default team 'External team'"
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'OQ-1: two business units named ''External Collaborators'' stop the run before any profile write' {
+        SimCp-Reset
+        $global:SimCpExternalUnits = @((SimCp-Guid 'bu-external'), (SimCp-Guid 'bu-external-2'))
+        $global:SimCpDefaultTeams = @(@{ teamid = (SimCp-Guid 'team-root'); name = 'Root team'; _businessunitid_value = (SimCp-Guid 'bu-root') })
+        { Invoke-SimulatedRun @{ Apply = $true } } | Should -Throw -ExpectedMessage "*Found 2 business units named 'External Collaborators'*"
         @($global:SimCpWrites | Where-Object { $_ -like '*teamprofiles_association*' }).Count | Should -Be 0
     }
 

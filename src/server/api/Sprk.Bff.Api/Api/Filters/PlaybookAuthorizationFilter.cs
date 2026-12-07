@@ -407,14 +407,23 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// (<see cref="ResolveCallerSystemUserIdAsync"/>) and compares THAT with the owner. A fault in the lookup propagates;
     /// every caller denies on it (ADR-003).
     /// </remarks>
-    public static async Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
-        IPlaybookService playbookService, Guid playbookId, string source, CancellationToken cancellationToken)
+    public static Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
+        IPlaybookService playbookService, Guid playbookId, string source, CancellationToken cancellationToken) =>
+        BuildPlaybookUseCheckAsync(playbookService, request: null, playbookId, source, cancellationToken);
+
+    /// <summary>
+    /// The same decision, with the playbook row read through <paramref name="request"/>'s <see cref="PlaybookUseReads"/> memo
+    /// (#3731): one HTTP request that decides playbook use twice (a playbook run start decides the run, then the analysis create
+    /// decides the create, both on the same id) reads the row once. A <see langword="null"/> request reads every time, as before.
+    /// </summary>
+    internal static async Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
+        IPlaybookService playbookService, HttpContext? request, Guid playbookId, string source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(playbookService);
 
         if (playbookId != Guid.Empty)
         {
-            var playbook = await playbookService.GetPlaybookAsync(playbookId, cancellationToken);
+            var playbook = await PlaybookUseReads.ReadAsync(playbookService, request, playbookId, cancellationToken);
             if (playbook is { IsPublic: true })
             {
                 return null;
@@ -434,17 +443,105 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
 
     /// <summary>
     /// The same decision as <see cref="BuildPlaybookUseCheckAsync(IPlaybookService, Guid, string, CancellationToken)"/>,
-    /// resolving <see cref="IPlaybookService"/> from <paramref name="services"/>. For callers OUTSIDE the AI API surface
+    /// resolving <see cref="IPlaybookService"/> from <paramref name="httpContext"/>'s request services and reading the row
+    /// through that request's <see cref="PlaybookUseReads"/> memo (#3731). For callers OUTSIDE the AI API surface
     /// (e.g. AnalysisAuthorizationFilter): ADR-013 / FR-C6 keeps <see cref="IPlaybookService"/> out of their type
     /// dependencies (ADR013_AiBoundaryTests), and this filter is the grandfathered owner of that lookup. A missing
     /// registration throws, which every caller denies on (ADR-003).
     /// </summary>
     public static Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
-        IServiceProvider services, Guid playbookId, string source, CancellationToken cancellationToken)
+        HttpContext httpContext, Guid playbookId, string source, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(httpContext);
         return BuildPlaybookUseCheckAsync(
-            services.GetRequiredService<IPlaybookService>(), playbookId, source, cancellationToken);
+            httpContext.RequestServices.GetRequiredService<IPlaybookService>(), httpContext, playbookId, source, cancellationToken);
+    }
+
+    /// <summary>
+    /// #3731: ONE request's playbook rows as the playbook-use decision read them, in that request's <see cref="HttpContext.Items"/>
+    /// (the <see cref="CallerMetadataReadMemo.RequestScope"/> pattern), so a request that decides playbook use on the same id twice
+    /// reads the row once. A playbook run start does exactly that: the run decision (<see cref="DecideRunAsync"/>), then the
+    /// analysis create decision (<c>AnalysisAuthorizationFilter.DecideCreateAsync</c>), both inside the same request. Every
+    /// playbook-use decision reads through it (it sits in <c>EvaluatePlaybookUseAsync</c>): this filter's own routes, the run
+    /// decision, the analysis promote/create/execute decisions and the chat-context check (<c>AiAuthorizationFilter</c>, which can
+    /// decide several playbook ids on one request; the key is the playbook id).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>What is kept.</b> Only a playbook the read FOUND. A read that throws is not kept (the exception reaches the
+    /// decision, which denies as before, and the next decision in the same request reads again); a playbook not found
+    /// (<see langword="null"/>) is not kept either, so it is read again as before. The row is read by the app-only
+    /// <see cref="IPlaybookService"/>, so the answer does not depend on who asks; the memo keeps no authorization answer (the
+    /// caller's own rights on a non-public row are still asked by every decision). Only the playbook-use decision reads or
+    /// writes it, and nothing refreshes it on a playbook write: that is sound because every decision runs before its
+    /// request's handler (in an endpoint filter, or in the MCP start's decisions before its create), so a decision never
+    /// follows a playbook write of its own request.</para>
+    /// <para><b>For how long.</b> The store lives and dies with the request: nothing is shared across requests and there is no
+    /// process-wide cache. A <see langword="null"/> or ended request has no memo: every read is asked, as before.</para>
+    /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="CallerMetadataReadMemo.RequestScope"/>
+    /// (table metadata only, under the caller's client) and <c>Spaarke.Core.Cache.RequestCache</c> (scoped, not thread-safe,
+    /// unused). Extension: neither holds a playbook row: the metadata scope is limited to <c>EntityDefinitions(…)</c> reads
+    /// of the caller's client, and the request cache would need thread safety it does not have. Cost of doing nothing: the
+    /// <c>spaarke_run_playbook</c> start reads the playbook row and its four N:N lists twice (#3731), only to read
+    /// <c>IsPublic</c> each time.</para>
+    /// </remarks>
+    private static class PlaybookUseReads
+    {
+        /// <summary>The <see cref="HttpContext.Items"/> key; a private object, so no other code can reach it.</summary>
+        private static readonly object ItemsKey = new();
+
+        internal static async Task<PlaybookResponse?> ReadAsync(
+            IPlaybookService playbookService, HttpContext? request, Guid playbookId, CancellationToken ct)
+        {
+            var store = StoreOf(request);
+            if (store is not null && store.TryGetValue(playbookId, out var known))
+            {
+                return known;
+            }
+
+            var playbook = await playbookService.GetPlaybookAsync(playbookId, ct);
+            if (store is not null && playbook is not null)
+            {
+                store.TryAdd(playbookId, playbook);
+            }
+
+            return playbook;
+        }
+
+        /// <summary>
+        /// The store of <paramref name="request"/>, created on first use; <see langword="null"/> without a request or once it has
+        /// ended. Locks the request, then its <c>Items</c>, in the order <see cref="CallerMetadataReadMemo.RequestScope"/> does.
+        /// </summary>
+        private static System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse>? StoreOf(HttpContext? request)
+        {
+            if (request is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                lock (request)
+                {
+                    var items = request.Items;
+                    lock (items)
+                    {
+                        if (items.TryGetValue(ItemsKey, out var known)
+                            && known is System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse> store)
+                        {
+                            return store;
+                        }
+
+                        var created = new System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse>();
+                        items[ItemsKey] = created;
+                        return created;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
+            {
+                return null; // an ended request: no memo, every read asked as before
+            }
+        }
     }
 
     /// <summary>
@@ -608,7 +705,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return await next(context);
         }
 
-        if (await _playbookService.GetPlaybookAsync(playbookId) == null)
+        // The decision above read the row through the request's memo (#3731); a found row is answered from it, so a deny no longer reads it again.
+        if (await PlaybookUseReads.ReadAsync(_playbookService, httpContext, playbookId, httpContext.RequestAborted) == null)
         {
             _logger?.LogWarning("Playbook not found: {PlaybookId}", playbookId);
             return Results.NotFound();
@@ -1007,7 +1105,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     {
         try
         {
-            var check = await BuildPlaybookUseCheckAsync(playbookService, playbookId, source, ct);
+            var check = await BuildPlaybookUseCheckAsync(playbookService, httpContext, playbookId, source, ct);
             if (check is null)
             {
                 return true;

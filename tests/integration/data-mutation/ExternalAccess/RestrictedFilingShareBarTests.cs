@@ -89,6 +89,41 @@ public class RestrictedFilingShareBarTests
         return matter;
     }
 
+    private Guid Project(int accessPermission)
+    {
+        var project = Guid.NewGuid();
+        _world.OrdinaryRoot("sprk_project", project);
+        _world.Set("sprk_project", project, InheritedAccessPermission.Column, new OptionSetValue(accessPermission));
+        return project;
+    }
+
+    /// <summary>
+    /// #3707: a message on a Direct thread (typed Direct). Unanchored unless <paramref name="anchorMatter"/> files the THREAD
+    /// under a matter; <paramref name="master"/> makes it the per-user master thread (the default flag set, as ThreadResolver
+    /// creates it for a message with no regarding); <paramref name="pair"/> stamps two distinct users ("valid"), nobody
+    /// ("none"), or one user as both sender and recipient ("same").
+    /// </summary>
+    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) ThreadedDirectMessage(
+        Guid? anchorMatter = null, bool master = false, string pair = "valid")
+    {
+        var thread = Guid.NewGuid();
+        if (anchorMatter is { } anchor)
+            _world.OrdinaryChild("sprk_communicationthread", thread, ("sprk_regardingmatter", "sprk_matter", anchor));
+        else
+            _world.OrdinaryChild("sprk_communicationthread", thread);
+        _world.Set("sprk_communicationthread", thread, "sprk_threadtype", new OptionSetValue(100000001));
+        _world.Set("sprk_communicationthread", thread, "sprk_isdefaultthread", master);
+        var (message, rows) = Message(("sprk_communicationthread", "sprk_communicationthread", thread));
+        if (pair != "none")
+        {
+            _world.Set("sprk_communication", message, "sprk_sentby", new EntityReference("systemuser", Internal));
+            _world.Set("sprk_communication", message, "sprk_directrecipient",
+                new EntityReference("systemuser", pair == "same" ? Internal : External));
+        }
+
+        return (message, rows);
+    }
+
     private bool Holds(string table, Guid id, Guid user) => _shares.MaskOf(table, id, DataversePrincipalRef.User(user)) is > 0;
 
     [Fact(DisplayName = "198 D pin (must-not-fire): filed to an ORDINARY record, every participant keeps the message and content-row shares")]
@@ -122,6 +157,129 @@ public class RestrictedFilingShareBarTests
             Holds(table, id, Internal).Should().BeTrue($"an internal user keeps {table}");
             Holds(table, id, BlankFlag).Should().BeTrue($"a blank flag is internal (owner round 67), so {table} is kept");
         }
+    }
+
+    [Theory(DisplayName = "#3707 must-fire: a message filed under nothing is decided on its OWN value — Restricted or unknown removes the external participant's shares")]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    [InlineData(100000003)]
+    public async Task AfterFiling_ParentlessOwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(int own)
+    {
+        var (message, rows) = Message();
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        ShareWith(rows, External, Internal, BlankFlag);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+        {
+            Holds(table, id, External).Should().BeFalse($"the message's own value {own} bars a user flagged external on {table}");
+            Holds(table, id, Internal).Should().BeTrue();
+            Holds(table, id, BlankFlag).Should().BeTrue();
+        }
+    }
+
+    [Theory(DisplayName = "#3707 must-not-fire: under a Standard parent any own value (a stale Restricted or unknown included) removes nothing; filed under nothing, Standard, Limited or blank removes nothing")]
+    [InlineData(InheritedAccessPermission.Standard, true)]
+    [InlineData(InheritedAccessPermission.Limited, true)]
+    [InlineData(null, true)]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    [InlineData(100000003, true)]
+    [InlineData(InheritedAccessPermission.Standard, false)]
+    [InlineData(InheritedAccessPermission.Limited, false)]
+    [InlineData(null, false)]
+    public async Task AfterFiling_OwnKnownNotRestricted_RemovesNothing(int? own, bool filed)
+    {
+        var (message, rows) = filed
+            ? Message(("sprk_regardingmatter", "sprk_matter", Matter(InheritedAccessPermission.Standard)))
+            : Message();
+        if (own is { } value)
+            _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(value));
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue($"{table} is not Restricted");
+        _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#3705 must-fire: a parent whose value is no known level, alone or beside a Restricted parent, removes the external participant's shares")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterFiling_UnderAnUnknownParent_AloneOrBesideARestrictedOne_RemovesTheExternalParticipantsShares(bool besideRestricted)
+    {
+        var filing = new List<(string Column, string Target, Guid Id)> { ("sprk_regardingmatter", "sprk_matter", Matter(100000003)) };
+        if (besideRestricted)
+            filing.Add(("sprk_regardingproject", "sprk_project", Project(InheritedAccessPermission.Restricted)));
+        var (message, rows) = Message(filing.ToArray());
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+        {
+            Holds(table, id, External).Should().BeFalse($"every top was read and one ranks as Restricted, so {table} is barred");
+            Holds(table, id, Internal).Should().BeTrue();
+        }
+    }
+
+    [Theory(DisplayName = "#3707 must-fire: a message on a thread with no regarding (an unanchored Direct thread with any pair, or the per-user master thread) counts as filed under nothing — its own Restricted or unknown value removes the external participant's shares")]
+    [InlineData(InheritedAccessPermission.Restricted, false, "valid")]
+    [InlineData(100000003, false, "valid")]
+    [InlineData(InheritedAccessPermission.Restricted, true, "valid")]
+    [InlineData(100000003, true, "none")]
+    [InlineData(InheritedAccessPermission.Restricted, false, "none")]
+    [InlineData(100000003, false, "same")]
+    public async Task AfterFiling_OnAnUnanchoredDirectThread_OwnRestrictedOrUnknown_RemovesTheExternalParticipantsShares(
+        int own, bool master, string pair)
+    {
+        var (message, rows) = ThreadedDirectMessage(master: master, pair: pair);
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+        {
+            Holds(table, id, External).Should().BeFalse($"an unanchored Direct thread is no parent, so the own value {own} decides {table}");
+            Holds(table, id, Internal).Should().BeTrue();
+        }
+    }
+
+    [Theory(DisplayName = "#3707 must-not-fire: a message on an ANCHORED Direct thread under a Standard matter follows the matter, whatever its own value")]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    [InlineData(100000003)]
+    public async Task AfterFiling_OnAThreadAnchoredUnderAStandardMatter_FollowsTheMatter_RemovesNothing(int own)
+    {
+        var (message, rows) = ThreadedDirectMessage(Matter(InheritedAccessPermission.Standard));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(own));
+        ShareWith(rows, External, Internal);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue($"{table} follows the Standard matter its thread is filed under");
+        _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#3705 must-not-fire: a parent that cannot be read, or is missing, leaves the filing undecided, so nothing is removed")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterFiling_UnderAParentThatFaultsOrIsMissing_RemovesNothing(bool faults)
+    {
+        var matter = faults ? Matter(InheritedAccessPermission.Restricted) : Guid.NewGuid(); // a fault hides even a Restricted value
+        var (message, rows) = Message(("sprk_regardingmatter", "sprk_matter", matter));
+        _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        if (faults)
+            _world.FailingRowReadsOf("sprk_matter", matter).FailingIdListReadsOf("sprk_matter", matter);
+        ShareWith(rows, External);
+
+        await RefileAsync(message);
+
+        foreach (var (table, id) in rows)
+            Holds(table, id, External).Should().BeTrue("the inherited value cannot be decided, so nothing is removed");
+        _shares.WriteLog.Where(w => w.Action.StartsWith("Revoke", StringComparison.OrdinalIgnoreCase)).Should().BeEmpty();
     }
 
     [Fact(DisplayName = "198 D must-fire: a target Restricted by INHERITANCE (an event under a Restricted matter) bars the external participant too")]

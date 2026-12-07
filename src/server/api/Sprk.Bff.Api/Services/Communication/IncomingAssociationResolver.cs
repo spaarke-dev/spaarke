@@ -553,6 +553,17 @@ public sealed class IncomingAssociationResolver
             if (reparent.IsRefused)
                 throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", reparent);
             refiled = true;
+
+            // spaarkeai-word-add-in-r1 task 154 (review R2-S8): this inbound filing has no one to answer, so an unfinished re-file of
+            // the communication's email documents is logged CRITICAL (the communication's filing stands and it carries the retry
+            // marker for task 158's pass). Ids only.
+            if (reparent.DocumentFilingUnfinished)
+            {
+                _logger.LogCritical(
+                    "Inbound filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                    + "({ReasonCode}); marked for the alignment pass.",
+                    communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+            }
         }
 
         _logger.LogDebug(

@@ -547,6 +547,59 @@ internal sealed class DirectMessageParticipantShares
         IGenericEntityService dataverse, Guid communicationId, ILogger logger, CancellationToken ct) =>
         (await ReadRecognitionAsync(dataverse, communicationId, logger, ct).ConfigureAwait(false)).Recognition;
 
+    /// <summary>
+    /// #3707: whether a communication whose ONLY filing parent is its thread (<paramref name="parents"/>, from
+    /// <c>ParentLineageWalk.ParentsOfAsync</c>) is filed under nothing FOR ITS ACCESS PERMISSION: the message names none of
+    /// <see cref="FilingColumns"/> and its thread names none of <see cref="ThreadResolver.ThreadRegardingColumns"/>, read now.
+    /// Such a thread (the per-user master thread, or a Direct thread with no anchor, whatever its pair) holds no Access
+    /// Permission, so the walk would only ever give Standard; the message's own value (round 81) is its effective value.
+    /// Deliberately wider than <see cref="RecognizeUnfiledDirectMessageAsync"/> (no thread-type, default-thread or pair
+    /// condition), which stays the grant exemption's rule: here it can only bar more, and the reconciler only stops writing.
+    /// <c>false</c> without a read when it names any other parent, or none; <c>false</c> when the message or its thread is not
+    /// found (the walk decides). <c>null</c>: a read faulted (the caller decides nothing on it). For the Restricted share bar's
+    /// removal and the access-permission reconciler only; every other caller of the walk keeps the thread as a parent.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): <see cref="RecognizeUnfiledDirectMessageAsync"/> is the overlap, but its
+    /// pair and thread-type conditions are the grant's audience rule and would leave a master-thread message's own Restricted
+    /// value overwritten with Standard; without this check the reconciler writes Standard over it and the bar keeps the shares.</remarks>
+    internal static async Task<bool?> IsUnfiledForAccessPermissionAsync(
+        IGenericEntityService dataverse, Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> parents, ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        if (parents.Count == 0 || parents.Any(p => !string.Equals(p.Table, ThreadTable, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        try
+        {
+            var query = new QueryExpression(CommunicationTable)
+            {
+                ColumnSet = new ColumnSet(FilingColumns.Append(ThreadLookup).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()),
+                TopCount = 1,
+                NoLock = true,
+            };
+            query.Criteria.AddCondition(CommunicationTable + "id", ConditionOperator.Equal, communicationId);
+            var message = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+            if (message is null
+                || FilingColumns.Any(c => Names(message, c))
+                || message.GetAttributeValue<EntityReference>(ThreadLookup)?.Id is not { } threadId
+                || threadId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var thread = await dataverse.RetrieveAsync(ThreadTable, threadId, ThreadResolver.ThreadRegardingColumns, ct)
+                .ConfigureAwait(false);
+            return thread is not null && !ThreadResolver.ThreadRegardingColumns.Any(c => Names(thread, c));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "{Prefix} {Table} {Id}: whether it is filed under nothing could not be read.",
+                LogPrefix, CommunicationTable, communicationId);
+            return null;
+        }
+    }
+
     /// <summary><see cref="RecognizeUnfiledDirectMessageAsync"/>, telling a read fault (<c>Faulted</c>) from "not recognized".</summary>
     private static async Task<(DirectMessageRecognition? Recognition, bool Faulted)> ReadRecognitionAsync(
         IGenericEntityService dataverse, Guid communicationId, ILogger logger, CancellationToken ct)
@@ -592,17 +645,17 @@ internal sealed class DirectMessageParticipantShares
                 "flagged external is granted on the no-root exemption.", LogPrefix, CommunicationTable, communicationId);
             return (null, true);
         }
-
-        // A column names something: a lookup to a non-empty id, non-blank text, or any other value.
-        static bool Names(Entity row, string column) =>
-            row.Attributes.TryGetValue(column, out var value) && value switch
-            {
-                null => false,
-                EntityReference reference => reference.Id != Guid.Empty,
-                string text => !string.IsNullOrWhiteSpace(text),
-                _ => true,
-            };
     }
+
+    /// <summary>A column names something: a lookup to a non-empty id, non-blank text, or any other value.</summary>
+    internal static bool Names(Entity row, string column) =>
+        row.Attributes.TryGetValue(column, out var value) && value switch
+        {
+            null => false,
+            EntityReference reference => reference.Id != Guid.Empty,
+            string text => !string.IsNullOrWhiteSpace(text),
+            _ => true,
+        };
 
     /// <summary>
     /// uac-r2 task 197b (limit 3, the 191c engine): the pair whose members keep a share on <paramref name="table"/>

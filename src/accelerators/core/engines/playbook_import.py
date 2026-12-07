@@ -7,7 +7,7 @@ topic like any Spaarke playbook. Standard library + lxml only; no network.
 
 Usage:
   python playbook_import.py PLAYBOOK.docx --topics topics.json --out playbook.md
-         [--report report.json] [--side mutual] [--baseline BASELINE.md] [--name NAME]
+         [--report report.json] [--side <catalogue side>] [--baseline BASELINE.md] [--name NAME]
 
 Mapping, in order (closed rules; anything uncertain is flagged for review, never silently accepted):
   1. an explicit topic id in the Topic cell, e.g. "Definition and marking (nda.definition-unmarked)";
@@ -42,7 +42,7 @@ import playbook_parse  # noqa: E402  (sibling engine)
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 HEADERS = ("topic", "instructions", "example text", "compromise positions")
-SIDES = ("mutual", "disclosing", "receiving")
+SIDES = ("mutual", "disclosing", "receiving")  # a topic with no sides applies to these; allowed sides come from the catalogue
 ID_RE = re.compile(r"\(\s*([a-z]+\.[a-z0-9-]+)\s*\)")
 GAP_NAME_RE = re.compile(r"\(\s*no\b[^)]*\bposition\s*\)", re.I)
 GAP_TEXT_RE = re.compile(r"^\s*(none of the|no)\b[^.]*\b(precedents?|sources?)\b[^.]*\baddress", re.I)
@@ -239,11 +239,14 @@ def convert(docx_path, catalogue, side=None, baseline=None, name=None, today=Non
     title = name or title_p or os.path.splitext(src)[0]
     pre_text = " ".join(t for _, t in pre)
     version = (re.search(r"\bversion[: ]+v?(\d+(?:\.\d+)*)", pre_text, re.I) or [None, None])[1]
+    sides = playbook_parse.allowed_sides({t["id"]: set(t.get("sides", [])) for t in catalogue})
+    side = side.lower() if side else None
     if not side:
-        m = re.search(r"represented side:\s*(mutual|disclosing|receiving)", pre_text, re.I)
-        side = m.group(1).lower() if m else ("mutual" if re.search(r"\bmutual\b", title + " " + pre_text, re.I) else None)
-    if side not in SIDES:
-        raise BadInput("cannot tell the represented side from the document; pass --side mutual|disclosing|receiving")
+        m = re.search(r"represented side:\s*(%s)\b" % "|".join(sorted(sides)), pre_text, re.I)
+        side = m.group(1).lower() if m else (
+            "mutual" if "mutual" in sides and re.search(r"\bmutual\b", title + " " + pre_text, re.I) else None)
+    if side not in sides:
+        raise BadInput(f"cannot tell the represented side from the document; pass --side {'|'.join(sorted(sides))}")
     cat_by_id = {t["id"]: t for t in catalogue}
     relevant = [t for t in catalogue if side in t.get("sides", SIDES)]
     assigned, by_row = map_rows(rows, relevant)
@@ -317,7 +320,7 @@ def main(argv=None):
     ap.add_argument("--topics", required=True, help="topics.json catalogue")
     ap.add_argument("--out", required=True, help="Markdown playbook to write")
     ap.add_argument("--report", help="also write the import report JSON here")
-    ap.add_argument("--side", choices=SIDES, help="represented side, when the document does not say")
+    ap.add_argument("--side", help="represented side (one of the catalogue's sides), when the document does not say")
     ap.add_argument("--baseline", help="Markdown playbook used to fill missing and gap topics")
     ap.add_argument("--name", help="playbook name (default: the document's title)")
     a = ap.parse_args(argv)

@@ -12,12 +12,12 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// </summary>
 /// <remarks>
 /// <para><b>Describe (the one fact).</b> One read of the requests AS THE CALLER (through the given caller-identity client) with the
-/// formatted-value annotations: a row with an intake stage is an intake request and needs a claim; its claimer column decides the state,
+/// formatted-value annotations: a row at a stage a claim is possible in (<see cref="IntakeRequestStages.IsClaimable"/>: Awaiting approval or Needs
+/// triage, issue #3449) needs a claim, any other row (past approval, in review, not an intake request) none; its claimer column decides the state,
 /// and the column's display text, as the caller's own read returned it, is the name (uac-r2 pin 2: never an app-only read of the contact;
 /// a value with no display text is "claimed" with no name). The caller's identity comes from <see cref="IntakeApprovalService.DescribeCallerClaimsAsync"/>
 /// for the request's caller (the injected <see cref="IHttpContextAccessor"/>), which uses the SAME functions the claim write uses: "mine" compares
-/// the claimer with the caller's single contact exactly as the claim write resolves it. An unclaimed request at a claimable stage
-/// (Awaiting approval or Needs triage) also carries <c>canClaim</c>: true only when the caller passes the claim's own checks (record Read and
+/// the claimer with the caller's single contact exactly as the claim write resolves it. An unclaimed request also carries <c>canClaim</c>: true only when the caller passes the claim's own checks (record Read and
 /// Write, owning-team membership, one linked contact), so a client offers Claim only to someone who can use it; <see cref="ClaimAsync"/> stays
 /// the authority and checks everything again. The identity is resolved once per call, with one batched rights lookup for all candidate rows,
 /// and only when some row has a claimer or is a candidate; an unidentifiable caller, an unreadable contact or no request context is "not
@@ -91,7 +91,8 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
 
                 foreach (var row in value.EnumerateArray())
                 {
-                    if (ReadGuid(row, RequestKey) is { } id && chunk.Contains(id))
+                    // Issue #3449: only a request at a stage a claim is possible in needs a claim; any other stage is no claim at all.
+                    if (ReadGuid(row, RequestKey) is { } id && chunk.Contains(id) && IntakeRequestStages.IsClaimable(ReadInt(row, IntakeRunStore.RequestIntakeStage)))
                     {
                         rows.Add((id, ReadInt(row, IntakeRunStore.RequestIntakeStage), ReadGuid(row, ClaimerValue), ReadName(row), ReadGuid(row, OwnerValue)));
                     }
@@ -106,7 +107,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
 
         // The caller's identity is needed only when some request has a claimer ("mine") or could be claimed now (an unclaimed request at a
         // claimable stage). It is resolved ONCE for the whole call, with one batched rights lookup for the candidate rows.
-        var candidates = rows.Where(r => r.Stage is { } s && IsClaimableStage(s) && (r.Claimer is not { } c || c == Guid.Empty))
+        var candidates = rows.Where(r => r.Claimer is not { } c || c == Guid.Empty)
             .Select(r => (r.Id, r.OwningTeam)).ToList();
         Guid? callerContact = null;
         IReadOnlySet<Guid> claimable = new HashSet<Guid>();
@@ -140,24 +141,22 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         return claims;
     }
 
-    /// <summary>The stages a request can be claimed in: the approval's and the triage's (see <see cref="IntakeApprovalService"/>'s state checks).</summary>
-    private static bool IsClaimableStage(int stage) => stage is IntakeRequestStages.AwaitingApproval or IntakeRequestStages.NeedsTriage;
-
     /// <summary>
-    /// THE claim state of one request as the caller read it (pure). No intake stage: not an intake request, no claim. No claimer:
-    /// unclaimed, and <c>canClaim</c> only when the stage is claimable AND <paramref name="callerPassedClaimChecks"/> (team, one contact,
-    /// Read and Write). The caller's own contact: mine (no name). Anyone else: other, named only by the display text the caller's read carried.
+    /// THE claim state of one request as the caller read it (pure). A stage a claim is not possible in (<see cref="IntakeRequestStages.IsClaimable"/>:
+    /// Awaiting approval and Needs triage only; none at all is not an intake request): no claim, whoever holds it. No claimer:
+    /// unclaimed, and <c>canClaim</c> only when <paramref name="callerPassedClaimChecks"/> (team, one contact, Read and Write). The caller's own
+    /// contact: mine (no name). Anyone else: other, named only by the display text the caller's read carried.
     /// </summary>
     internal static WorklistClaim? ClaimOf(int? intakeStage, Guid? claimer, string? claimerDisplayName, Guid? callerContactId, bool callerPassedClaimChecks = false)
     {
-        if (intakeStage is null)
+        if (!IntakeRequestStages.IsClaimable(intakeStage))
         {
             return null;
         }
 
         if (claimer is not { } holder || holder == Guid.Empty)
         {
-            return new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: IsClaimableStage(intakeStage.Value) && callerPassedClaimChecks);
+            return new WorklistClaim(WorkItemClaimStates.Unclaimed, CanClaim: callerPassedClaimChecks);
         }
 
         if (callerContactId is { } mine && mine != Guid.Empty && mine == holder)

@@ -69,17 +69,39 @@ async function openWizard(): Promise<HTMLElement> {
   return screen.findByRole('dialog', { name: 'Decide invoice', hidden: true });
 }
 
-const next = (d: HTMLElement) => within(d).getByRole('button', { name: 'Next', hidden: true });
-const radio = (d: HTMLElement, name: RegExp) => within(d).getByRole('radio', { name, hidden: true });
-const finishBtn = (d: HTMLElement, name: RegExp) => within(d).getByRole('button', { name, hidden: true });
-const skipNotify = (d: HTMLElement) => within(d).getByRole('button', { name: 'Skip', hidden: true });
+/**
+ * A dialog is its content (the data-layout body) and the footer after it (Cancel, Next, Skip, the submit). Search the part that holds the target,
+ * and press a button by its text: a role query computes the role and name of every match in what it searches, which is slow (#1906). The role
+ * queries kept below (next, radio, finishBtn) are for the assertions on state; what a press does is asserted after it.
+ */
+const bodyElement = (d: HTMLElement) => d.querySelector('[data-layout]') as HTMLElement;
+const bodyOf = (d: HTMLElement) => within(bodyElement(d));
+const footerOf = (d: HTMLElement) => within(bodyElement(d).nextElementSibling as HTMLElement);
+const press = (d: HTMLElement, name: string | RegExp) => {
+  const text = footerOf(d).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
+const pressWhenShown = async (d: HTMLElement, name: string) => {
+  const text = await footerOf(d).findByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
+const pick = (d: HTMLElement, name: RegExp) => bodyOf(d).getByLabelText(name);
+const next = (d: HTMLElement) => footerOf(d).getByRole('button', { name: 'Next', hidden: true });
+const radio = (d: HTMLElement, name: RegExp) => bodyOf(d).getByRole('radio', { name, hidden: true });
+const finishBtn = (d: HTMLElement, name: RegExp) => footerOf(d).getByRole('button', { name, hidden: true });
 
 async function toConfirmViaReject(d: HTMLElement, reason: string) {
-  fireEvent.click(radio(d, /^Reject/));
-  fireEvent.click(next(d));
+  fireEvent.click(pick(d, /^Reject/));
+  press(d, 'Next');
   fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: reason } });
-  fireEvent.click(next(d));
-  fireEvent.click(skipNotify(d));
+  press(d, 'Next');
+  press(d, 'Skip');
   await within(d).findByTestId('confirm-decision');
 }
 
@@ -206,14 +228,14 @@ describe('Approve', () => {
 
     expect(radio(d, /^Approve/)).toBeChecked();
     expect(within(d).getByTestId('wizard-approved')).toHaveTextContent('5,000.00');
-    fireEvent.click(next(d)); // Decision -> Invoice adjustment
+    press(d, 'Next'); // Decision -> Invoice adjustment
     await within(d).findByLabelText('Adjustment value');
-    fireEvent.click(within(d).getByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Skip');
     expect(await within(d).findByTestId('confirm-decision')).toHaveTextContent('Approve');
     expect(within(d).getByTestId('confirm-invoice-adj')).toHaveTextContent('None');
 
     const reads = api.getReview.mock.calls.length;
-    fireEvent.click(finishBtn(d, /Approve .*5,000\.00 & record/));
+    press(d, /Approve .*5,000\.00 & record/);
     await waitFor(() => expect(decision.approve).toHaveBeenCalledWith(INVOICE_ID));
     expect(await within(d).findByText('Approved')).toBeInTheDocument();
     expect(decision.reject).not.toHaveBeenCalled();
@@ -231,7 +253,7 @@ describe('Approve', () => {
     const adjusted = review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: -250, approved: 4750 } });
     renderDecisions([base, adjusted], decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
 
     fireEvent.change(await within(d).findByLabelText('Adjustment value'), { target: { value: '5' } });
     // Unsaved adjustment text blocks Next; it must be added or cleared.
@@ -254,7 +276,7 @@ describe('Approve', () => {
     expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
     await waitFor(() => expect(next(d)).toBeEnabled());
 
-    fireEvent.click(next(d));
+    press(d, 'Next');
     expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
@@ -266,9 +288,9 @@ describe('Approve', () => {
     decision.addAdjustment.mockResolvedValue(failed(problem(400, 'ebilling.adjustment.negative_total', { detail: 'The adjustment is more than the fees.' })));
     renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
 
-    fireEvent.click(await within(d).findByRole('radio', { name: 'Fixed amount', hidden: true }));
+    fireEvent.click(await bodyOf(d).findByLabelText('Fixed amount'));
     fireEvent.change(within(d).getByLabelText('Adjustment value'), { target: { value: '9000' } });
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Too high' } });
     fireEvent.click(within(d).getByLabelText('Adjustment rule'));
@@ -287,7 +309,7 @@ describe('Approve', () => {
     decision.addAdjustment.mockResolvedValueOnce(failed(problem(503, 'ebilling.adjustment.incomplete', { detail: 'The line was saved but the totals were not.' })));
     const { api } = renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.change(await within(d).findByLabelText('Adjustment value'), { target: { value: '5' } });
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Courtesy' } });
     const reads = api.getReview.mock.calls.length;
@@ -304,7 +326,7 @@ describe('Approve', () => {
   });
 
   const fillAdjustment = async (d: HTMLElement) => {
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.change(await within(d).findByLabelText('Adjustment value'), { target: { value: '5' } });
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Courtesy' } });
   };
@@ -327,7 +349,7 @@ describe('Approve', () => {
     await waitFor(() => expect(within(d).getByTestId('wizard-approved')).toHaveTextContent('4,750.00'));
     expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
 
-    fireEvent.click(within(d).getByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Skip');
     expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
@@ -347,10 +369,10 @@ describe('Approve', () => {
     expect(within(d).getByLabelText('Adjustment value')).toBeDisabled();
     expect(within(d).getByLabelText('Adjustment reason')).toBeDisabled();
     expect(within(d).getByLabelText('Adjustment rule')).toBeDisabled();
-    expect(within(d).getByRole('radio', { name: 'Percent of fees', hidden: true })).toBeDisabled();
-    expect(within(d).getByRole('radio', { name: 'Fixed amount', hidden: true })).toBeDisabled();
+    expect(bodyOf(d).getByRole('radio', { name: 'Percent of fees', hidden: true })).toBeDisabled();
+    expect(bodyOf(d).getByRole('radio', { name: 'Fixed amount', hidden: true })).toBeDisabled();
     // Clear is the way out: it drops the unsent form and mints a new id.
-    fireEvent.click(within(d).getByRole('button', { name: 'Clear', hidden: true }));
+    fireEvent.click(bodyOf(d).getByTestId('clear-adjustment'));
     await waitFor(() => expect(within(d).getByLabelText('Adjustment value')).toBeEnabled());
     expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
   });
@@ -411,16 +433,16 @@ describe('Approve', () => {
     const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     const { api } = renderDecisions([review([line(1), adj]), review([line(1)])], decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.click(await within(d).findByTestId(`remove-adjustment-${lineId(90)}`));
     const confirm = await screen.findByRole('dialog', { name: 'Remove adjustment', hidden: true });
     api.getReview.mockResolvedValueOnce(failed(problem(503, null)));
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove', hidden: true }));
+    press(confirm, 'Remove');
 
     expect(await within(confirm).findByTestId('remove-error')).toHaveTextContent('could not be read back from the server');
     expect(decision.removeAdjustment).toHaveBeenCalledTimes(1);
     // Remove again answers "already applied" and re-reads; the list then shows the server's state.
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove', hidden: true }));
+    press(confirm, 'Remove');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove adjustment', hidden: true })).not.toBeInTheDocument());
     await waitFor(() => expect(within(d).queryByTestId(`adjustment-${lineId(90)}`)).not.toBeInTheDocument());
     expect(decision.removeAdjustment).toHaveBeenCalledTimes(2);
@@ -432,12 +454,12 @@ describe('Approve', () => {
     const base = review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: -250, approved: 4750 } });
     const { api } = renderDecisions([base, review([line(1)])], decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
 
     fireEvent.click(await within(d).findByTestId(`remove-adjustment-${lineId(90)}`));
     const confirm = await screen.findByRole('dialog', { name: 'Remove adjustment', hidden: true });
     expect(decision.removeAdjustment).not.toHaveBeenCalled();
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove', hidden: true }));
+    press(confirm, 'Remove');
     await waitFor(() => expect(decision.removeAdjustment).toHaveBeenCalledWith(INVOICE_ID, lineId(90)));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove adjustment', hidden: true })).not.toBeInTheDocument());
     await waitFor(() => expect(within(d).queryByTestId(`adjustment-${lineId(90)}`)).not.toBeInTheDocument());
@@ -450,10 +472,10 @@ describe('Approve', () => {
     const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     renderDecisions(review([line(1), adj]), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     fireEvent.click(await within(d).findByTestId(`remove-adjustment-${lineId(90)}`));
     const confirm = await screen.findByRole('dialog', { name: 'Remove adjustment', hidden: true });
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove', hidden: true }));
+    press(confirm, 'Remove');
     expect(await within(confirm).findByTestId('remove-error')).toHaveTextContent('The invoice is no longer in review. (ebilling.invoice.not_in_review)');
     expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toBeInTheDocument();
   });
@@ -468,7 +490,7 @@ describe('Approve', () => {
     expect(radio(d, /^Reject/)).toBeEnabled();
     expect(radio(d, /^Return to firm/)).toBeEnabled();
     expect(next(d)).toBeDisabled();
-    fireEvent.click(radio(d, /^Return to firm/));
+    fireEvent.click(pick(d, /^Return to firm/));
     expect(next(d)).toBeEnabled();
   });
 
@@ -493,8 +515,8 @@ describe('Approve', () => {
     renderDecisions(clean(), mockDecisionApi(approval({ undecidedCleanLines: 2 })));
     const d = await openWizard();
     expect(within(d).getByText(/2 clean lines have no decision yet; approving accepts them as billed\./)).toBeInTheDocument();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     expect(await within(d).findByTestId('confirm-clean-note')).toHaveTextContent('approving accepts them as billed (accepted in bulk, not counted as reviewer labels)');
   });
 
@@ -503,12 +525,12 @@ describe('Approve', () => {
     decision.approve.mockResolvedValue(failed(forbidden('ebilling.approver.not_eligible', { detail: 'You are not an approver for this invoice.' })));
     const { api } = renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
 
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('You are not an approver for this invoice. (ebilling.approver.not_eligible)');
     // Nothing changed client-side: still on the confirm step, no success screen, nothing re-read, the button still there.
@@ -525,12 +547,12 @@ describe('Approve', () => {
     decision.approve.mockResolvedValue(failed(problem(409, 'ebilling.approve.lines_open', { detail: '1 line still needs a decision.' })));
     const { api } = renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('1 line still needs a decision. (ebilling.approve.lines_open)');
     // A 409 means the page or the approval changed under the wizard: both are re-read, and the wizard stays on the Confirm step.
     await waitFor(() => expect(api.getReview.mock.calls.length).toBeGreaterThan(reads));
@@ -546,12 +568,12 @@ describe('Approve', () => {
       decision.approve.mockResolvedValue(failed(problem(409, code, { detail: 'The invoice changed.' })));
       const { api } = renderDecisions(clean(), decision);
       const d = await openWizard();
-      fireEvent.click(next(d));
-      fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+      press(d, 'Next');
+      await pressWhenShown(d, 'Skip');
       await within(d).findByTestId('confirm-decision');
       const reads = api.getReview.mock.calls.length;
       const approvals = decision.getApproval.mock.calls.length;
-      fireEvent.click(finishBtn(d, /Approve .*& record/));
+      press(d, /Approve .*& record/);
       expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent(`The invoice changed. (${code})`);
       await waitFor(() => expect(api.getReview.mock.calls.length).toBeGreaterThan(reads));
       await waitFor(() => expect(decision.getApproval.mock.calls.length).toBeGreaterThan(approvals));
@@ -572,19 +594,19 @@ describe('Approve', () => {
     );
     const { api } = renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
     const alert = await within(d).findByRole('alert', { hidden: true });
     expect(alert).toHaveTextContent('Some of the clean lines were accepted. (ebilling.decision.incomplete)');
     expect(alert).toHaveTextContent('It was saved in part: repeat it to finish.');
     expect(api.getReview.mock.calls.length).toBeGreaterThan(reads);
     expect(decision.getApproval.mock.calls.length).toBeGreaterThan(approvals);
     // Finish again sends the same request.
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
     await waitFor(() => expect(decision.approve).toHaveBeenCalledTimes(2));
     expect(await within(d).findByTestId('wizard-done')).toBeInTheDocument();
   });
@@ -594,15 +616,15 @@ describe('Approve', () => {
     decision.approve.mockResolvedValueOnce(failed(problem(503, 'ebilling.approval.incomplete', { detail: 'The approval was recorded but the invoice did not close.' })));
     const { api } = renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
     const reads = api.getReview.mock.calls.length;
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
 
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('It was saved in part: repeat it to finish.');
     expect(api.getReview.mock.calls.length).toBeGreaterThan(reads);
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
     await waitFor(() => expect(decision.approve).toHaveBeenCalledTimes(2));
     expect(decision.approve.mock.calls[1]).toEqual(decision.approve.mock.calls[0]);
     expect(await within(d).findByTestId('wizard-done')).toBeInTheDocument();
@@ -613,10 +635,10 @@ describe('Approve', () => {
     decision.approve.mockResolvedValue(ok({ outcome: 'alreadyApproved', decisionId: 'd', decisionRecordId: 'r', state: null }));
     renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(next(d));
-    fireEvent.click(await within(d).findByRole('button', { name: 'Skip', hidden: true }));
+    press(d, 'Next');
+    await pressWhenShown(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(finishBtn(d, /Approve .*& record/));
+    press(d, /Approve .*& record/);
     expect(await within(d).findByText('Already approved')).toBeInTheDocument();
     expect(within(d).getByText(/no second Decision Record was written/)).toBeInTheDocument();
   });
@@ -668,8 +690,8 @@ describe('Reject and Return to firm', () => {
     statefulApproval(decision, approval(), approval({ status: 'Rejected', canApprove: false, decidedBy: 'Pat Approver' }), ['reject']);
     renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(radio(d, /^Reject/));
-    fireEvent.click(next(d));
+    fireEvent.click(pick(d, /^Reject/));
+    press(d, 'Next');
 
     const reason = within(d).getByLabelText('Reason for the decision');
     expect(within(d).getByText(/Rejection is final/)).toBeInTheDocument();
@@ -677,11 +699,11 @@ describe('Reject and Return to firm', () => {
     fireEvent.change(reason, { target: { value: '   ' } });
     expect(next(d)).toBeDisabled();
     fireEvent.change(reason, { target: { value: '  Duplicate of an earlier invoice  ' } });
-    fireEvent.click(next(d));
-    fireEvent.click(skipNotify(d));
+    press(d, 'Next');
+    press(d, 'Skip');
 
     expect(await within(d).findByTestId('confirm-reason')).toHaveTextContent('Duplicate of an earlier invoice');
-    fireEvent.click(finishBtn(d, /^Reject & record$/));
+    press(d, /^Reject & record$/);
     await waitFor(() => expect(decision.reject).toHaveBeenCalledWith(INVOICE_ID, 'Duplicate of an earlier invoice'));
     expect(await within(d).findByText('Rejected')).toBeInTheDocument();
     expect(decision.approve).not.toHaveBeenCalled();
@@ -695,13 +717,13 @@ describe('Reject and Return to firm', () => {
     expect(radio(d, /^Approve/)).toBeDisabled();
     expect(within(d).getByText(/on hold for its billing terms/)).toBeInTheDocument();
     expect(radio(d, /^Reject/)).toBeEnabled();
-    fireEvent.click(radio(d, /^Return to firm/));
-    fireEvent.click(next(d));
+    fireEvent.click(pick(d, /^Return to firm/));
+    press(d, 'Next');
     fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: 'Terms missing for June' } });
-    fireEvent.click(next(d));
-    fireEvent.click(skipNotify(d));
+    press(d, 'Next');
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(finishBtn(d, /^Return to firm & record$/));
+    press(d, /^Return to firm & record$/);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledWith(INVOICE_ID, 'Terms missing for June'));
   });
 
@@ -715,14 +737,14 @@ describe('Reject and Return to firm', () => {
     const decision = mockDecisionApi();
     renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(radio(d, /^Return to firm/));
-    fireEvent.click(next(d));
+    fireEvent.click(pick(d, /^Return to firm/));
+    press(d, 'Next');
     expect(within(d).queryByText(/Rejection is final/)).not.toBeInTheDocument();
     fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: 'Please correct the rates' } });
-    fireEvent.click(next(d));
-    fireEvent.click(skipNotify(d));
+    press(d, 'Next');
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(finishBtn(d, /^Return to firm & record$/));
+    press(d, /^Return to firm & record$/);
     await waitFor(() => expect(decision.returnToFirm).toHaveBeenCalledWith(INVOICE_ID, 'Please correct the rates'));
     expect(await within(d).findByText('Returned to firm')).toBeInTheDocument();
   });
@@ -734,7 +756,7 @@ describe('Reject and Return to firm', () => {
     const d = await openWizard();
     await toConfirmViaReject(d, 'Not payable');
     const reads = api.getReview.mock.calls.length;
-    fireEvent.click(finishBtn(d, /^Reject & record$/));
+    press(d, /^Reject & record$/);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('The invoice is no longer in review. (ebilling.invoice.not_in_review)');
     await waitFor(() => expect(api.getReview.mock.calls.length).toBeGreaterThan(reads));
     expect(within(d).queryByTestId('wizard-done')).not.toBeInTheDocument();
@@ -745,13 +767,13 @@ describe('Reject and Return to firm', () => {
     decision.returnToFirm.mockResolvedValue(failed(forbidden('ebilling.approver.not_eligible')));
     renderDecisions(clean(), decision);
     const d = await openWizard();
-    fireEvent.click(radio(d, /^Return to firm/));
-    fireEvent.click(next(d));
+    fireEvent.click(pick(d, /^Return to firm/));
+    press(d, 'Next');
     fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: 'Fix it' } });
-    fireEvent.click(next(d));
-    fireEvent.click(skipNotify(d));
+    press(d, 'Next');
+    press(d, 'Skip');
     await within(d).findByTestId('confirm-decision');
-    fireEvent.click(finishBtn(d, /^Return to firm & record$/));
+    press(d, /^Return to firm & record$/);
     expect(await within(d).findByRole('alert', { hidden: true })).toHaveTextContent('You do not have permission to do this. (ebilling.approver.not_eligible)');
   });
 
@@ -763,23 +785,23 @@ describe('Reject and Return to firm', () => {
     expect(within(d).queryByText('Notify firm')).not.toBeInTheDocument();
 
     for (const outcome of [/^Reject/, /^Return to firm/]) {
-      fireEvent.click(radio(d, outcome));
+      fireEvent.click(pick(d, outcome));
       expect(within(d).getByText('Notify firm')).toBeInTheDocument();
       // Reason comes first, then Notify.
       const all = within(d).getAllByText(/^(Decision|Reason|Notify firm|Confirm)$/).map(e => e.textContent);
       expect(all.indexOf('Reason')).toBeLessThan(all.indexOf('Notify firm'));
       expect(all.indexOf('Notify firm')).toBeLessThan(all.indexOf('Confirm'));
-      fireEvent.click(next(d));
+      press(d, 'Next');
       fireEvent.change(within(d).getByLabelText('Reason for the decision'), { target: { value: 'No' } });
-      fireEvent.click(next(d));
+      press(d, 'Next');
       expect(await within(d).findByTestId('notify-step')).toBeInTheDocument();
       // Back to the Decision step for the next outcome.
-      fireEvent.click(within(d).getByRole('button', { name: 'Back', hidden: true }));
-      fireEvent.click(within(d).getByRole('button', { name: 'Back', hidden: true }));
+      press(d, 'Back');
+      press(d, 'Back');
     }
 
     // Back on Approve the step is gone again, and its own steps are the Approve ones.
-    fireEvent.click(radio(d, /^Approve/));
+    fireEvent.click(pick(d, /^Approve/));
     expect(within(d).queryByText('Notify firm')).not.toBeInTheDocument();
     expect(within(d).getByText('Invoice adjustment')).toBeInTheDocument();
   });
@@ -787,9 +809,9 @@ describe('Reject and Return to firm', () => {
   it('switching back to Approve drops the reason step again', async () => {
     renderDecisions(clean(), mockDecisionApi());
     const d = await openWizard();
-    fireEvent.click(radio(d, /^Reject/));
+    fireEvent.click(pick(d, /^Reject/));
     expect(within(d).getByText('Reason')).toBeInTheDocument();
-    fireEvent.click(radio(d, /^Approve/));
+    fireEvent.click(pick(d, /^Approve/));
     expect(within(d).queryByText('Reason')).not.toBeInTheDocument();
     expect(within(d).getByText('Invoice adjustment')).toBeInTheDocument();
   });
@@ -831,10 +853,10 @@ describe('the wizard reopened on a decided invoice', () => {
     expect(within(d).queryByRole('button', { name: /& record/, hidden: true })).not.toBeInTheDocument();
     expect(within(d).queryByRole('button', { name: 'Skip', hidden: true })).not.toBeInTheDocument();
 
-    fireEvent.click(next(d));
+    press(d, 'Next');
     expect(await within(d).findByTestId('wizard-totals')).toBeInTheDocument();
     expect(within(d).queryByTestId('add-adjustment')).not.toBeInTheDocument();
-    fireEvent.click(next(d));
+    press(d, 'Next');
     expect(await within(d).findByTestId('confirm-decision')).toHaveTextContent('Approve');
     expect(within(d).getByText(/Recorded by Pat Approver/)).toBeInTheDocument();
     expect(within(d).queryByRole('button', { name: 'Next', hidden: true })).not.toBeInTheDocument();
@@ -857,7 +879,7 @@ describe('the wizard reopened on a decided invoice', () => {
     const d = await screen.findByRole('dialog', { name: 'Invoice decision', hidden: true });
     expect(within(d).getByTestId('status-bar')).toHaveTextContent('Rejected');
     expect(within(d).getByTestId('status-bar')).toHaveTextContent('Reason: Duplicate of an earlier invoice');
-    fireEvent.click(next(d));
+    press(d, 'Next');
     expect(await within(d).findByLabelText('Reason for the decision')).toHaveValue('Duplicate of an earlier invoice');
     expect(within(d).getByLabelText('Reason for the decision')).toHaveAttribute('readonly');
   });
@@ -918,7 +940,7 @@ describe('the blocked-submission view', () => {
     const { api } = renderDecisions([heldReview(), review([line(1)])], decision);
     fireEvent.click(await screen.findByTestId('override-block'));
     const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
-    const submit = within(dialog).getByRole('button', { name: 'Override', hidden: true });
+    const submit = footerOf(dialog).getByRole('button', { name: 'Override', hidden: true });
     expect(submit).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: '   ' } });
     expect(submit).toBeDisabled();
@@ -940,7 +962,7 @@ describe('the blocked-submission view', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
     const reads = api.getReview.mock.calls.length;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
 
     expect(await within(dialog).findByTestId('blocked-error')).toHaveTextContent('Overriding needs the eBilling Override privilege. (ebilling.blocked.not_authorized)');
     expect(within(dialog).getByLabelText('Reason')).toHaveValue('Known resubmission');
@@ -954,7 +976,7 @@ describe('the blocked-submission view', () => {
     renderDecisions([heldReview(), review([line(1)])], decision);
     fireEvent.click(await screen.findByTestId('return-blocked'));
     const dialog = await screen.findByRole('dialog', { name: 'Return to firm', hidden: true });
-    const submit = within(dialog).getByRole('button', { name: 'Return', hidden: true });
+    const submit = footerOf(dialog).getByRole('button', { name: 'Return', hidden: true });
     expect(submit).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Please resubmit without the duplicate' } });
     fireEvent.click(submit);
@@ -998,7 +1020,7 @@ describe('the blocked-submission view', () => {
     await waitFor(() => expect(decision.getBlocked).toHaveBeenCalledTimes(1));
     const reads = api.getReview.mock.calls.length;
     const approvals = decision.getApproval.mock.calls.length;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
 
     const error = await within(dialog).findByTestId('blocked-error');
     expect(error).toHaveTextContent('(ebilling.blocked.unavailable)');
@@ -1007,7 +1029,7 @@ describe('the blocked-submission view', () => {
     expect(decision.getApproval.mock.calls.length).toBeGreaterThan(approvals);
     expect(decision.getBlocked).toHaveBeenCalledTimes(2);
     // Repeating the same request finishes it.
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Override', hidden: true }));
+    press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual(decision.overrideBlocked.mock.calls[0]);
   });

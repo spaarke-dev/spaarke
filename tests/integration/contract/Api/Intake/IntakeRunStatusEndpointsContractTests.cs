@@ -212,6 +212,10 @@ public sealed class IntakeRunStatusEndpointsContractTests
         OutputIds(OnlyRun(body!)).Should().BeEmpty();
         text.Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
         asked.Should().Equal(IntakeRunTestBed.OutputDocumentId);
+
+        // Issue #3519: the internal filter asks about the ids themselves, has no capped list, and never reports "may be incomplete".
+        OnlyRun(body!)["outputsMayBeIncomplete"].Should().BeNull();
+        text.Should().NotContain("outputsMayBeIncomplete");
     }
 
     [Fact]
