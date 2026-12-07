@@ -55,7 +55,7 @@ The goal: turn the save-only Office add-in into a Spaarke surface in Word and Ou
 |---|---|---|---|
 | 1 | 158 part 1: plain writers run 154's mirror; call-site guard | **Done** in `C:\wt158` (886840cc98, 2a919b4612): 12/12 new tests, guard + route tests 121/121 | — |
 | 2 | 158 part 2, split into 2A (marked-communication retry job), 2B (fact sheet: hand-linked documents, Restricted veto, columns written, external paths, containers), 2C1 (fill-empty backfill + `sprk_relatedcommunication` stamp), 2C2 (admin run route + reports, including spa-r4's counts-only section), 2D (`scripts/Repair-EmailDocumentFiling.ps1`) | 2A and 2B running; brief `notes/158-part2-brief.md` | Part 1 |
-| 2b | 158 part 3: the Console review-panel Confirm writes the status from the client and skips the mirror; a filing PATCH that clears a non-parent regarding lookup runs no mirror (both found by part 1) | To brief after part 2 | Part 2 |
+| 2b | 158 part 3: the Console review-panel Confirm writes the status from the client and skips the mirror; a filing PATCH that clears a non-parent regarding lookup runs no mirror (both found by part 1) | Part 3 (gap 2) done (dc3843daaa). Part 3b server done: only Resolved is confirmed (197e5e1539); the filing PATCH takes a status-only body (f54fc5597b). Part 3c running: review-panel client + PCF, pair-type change, and uac-r2's corrected (a): a status-only body answers like a filing body (one 403, no 404 for an unknown id) | Owner rulings 2026-12-06 |
 | 3 | 158 gates, adversarial review, PR, uac-r2 access gate, merge | — | Owner's merge go |
 | 4 | 154 and 158 to dev together (uac-r2 deploy candidate) | — | Owner's deploy go in uac-r2 |
 | 5 | 158 dry run on dev; report to uac-r2 and the external-access owner; Apply | — | S18 OK, uac-r2 window, owner's Apply go |
@@ -72,7 +72,7 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 |---|---|---|---|
 | 1 | #3135 (ISS-040) | Two attachments with the same name in one email overwrite each other's bytes (data loss) | **Yes** (field-mapping-r1 OK 2026-12-06: no collision) |
 | 2 | #3750 (ISS-046) | A re-file checks only the destination records, not the records being left | After 158 merges (same code) |
-| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | **In progress** (`C:\wt3136`, 2026-12-06) |
+| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | Server half #3829 **merged** (8c4e536654), in uac-r2's candidate 65 (dev deploy on the owner's go there). Client half **PR #3856** open, waits for the owner's merge go |
 | 4 | #3123 (ISS-039) | The architecture doc is wrong on the To Do owner, the invoice save target, the tabs and the package versions | **Yes** (docs only) |
 | 5 | #2306 (ISS-023) | The newest-copy rule can hide the caller's own readable saved copy | After #3135 |
 | 6 | #2307 (ISS-024) | A communication filed to an unsupported record type reads as unfiled | After #3135 |
@@ -130,5 +130,6 @@ Once 144 and the owned issues are closed:
 | 8 | Add the production Entra redirect (`brk-…://addins.spaarke.com`) on app `1958aec2` | Production sign-in |
 | 12 | SpaarkeMaster 1.3.7.0 is published. Still yours: the OK for the L2 Worker build (provisioning-r1, before the BFF with 154 goes out), and the decision on the ACME import | 154 + 158 beyond dev |
 | 13 | Provisioning 240b/240c: the B2B guest token live test in Outlook and Word, and the OK for the directory service in shared prod | Production add-in deploy |
+| 14 | #3136: the dev BFF deploy go for candidate 65 (includes #3829, 8c4e536654) in uac-r2's session; and the merge go for the client PR #3856 | Close #3136 |
 | 10 | Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` | Housekeeping |
 | 11 | Delete `C:\wt137pub` by hand (a locked folder the cleanup script cannot remove) | Housekeeping |
