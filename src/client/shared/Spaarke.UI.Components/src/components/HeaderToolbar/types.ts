@@ -84,4 +84,24 @@ export interface IHeaderToolbarProps {
      */
     emptyText?: string;
   };
+  /**
+   * Optional collapse affordance (ebilling-r1 task 200). When provided, the
+   * title renders as a native `<button>` inside the heading, with
+   * `aria-expanded={!collapsed}` and `aria-controls={controlsId}`; click, Enter
+   * and Space toggle it (native button semantics). The icon strip stays
+   * visible either way. `RecordHeaderShell` gives its body the id
+   * `controlsId` and hides it while `collapsed`. Omit it and the toolbar
+   * renders exactly as before.
+   */
+  collapse?: IHeaderToolbarCollapse;
+}
+
+/** Collapse state for {@link IHeaderToolbarProps.collapse}. Owned by the caller. */
+export interface IHeaderToolbarCollapse {
+  /** `true` while the body is hidden. */
+  collapsed: boolean;
+  /** Called on click / Enter / Space on the title button. */
+  onToggle: () => void;
+  /** DOM id of the body the button controls (`aria-controls`). */
+  controlsId: string;
 }

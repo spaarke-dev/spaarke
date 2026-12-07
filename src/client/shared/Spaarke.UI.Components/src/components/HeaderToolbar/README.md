@@ -17,8 +17,12 @@ interface IHeaderToolbarSlot {
 interface IHeaderToolbarProps {
   title?: string;                  // ellipsis on overflow; omit for icons-only
   iconSlots: IHeaderToolbarSlot[]; // 0..N right-aligned icons
+  aiSummary?: { onFetchSummary; emptyText? }; // sparkle + shared AiSummaryPopover
+  collapse?: { collapsed: boolean; onToggle: () => void; controlsId: string };
 }
 ```
+
+`collapse` (optional): the title renders as a native `<button>` inside the `<h2>`, with `aria-expanded` and `aria-controls={controlsId}`; click, Enter and Space toggle it. The icon strip stays visible. `RecordHeaderShell` gives its body that id and hides it while collapsed. Without `collapse` the markup is unchanged.
 
 ## Usage
 

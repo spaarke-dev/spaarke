@@ -23,7 +23,7 @@
 
 import * as React from 'react';
 import { Button, CounterBadge, Tooltip, makeStyles, shorthands, tokens } from '@fluentui/react-components';
-import { Sparkle20Regular } from '@fluentui/react-icons';
+import { ChevronDown20Regular, ChevronRight20Regular, Sparkle20Regular } from '@fluentui/react-icons';
 
 import type { IHeaderToolbarProps, IHeaderToolbarSlot } from './types';
 import { AiSummaryPopover } from '../AiSummaryPopover/AiSummaryPopover';
@@ -66,6 +66,45 @@ const useStyles = makeStyles({
     marginBottom: 0,
     flexGrow: 1,
     minWidth: 0,
+  },
+
+  // Collapse mode (ebilling-r1 task 200): the title text sits inside a native
+  // <button>, reset to look like the plain heading text so the collapsible and
+  // the plain header read the same. Only rendered when `collapse` is supplied.
+  collapseButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    maxWidth: '100%',
+    minWidth: 0,
+    ...shorthands.gap(tokens.spacingHorizontalXS),
+    ...shorthands.padding(0),
+    ...shorthands.border(0),
+    ...shorthands.borderRadius(tokens.borderRadiusMedium),
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    font: 'inherit',
+    textAlign: 'start',
+    cursor: 'pointer',
+    ':hover': {
+      color: tokens.colorNeutralForeground1Hover,
+    },
+    ':focus-visible': {
+      outlineWidth: tokens.strokeWidthThick,
+      outlineStyle: 'solid',
+      outlineColor: tokens.colorStrokeFocus2,
+    },
+  },
+
+  collapseLabel: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    minWidth: 0,
+  },
+
+  collapseChevron: {
+    display: 'inline-flex',
+    flexShrink: 0,
   },
 
   // Invisible spacer used when no title is provided, so the icon strip
@@ -131,13 +170,35 @@ function shouldRenderBadge(value: number | undefined): value is number {
  * rules. The component is a plain functional component to preserve React
  * 16/17 compatibility per ADR-022 (no React 18-exclusive APIs).
  */
-export const HeaderToolbar: React.FC<IHeaderToolbarProps> = ({ title, iconSlots, aiSummary }) => {
+export const HeaderToolbar: React.FC<IHeaderToolbarProps> = ({ title, iconSlots, aiSummary, collapse }) => {
   const styles = useStyles();
   const hasTitle = typeof title === 'string' && title.trim().length > 0;
 
   return (
     <div className={styles.root} data-testid="header-toolbar">
-      {hasTitle ? (
+      {collapse ? (
+        // Collapse mode: heading semantics kept, the title becomes the toggle.
+        // A native <button> gives click, Enter and Space for free. Without a
+        // title the button still renders (chevron only) so a collapsed body can
+        // always be reopened.
+        <h2 className={styles.title} data-testid="header-toolbar-title">
+          <button
+            type="button"
+            className={styles.collapseButton}
+            aria-expanded={!collapse.collapsed}
+            aria-controls={collapse.controlsId}
+            aria-label={hasTitle ? undefined : 'Show or hide section'}
+            title={hasTitle ? title : undefined}
+            onClick={collapse.onToggle}
+            data-testid="header-toolbar-collapse"
+          >
+            <span className={styles.collapseChevron} aria-hidden={true}>
+              {collapse.collapsed ? <ChevronRight20Regular /> : <ChevronDown20Regular />}
+            </span>
+            {hasTitle ? <span className={styles.collapseLabel}>{title}</span> : null}
+          </button>
+        </h2>
+      ) : hasTitle ? (
         // v1.0.4: render as <h2> so screen readers announce it with role="heading"
         // (matches OOB form section header semantics). Fluent v9 <Text> renders
         // a <span> with role="generic" which is functionally correct but doesn't
