@@ -366,3 +366,11 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Velocity is worded as this month so far compared with last month.
 - [ ] Alerts: the answer says "Spend and budget alerts: not available here." It never says "no alerts". The real alerts come with task 201.
 - Known, not part of this PR: the stored finance fields do not refresh on approve (task 199). Use Recalculate or a subgrid change until then.
+
+## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): NOT YET MERGED (waiting on ontology-r1 review and your merge go). Test after it is in a dev BFF (uac-r2 candidate, your go there)
+
+- [ ] Approve an invoice on a matter. Reopen the matter (no Recalculate, no subgrid change): "Total Spend to Date", "Invoice Count" and "Remaining Budget" already include it.
+- [ ] Same for an invoice filed under a project: the project's fields update.
+- [ ] On a matter with spend and no budget row: "Remaining Budget" shows 0, not a negative amount, after an approve or a Recalculate.
+- [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
+- Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
