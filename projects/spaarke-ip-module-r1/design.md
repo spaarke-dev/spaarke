@@ -1,7 +1,7 @@
-# Spaarke IP Module R1 — Design (v0.1.1, record shape decided)
+# Spaarke IP Module R1 — Design (v0.2, record shape decided; classification documented)
 
 > **Status**: Draft for owner review, 2026-12-07. **D-IP-01 decided: one `sprk_ipright` table with a type** (owner, 2026-12-07). Next: owner review of the remaining bold items in §14, then `/design-to-spec`.
-> **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4).
+> **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -150,7 +150,7 @@ What would change the recommendation (any one is enough):
 | Table | One row per | Key points |
 |---|---|---|
 | **`sprk_ipfamily`** (new) | A group of rights managed together: a patent family, the same mark across countries, the same design across countries | **Every right belongs to exactly one family**; a single right gets a one-member family created with it, so family logic never has a special case. User-owned, not derived from office data: office family ids (DOCDB, INPADOC) are stored on rights for matching only `[Research §2.3]`. Holds title or mark, type, first filing (lookup to its right: the owner's "parent" application), earliest priority date, owner, optional matter, business unit. Called "Family" for patents and "Mark" / "Design" in the trademark and design areas |
-| **`sprk_ipright`** (new) | One filing, registration or designation **at one office** | Type (patent, utility model, trademark, design, SPC). **Route** (national, PCT international, PCT national phase, EP regional, EP validation, Unitary Patent, Madrid international registration, Madrid designation, Hague international registration, Hague designation, EU-wide). **Filing kind** (original, provisional, continuation, CIP, divisional, reissue, …). Family. **Parent right** (the one hierarchical self-relationship, procedural parent only). Office / jurisdiction. Numbers (§5.3). Key dates (filing, priority, publication, grant or registration, expiry, next renewal). **Status** as ST.27-shaped state + stage + detail. Lifecycle (Planned, Pending, In force, Closed) for the rules engine's volume model. Optional matter. Covers application through grant in one record |
+| **`sprk_ipright`** (new) | One filing, registration or designation **at one office** | Classified on several filtered dimensions and validated against the allowed combinations (§5.5); the values below are examples. Type (patent, utility model, trademark, design, SPC). **Route** (national, PCT international, PCT national phase, EP regional, EP validation, Unitary Patent, Madrid international registration, Madrid designation, Hague international registration, Hague designation, EU-wide). **Filing kind** (original, provisional, continuation, CIP, divisional, reissue, …). Family. **Parent right** (the one hierarchical self-relationship, procedural parent only). Office / jurisdiction. Numbers (§5.3). Key dates (filing, priority, publication, grant or registration, expiry, next renewal). **Status** as ST.27-shaped state + stage + detail. Lifecycle (Planned, Pending, In force, Closed) for the rules engine's volume model. Optional matter. Covers application through grant in one record |
 | **`sprk_iprightlink`** (new) | One relationship from a right to another right **or to a filing outside the system** | From right; to right (nullable); link type; outside target's office, number and date; claimed or not. This is also the **priority-claim table**. Cross-type by construction |
 | **`sprk_iplinktype_ref`** (new, reference) | A relationship type | Seeded from the catalogue (§6). Flags the rules engine reads: **affects term**, **affects filing deadline**, **inherits dates from parent**, **renewal handled at parent**, applicable right types |
 | **`sprk_iptrademarkclass`** (new) | One Nice class on one trademark right | Class number, goods and services text, Nice edition, status, use basis and dates where the country needs them. A trademark right is per country, not per class |
@@ -182,6 +182,99 @@ What would change the recommendation (any one is enough):
 - Today `sprk_CountryRegion_Ref` has a name only, and `sprk_jurisdiction_ref` appears in a guide but not in the solution XML `[Code]` `[Open: check the dev environment]`.
 - IP needs **offices, not only countries**: the EPO, WIPO (PCT, Madrid, Hague), EUIPO and national offices. Each carries a WIPO ST.3 code, a kind (national, regional, international), treaty membership flags (PCT, EPC and Unitary Patent, Madrid, Hague, Paris) and a default agent.
 - **Recommended:** extend the existing country / jurisdiction reference data instead of creating an IP-only table, so matters, the rules engine's calendars and IP share one list (CLAUDE.md §11). One reference row per office; countries reference their office. `[Judgment]` D-IP-07.
+
+### 5.5 Classifying a right: type, subtype, route, filing kind and more (D-IP-12)
+
+"Patent" or "trademark" says very little about a record. Two US patent records can behave completely differently: a provisional application, which lapses after 12 months, and a PCT national-stage application, which takes its dates from the international filing. What a record is, which fields it shows, which records it must link to, and which rules apply depend on **several dimensions at once**, and each dimension's valid values depend on the ones before it. **This is where most of the complexity of IP records lives**, and where earlier systems went wrong.
+
+#### 5.5.1 The dimensions
+
+| # | Dimension | Answers | Filtered by | Examples (structure; content `[Counsel]`) |
+|---|---|---|---|---|
+| 1 | **IP type** | What kind of right | — | Patent · Utility model · Design · Trademark · later: SPC / PTE, plant variety, domain name, copyright |
+| 2 | **Subtype** | What kind of right within the type | Type (and sometimes office) | Patent: invention / utility patent, plant patent (US), patent of addition, petty patent. Trademark: individual, collective, certification mark. Design: single design, multiple design, US design patent |
+| 3 | **Filing route** | Where the right sits in the national / regional / international structure | Type, office | National direct · PCT international · PCT national phase · PCT regional phase (Euro-PCT) · EP regional · EP validation · Unitary Patent · EAPO / ARIPO / OAPI regional · Madrid international registration · Madrid designation (and subsequent designation) · EU trade mark · Benelux · Hague international registration · Hague designation · EU registered design |
+| 4 | **Filing kind** (relationship to parent) | How this filing came from an earlier one | Type, route, office | Original / first filing · Paris priority filing · provisional · continuation · continuation-in-part · divisional · reissue · re-registration · EP split · Madrid transformation · Madrid replacement · EUTM conversion · utility model branch-off |
+| 5 | **Office / jurisdiction** | Which office holds it | Route (a Madrid designation is at a Madrid member's office; an EP validation is at an EPC state's office) | US, EP, WO, EM, CN, DE, … (§5.4) |
+| 6 | **Type-specific form** | Type-specific characteristics, not kinds of right | Type | Trademark **mark form**: word, figurative, combined, 3D / shape, colour, sound, motion, multimedia, hologram, position, pattern. Design: product vs GUI / icon. Patent: entity size (large / small / micro) |
+| 7 | **Filing basis** | The legal basis claimed, where an office requires one | Type, office, and **per class** for trademarks | US trademarks: use in commerce 1(a), intent to use 1(b), foreign application 44(d), foreign registration 44(e), Madrid extension 66(a). The basis can differ between the classes of one US application, so it sits on the trademark class row, not the right |
+| 8 | **Status** | Where the right is in its life | Type and office | ST.27-shaped: state (pending / in force / not in force) + stage (filing, examination, grant or registration, post-grant, opposition, renewal) + office-specific detail (ST.27 patents, ST.61 trademarks, ST.87 designs). Each office has its own detail vocabulary |
+| 9 | **Lifecycle** | The engine's coarse bucket | Derived from status | Planned · Pending · In force · Closed (rules engine volume model) |
+
+#### 5.5.2 How the dimensions combine
+
+- **Valid combinations are a small subset of the cross-product.** A Madrid designation is always a trademark. Its office is a Madrid member, and its parent right is a Madrid international registration. A continuation-in-part exists only for US patents. A Hague designation of the US is a US **design patent**: it has a 15-year term from grant and no renewals, unlike most Hague designations, which renew in 5-year terms `[Counsel]`. An EP validation follows the grant of its EP parent, and the validated state must be an EPC state.
+- **Each combination brings obligations**:
+  - **required parent and links** (a PCT national phase must have a PCT international parent; a divisional must have a parent of the same type);
+  - **required facts** (a national phase needs the 30- or 31-month entry date; a US application needs entity size);
+  - **child rows** (trademark classes, design items);
+  - **form sections** shown and hidden;
+  - **reference number pattern**;
+  - **default rules** the engine evaluates.
+- **The legacy rule set and Helios both show the cost of getting this wrong** `[Helios]`:
+  - Helios had a flat list of **23 subtypes not filtered by matter type**: Continuation, Divisional, Madrid Protocol, International Design, Opposition, Reexam, Inter Partes Review, CCTLD, GTLD and others mixed together. Proceedings, routes, filing kinds and domain-name types sat in one list, with matter type and subtype also copied as text onto each record.
+  - Routes lived in a separate `filingtype` choice: EP Validation, PCT National Phase, Paris Convention, Hague, EUIPO, Madrid, National, Re-Registration.
+  - Its successor sync had to re-derive a **33-value combined vocabulary**, such as `PatentPctNationalPhase`, `PatentEuropeanValidation`, `TrademarkMadridDesignation` and `DesignHagueDesignation`, from subtype + filing type, because no single field said what a record was.
+  - The legacy rule set has 32 subtypes and 13 treaty groups, keyed by comma-separated id lists (rules engine §12).
+
+#### 5.5.3 Proposed model `[Judgment]`
+
+1. **Each dimension is its own reference table** (`_Ref`, the existing Spaarke convention, as matter type and practice area are lookups today `[Code]`): IP type, subtype, filing route, filing kind, mark form, filing basis, status detail. Using lookups rather than choice columns allows:
+   - dependent filtering on forms (related-records filtering or a pre-search filter);
+   - per-row flags and metadata;
+   - new values as data, without a schema change.
+2. **Each child value names its parent dimension**: a subtype row names its IP type; a route row names the types it applies to; a filing-kind row names the types and routes. Forms and the Console show **only valid values for what is already chosen**: choose Trademark, and the routes offered are national, Madrid international, Madrid designation, EU trade mark, Benelux.
+3. **One combination table, the "right profile"** (`sprk_iprightprofile_ref`). One row per **allowed combination** of type × subtype × route × filing kind, optionally limited to offices. It carries what the combination implies:
+   - parent required, and of which route;
+   - required link types;
+   - required facts;
+   - child rows expected;
+   - form sections;
+   - the reference-number pattern;
+   - the combined code used for reporting and integration (like Helios' 33-value vocabulary, but stored, not re-derived).
+4. **The BFF write path validates the combination** on create and change (ADR-002): no right is saved with an invalid combination, a missing required parent or a missing required fact. An import that produces one goes to the onboarding project's validation report, not into the table.
+5. **The rules engine matches on these dimension codes** (fact contract, §11). Its rules say "IP type = Trademark, route = Madrid designation, office ∈ Madrid members", never free text. The legacy rule set's 32 subtypes and 13 treaty groups map onto these dimensions during migration, which is the place to catch its flat-list problems.
+6. **Firm configuration is limited to presentation.** A firm can rename values, hide what it never uses and set its own reference-number patterns. It cannot invent combinations that change legal behaviour; those are Spaarke-maintained reference data, versioned like the rules engine's official content.
+
+#### 5.5.4 Worked examples (structure; dates and law `[Counsel]`)
+
+**A patent family**
+
+| Right | Office | Route | Filing kind | Parent | Links |
+|---|---|---|---|---|---|
+| US provisional | US | National | Provisional | — | — |
+| PCT application | WO | PCT international | Original | — | Priority → US provisional |
+| US national stage | US | PCT national phase | Original | PCT | — |
+| US continuation | US | National | Continuation | US national stage | — |
+| EP application | EP | PCT regional phase (Euro-PCT) | Original | PCT | — |
+| Unitary Patent | EP | Unitary Patent | Original | EP application | — |
+| GB validation | GB | EP validation | Original | EP application | — |
+| CN application | CN | PCT national phase | Original | PCT | — |
+| CN divisional | CN | National | Divisional | CN application | — |
+
+**A trademark** (one family, labelled "Mark")
+
+| Right | Office | Route | Filing kind | Parent | Per-class data |
+|---|---|---|---|---|---|
+| US application | US | National | Original | — | Classes 9 and 42; basis 1(b) in 9, 1(a) in 42 |
+| International registration | WO | Madrid international registration | Original | — (basic mark is a link) | Classes 9, 42 |
+| EU designation | EM | Madrid designation | Original | International registration | — |
+| CN designation | CN | Madrid designation | Original | International registration | — |
+| JP subsequent designation | JP | Madrid designation | Subsequent designation | International registration | — |
+| US transformation (if the IR is cancelled) | US | National | Madrid transformation | — | Link → the cancelled designation |
+
+The international registration depends on the US basic mark for five years ("central attack"), so it carries a **basic-mark link** with a link type whose flag says so. The rules engine watches that window.
+
+**A design**
+
+| Right | Office | Route | Subtype | Design items |
+|---|---|---|---|---|
+| EU registered design | EM | EU registered design | Multiple design | 12 items, publication deferred; each renewed on its own every 5 years |
+| Hague international registration | WO | Hague international registration | Multiple design | 4 items |
+| US designation | US | Hague designation | US design patent | 15-year term from grant, no renewals |
+| JP designation | JP | Hague designation | Single design (JP requires one design per application) | 1 item, with related designs linked to their principal |
+
+These three examples alone use 9 routes, 7 filing kinds and per-class and per-design rows. They are the Phase 0 acceptance fixtures for the model: every row must be representable, validated and evaluated by the rules engine with no free text.
 
 ---
 
@@ -319,7 +412,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 
 | The rules engine needs | Provided by this module |
 |---|---|
-| **Fact contract** (rules engine §5.3) | Right: type, route, filing kind, office, lifecycle and status, filing / priority (earliest and per claim) / publication / grant / registration dates, entity size, language, claims count, classes (trademark class rows), designs (design item rows), designations (child rights of an IR), parent right and its dates, link types with their flags |
+| **Fact contract** (rules engine §5.3) | Right: the §5.5 dimension codes (type, subtype, route, filing kind, office, mark form, filing basis per class, status detail) and the right profile code, plus lifecycle and status, filing / priority (earliest and per claim) / publication / grant / registration dates, entity size, language, claims count, classes (trademark class rows), designs (design item rows), designations (child rights of an IR), parent right and its dates, link types with their flags |
 | Records to create in `CreateFamilyMembers` | `sprk_ipright` rows with parent right, links, party roles; purpose-keyed field-mapping profiles (§8) |
 | `CycleSchedule` output | `sprk_iprenewal` rows + their tasks (§9.3) |
 | Lifecycle split for volume (Active / In force / Closed) | The right's lifecycle column (§5.2) |
@@ -343,6 +436,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 | `sprk_ippartyrole` | `sprk_ContactOrganization` (contact ↔ organisation over time); matters use fixed lookup slots; no party table exists `[Code]` | Possibly a **platform party-role table** serving matters too (D-IP-06) | No inventors, owners over time or agents per right |
 | `sprk_iprenewal` | `sprk_event` (deadlines) | A task cannot carry decision, payer and money (§9.1) | Renewals reduced to tasks; instruction and payment untracked |
 | Office reference data | `sprk_CountryRegion_Ref` (name only) | **Extend** (§5.4) | No ST.3 codes or treaty flags for routing, calendars and proposals |
+| Classification reference tables + `sprk_iprightprofile_ref` (§5.5) | `sprk_MatterType_Ref` / `sprk_MatterSubtype_Ref` (matter classification; subtype unused on matter) `[Code]` | Matter type lists describe engagements, not rights; IP dimensions need parent filtering and combination metadata | Invalid combinations get saved, forms cannot filter, and the rules engine has nothing typed to match on (the Helios flat-subtype problem) |
 | BFF write path for IP records | `RecordCreationService`, Field Mapping Framework, `CoreAncestorResolver` | Extend; new endpoints only for the child-application wizard and renewal decisions | Wizards cannot create records (ADR-002) |
 
 ### 12.2 Hot-path declaration
@@ -409,6 +503,7 @@ Phases 2–4 may overlap; 1 is the gate because it fixes the shape.
 | D-IP-08 | Requests | New registration request types; configurable scoring; conversion through the Field Mapping Framework; many-to-many request ↔ family (§7) |
 | D-IP-09 | Proceedings | As matters linked to rights; no proceeding table in R1 (§6.4) |
 | D-IP-10 | Utility models, SPCs | Types on `sprk_ipright` (patent-like); SPC links to its basic patent |
+| **D-IP-12** | Classifying rights (§5.5) | Each dimension (type, subtype, route, filing kind, mark form, filing basis, status detail) as a `_Ref` lookup filtered by its parent dimension; one **right profile** reference table of allowed combinations and what each implies; the BFF validates combinations; Spaarke maintains the combinations, firms only rename or hide values |
 | D-IP-11 | Costs | Separate look with ebilling: how official, agent and provider fees attach to rights and families |
 
 ## 15. Risks
