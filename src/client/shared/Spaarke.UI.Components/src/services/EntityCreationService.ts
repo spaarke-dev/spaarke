@@ -221,16 +221,18 @@ export class EntityCreationService {
    * @param tenantId AAD tenant GUID — required for multi-tenant index routing
    * @param parentEntity Optional parent entity context for entity-scoped search
    *   (e.g. `{ entityType: 'sprk_matter', entityId: matterId, entityName: matterName }`)
-   * @param createdDocumentIds Optional Dataverse document GUIDs in the same order as
-   *   `uploadedFiles` (returned by `createDocumentRecords`). When provided, the BFF
-   *   updates `sprk_searchindexed` + tracking fields on each document.
+   * @param documentIdByClientFileId Optional `IDocumentLinkResult.documentIdByClientFileId` from
+   *   `createDocumentRecords`: the document GUID by `ISpeFileMetadata.clientFileId`. A file's document is found
+   *   by that key, never by position (a failed upload or document create drops its file from the result lists).
+   *   A file with an entry gets its `sprk_searchindexed` + tracking fields updated by the BFF; a file with none
+   *   is indexed without a document id.
    * @returns Warnings array describing per-file failures (empty when all succeed).
    */
   async indexUploadedFiles(
     uploadedFiles: ISpeFileMetadata[],
     tenantId: string,
     parentEntity?: { entityType: string; entityId: string; entityName: string },
-    createdDocumentIds?: string[]
+    documentIdByClientFileId?: Readonly<Record<string, string>>
   ): Promise<string[]> {
     const warnings: string[] = [];
     if (uploadedFiles.length === 0) return warnings;
@@ -242,9 +244,7 @@ export class EntityCreationService {
 
     const client = this._getSdapClient();
 
-    for (let i = 0; i < uploadedFiles.length; i++) {
-      const file = uploadedFiles[i];
-
+    for (const file of uploadedFiles) {
       if (!file.driveId) {
         warnings.push(`RAG indexing skipped for ${file.name}: missing driveId on upload response.`);
         continue;
@@ -275,7 +275,7 @@ export class EntityCreationService {
         itemId: file.id,
         fileName: file.name,
         tenantId,
-        documentId: createdDocumentIds?.[i],
+        documentId: file.clientFileId ? documentIdByClientFileId?.[file.clientFileId] : undefined,
         parentEntity: normalizedParentEntity,
       };
 

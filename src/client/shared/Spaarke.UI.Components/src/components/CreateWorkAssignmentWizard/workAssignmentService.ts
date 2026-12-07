@@ -535,7 +535,7 @@ export class WorkAssignmentService {
               entityId: workAssignmentId,
               entityName: form.name.trim(),
             },
-            createResult.createdDocumentIds
+            documentIdByFileId
           );
           if (indexingWarnings.length > 0) {
             warnings.push(...indexingWarnings);

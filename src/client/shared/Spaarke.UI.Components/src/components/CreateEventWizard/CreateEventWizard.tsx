@@ -469,7 +469,7 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
                   entityId: eventId,
                   entityName: eventName,
                 },
-                docResult.createdDocumentIds
+                documentIdByFileId
               );
               if (indexingWarnings.length > 0) {
                 warnings.push(...indexingWarnings);

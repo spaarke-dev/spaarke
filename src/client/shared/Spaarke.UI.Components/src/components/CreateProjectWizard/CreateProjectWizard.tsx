@@ -828,7 +828,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
                   entityId: projectId,
                   entityName: projectName,
                 },
-                docResult.createdDocumentIds
+                documentIdByFileId
               );
               if (indexingWarnings.length > 0) {
                 warnings.push(...indexingWarnings);

@@ -350,7 +350,7 @@ export class MatterService {
             entityId: matterId,
             entityName: form.matterName.trim(),
           },
-          linkResult.createdDocumentIds
+          documentIdByFileId
         );
         if (indexingWarnings.length > 0) {
           warnings.push(...indexingWarnings);
