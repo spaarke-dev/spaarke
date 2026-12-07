@@ -1,6 +1,7 @@
 {
   "extends": "pcf-scripts/tsconfig_base.json",
   "compilerOptions": {
+    "strict": true,
     "typeRoots": ["node_modules/@types"],
     // "module" intentionally NOT overridden here (task 012,
     // visual-host-create-button-r1) — inherits "es2020" from
