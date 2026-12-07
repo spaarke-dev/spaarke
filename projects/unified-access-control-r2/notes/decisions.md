@@ -591,3 +591,7 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - Core User: Read on Procedure and Procedure Version.
   - Nothing was granted on assignments or Stored File. -Verify passed and a second run changed nothing.
   - Global depth on these user-owned tables is accepted: procedures are firm-wide reference data outside any record family, and matter-specific data stays on `sprk_procedureassignment`.
+- **158 round 5b (2026-12-07):**
+  - **NotConfirmed race: option A.** On the NotConfirmed outcome only, the helper re-reads C once after the create. If C is now Resolved, the new document is still filed to nothing and it is a follower, the helper writes one "unfiled at create" entry bound to C's re-read binding. The retry runs under the Q1 limits unchanged. The reason: confirming soon after arrival is an everyday path, and a document left unfiled with no entry never reaches a defined outcome.
+  - **Item 4 deviation accepted:** a faulted pass that moved C still writes the overflow marker.
+  - **Known limits accepted:** #3882, the two-write move, the K-1 second re-file, and the 42000-character overflow.
