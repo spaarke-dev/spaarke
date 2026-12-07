@@ -4,6 +4,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Models.Office;
+using OfficeJobStatus = Sprk.Bff.Api.Models.Office.JobStatus;
 using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Office;
@@ -43,17 +45,26 @@ public class OfficeProfileQueue
 
     private readonly JobSubmissionService _jobs;
     private readonly IDocumentDataverseService _documents;
+    private readonly OfficeJobStatusService _jobStatus;
     private readonly IDocumentProfileAi? _profiling;
     private readonly ILogger<OfficeProfileQueue> _logger;
+
+    /// <summary>
+    /// The queued job's <c>Source</c> (its payload). The job handler records the request's <c>sprk_processingjob</c> row
+    /// only for a job that names this source: the other producers of this job type have no row.
+    /// </summary>
+    public const string JobSource = "OfficeGenerateProfile";
 
     public OfficeProfileQueue(
         JobSubmissionService jobs,
         IDocumentDataverseService documents,
+        OfficeJobStatusService jobStatus,
         ILogger<OfficeProfileQueue> logger,
         IDocumentProfileAi? profiling = null)
     {
         _jobs = jobs;
         _documents = documents;
+        _jobStatus = jobStatus;
         _logger = logger;
         _profiling = profiling;
     }
@@ -70,7 +81,8 @@ public class OfficeProfileQueue
     public async Task<GenerateProfileResult> QueueAsync(
         Guid documentId,
         string correlationId,
-        string? requestedBy)
+        string? requestedBy,
+        Guid? initiatedBy = null)
     {
         if (_profiling is null)
         {
@@ -87,7 +99,46 @@ public class OfficeProfileQueue
         // after it would overwrite that and stay.
         var pending = await MarkPendingAsync(documentId);
 
-        var requestId = Guid.NewGuid();
+        // The request's job row (issue #3136), created the way the save creates its own: the pane polls it through
+        // GET /api/office/jobs/{jobId} and ends its wait only on THIS job's result, so a profile job an earlier action left
+        // running can never be taken for this click's. The row's id is the job's id (the 202 names it). Created before the
+        // submit, so a job that starts within a second finds its row; a row that cannot be created means a job nobody
+        // could follow, so the request is refused as not queued (ADR-017: no orphaned jobs) and the status put back.
+        var view = new JobStatusResponse
+        {
+            JobId = Guid.Empty, // the row's id, set once it exists
+            Status = OfficeJobStatus.Queued,
+            JobType = JobType.AiProcessing,
+            Progress = 0,
+            CurrentPhase = "Queued",
+            CompletedPhases = new List<CompletedPhase>(),
+            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedBy = requestedBy,
+        };
+
+        Guid requestId;
+        try
+        {
+            requestId = await _jobStatus.CreateAsync(
+                view,
+                $"Generate Profile - {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
+                // Unique per click: this key is never a duplicate check (the job's own key, below, is the queue's).
+                $"office-generate-profile-{documentId:N}-{Guid.NewGuid():N}",
+                JsonSerializer.Serialize(new { DocumentId = documentId, Source = JobSource }),
+                initiatedBy,
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Office Generate Profile: could not create the job row for document {DocumentId} (correlation {CorrelationId}); nothing was queued.",
+                documentId, correlationId);
+            await RestoreStatusAsync(documentId, pending);
+            return new GenerateProfileResult(GenerateProfileDispatchOutcome.QueueUnavailable);
+        }
+
+        view = view with { JobId = requestId };
+
         var job = new JobContract
         {
             JobId = requestId,
@@ -100,7 +151,7 @@ public class OfficeProfileQueue
             Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 DocumentId = documentId,
-                Source = "OfficeGenerateProfile",
+                Source = JobSource,
                 RequestedBy = requestedBy,
                 EnqueuedAt = DateTimeOffset.UtcNow,
             })),
@@ -116,7 +167,9 @@ public class OfficeProfileQueue
                 "Office Generate Profile: the job queue refused document {DocumentId} (reason {Reason}, transient {Transient}, correlation {CorrelationId}).",
                 documentId, ex.Reason, ex.IsTransient, correlationId);
 
-            // Nothing was queued, so nothing will ever move the status on from Pending: put back what was there.
+            // Nothing was queued, so nothing will ever move the status on from Pending: put back what was there, and close
+            // the job row so a poll of it answers Failed rather than Queued.
+            await RecordRefusedAsync(view);
             await RestoreStatusAsync(documentId, pending);
             return new GenerateProfileResult(GenerateProfileDispatchOutcome.QueueUnavailable);
         }
@@ -125,6 +178,7 @@ public class OfficeProfileQueue
             // Any other submit failure (a missing Service Bus role is an UnauthorizedAccessException, not a
             // ServiceBusException) is still a request that was not queued: same restore, and the failure goes on to the
             // global handler as before.
+            await RecordRefusedAsync(view);
             await RestoreStatusAsync(documentId, pending);
             throw;
         }
@@ -134,6 +188,19 @@ public class OfficeProfileQueue
             documentId, requestId, requestedBy ?? "(unknown)", job.IdempotencyKey, correlationId);
         return new GenerateProfileResult(GenerateProfileDispatchOutcome.Dispatched, requestId);
     }
+
+    /// <summary>The job row of a request the queue refused: Failed, so nothing reads it as still waiting. Best effort.</summary>
+    private Task RecordRefusedAsync(JobStatusResponse view) =>
+        _jobStatus.RecordAsync(
+            view with
+            {
+                Status = OfficeJobStatus.Failed,
+                CurrentPhase = "Failed",
+                CompletedAt = DateTimeOffset.UtcNow,
+                Error = new JobError { Code = "OFFICE_PROFILE_004", Message = "The profile request could not be queued.", Retryable = true },
+            },
+            "The profile request could not be queued.",
+            CancellationToken.None);
 
     /// <summary>
     /// Records <c>sprk_filesummarystatus</c> = Pending on the document, and the status that was there. Best effort: a
