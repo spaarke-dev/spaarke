@@ -22,7 +22,7 @@
     WHAT THE BACKFILL DOES (owner rulings 2026-12-06): fill EMPTY only. A document filed to no record gets its communication's
     filing; one filed to exactly the communication's records gets the create-path columns; every other document is left. A
     hand-linked document (linked to a communication with no email archive, archive parent or email source type) is never
-    written. A communication that is Suggested, carries the retry marker, is no email, or has an invoice-submission document is
+    written. A communication that is not Resolved (Suggested, Pending Review, Unresolved, Ambiguous or no status; each counted), carries the retry marker, is no email, or has an invoice-submission document is
     skipped and counted. A document saved under an .eml archive with no communication link is linked to its communication.
     A write can change the document's owner (a Secure team or the parents' team) and the file may move containers afterwards
     (the relocator moves it); the report counts both.
@@ -157,7 +157,7 @@ function Merge-Runs($Runs) {
     # THE merge: sums each run's totals and walks each run's per-document detail (ids only).
     $m = [ordered]@{
         runs = 0; examined = 0; failed = 0
-        skips = [ordered]@{ suggested = 0; notEmail = 0; submission = 0; marker = 0; listingTooLarge = 0 }
+        skips = [ordered]@{ suggested = 0; pendingReview = 0; unresolved = 0; ambiguous = 0; noStatus = 0; otherStatus = 0; notEmail = 0; submission = 0; marker = 0; listingTooLarge = 0 }
         stamp = [ordered]@{ stamped = 0; wouldStamp = 0; conflict = 0; failed = 0; skippedSubmission = 0; listingTooLarge = 0 }
         backfill = [ordered]@{ filled = 0; wouldFill = 0; reshaped = 0; wouldReshape = 0; leftEqual = 0; leftFiled = 0; linkedOnly = 0
             heldSecureExit = 0; conflict = 0; failed = 0; indexRefreshesPending = 0 }
@@ -177,7 +177,7 @@ function Merge-Runs($Runs) {
     }
     foreach ($o in $Outcomes) { $m.ids[$o] = New-Object System.Collections.Generic.List[string] }
     foreach ($o in 'stamped', 'wouldStamp', 'conflict', 'failed') { $m.stampIds[$o] = New-Object System.Collections.Generic.List[string] }
-    foreach ($o in 'suggested', 'notEmail', 'submission', 'marker', 'listingTooLarge') { $m.skippedCommunications[$o] = New-Object System.Collections.Generic.List[string] }
+    foreach ($o in @($m.skips.Keys)) { $m.skippedCommunications[$o] = New-Object System.Collections.Generic.List[string] }
 
     foreach ($r in $Runs) {
         $m.runs++
@@ -304,7 +304,8 @@ function New-Summary($M) {
     $lines.Add("- **Retry marker (task 154):** communications skipped, left to the scheduled retry: **$($M.skips.marker)**.")
     $lines.Add("- **Fill empty only:** documents left because they are already filed elsewhere: **$($M.backfill.leftFiled)**; already aligned: **$($M.backfill.leftEqual)**; left in all: **$($M.backfill.leftFiled + $M.backfill.leftEqual)**.")
     $lines.Add("- **Hand-linked documents** (never written): **$($M.backfill.linkedOnly)**.")
-    $lines.Add("- Other skips: Suggested communications $($M.skips.suggested); not an email $($M.skips.notEmail); listing too large $($M.skips.listingTooLarge). Documents held at a secure exit: $($M.backfill.heldSecureExit); conflicts: $($M.backfill.conflict); failures: $($M.backfill.failed).")
+    $lines.Add("- **Unconfirmed communications** (only Resolved is confirmed; nothing is written for any other status): Suggested **$($M.skips.suggested)**; Pending Review **$($M.skips.pendingReview)**; Unresolved **$($M.skips.unresolved)**; Ambiguous **$($M.skips.ambiguous)**; no status **$($M.skips.noStatus)**; another status value **$($M.skips.otherStatus)**.")
+    $lines.Add("- Other skips: not an email $($M.skips.notEmail); listing too large $($M.skips.listingTooLarge). Documents held at a secure exit: $($M.backfill.heldSecureExit); conflicts: $($M.backfill.conflict); failures: $($M.backfill.failed).")
     $lines.Add('')
     $lines.Add('## d. What a write changes')
     $lines.Add('')

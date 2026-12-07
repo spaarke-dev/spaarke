@@ -374,6 +374,7 @@ public partial class OutboundAttachmentArchiveTests
         ["sprk_direction"] = new OptionSetValue((int)direction),
         ["sprk_regardingmatter"] = new EntityReference("sprk_matter", FiledMatterId),
         ["sprk_regardingrecordid"] = FiledMatterId.ToString(),
+        ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
     };
 
     /// <summary>The file names the archived .eml actually carries (parsed from the uploaded bytes).</summary>

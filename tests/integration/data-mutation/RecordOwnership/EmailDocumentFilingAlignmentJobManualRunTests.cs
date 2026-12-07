@@ -34,7 +34,7 @@ using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFi
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 
-public sealed class EmailDocumentFilingAlignmentJobManualRunTests
+public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
 {
     private static readonly Guid Before1 = Guid.Parse("15415415-0000-4000-8000-000000000101");
     private static readonly Guid Before2 = Guid.Parse("15415415-0000-4000-8000-000000000102");
@@ -311,7 +311,8 @@ public sealed class EmailDocumentFilingAlignmentJobManualRunTests
             new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], [Eml]).Value!;
         AddCommunication(Before1, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
-        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker));
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved))); // ruling 1: confirmed, so the marker is the skip
         CWithEmptyDocuments();
         _world.Document(SubmissionDocument, EmailAttachmentSource, LinkedToC, (InheritedAccessPermission.SubmissionMarkerColumn, true));
         var attempts = ThrowOnAnyWrite();

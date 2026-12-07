@@ -167,7 +167,13 @@ public sealed class EmailDocumentFilingMirrorTests
         /// <summary>The email communication, owned like its ordinary matter, with <paramref name="columns"/>.</summary>
         public Rig EmailCommunication(params (string Column, object Value)[] columns)
         {
-            var extra = new Dictionary<string, object> { ["sprk_communicationtype"] = new OptionSetValue(100000000) };
+            // Task 158 ruling 1: only a Resolved filing is confirmed, so the default row is Resolved (a test that needs another
+            // status, or none, passes its own sprk_associationstatus).
+            var extra = new Dictionary<string, object>
+            {
+                ["sprk_communicationtype"] = new OptionSetValue(100000000),
+                ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+            };
             foreach (var (column, value) in columns)
                 extra[column] = value;
             Directory.WithRecord("sprk_communication", Communication, OwnershipDirectory.ChildBu,
@@ -609,6 +615,7 @@ public sealed class EmailDocumentFilingMirrorTests
             ["sprk_regardingmatter"] = MatterRef(NewMatter),
             [regardingColumn] = new EntityReference(table, primary),
             ["sprk_regardingrecordid"] = primary.ToString(),
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved), // task 158 ruling 1: only Resolved links
         };
         var document = new Entity("sprk_document");
 

@@ -296,7 +296,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Ontology task 177 A3: plus the regarding (its typed lookups and the primary's id), from which an outbound
                 // archive chooses its record link (StageArchiveRecordLink).
                 // ISS-010 part E (Q2): plus the body format and Bcc, so an outgoing row's .eml matches the one the send would have archived.
-                new[] { "sprk_subject", "sprk_from", "sprk_to", "sprk_cc", "sprk_body", "sprk_communicationtype", "sprk_direction", "sprk_sentat", "sprk_graphmessageid", "statuscode", "sprk_regardingrecordid", "sprk_bodyformat", "sprk_bcc" }
+                // Task 158 ruling 1: plus the association status — only a Resolved filing is confirmed (EmailDocumentFilingMirror.TargetsOf),
+                // so without it the archive of a confirmed row would be linked to nothing.
+                new[] { "sprk_subject", "sprk_from", "sprk_to", "sprk_cc", "sprk_body", "sprk_communicationtype", "sprk_direction", "sprk_sentat", "sprk_graphmessageid", "statuscode", "sprk_regardingrecordid", "sprk_bodyformat", "sprk_bcc", "sprk_associationstatus" }
                     .Concat(Engine.RegardingFieldMap.AllRegardingFields).ToArray(),
                 ct);
         }
@@ -4166,7 +4168,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// budget inquiry filed to a service request and its matter links to the matter) in the column that map gives it: the
     /// direct column of a matter, project, invoice or work assignment; <c>sprk_relatedevent</c> or <c>sprk_relatedcontact</c>
     /// for an event or a contact, and then nothing direct. Task 154 adds every other record of a mapped table in its
-    /// <c>sprk_related{type}</c> column. A Suggested (unconfirmed) filing writes nothing.
+    /// <c>sprk_related{type}</c> column. An unconfirmed filing (any status but Resolved, or none: task 158 ruling 1) writes nothing.
     /// </summary>
     /// <returns>Whether the archive's inherited Access Permission is refreshed at once: when it is linked to a record of a table
     /// D-218's link could name (<see cref="Spaarke.Dataverse.DocumentAssociationMap.ToLogicalName"/>), as D-218 refreshed it. An

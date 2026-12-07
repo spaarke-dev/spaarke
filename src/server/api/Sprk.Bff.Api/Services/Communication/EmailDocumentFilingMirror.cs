@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// and id) is one C was filed to BEFORE the move — C's regarding
 /// lookups as read before the write (<see cref="Session.RefuseBeforeWriteAsync"/>, whatever C's status), unioned with a valid
 /// marker's <c>prior</c>; never C's filing after the write (<see cref="PriorFiling"/>). A document filed to nothing follows only
-/// when C was filed to nothing, or was Suggested, before the write. A document that does not follow was filed on its own (to a
+/// when C was filed to nothing, or was unconfirmed (any status but Resolved, or none), before the write. A document that does not follow was filed on its own (to a
 /// Restricted record, or another unit's): it gets NO write of any kind — no filing change, no owner move, no restamp, no
 /// container move, no index job — never enters the marker's pending list, and is logged (Information) and reported
 /// (<see cref="RecordOwnerResolution.EmailDocumentsFiledOnTheirOwn"/>). On a person's re-file each document that follows also
@@ -49,7 +49,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// type that is not Email Archive or Email Attachment, or none — before any decision is made on it: it gets no write of any
 /// kind, never enters the marker's pending list, is logged (Information) and reported
 /// (<see cref="RecordOwnerResolution.EmailDocumentsHandLinked"/>). A communication of another type (a chat or ACS message) and
-/// an invoice-submission email (a document of it carries <c>sprk_restrictedbysubmission</c>) are not mirrored. A Suggested (unconfirmed) filing writes nothing (owner Q1).</para>
+/// an invoice-submission email (a document of it carries <c>sprk_restrictedbysubmission</c>) are not mirrored.</para>
+/// <para><b>Only Resolved is confirmed</b> (owner Q1; task 158 owner ruling 2026-12-06): an unconfirmed filing writes nothing.
+/// A filing is confirmed only when C's <c>sprk_associationstatus</c> is Resolved (<see cref="TargetsOf"/>); Suggested, Pending
+/// Review, Unresolved, Ambiguous and no status are all unconfirmed. Every consumer of <see cref="TargetsOf"/> inherits this: the
+/// archive create, this mirror (a re-file or a plain write of an unconfirmed C moves no document), the marked retry and the
+/// backfill (which skips and counts each status, <see cref="UnconfirmedSkipOf"/>). So a status change that does not end in
+/// Resolved (a review-panel Undo) moves nothing, in either direction.</para>
 /// <para><b>What is written</b> (<see cref="EmailDocumentFilingMap"/>, THE shared mapping; owner 2026-12-05, option A): C's
 /// governing record (<c>EmailDocumentFilingMap.GoverningOf</c>: the record D-218's archive link links — the first of C's
 /// records, primary first, that <see cref="DocumentAssociationMap"/> maps) in the column that map gives it (the direct lookup of
@@ -209,17 +215,40 @@ public sealed class EmailDocumentFilingMirror
     /// What every email document of <paramref name="communication"/> holds in each column the mapping owns
     /// (<c>EmailDocumentFilingMap.TargetsFor</c> over THE shared reading of its filing, <see cref="EmailDocumentFilingMap.FilingOf"/>:
     /// its governing record in the column <see cref="DocumentAssociationMap"/> gives it, the others in their related columns),
-    /// or <see langword="null"/> when its filing is Suggested (unconfirmed: owner Q1, nothing is written). THE one entry point for
-    /// the archive create, this mirror and task 158's pass.
+    /// or <see langword="null"/> when its filing is unconfirmed: nothing is written. Task 158 (owner ruling 2026-12-06, "only
+    /// Resolved is confirmed"): a filing is confirmed ONLY when <c>sprk_associationstatus</c> is
+    /// <see cref="AssociationStatusCodes.Resolved"/>; Suggested, Pending Review, Unresolved, Ambiguous, any other value and no
+    /// status at all are unconfirmed (<see cref="UnconfirmedSkipOf"/> names which). THE one entry point for the archive create,
+    /// this mirror, the marked retry and task 158's backfill, so each of them inherits the rule.
     /// </summary>
     public static IReadOnlyDictionary<string, EntityReference?>? TargetsOf(Entity communication)
     {
         ArgumentNullException.ThrowIfNull(communication);
-        if (communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Suggested)
+        if (!IsConfirmed(communication))
             return null;
 
         return EmailDocumentFilingMap.TargetsFor(communication, RegardingFieldMap.All);
     }
+
+    /// <summary>Task 158 ruling 1: whether C's filing is confirmed — its <c>sprk_associationstatus</c> is Resolved, and nothing else.</summary>
+    internal static bool IsConfirmed(Entity communication) =>
+        communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Resolved;
+
+    /// <summary>
+    /// Task 158 ruling 1: why an unconfirmed C is skipped, by its status (the backfill and the run report count each one
+    /// separately); <see cref="BackfillSkipReason.None"/> for a confirmed (Resolved) C.
+    /// </summary>
+    internal static BackfillSkipReason UnconfirmedSkipOf(Entity communication) =>
+        communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value switch
+        {
+            AssociationStatusCodes.Resolved => BackfillSkipReason.None,
+            AssociationStatusCodes.Suggested => BackfillSkipReason.Suggested,
+            AssociationStatusCodes.PendingReview => BackfillSkipReason.PendingReview,
+            AssociationStatusCodes.Unresolved => BackfillSkipReason.Unresolved,
+            AssociationStatusCodes.Ambiguous => BackfillSkipReason.Ambiguous,
+            null => BackfillSkipReason.NoStatus,
+            _ => BackfillSkipReason.OtherStatus,
+        };
 
     /// <summary>One re-file of a communication, as the resolver runs it (<see cref="Session"/>).</summary>
     public Session Begin(RecordReparent request)
@@ -424,8 +453,8 @@ public sealed class EmailDocumentFilingMirror
     /// decision code (<see cref="FillEmptyScope"/>) answers the "would" forms.
     /// </summary>
     /// <remarks>
-    /// <para><b>Skipped, counted</b> (<see cref="BackfillSkipReason"/>): C is Suggested (<see cref="TargetsOf"/> is
-    /// <see langword="null"/>), is no email, carries a <c>sprk_documentfilingpending</c> marker (the scheduled retry's work), or one
+    /// <para><b>Skipped, counted</b> (<see cref="BackfillSkipReason"/>): C is unconfirmed — any status but Resolved, or none
+    /// (<see cref="TargetsOf"/> is <see langword="null"/>; task 158 ruling 1), counted per status by <see cref="UnconfirmedSkipOf"/> —, is no email, carries a <c>sprk_documentfilingpending</c> marker (the scheduled retry's work), or one
     /// of its documents is an invoice submission's (<c>sprk_restrictedbysubmission</c>, as <see cref="AlignPassesAsync"/> tests it).</para>
     /// <para><b>Hand-linked documents never follow</b> (owner Q5, uac-r2 accepted 2026-12-06; R2-S4). The candidates are exactly the
     /// documents <see cref="ReadEmailDocumentsAsync"/> lists for C, which is the mirror's own set, and each is classified by the ONE
@@ -460,7 +489,7 @@ public sealed class EmailDocumentFilingMirror
         var result = new EmailDocumentBackfillResult { CommunicationId = communicationId, Applied = apply };
 
         if (TargetsOf(current) is not { } targets)
-            return result with { Skipped = BackfillSkipReason.Suggested };
+            return result with { Skipped = UnconfirmedSkipOf(current) };
         if (!IsEmail(current))
             return result with { Skipped = BackfillSkipReason.NotEmail };
         if (EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn)).State

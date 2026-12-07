@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -156,7 +157,13 @@ internal sealed class EmailFilingMirrorWorld
     /// <see cref="Stamps"/> (its Access Permission is <see cref="Standard"/> until a test sets another).</summary>
     public EmailFilingMirrorWorld EmailCommunication(params (string Column, object Value)[] columns)
     {
-        var extra = new Dictionary<string, object> { ["sprk_communicationtype"] = new OptionSetValue(100000000) };
+        // Task 158 ruling 1: only a Resolved filing is confirmed, so the default row is Resolved (a test that needs another
+        // status, or none, passes its own sprk_associationstatus).
+        var extra = new Dictionary<string, object>
+        {
+            ["sprk_communicationtype"] = new OptionSetValue(100000000),
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+        };
         foreach (var (column, value) in columns)
             extra[column] = value;
         Directory.WithRecord("sprk_communication", CommunicationId, OwnershipDirectory.ChildBu,

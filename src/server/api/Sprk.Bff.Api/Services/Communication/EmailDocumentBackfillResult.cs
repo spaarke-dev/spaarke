@@ -20,6 +20,21 @@ public enum BackfillSkipReason
 
     /// <summary>The communication carries a <c>sprk_documentfilingpending</c> marker: the scheduled retry's work, not the backfill's.</summary>
     Marker,
+
+    /// <summary>Task 158 ruling 1 (only Resolved is confirmed): the status is Pending Review — unconfirmed, nothing is written.</summary>
+    PendingReview,
+
+    /// <summary>Task 158 ruling 1: the status is Unresolved (legacy) — unconfirmed, nothing is written.</summary>
+    Unresolved,
+
+    /// <summary>Task 158 ruling 1: the status is Ambiguous — unconfirmed, nothing is written.</summary>
+    Ambiguous,
+
+    /// <summary>Task 158 ruling 1: the communication has no status — unconfirmed, nothing is written.</summary>
+    NoStatus,
+
+    /// <summary>Task 158 ruling 1: a status value that is none of the known options — unconfirmed (fails closed), nothing is written.</summary>
+    OtherStatus,
 }
 
 /// <summary>What the backfill decided for, or did to, one document. The first six are decisions (the "would" forms are report mode);

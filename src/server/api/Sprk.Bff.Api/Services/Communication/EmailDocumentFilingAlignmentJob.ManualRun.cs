@@ -153,6 +153,11 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                     skips = new
                     {
                         suggested = report.Suggested,
+                        pendingReview = report.PendingReview,
+                        unresolved = report.Unresolved,
+                        ambiguous = report.Ambiguous,
+                        noStatus = report.NoStatus,
+                        otherStatus = report.OtherStatus,
                         notEmail = report.NotEmail,
                         submission = report.Submission,
                         marker = report.Marker,
@@ -294,6 +299,17 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public int Suggested { get; private set; }
 
+        // Task 158 ruling 1: every unconfirmed status is counted on its own.
+        public int PendingReview { get; private set; }
+
+        public int Unresolved { get; private set; }
+
+        public int Ambiguous { get; private set; }
+
+        public int NoStatus { get; private set; }
+
+        public int OtherStatus { get; private set; }
+
         public int NotEmail { get; private set; }
 
         public int Submission { get; private set; }
@@ -345,6 +361,21 @@ public sealed partial class EmailDocumentFilingAlignmentJob
             {
                 case BackfillSkipReason.Suggested:
                     Suggested++;
+                    break;
+                case BackfillSkipReason.PendingReview:
+                    PendingReview++;
+                    break;
+                case BackfillSkipReason.Unresolved:
+                    Unresolved++;
+                    break;
+                case BackfillSkipReason.Ambiguous:
+                    Ambiguous++;
+                    break;
+                case BackfillSkipReason.NoStatus:
+                    NoStatus++;
+                    break;
+                case BackfillSkipReason.OtherStatus:
+                    OtherStatus++;
                     break;
                 case BackfillSkipReason.NotEmail:
                     NotEmail++;

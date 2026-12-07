@@ -629,6 +629,7 @@ public class OutgoingFiledEmailArchiveTests
         var communicationId = Guid.NewGuid();
         var h = Build(sourceCommunication: new Entity("sprk_communication", communicationId)
         {
+            ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
             ["sprk_subject"] = "Filed earlier",
             ["sprk_to"] = "recipient@example.com",
             ["sprk_direction"] = new OptionSetValue((int)direction),
@@ -685,6 +686,7 @@ public class OutgoingFiledEmailArchiveTests
             ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
             ["sprk_regardingproject"] = new EntityReference("sprk_project", projectId),
             ["sprk_regardingrecordid"] = projectId.ToString(),
+            ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
         };
         var document = new Entity("sprk_document");
 
