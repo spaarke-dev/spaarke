@@ -140,3 +140,12 @@ Known limits (K, not fixed):
 - **K2, fail closed when the writer identity is missing.** Counted invoices with no usable writer identity make the summary throw (route 500,
   tool unavailable) rather than return a figure. Deliberate (EB-D-208): unknown spend must never read as "no financial data" or as a smaller
   figure. A misconfigured writer setting shows as the shared reader's Warning naming the setting.
+
+## Re-check of fix round 1 (Sonnet, scoped): PASS
+
+No F-class finding. Known limits (none reachable in today's code; a full scan of the 1087 logger calls in scope found no money-named placeholder beyond the allowed counts):
+
+- K1: the allow-list suffix match is case-insensitive, so names such as `{AmountPaid}` or `{BudgetDiscount}` would pass (they end in "id" / "count").
+- K2: the money-word list lacks Rate, Fee, Cost, Price, Balance, Remaining, Expense and Paid; member-access placeholders, `{@Obj}` destructuring and template constants in another file are not resolved.
+- K3: the scan covers `Services/Finance` and `Api/Finance` only (not `Api/Mcp/LegalOperations/Finance`, the Signal evaluator or the AI tools; a spot grep found no money placeholder there).
+- K4: Budget rows that sum to 0 with spend above 0 read as over budget (intended; whether `sprk_totalbudget` can be 0 in practice is unchecked).
