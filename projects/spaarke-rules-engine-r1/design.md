@@ -1,0 +1,1040 @@
+# Spaarke Rules Engine R1 — Design (v0.3, initial draft for review)
+
+> **Status**: Draft for owner review, 2026-12-07. Next: owner review of §17 decisions → `/design-to-spec`.
+> **Created**: 2026-11-18 (skeleton) · **This version**: 2026-12-07
+> **Change log**: v0.3 (2026-12-07) initial draft · v0.3.1 (2026-12-07, owner review): official rule library stored as signed release bundles, organization rules in the policy store (§5.1, D-DK-14), because a comprehensive set is 4,000+ rules and 10,000s of outcomes; new **docket build** mode for onboarding imports of 10,000s of records (§8.4); Phase 0 **volume sizing method** (§15.1); D-DK-19 widened, D-DK-21/22 added. · v0.3.2 (2026-12-07, owner review): **interactive path** so tasks appear in the same interaction (§8.5); **family creation** with field copying through the Field Mapping Framework (§8.6, D-DK-23); volume model split by lifecycle state (active / in force / closed) for customers with tens of thousands of matters (§15.1).
+> **Input**: the owner's *IP Country Laws & Docketing — Rules Engine and Intake Design* v0.2 (2026-11-27), copied to [`notes/input-ip-docketing-design-v0.2.md`](notes/input-ip-docketing-design-v0.2.md). v0.2's model (Actions vs Tasks, families, official vs organization rules, outcome plans, versioning, sources, impact preview) is kept. This document changes **where it lives** (the existing policy store), **how rules are written** (a closed schema), and **what runs it** (Microsoft service choices), based on the evidence below.
+> **Evidence** (same folder, all 2026-12-07):
+> - [`notes/codebase-seams-inventory.md`](notes/codebase-seams-inventory.md): what exists on master
+> - [`notes/legacy-ip-rules-inventory.md`](notes/legacy-ip-rules-inventory.md): the existing global IP rule set
+> - [`notes/research-microsoft-platform-2026-12.md`](notes/research-microsoft-platform-2026-12.md): Microsoft services, including Ignite 2026
+> - [`notes/research-rules-ai-ipdata-2026-12.md`](notes/research-rules-ai-ipdata-2026-12.md): AI + rules practice, rule representation, date law, IP data sources, design rights, market
+>
+> **Tags**: `[Code]` verified in the repo · `[Research]` from the research notes (their own source marks apply) · `[Judgment]` my recommendation · `[Open]` owner decision · `[Counsel]` legal content to be validated by counsel. Legal examples here are structural illustrations, not legal authority.
+
+---
+
+## 1. Problem
+
+Legal work runs on deadlines and obligations that follow from rules: a patent office action starts a response period, a trademark registration starts a renewal cycle, a design deferment forces a publish-or-surrender decision. Today Spaarke has no way to turn an event into the tasks, dates, record updates and notices that the law (or the organization's own policy) requires.
+
+- **No engine.** Nothing in `src/` computes legal deadlines. There is no holiday, office-closure or business-day code, and no jurisdiction rule data `[Code]`.
+- **Hard-coded rules.** The nearest thing, `TodoGenerationService`, has five hard-coded rules, and two of them were silently producing nothing (`projects/smart-todo-r5/notes/INBOUND-event-sourced-todo-generation-broken.md`) `[Code]`.
+- **Intake stops at filing.** Email intake (the Communication engine) and request intake (`spaarke-intake-pipeline-r1`, merged) can file and route content. Neither can turn an office notice into a docketed deadline.
+- **Rule content exists but is stranded.** The owner holds a global IP rule set: 3,415 rules, 327 jurisdictions, patents, trademarks, designs, utility models. It sits in a legacy authoring app with no evaluator, unusable effective dates and three offset syntaxes (§12) `[Code]`.
+
+The product need is a **general legal rules engine**: deterministic, versioned, explainable, with authority cited. It is applied first to **patent, trademark and design** docketing, and triggered mainly from **email intake, request intake and third-party IP data services** (REST and MCP).
+
+## 2. Goals and non-goals
+
+**Goals**
+1. **G1.** A general engine: one rule governance model and one evaluation contract, usable by more than one legal domain. Docketing is the first domain (§4.2).
+2. **G2.** The engine is a pure, deterministic function. AI never computes a date and never decides an outcome (§10).
+3. **G3.** IP docketing for **patents, trademarks and designs** across official jurisdictions, with design-rights specifics (§6.6).
+4. **G4.** Triggered from **email intake, request intake, structured office feeds, third-party data (API and MCP) and manual entry**, all through one Action contract and one confirmation gate (§9).
+5. **G5.** Every outcome shows the rule key, version, pack release, engine version, authority citation and derivation that produced it (§7).
+6. **G6.** No rule reaches production without sources, passing tests, static analysis and an impact preview on the tenant's own data (§8).
+7. **G7.** Organization rules (alternative and additional) on top of official rules, with guards that protect statutory bars (§5.4).
+8. **G8.** AI is used where it earns its place: intake extraction, classification residue, rule drafting for human verification, law-change monitoring, explanation (§10).
+9. **G9.** Seed official content from the existing global IP rule set, re-expressed, tested and counsel-verified (§12).
+
+**Non-goals (R1)**
+- Court and litigation docketing. The engine is general enough to host it later, but there are no court packs in R1.
+- Annuity and renewal **fee** calculation and payment. Deadlines yes, amounts no.
+- Auto-filing with offices, and outbound instruction letters to foreign associates.
+- Tenant authoring of *official* rules.
+- A general production-rule (Rete) engine or a general expression language in rule data (§6.1).
+- Replacing the Signals evaluator. It stays; it is the other evaluation strategy on the same store (§4.2).
+
+## 3. Design stance in one paragraph
+
+One deterministic engine that is a **pure function producing an outcome plan**. A separate **executor** applies the plan through gates. **AI-assisted intake** sits in front and **AI-assisted rule authoring** behind. Docketing is the third domain of the **existing ontology policy store** (**Docketing**, reserved for this purpose by D-26), split by who owns the content. The **official rule library** (4,000+ rules, 10,000s of outcomes) is **rules-as-code**: canonical JSON in a content repository, CI-tested, counsel-reviewed, and shipped to each customer environment as a **signed, immutable release bundle** with one manifest row, not as thousands of rows. **Organization rules** are policy-store rows. Both compile into one in-memory index at run time. Onboarding imports run through a separate **docket build** mode, never through the live trigger path. Long timers are **data, not orchestrations**: deadlines and reminders are Dataverse rows, driven by a leased sweep. Microsoft services are used at the edges where they are strongest: Content Understanding for extraction, Azure OpenAI through JPS for classification and drafting, API Management / AI Gateway for third-party MCP, and Durable Task only if impact preview outgrows the BFF.
+
+---
+
+## 4. Architecture
+
+### 4.1 Planes and flow
+
+```
+ INTAKE PLANE                                  EVALUATION PLANE                     EXECUTION PLANE
+ ────────────                                  ────────────────                     ───────────────
+ Email (Communication engine) ─┐
+ Request intake (harness)     ─┤   Asset match ──► Action    ┌──────────────────┐   Outcome plan ──► Executor (gated)
+ Office feeds (REST)          ─┼─► Classify   ──► candidate ─►│ Rules engine     │──►  (typed intents,     │  · create/close sprk_event tasks
+ Third-party data (API/MCP)   ─┤   Extract        (Action)    │ pure function    │     stamped)          │  · update allow-listed fields
+ Manual entry                 ─┘   Confirm gate               │ (facts, rules,   │                       │  · notify (outbox) / email draft
+                                   green·yellow·red           │  calendars)      │   Dry-run = preview   │  · reminders, calendar
+                                                              └──────────────────┘   (no execute)        ▼
+                                                                     ▲                       Decision Record + run record + stamps
+ AUTHORING PLANE                                                     │
+ ───────────────                                                     │
+ Official packs: content repo (JSON) ─ CI tests + static analysis ─ counsel review ─ signed release ─► import (read-only)
+ Org rules: Dataverse authoring (templates) ─ tests ─ impact preview ─ tenant approver ─ publish
+ AI: draft rules from sources (passage-cited) · law-change watch → review tasks          MONITORING: miss sweep · reconciliation sweep · source watch
+```
+
+### 4.2 "General engine" — what is shared and what is per domain
+
+The ontology component model already defines Policy as the **match** stage of the platform pipeline (`ontology-component-model.md` §2.1, §4.8). It defines one policy store with immutable versions, effective dates and a closed vocabulary. eBilling then made it "**one rules system, two strategies**" (D-23, D-30): Ontology Signals and Billing share `sprk_policy` / `sprk_policyversion` / `sprk_ruleset` / `sprk_procedure`. `sprk_policydomain` already holds **`Docketing = 100000002`, "Reserved (D-26), unused in R1"** `[Code]`.
+
+This design takes that reservation. The general engine is the **shared governance and evaluation contract**; a domain is a **pack of vocabulary and evaluators**.
+
+| Shared (general engine) | Per domain (docketing is the first) |
+|---|---|
+| Rule identity and immutable versions (`sprk_policy` / `sprk_policyversion`), rule sets, procedures as authority documents | Fact schema: typed attributes the rules may test, and named derived-attribute functions in code |
+| Effective dating, bitemporal resolution, publish lifecycle, release labels | Trigger taxonomy (event types) |
+| Closed rule-body schema family, validator, static analysis, golden tests, impact preview | Rule types within the domain (e.g. `DeadlineFamily`, `Watch`, `FieldDerivation`) |
+| Outcome-plan contract, executor, gates, Decision Record, stamps | Anchor kinds, calendar sets, outcome subset |
+| MCP read-only tools, explanation rendering | Domain intake adapters (email detectors, feed connectors) |
+
+**One store, one evaluation strategy per workload.** eBilling's first-principles note (`projects/ebilling-r1/notes/research/rule-engine-first-principles.md`, 2026-10-14) already settled the pattern: share the rule representation, authoring and validation seam, store, versioning, citation and outputs; keep fact assembly and the evaluation loop workload-specific. Docketing adds the third strategy:
+- **Set-based detection** (Ontology): the Signals evaluator. "Which records are now in state X?" Compiled to FetchXML, re-evaluated nightly and on trigger, writes `sprk_signal`.
+- **Transactional validation** (Billing): an in-memory fact set for one invoice and its lines, evaluated inside the submission budget.
+- **Event-temporal** (Docketing, new): "Given this event and these facts, what must happen and by when?" A pure function returns an outcome plan with dates computed against jurisdiction calendars.
+
+**Later domains on the event-temporal evaluator** `[Judgment]`:
+- the `TodoGenerationService` rules (needs only the match part plus `CreateTodo`);
+- contract obligations from executed agreements (notice periods, renewals, which links to the Legal AI Accelerator);
+- entity and regulatory compliance calendars;
+- court rules.
+
+Research open question 15 warns that the date-formula language is docketing-shaped. The Phase 0 fit check (§15) tests it against the Todo rules before the schema is frozen.
+
+### 4.3 Components
+
+| Component | What it is | Where `[Judgment]` |
+|---|---|---|
+| **Rules core** (`Spaarke.Rules`) | Pure library: rule-body model + canonical JSON, validator, static analyzer, evaluator, date library + calendars, plan model, explanation renderer. No Dataverse, no HTTP, no clock (time is an input) | `src/server/shared/Spaarke.Rules/` (new server shared project; justification in §16.4) |
+| **Rule store adapter** | Loads the applied official **release bundle** (verifies signature and hash) plus the tenant's published organization rule versions, and compiles one **in-memory index** keyed by (domain, jurisdiction, IP type, trigger, effective date). One compiled index per (tenant, release, org-rules version), held in process and rebuilt on change. Never queries Dataverse per evaluation | BFF `Services/Rules/` |
+| **Docket build** | Bulk, resumable, as-of-cutover evaluation of an imported portfolio with outbound effects suppressed and a reconciliation diff before apply (§8.4) | Host decided by the Phase 0 volume test (§15.1, D-DK-19) |
+| **Evaluation job** | `IJobHandler` (ADR-004): Action confirmed → load facts → evaluate → persist plan on a run record → hand to executor | BFF |
+| **Executor** | Applies a plan intent by intent through gates, idempotently, writing stamps and the Decision Record | BFF (reuses `IEventsCapability`, `IActionSeam`, `OutboxService`, `CommunicationService`, `DecisionRecordWriter`) |
+| **Sweeps** | Miss detection (office-local time), reminder dispatch, reconciliation against office feeds, calendar-change recalculation | BFF `IScheduledJob` under the distributed lease (ADR-036 A1) |
+| **Impact preview** | Dry-run of a candidate rule set or calendar change over the tenant's open items; diff report | BFF chunked `IJobHandler` fan-out in R1; Durable Task only on evidence (§11.2) |
+| **Docketing intake adapters** | Office-notice detector + extraction in the Communication engine; a docketing harness in request intake; feed connectors | BFF + connector host (§9) |
+| **Authoring** | Official: content repo + CI. Org: Dataverse forms and template builder, the same validator, preview and publish routes | Content repo; BFF admin endpoints + model-driven app |
+| **MCP tools** | Read-only `compute`, `explain`, `simulate` | BFF `Api/Mcp/LegalOperations/Rules/` |
+
+---
+
+## 5. Data model
+
+### 5.1 Storage: official library as release bundles, organization rules in the policy store (D-DK-14)
+
+**Scale drives the split.** A comprehensive IP docketing set is **4,000+ rules** across patents, trademarks and designs in 150+ jurisdictions, with **10,000s of outcomes**:
+- the legacy set has 3,415 rules and 9,485 outcome rows;
+- Helios DocketEngine cites 4,000+ rules and 80,000+ outcomes, the higher count mostly from per-jurisdiction fan-out.
+
+What that means for storage:
+- **Outcomes are not rows.** A rule's tiers, outcomes, reminders and sources live **inside its rule document**, and shared treaty rules with national exceptions avoid per-jurisdiction copies. The library is therefore ~4,000–6,000 rule documents, roughly 10–20 MB of canonical JSON.
+- **Dataverse could hold that** (~10,000–20,000 rows per environment with versions and authority documents; `sprk_rulebody` takes 100,000 characters). The Signals and billing readers filter by domain inside the Dataverse query (`RuleDomains.AddOntologyPolicyAllowlist`), so docketing rows would never be loaded by them `[Code]`.
+- **But storing the official library as rows in every customer environment is the wrong shape:**
+  1. **Two sources of truth.** The library is authored and tested in the content repository; a row copy in every environment, refreshed every release, can drift, and the import must be exact for every customer.
+  2. **Ill-fitting required columns.** `sprk_policy.sprk_lane`, `sprk_policy.sprk_subjecttype` and `sprk_policyversion.sprk_proposedaction` are required ontology columns `[Code]`; thousands of docketing rows would carry filler values.
+  3. **Little benefit.** Tenants cannot edit official rules, and a model-driven list of 4,000 rules is not a usable browser. A faceted rules browser (jurisdiction, IP type, stage, family) is needed either way.
+  4. **Run time cannot query rules per evaluation anyway.** Onboarding and impact preview evaluate whole portfolios (§8.4), so the engine needs a compiled in-memory index.
+
+**Decision proposed:**
+
+| | Official library | Organization rules |
+|---|---|---|
+| Volume | 4,000+ rules, 10,000s of outcomes, calendars, parameters, sources | Tens to hundreds per tenant |
+| Source of truth | Content repository (canonical JSON, CI, counsel review) | The tenant's Dataverse |
+| Stored in the environment as | One **signed, immutable release bundle** per release (`sprk_storedfile` / blob), plus **one manifest row** in `sprk_ruleset` (`sprk_domain = Docketing`, a new scope **Official**, release label, content hash, signature, effective date, **applied-at**) | `sprk_policy` (stable rule key) + `sprk_policyversion` (immutable version, `sprk_rulebody`, effective window, publish state), `sprk_domain = Docketing` |
+| Authority (sources) | Inside the bundle: authority documents, issues, passage quotes | `sprk_procedure` / `sprk_procedureversion` (internal policy, client instruction) + passage quotes in the body |
+| Lineage on outcomes | Stamp strings: rule key, version, release, content hash; "show me the rule" renders from the bundle | Lookup to the policy version + the same stamp strings |
+| Browsing | Rules browser code page reading the bundle | Model-driven views + the same browser |
+
+- **Bitemporal for free.** Bundles are immutable and kept forever. Record time is the manifest's applied-at; "what would we have said on date X" means loading the release applied on X plus the org versions published by X.
+- **Org rules reference official rules by rule key** (override, anchor on output). Publish validates the references against the applied release; a new release flags dependents "base changed — review".
+- **What is given up:** FetchXML and Dataverse reporting over the official rules themselves. Reporting by rule key still works through the stamp columns on created records.
+- **Required ontology columns on org-rule rows** (lane, subject type, proposed action) are made domain-conditional by the BFF write path, agreed with the ontology owner, rather than filled with filler values.
+
+**Other tables, against v0.2's proposals:**
+
+| v0.2 proposed | Use instead | Fit |
+|---|---|---|
+| `sprk_ruleset` (pack) | `sprk_ruleset`: the release manifest (Official) and the tenant's org rule sets | Exists; needs scope **Official** and release columns |
+| `sprk_rule` (version, stable `rulekey`) | Official: inside the bundle. Org: `sprk_policy` + `sprk_policyversion` | Exists for org rules; new `sprk_ruletype` options for docketing |
+| `sprk_rulesource` (authority) | Official: inside the bundle. Org: `sprk_procedure` / `sprk_procedureversion`, new procedure kinds (internal policy, client instruction) | Exists |
+| `sprk_rulegroup` (family) | A `DeadlineFamily` rule document holds its members; shared members referenced by rule key | No table |
+| `sprk_outcomeexecution` (ledger) | Run record (`sprk_processingjob`, job type `rules-evaluation` / `docket-build`) holding the plan and per-intent state; stamp columns on created records; `sprk_decisionrecord` for every gate decision | Reuse; a dedicated table only if Phase 0 finds a query the run record can't serve (D-DK-15) |
+| `sprk_ruletestcase` | Official: tests in the content repo. Org: **new** `sprk_policytestcase` (child of policy version) | New (org only) |
+| `sprk_rulesimulation` + result rows | **New** `sprk_rulesimulation` (summary counts, status); the per-line diff is a stored JSON file, not rows | New (one table) |
+| `sprk_remindertemplate` / `sprk_eventreminder` | Templates in the rule document. Reminders are **not materialized per task by default** (§8.3); a reminder row exists only when overridden or snoozed | Avoids the largest row multiplier |
+| `sprk_orgrulesetting` | `sprk_procedureassignment`-style overrides (pin, exclude rule) + one docketing settings row (profile, toggles) | Mostly reuse |
+| — | Office calendars: inside the release bundle (official); a tenant-local `sprk_officecalendarday` only for firm-specific closures, if needed | Mostly no new table |
+
+### 5.2 Events: Actions and Tasks on `sprk_event`
+
+- `sprk_event` already has `sprk_basedate`, `sprk_duedate`, `sprk_finalduedate` and the `sprk_eventtype_ref` catalog (with a Task row). The **Action / Task** distinction of v0.2 maps onto event type rows, not a new discriminator column `[Code]`.
+- **Intake only ever creates Actions.** Tasks and all other outcomes are derived by rules, or added manually with a reason.
+- New stamp columns on `sprk_event`:
+  - provenance: rule policy-version lookup, rule key, pack release, engine version, family instance, sequence, family status (Active / Dormant / Superseded), source Action, run;
+  - intake: source, source document, confirmation state, extraction confidence.
+  - The Task completion outcome is **Completed / Extended / Waived / Abandoned / Missed** (v0.2 §2.3).
+- **Tension:** `sprk_finalduedate` is "never written by the BFF" on the user due-date route (D-27/D-63, ontology) `[Code]`. The engine needs a place for the **statutory bar / final date**. Proposed: the engine may write it on rule-created Tasks, and the due-assignee route keeps refusing it. Agree with the ontology owner (§16).
+
+### 5.3 IP rights records (dependency, D-DK-16)
+
+No patent, trademark or design entity exists on master. Jurisdiction exists only as `sprk_jurisdiction_ref` / `sprk_countryregion_ref` and the matter's multi-select `[Code]`.
+
+The engine needs **asset facts**:
+- IP type and sub-type, route (national / EP / PCT / Madrid / Hague);
+- filing, priority, publication, grant and registration dates;
+- entity size, language, classes and claims counts;
+- the designations in an international filing;
+- **design-level children** (one Hague or EU filing holds up to 50 designs; renewal, deferment and surrender apply per design and per designation) `[Research §5.4]`.
+
+**Recommended:** the engine defines a **fact contract** (typed attributes per domain) and a resolver interface. The IP rights data model is a separate, parallel project (`ip-rights-data-model`). Prior art:
+- the Helios D365 IP platform's records;
+- the legacy rule set's 32 sub-types and 13 treaty groups.
+
+The `sprk_externalidentifier` table (application, registration and publication numbers) is the asset-match key for intake. Until the IP rights tables exist, Phase 1 golden tests run on fact fixtures.
+
+### 5.4 Official and organization rules
+
+Kept from v0.2 §4 with one change: **where each kind is authored.**
+
+| | Official rules | Organization rules |
+|---|---|---|
+| Authored in | Content repository (canonical JSON), by Spaarke content staff with AI drafting (§10.3) | Tenant's Dataverse, through template-first forms and the same validator |
+| Verified by | Counsel review in the pull request; CI gates | Tenant approver (D-DK-09), separate from the author |
+| Reaches customers | Signed, content-hashed **release bundle** (e.g. `2027.Q1`, hotfix `2027.Q1.1`), stored as one file plus one manifest row (§5.1). Applied per tenant policy after its impact report; never edited in the environment | Published in place |
+| Modes | — | **Additional** (fires alongside official) and **Alternative** (overrides a rulekey for a scope) |
+
+**Precedence:**
+1. matter override (reason required);
+2. organization alternative rule (most specific scope wins);
+3. official rule;
+4. organization additional rules, which run in addition to whichever of 2 or 3 applies.
+
+**Guards:**
+- The engine always computes the official outcome, so shadowing is visible.
+- An alternative to a Mandatory rule may not produce a later date than the official bar. Publish is blocked, or needs an explicit high-risk acknowledgement (D-DK-10).
+- A new official version flags dependent org rules **"base changed — review"**, and the impact preview lists them.
+
+---
+
+## 6. Rule model
+
+### 6.1 Representation: a closed, typed JSON schema (no expression language)
+
+Recommended by the research after comparing the options `[Research §2]`:
+
+| Option | Reason |
+|---|---|
+| DMN XML / FEEL | **Rejected.** XML, free-text FEEL, no vendor-grade .NET engine. **Adopt DMN's hit-policy semantics** |
+| CEL | **Rejected.** Immature .NET ports |
+| JSONLogic | **Rejected.** Untyped, no date algebra |
+| `microsoft/RulesEngine` | **Rejected.** Dynamic LINQ strings are unverifiable and unsafe to AI-draft |
+| NRules / Logic Apps Rules Engine | **Rejected.** Rete inference is the wrong model for date arithmetic |
+| Power Fx | **Allowed later only** as a restricted escape hatch for org rules, typed with `Engine.Check`, no `Now`/`Today`, excluded from overlap analysis with a visible warning |
+
+One rule version is one canonical JSON document (sorted keys, normalized periods, a content hash stamped on outcomes) with four parts:
+
+1. **Match.** The trigger event type, plus a conjunction of **unary tests over declared, typed attributes**: in-set, boolean, range, is-null.
+2. **Hit policy**, declared per output slot: `Unique` | `Priority` | `Collect`. This makes overlap and gap analysis decidable: each rule is a box in a finite attribute space.
+3. **Date formula**, a **flat ordered step list** over a closed operator set:
+   - `anchor(ref)`, `plus(period)` (always from the anchor), `endOfMonth`, `anniversary`;
+   - `earliestOf` / `latestOf`, `window(open, close)`, `cap(max)`;
+   - `roll(forward|none, calendarId)`, `notificationFiction(kind)`, `graceAfter`.
+
+   Flat lists keep the schema within Azure OpenAI strict structured-output limits (5 nesting levels), so AI can draft it under constrained decoding.
+4. **Outcomes**: typed intents from the closed catalog (§8.1), each with its gate class.
+
+**Schema-level rules**
+- **No chaining.** Every tier is computed from the same anchor. Under MPEP 710.02(e), Nov 30 + 3 months is Feb 28, and the one-month extension is **Mar 30, not Mar 28**. Chaining is not expressible, by design `[Research §3]` `[Counsel]`.
+- **No loops, no recursion, no free text** in executable fields. Derived attributes (e.g. "is PCT national phase", "small entity") are **named, unit-tested functions in code**, referenced by name.
+- **Parameters are separate dated data** (OpenFisca style): periods per Contracting Party (Hague refusal 6/12 months, deferment limits), closure days and fee-period lengths. They change without a rule-text edit.
+- **General rule plus explicit exception** with priority (Catala style). Treaty-level rules (PCT, Madrid, Hague, Paris priority) are **shared rules referenced by national rules**, never copied.
+
+**Illustrative body** (structure only, `[Counsel]` for content):
+
+```json
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleType": "DeadlineFamily",
+  "ruleKey": "US-PAT-OA-NONFINAL",
+  "match": { "trigger": "US.PAT.NonFinalRejectionMailed",
+             "tests": [ { "attr": "asset.ipType", "in": ["Patent"] } ] },
+  "hitPolicy": "Unique",
+  "anchor": { "kind": "actionBaseDate" },
+  "members": [
+    { "key": "ssp",  "class": "Mandatory",   "formula": [ {"plus": "P3M"}, {"roll": "forward", "calendar": "USPTO"} ] },
+    { "key": "ext1", "class": "Recommended", "formula": [ {"plus": "P4M"}, {"roll": "forward", "calendar": "USPTO"} ], "activation": "onOutcome:ssp:Extended" },
+    { "key": "bar",  "class": "Mandatory",   "formula": [ {"plus": "P6M"}, {"roll": "forward", "calendar": "USPTO"} ], "terminal": true }
+  ],
+  "outcomes": [ { "type": "CreateEvent", "member": "*", "gate": "Auto", "reminders": "STD-PATENT-RESPONSE" } ],
+  "sources": [ { "procedureVersion": "35USC133@2026", "supports": "bar", "locator": "35 U.S.C. 133",
+                 "quote": "…verbatim passage…" } ]
+}
+```
+
+### 6.2 Families: tiers and remedies (kept from v0.2 §3)
+
+- **Tiers** are computable on day one from one anchor. Create everything computable up front, including the hard bar.
+- **Remedies** exist only on miss or outcome. Their anchor may be the missed date **or a new Action** (e.g. an EP loss-of-rights communication arriving through intake).
+- Every rule declares its **activation** (on Action · on Missed(member) · on Outcome(member, value)) and its **anchor** (Action base date · member due or completion date · new Action · **asset date** · **a related asset's date** · an official rule's computed output).
+  - Asset-date and related-asset anchors are new versus v0.2. Design rights need them: the 6-month priority clock from first filing, and Japanese related designs anchored on the principal design `[Research §5.4]`.
+- **Family instances**: completing a member supersedes dormant siblings, Extended activates the next tier, and chains are acyclic (static analysis).
+
+### 6.3 Watch outcomes (new)
+
+Some periods close **silently**, with no office event when nothing is wrong. Examples: the Hague refusal window, and opposition periods where the client is the owner.
+
+A `Watch` rule type creates an "expected by / lapses on" item. It auto-closes on a confirming Action (e.g. a statement of grant), or when the window lapses, and records which happened.
+
+### 6.4 Calendars and the date library
+
+- **NodaTime** `LocalDate` + office time zone. A deadline is a **local date at the office**. Miss detection runs in the office's zone.
+  - The NodaTime version and .NET 10 support are checked in Phase 0, against BCL `DateOnly` as the fallback.
+- **Calendars are first-party, cited, bitemporal data**, versioned and stamped like rules, and shipped inside the release bundle. A late closure notice ships as a hotfix release.
+  - EPO R.134(1): a closure at **any** filing office extends the period, so the effective EPO calendar is the union of all three offices.
+  - USPTO ad hoc closures arrive late: 24 and 26 Dec 2025 were announced after deadlines were computed. A late calendar entry produces the standard recalculation diff.
+  - Public-holiday libraries are not a source of truth. Nager.Date needs a paid key and does not model office closures `[Research §3.2]`.
+- Explicit per-rule `roll` (`forward` | `none`) and documented month-end handling (EPC R.131(4), PCT R.80.2).
+- Notification fictions: EPO since 1 Nov 2023, the document date with a 7-day excess extension, and the 10-day rule for older documents.
+- The engine version, date-library version and calendar release are all stamped on outcomes. A date-arithmetic defect is as consequential as a rule defect.
+
+### 6.5 Rule types for the docketing domain (closed set, R1)
+
+| Type | Purpose |
+|---|---|
+| `DeadlineFamily` | Tiers and remedies from an Action or asset anchor (most rules) |
+| `Watch` | Silent-close window (§6.3) |
+| `CycleSchedule` | Recurring obligations from an asset date: renewals, annuities, maintenance windows (US 3.5 / 7.5 / 11.5 years, EU design 5-year blocks, JP/CN/KR annual), materialized one cycle ahead |
+| `FieldDerivation` | Allow-listed field updates on Actions (e.g. status → "Under examination") |
+| `Notice` | Notify, or draft an email, on an Action (e.g. tell the client on grant) |
+
+### 6.6 Design rights: what is structurally different
+
+| Difference | Mechanism here |
+|---|---|
+| 6-month priority clock | `DeadlineFamily` on an asset-date anchor |
+| Deferment: hard publish-or-surrender decision, per design, not available when the US is designated | Family with a decision member |
+| Hague refusal window: 6 or 12 months per designation, closes silently | `Watch`, with the period as a per-Contracting-Party parameter |
+| Renewal shape varies: 5-year blocks (EU, UK, Hague), annual (JP, CN, KR), none (US) | `CycleSchedule` per jurisdiction |
+| EU reform Phase II (from 1 Jul 2026): renewal period ends on the expiry **date**; restitutio runs after grace | Rule versions with an effective date of 1 Jul 2026 |
+| Per-design granularity | `UpdateRecordFamily` early; design-level children (§5.3) |
+
+Source: research §5 `[Research]` `[Counsel]`.
+
+---
+
+## 7. Versioning, provenance and explanation
+
+### 7.1 Versions
+
+- A stable rulekey (`sprk_policy`) with an integer version (`sprk_policyversion`). **Published versions are immutable**; a hotfix is a new version.
+- **Bitemporal**: effective time (the version applies to Actions whose governing date falls in its window) and record time (published-at / retracted-at). Answers both "what would we have said on date X" and "what do we say now" `[Research]`.
+- **Which version applies:** the one effective on the Action's governing date. The default is the base date; the governing-date kind is declared per rule type `[Counsel]` (v0.2 §19).
+- **Existing outcomes are never mutated** by a publish. They change only through an approved recalculation, which produces a diff and a change set, keeps history, and supersedes rather than deletes.
+- Official releases carry a label (cadence D-DK-13). **Engine, schema, date-library and calendar versions** are versioned too.
+
+### 7.2 Sources (authority) for every rule
+
+- Each rule version cites at least one **authority document issue**: inside the release bundle for official rules, a `sprk_procedureversion` for org rules. Each rule part (`trigger`, `offset`, `extension`, `exception`) carries a **passage locator and a verbatim quote** in the body.
+- A deterministic check confirms that every quote occurs literally in the stored source text; a miss blocks publish `[Research §1.2]`.
+- Org rules may cite internal policy or client instructions. The UI labels the authority type, so a statute is never confused with a preference.
+- **Source watching** flags dependent rules when a watched source changes (§10.4).
+
+### 7.3 Stamps and "show me where this came from"
+
+Every outcome of any type carries and displays:
+
+`rule key · version · pack release · content hash · engine/calendar version · evaluated-at · effective date used · source Action · run`
+
+For example: "Created by **US-PAT-OA-NONFINAL v7** (pack 2027.Q1, eff. 2026-07-01)".
+
+The detail view renders the **derivation trace** produced by the core, one line per formula step:
+- anchor 2026-11-30;
+- +3 months = 2027-02-28;
+- roll: Sunday → 2027-03-01 (USPTO calendar 2027.1);
+- authority: 35 U.S.C. 133, with the quote.
+
+Controlled-English rendering of a rule is produced **by code from the rule body**, never by an LLM, so reviewers read exactly what executes `[Research §1.2]`.
+
+---
+
+## 8. Outcomes, execution and safety
+
+### 8.1 Outcome catalog (closed; extensible by Spaarke, not tenants)
+
+| Outcome | Effect | Default gate | Reuses |
+|---|---|---|---|
+| `CreateEvent` (Task) | Deadline task / family member with reminders | Auto | `IEventsCapability` |
+| `CreateEvent` (system Action) | Internal chaining (miss, status change) | Auto | same |
+| `CloseEvent` / `SupersedeEvent` | Close or supersede tasks (legacy "Close Task") | Auto; Confirm when closing a Mandatory task | same |
+| `UpdateField` | **Allow-listed** fields only | Auto for internal; **Confirm** for legal-status fields | `IActionSeam.UpdateRecordAsync` + write path |
+| `CreateRecord` | Related record (child asset, placeholder) | Confirm | write path |
+| `CreateFamilyMembers` | N related records (national entries, designations, divisionals, designs), fields copied by a purpose-keyed field-mapping profile, then each member's own rules (§8.6) | Confirm with preview (records × fields × tasks) | `RecordCreationService` + `CreateTimeFieldMapping` |
+| `UpdateRecordFamily` | Propagate a change across a family (applicant, assignment, priority), respecting inherited vs local field ownership (§8.6) | Confirm with count + record list | Field Mapping Framework update-time push |
+| `Notify` | In-app, Daily Briefing digest | Auto | `OutboxService` (ADR-047), `appnotification` |
+| `Email` | Template + merge fields. Internal recipients may auto-send; **external recipients default to draft → human release** | Draft / Confirm | `CommunicationService` |
+| `CreateTodo` | Personal to-do (for the Todo-rules domain) | Auto | `sprk_todo` path |
+| `CalendarEntry` | Outlook calendar item | Auto | **Net new.** No Graph calendar-write exists `[Code]`. Phase 2+ |
+
+- Gate classes: `Auto`, `Confirm`, `Draft`, `Manual`. A tenant may tighten them, and may loosen them only within Spaarke-set limits (D-DK-08).
+- Every gate decision writes **one Decision Record entry**: approved, rejected, timed out, auto. "No gate, no entry" (ontology §4.13). Auto-gated low-risk outcomes are covered by the run record plus stamps.
+
+### 8.2 Executor rules
+
+- **Idempotency key per intent**: `(source Action, rulekey, version, intent id)`. Use an atomic claim, not the check-then-set `IIdempotencyService` (intake gotcha) `[Code]`.
+- Outcomes run **in declared order**. A rejected or failed intent never silently skips the rest; the plan records partial state.
+- **Field-write allowlist and trust order** (rule vs feed vs human). A manual edit is never silently overwritten (D-DK-12).
+- **Loop control**: outcomes that create Actions carry lineage, the executor enforces a max chain depth, and publish-time analysis rejects detectable cycles.
+- **Reversal**: reversible intents are compensated from stored before-values. Irreversible ones (a sent email) are why external email defaults to draft, and they are listed in previews.
+
+### 8.3 Miss detection and reminders
+
+- **Miss sweep**: an `IScheduledJob` under the distributed lease finds open Tasks past due in the **office's local date** and emits a system `TaskMissed` Action. On-miss rules fire. Results are **red** and routed to the supervising attorney. A miss is never a silent state change.
+- **Reminders**:
+  - Templates live on the rule: offset, unit, delivery and recipient role. They resolve rule default → org overlay → task override.
+  - They are **not materialized as rows by default**. At 100,000+ open tasks with 3–5 reminders each, reminder rows would be the largest table and would need rewriting whenever a due date moves.
+  - A **reminder dispatch sweep** reads open tasks whose due date falls in the reminder horizon (an indexed due-date and status query) and computes each reminder from the task's due date and template. It delivers them as ADR-004 jobs, keyed by (task, reminder offset, due date) so a moved date naturally gets fresh reminders.
+  - A row exists only for an override or a snooze. Whether the delivery log belongs in an elastic table (bulk throughput, time-to-live deletion) is measured in Phase 0.
+  - Mandatory rules carry a minimum reminder set; low-urgency reminders go to the digest.
+- **Why rows plus a sweep, not timers**: see §11.2. Timers are re-derivable from the system of record at any moment.
+
+### 8.4 Docket build: onboarding and bulk imports
+
+A new customer arrives with **10,000s of IP records** and their history: filings, office actions, grants, renewals, and their old system's docket. If every imported record fired through the live trigger path, the engine would rebuild years of history as live work: hundreds of thousands of tasks, reminder emails and notifications, and a storm of "missed" alerts for every period that ended before the switch. So bulk loads never use the live path.
+
+**The docket build mode**
+
+1. **Import doesn't trigger.** Migrated records are written with `source = migration` and an import batch id. Per-record triggers are suppressed for that batch: the Communication engine, evaluation jobs and Signals all ignore it.
+2. **Evaluate as of the cutover date, per asset.** For each asset the engine works out what is **open on the cutover date**:
+   - current deadline families from the latest Actions;
+   - the next cycle of renewals, annuities and maintenance windows;
+   - open watch periods.
+
+   Tiers already resolved in the old system are not recreated as live tasks.
+3. **Outbound effects are suppressed.** No email, no notifications, no calendar entries. Reminders start from cutover forward.
+4. **Past-due items at cutover** (due before cutover, with no completion evidence) go on a **"past due at cutover — verify"** list for the customer's team. Never a `TaskMissed` Action, never a red alert storm.
+5. **Reconciliation against the old docket before go-live.** The customer's existing deadlines come in as migrated tasks. The build produces a diff:
+   - **match**;
+   - **engine-only** (the old system missed it, or the engine is wrong);
+   - **old-system-only** (a custom or manual deadline, or a missing rule);
+   - **date differs** (with both derivations).
+
+   This is dual-path verification at portfolio scale, and it is how the customer learns to trust the engine in week one. It also feeds the rule pack: every confirmed engine error becomes a golden case.
+6. **Apply as one change set.** After review and approval, the build is applied as a **change set** that can be rolled back, with one Decision Record entry for the approval and per-item stamps (`source = docket-build`, run, release).
+7. **Resumable and idempotent per asset.** The idempotency key is (asset, release, cutover date). A failed or throttled run resumes where it stopped, and a re-run after a rule fix replaces the previous unapplied build.
+
+**The same mode serves** a portfolio transfer or acquisition, a customer adding a jurisdiction pack, and a large recalculation after a release applies to old Actions.
+
+**Throughput constraints** `[Research, Microsoft Learn verified 2026-12-07]`:
+- The work is dominated by **Dataverse reads and writes, not engine time**. The engine evaluates in memory; reading facts for every asset and writing tens to hundreds of thousands of rows is the cost.
+- Dataverse **service protection limits** apply per user per web server: 6,000 requests, 20 minutes of combined execution time and 52 concurrent requests in a five-minute window. Exceeding them returns 429 with Retry-After. Throughput comes from **bulk messages** (`CreateMultiple` / `UpsertMultiple`, supported on all custom tables, 100–1,000 records per request as a starting point) sent **in parallel**, guided by the server's recommended degree of parallelism.
+- On standard tables **one bad row rolls back the whole bulk request**, so rows are validated before sending, with a fallback to `ExecuteMultiple` / `$batch` for a failed chunk.
+- These limits are per user. The build runs as one application user, so it must throttle itself and must not starve the BFF's interactive traffic on the same identity. This is the reason the host is decided by measurement (§15.1, D-DK-19).
+- **Write path.** Bulk writes must still respect the invariants the BFF write path owns (ADR-002). The bulk route is a write-path entry point in `Spaarke.Dataverse` (validate, then bulk-write) rather than a bypass. Agree this with the write-path owners (§16.4).
+
+### 8.5 Interactive path: tasks appear while the user waits
+
+Users expect high responsiveness when they generate tasks. A user who records an Action (an office action received, a filing made) should see the resulting tasks **in the same interaction**, not after a queue delay.
+
+**Two paths, one engine:**
+
+| | Interactive path | Background path |
+|---|---|---|
+| Used for | A user records or confirms an Action in the Console, the model-driven form or a confirmation card; a user creates a family (§8.6) | Email and feed intake, sweeps, docket build, recalculation |
+| Runs | **Inside the BFF request** (ADR-052 B4: tied to a live request) | ADR-004 jobs |
+| Steps | (1) The **preview is computed as the user types or opens the card**: pure evaluation against the in-memory index, no Dataverse writes. (2) On confirm, the plan is written in **one batched write** and the response returns the created tasks | Same engine and executor, queued |
+| Fallback | If the plan exceeds an interactive budget (e.g. a large family), the confirmed part commits and the rest continues as a job, shown as progress on the record | — |
+
+**Why this is fast enough:**
+- Evaluation is in-memory: microseconds to milliseconds per Action.
+- A typical Action produces about 3–10 rows. One `$batch` or `CreateMultiple` call writes them, with no plugins or flows on the tables to slow it.
+- Spaarke's past Dataverse throttling came from plugins and flows. Spaarke uses neither (ADR-002, ADR-001), so the main remaining limit is the per-user service protection budget.
+
+**Budget and contention**
+- Throttling budgets are per user. If interactive writes run as the calling user, they are separate from the background application user's budget. If they run as the BFF's application user, bulk work shares that budget. Phase 0 confirms which identity the events write path uses (§15.1 M5) `[Open]`.
+- Either way, bulk work (docket build, recalculation) self-throttles and yields to interactive work.
+- Targets are set in D-DK-21: proposed ≤ 1 s from confirm to visible tasks for a single Action, and ≤ 5 s for a family of up to ~30 members.
+
+### 8.6 Families: creating related records, copying fields, and their tasks
+
+Many triggers create **records, not only tasks**, and the engine must create them together with their tasks:
+- **PCT national or regional phase entry**: one child application per chosen jurisdiction or office.
+- **Paris Convention filings** claiming priority from a first filing.
+- **EP validations** and unitary effect.
+- **Divisionals and continuations.**
+- **Madrid designations** (one per Contracting Party).
+- **Hague designations**, and multi-design filings (up to 50 designs).
+- Trademark filings in several classes or countries from one instruction.
+
+**Mechanism: a `CreateFamilyMembers` outcome.** One rule outcome creates N related records, copies fields onto them, and then evaluates each new record's own rules.
+
+1. **Who and where.** The rule declares the member template: record type, relationship to the parent (family, priority, parent application) and the member key (jurisdiction or office, designation, design number). The **set of members comes from the Action's facts**: the attorney's chosen countries, the designations in the filing, or the designs listed. The rule never guesses it.
+2. **What is copied.** Field copying uses the **existing Field Mapping Framework**, not a second mapping engine:
+   - The canonical server engine `CreateTimeFieldMapping` runs inside `RecordCreationService` on every BFF create. It supports Copy / Default / Concat / Template rules, a protected-column guard and an execution order `[Code]`.
+   - It copies title, applicant and owner, inventors or designers, priority claims, classes and international filing data onto each child.
+   - **Gap:** a mapping profile is keyed by (source table, target table). A national entry, a divisional and a Madrid designation are the same table pair with different copy rules, so the profile needs a **purpose key** (`pct-national-entry`, `divisional`, …), selected by the rule (D-DK-23).
+3. **Then each child's own rules.** Each new member gets its creating Action (e.g. "National phase entered" with its base date), so the engine evaluates that jurisdiction's rules and creates its tasks. A national entry into 20 countries therefore creates 20 applications and each one's deadlines.
+4. **Preview, then one change set.**
+   - Before commit the user sees: N records × copied fields × tasks per record, including "cannot evaluate" members (e.g. a missing attribute for one office).
+   - The commit is one change set with an idempotency key of (parent, purpose, member key), so a retry never creates a duplicate country.
+   - Standard-table bulk writes roll back the whole request on any error, so records are validated before writing, then written in batches.
+5. **Across members, after creation.** A change on the parent or on one member must sometimes reach the others: an applicant name change, a recorded assignment, a new priority claim.
+   - **`UpdateRecordFamily`** propagates these, using the framework's **update-time push path**, which is a manual ribbon action today.
+   - Each copied field declares its ownership: **inherited** (follows the parent unless locally overridden) or **local** (never overwritten).
+   - A local edit to an inherited field marks it overridden. The engine never silently overwrites it (D-DK-12 trust order).
+   - The family update previews a count and a record list and is gated **Confirm** (§8.1).
+6. **Recursion boundary.** The framework copies "exactly once per create, a single hop" `[Code]`. Family creation keeps that: a child created by a family outcome does not itself fire `CreateFamilyMembers` in the same plan. The executor's chain-depth limit and publish-time cycle check enforce it.
+
+**Depends on** the IP rights data model (D-DK-16): family, member and design-level child records, and the relationship types (priority, parent application, designation). Coordinate with the owners of the Field Mapping Framework (`field-mapping-server-write-path-r1` lineage, `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`).
+
+---
+
+## 9. Intake integration
+
+Every channel produces a **candidate Action** through one contract and passes one **confirmation gate**:
+- **Green**: auto-create, logged. A structured official feed with an exact identifier match.
+- **Yellow**: one-click confirm showing the source, the extracted fields with grounding, and the dates the engine *would* create. This is the market's "three-part review card" `[Research §0]`.
+- **Red**: manual queue. Weak match, conflicting dates, or an unknown event type.
+
+Every ingested item ends in a closed disposition: File / File+Act / Route / Hold / Dismiss. The gate reuses ADR-041's confirmation policy and the existing proposal/apply seams; it is not a new gate engine `[Judgment]`.
+
+### 9.1 Email (Communication engine) — the main channel
+
+The existing inbound path is a Graph subscription plus `InboundPollingBackupService` → `IncomingCommunicationJobHandler` → association ladder (13 rungs) `[Code]`. Docketing adds the following, deterministic rungs first:
+
+1. **Office-notice detector.** A deterministic detector in `Engine/Detectors/` keyed on:
+   - known office sender domains and e-Office Action formats;
+   - document codes (e.g. USPTO CTNF, EPO form numbers; the legacy set has 16 document codes);
+   - application, registration and publication number patterns.
+2. **Asset match.** Normalized office number → `IdentifierReverseLookupRung` against `sprk_externalidentifier` → thread continuity → participant correlation → AI last, as a suggestion only.
+3. **Classification** into the closed per-jurisdiction trigger taxonomy. Deterministic codes and titles come first; the LLM classifies only the residue. Microsoft-Decision-1.1 is benchmarked against the current JPS classifier for that residue `[Research MS Q1]`.
+4. **Field extraction** with **Azure Content Understanding** custom analyzers (GA API `2025-11-01`): base/mailing date, stated response period, numbers, affected claims or classes, each with confidence and source grounding.
+   - Content Understanding accepts `.eml`/`.msg` but **does not field-extract embedded attachments**, so attachments are split and analysed one by one.
+   - The grounding shape for email (spans vs polygons) is verified in Phase 0.
+   - Alternative: JPS Actions with strict structured outputs. Phase 0 compares the two on a labeled corpus (D-DK-17).
+5. **Dual-path verification.** The response period stated in the notice is compared with the engine-computed period, and the extracted base date with the feed or register date where available. A mismatch makes the item red.
+6. **Foreign-associate reports and client instructions** arrive as email but are instructions, not office events. They are routed to request intake (§9.2).
+
+### 9.2 Request intake (`spaarke-intake-pipeline-r1`, merged)
+
+A **docketing harness** (`requestType`: `ip-instruction`, `ip-report`) on the existing harness registry. The pipeline already provides:
+- doors: Front Door, Console, intake mailboxes, Copilot MCP;
+- a run record per pass, attorney approval through one endpoint, and a Decision Record entry for each approval decision.
+
+The harness turns a client instruction ("abandon in Brazil", "file a continuation") or an associate report ("response filed 2026-12-01") into **candidate Actions or task outcomes** (Completed / Abandoned) for the attorney to approve. After approval the engine evaluates.
+
+Coordinate with intake and with `spaarke-ai-platform-consolidation-r1`, which is extracting the run core as a shared "durable run mode for coded workflows". The rules evaluation run should use that mode rather than a third run implementation (§16).
+
+### 9.3 Structured office feeds and third-party data (REST)
+
+| Source | Use | Trust |
+|---|---|---|
+| **Authenticated, firm-specific feeds**: EPO **MyEPO API** (Mailbox), USPTO e-Office Action / Patent Center XML, IP Australia B2B | Triggers: the firm's own correspondence, including unpublished cases | Green candidates |
+| Public APIs: USPTO Open Data Portal (account required since 18 Jun 2026), TSDR, EPO OPS (INPADOC legal events, EP Register), EUIPO API, JPO, KIPRIS | Reconciliation and status. Published cases only | Reconciliation; yellow at most as a trigger |
+| Bulk: UKIPO, CIPO, WIPO collections | Periodic status | Reconciliation |
+
+Source: research §4 `[Research]`.
+
+- **Connectors** implement the `Sprk.Connect` connector contract (`IExternalSystemConnector` + manifest + mapping), so they converge with the Connection Engine. **Connect is design-only today** `[Code]` (D-DK-18).
+  - Feed pollers fit ADR-052's Function signals F1 (intake independent of BFF availability) and F3 (one dispatch per schedule).
+  - The host decision goes in the Placement Justification once the volume is known. The default is BFF `IScheduledJob` pollers (fewer moving parts) until a feed needs isolation.
+- **Credentials**: several sources require bring-your-own-key per tenant (KIPRIS, DPMA, MyEPO, EUIPO "non-transferable"). Keys go in the stamp's Key Vault (ADR-028).
+- **API churn is a standing risk.** The USPTO retired PEDS, PatentsView and legacy Assignment in 2025–2026. There is one connector per office, behind an interface, with contract tests.
+- **Reconciliation sweep**: compares open items with office status, catches events that never arrived, and raises "may have been missed" items.
+
+### 9.4 Third-party data via MCP
+
+- **No IP office publishes an official MCP server.** Community servers wrap the same public APIs and break when offices retire endpoints. Vendor MCPs (Clarivate IPOne, PatSnap, Minesoft) are research and legal-status enrichment, not docketing triggers `[Research §4.2]`.
+- **Rule:** MCP-sourced data never produces a green Action. It may enrich facts or support reconciliation (yellow at most), and every value keeps its source stamp.
+- **How we consume them:**
+  - through **Azure API Management or Azure AI Gateway** (GA 2026-11-17) in "govern an existing MCP server" mode: tool allow-list, Entra or JWT inbound, outbound credentials held in the gateway, rate limits;
+  - or through Foundry's MCP tool with `allowed_tools` and `require_approval` when an agent uses them.
+  - Policies apply per server, not per tool, so allow-listing is done by exposing only the approved tools `[Research MS Q6]`.
+
+### 9.5 Manual
+
+The same Action form a clerk uses today. The system never blocks on AI.
+
+---
+
+## 10. AI integration — current best practice applied
+
+**Principle:** the LLM does **perception**, the engine does **judgment** (ontology §4.12). AI produces fact-shaped, confidence-scored, quote-grounded **Observations**; the engine computes. The 2026 evidence:
+- Extract-then-compute beat direct LLM answers on legal deadline reasoning, 90.2% vs 61.2% on cases both answered.
+- The residual errors were in **choosing the triggering event**, not arithmetic.
+- Frontier models fail on nested exceptions, and drift under an unchanged model alias.
+
+Sources: arXiv 2608.15270 and 2607.23386 `[Research §1.1]`.
+
+### 10.1 Where AI is used
+
+| Use | Pattern | Guardrails |
+|---|---|---|
+| Intake classification residue | Closed taxonomy; deterministic rungs first | Suggestion + gate; abstention is a valid answer |
+| Field extraction | Content Understanding with grounding | Every field carries a source span and confidence; low confidence or ungrounded → yellow or red |
+| Rule drafting (official and org) | Constrained draft into the closed schema (§10.3) | Draft only; tests + static analysis + preview + human publish |
+| Law-change monitoring | Diff of watched sources, LLM classifies the change | Output is a review task, never a rule edit (§10.4) |
+| Explanation and Q&A (Copilot, Console) | Agent calls engine tools (§10.5) | Date echo check; read-only tools |
+| Email and notice wording | Deterministic templates; AI only drafts for human release | Never auto-send AI text |
+| **Date computation, rule evaluation, outcome planning, miss detection** | **Never AI** | — |
+
+### 10.2 Intake AI practices
+
+- **Spend verification where errors happen.** Trigger-event selection and base date are guarded by deterministic rungs, dual-path verification and the yellow gate.
+- **Pin model versions** for extraction and classification. Re-run the labeled-corpus eval on every model or analyzer change; drift with an unchanged alias is documented.
+- **Abstain, don't guess.** A missing attribute gives "cannot evaluate", never a default.
+- **Labeled corpus** of office notices per jurisdiction (synthetic or consented). CI-gated extraction accuracy with a ratchet.
+
+### 10.3 AI rule authoring ("LLM proposes, engine disposes")
+
+Applies to official packs (content staff and counsel) and to org rules (tenant author and approver):
+
+1. **Constrained draft** via strict structured outputs over the closed schema. Every reference (event types, attributes, calendars, anchors) is enum-constrained from the live allow-list.
+2. **Passage-level citation with a deterministic quote check** (§7.2).
+3. **Independent redundancy**: two drafts from different models or prompts are normalized and structurally diffed. Disagreement goes to the human with both versions.
+4. **Tests from the source, not from the draft**: worked examples from the authority text (MPEP, EPO Guidelines, PCT Applicant's Guide) become golden cases that a human confirms.
+5. **Static analysis** plus property, metamorphic and mutation tests (§13).
+6. **Deterministic back-translation** to controlled English for review.
+7. **Impact preview, then human publish.** AI never publishes, and never verifies its own draft.
+8. **Abstention**: "cannot formalise: needs attribute X / ambiguous passage Y" is a valid output.
+
+The rule-drafting Action follows the eBilling precedent: `billing-rule-draft` writes Proposed policy versions with an accept/reject review. That review route is reused, not rebuilt `[Code]`.
+
+### 10.4 Law-change monitoring
+
+- A hash-and-diff watch list of official sources:
+  - EPO Official Journal;
+  - USPTO Federal Register and Official Gazette notices;
+  - WIPO PCT Newsletter and Madrid/Hague notices;
+  - EUIPO Executive Director decisions;
+  - annual closure notices.
+- The LLM classifies each diff: calendar / fee / time limit / procedure / none.
+- The procedure → policy-version links give the **deterministic** list of dependent rules.
+- The output is a **review task with a proposed draft**. Closure calendars are the first target: high frequency, low ambiguity.
+
+### 10.5 The engine as an agent tool
+
+- **Read-only MCP tools** on the existing `/mcp/legal-operations` server (`[McpArea]` classes, found by reflection) `[Code]`:
+  - `spaarke_compute_deadlines` (what-if dry run);
+  - `spaarke_explain_deadline` (derivation and authority);
+  - `spaarke_list_applicable_rules`;
+  - `spaarke_simulate_rule_change` (admins).
+- **Date echo check**: every date in an agent's answer must appear in a tool result of the same turn. A deterministic post-check rejects any other date. This is the guard against "the verdict contradicts its own working" `[Research §1.4]`.
+- **Writes never go through MCP tools.** They go through intake and the executor's gates. The existing `spaarke_create_task` is not a docketing path.
+
+---
+
+## 11. Microsoft platform choices
+
+### 11.1 Service map
+
+| Need | Use | Not | Why |
+|---|---|---|---|
+| Rule evaluation | **Own pure .NET library** (`Spaarke.Rules`) | Logic Apps Rules Engine; Logic Apps Decision actions; Dataverse business rules; Power Fx functions or low-code plug-ins; Power Automate / Copilot Studio flows | Nothing at Ignite 2026 offers a deterministic, versioned, testable rules or deadline engine. The Rules Engine is BizTalk Rete with XML rulesets and a desktop authoring tool, and runs only in Logic Apps Standard. Decision actions and `Microsoft-Decision-1.1` are model judgements. Plug-ins are ruled out by ADR-002, Power Automate by ADR-001 `[Research MS Q1, Q4]` |
+| Deadlines, reminders, miss detection | **Dataverse rows + `IScheduledJob` sweeps + ADR-004 jobs** | One Durable orchestration per family; far-future Service Bus scheduled messages | §11.2 |
+| Evaluation and execution | BFF `IJobHandler` | Functions | ADR-052 B2: needs the write path, events capability, Decision Record and ownership; B3: low volume |
+| Impact preview and **docket build** (bulk, bounded, resumable) | Decided by the Phase 0 volume test (§15.1). Candidates: (a) BFF chunked `IJobHandler` fan-out on the consolidated run mode; (b) a **Durable Task worker** on Durable Task Scheduler (Consumption SKU) in its own host; (c) a **Container Apps Job**. Docket build is the strongest separate-host case so far: bursty, multi-hour, and it would compete with interactive BFF traffic (ADR-052 F2, F5) | — | Bounded fan-out/fan-in is the credible Durable Task fit `[Research MS Q2]`. A separate host or any Durable Task Scheduler resource needs owner approval under ADR-052 (D-DK-19) |
+| Email/document extraction | **Azure Content Understanding** custom analyzers (GA `2025-11-01`; GPT-5.6/6/6.1 analyzer models added at Ignite) | Document Intelligence prebuilt models | High-variation correspondence from ~200 offices; confidence + grounding on all field methods `[Research MS Q5]` |
+| Classification, drafting, explanation | **Azure OpenAI through JPS** (existing); benchmark `Microsoft-Decision-1.1` for routing | A second orchestration model | Reuse the playbook system and the `PublicContracts` facade |
+| Agent workflows | **Not in R1** | Agent Framework workflows (Durable Extension GA 2026-11-17); Foundry workflows (preview) | The intake pipeline is linear with one human gate; it would be a second orchestration model beside JPS and needs its own host. Revisit for multi-day conversational clarification |
+| Third-party MCP | **API Management or Azure AI Gateway** governing approved MCP servers; Foundry MCP tool with `allowed_tools` | Community MCP servers in the deadline path | §9.4 |
+| Exposing the engine | **Tools on the existing BFF MCP server** | Functions MCP hosting; APIM REST-to-MCP | One server, existing auth and idempotency |
+| Feed connectors | Connect contract; BFF `IScheduledJob` pollers first; Functions (Flex) when an F1/F3 signal is material | WebJobs (ADR-052) | Fewer moving parts first |
+
+### 11.2 Why deadlines are data, not Durable timers (written reason for ADR-052)
+
+ADR-052 permits Durable Task for long-running orchestration and asks for a written reason when a hand-rolled Service Bus + state machine is chosen instead. The reason `[Research MS Q2, Q7]`:
+
+| Concern | Orchestration per deadline family | Rows + sweep |
+|---|---|---|
+| System of record | Two copies (Dataverse + orchestration state) that can drift | One copy |
+| Date moved, rule changed, calendar entry added late | Raise an event to every affected instance | Update rows; the sweep reads current state |
+| Code versioning | Annuity and renewal families live for **years**. Orchestration versioning requires old code paths to stay until no instance of that version runs, so they can never be removed | Not applicable |
+| Impact preview | Must not touch live instances, so it needs a separate path anyway | Re-run the pure function |
+| Audit | Instance history is purged 30–90 days after completion; sleeping instances persist | Rows persist |
+| Cost per stamp | A scheduler and task hub per customer stamp (ADR-052) | Existing BFF, Service Bus, Dataverse |
+
+Far-future Service Bus scheduled messages are also rejected. Cancelling one needs its stored sequence number, and Microsoft documents an activate/cancel race.
+
+The **timers are data, re-derivable from the system of record at any moment**, so the sweep design is simpler and safer. Durable Task stays the right tool for **bounded** fan-out: impact preview and docket build at portfolio scale (§8.4), if the volume test says the BFF can't carry them.
+
+### 11.3 Ignite 2026 notes that matter
+
+- **Durable Task Scheduler**: customer-managed keys (Dedicated only) and private endpoints GA; disaster recovery and task queues in preview. Prices not obtained (the pricing page masked figures).
+- **Azure AI Gateway** is a standalone GA service.
+- **`Microsoft-Decision-1.1`** is GA in Foundry and positioned for routing and classification.
+- **Business Applications in Work IQ** is GA: business skills, Dataverse Ask API, Work IQ MCP. Worth tracking for exposing docket state to Copilot, but not a rules capability.
+- **Not mentioned at Ignite**: no Dataverse rules or process features; no Rules Engine updates.
+
+---
+
+## 12. Seed content: the existing global IP rule set
+
+From `notes/legacy-ip-rules-inventory.md` `[Code]`:
+
+| Item | Finding |
+|---|---|
+| Volume | 3,415 rules (998 Action, 2,417 Task), 5,699 conditions, 9,485 outcomes |
+| Coverage | 327 jurisdictions, 13 treaty groups. US 794 rules, EPO 419, WIPO 374 |
+| IP types | Patent 1,923, Design 900, Trademark 811, Utility Model 282 |
+| Shape | Trigger conditions with boolean `ConditionFormat`; base / due / final-due offsets; Extendable flag; 5 outcome types (New Action, New Task, Update Task, Close Task, Update IPRight); 6 stages |
+| Not usable as-is | No evaluator (a Salesforce app evaluated it); three offset mini-syntaxes, empty on 1,058 rules; months and days only; `Start`/`Stop` not a usable effective range (equal on 3,071 rules); comma-list IDs without foreign keys; 1,008 free-text outcome values; 17 duplicate combinations |
+| Authority | Free-text `Reference` on 2,710 rules (link on 233); 445 rules have neither reference nor notes |
+| Recency | 790 rules edited in 2025, 416 in 2024; last edit 2025-07-31 |
+| Testing | `LastDataTested` set on 21 rules; "Released" on 18 |
+
+**Plan** `[Judgment]`:
+
+1. **Migration tool** (Phase 0 spike, then Phase 1). Parse the three `CalcCode` syntaxes and outcome rows into the new schema, and map the taxonomy (IP types, 32 sub-types, stages, treaty groups, countries). Output: draft rule JSON files in the content repo, each flagged with its migration confidence and every gap ("no offset", "free-text outcome", "no source").
+2. **Treat migrated rules as drafts, never as verified.**
+   - Each still needs a structured source citation with a quote (§7.2), golden tests, and counsel verification.
+   - Treaty-level rules repeated across 100+ jurisdictions (267 rules list ≥ 100 jurisdictions) become **shared rules with national exceptions** (§6.1).
+3. **Order by client filing volume** (D-DK-07):
+   - **Initial set**: US, EP, PCT/WIPO, Madrid, Hague, EUIPO, then 5–8 more.
+   - **Long tail**: AI-assisted drafting from the migrated rules plus sources, at a lower-assurance tier labelled in the UI.
+4. **Regression oracle.** The 2019–2022 snapshot tables and historical dockets give differential tests: legacy outcome vs new outcome, with differences explained.
+5. **Licensing check** (D-DK-01). Research found the only publicly documented standalone country-law licence is **Helios IP DocketEngine** ("4,000+ rules, 245 jurisdictions", now inside Anaqua via RightHub); current availability is unverified.
+   - Before investing in long-tail authoring, confirm the provenance and ownership of the legacy content (it appears related to the owner's Helios/HIPC work).
+   - Ask Anaqua/Helios, CPI and Clarivate about OEM licensing of rule content.
+
+---
+
+## 13. Testing, static analysis and impact preview
+
+### 13.1 Lifecycle
+
+`Draft → Test → Verified → Scheduled/Published → Retired`.
+
+**Publish is blocked** until all of the following hold:
+- sources are present and their quote checks pass;
+- static analysis passes;
+- the required tests pass;
+- an impact preview has been generated and acknowledged.
+
+Official rules are verified by counsel; org rules by the tenant approver (D-DK-09).
+
+### 13.2 Tests
+
+- **Golden set per jurisdiction, before go-live.** The acceptance bar is **100%** on the firm's historical test set (Vision Brief) `[Research §0]`. It is built from:
+  - official worked examples, with citations;
+  - the **38 edge cases** in research §3.3: month-end, leap years, anchor vs chaining, EPO any-office closures, USPTO late closures, notification fictions, caps that land on closed days, DST and office-local midnight, version boundaries, missing attributes;
+  - replayed historical dockets.
+- **CI-gated quality ratchet.** Every production correction adds a case.
+- **Property and metamorphic tests on every rule** (FsCheck or CsCheck), checking that:
+  - output is deterministic and byte-identical;
+  - a later base date never gives an earlier due date;
+  - roll is idempotent;
+  - caps hold;
+  - tier N computed directly equals tier N computed with tiers 1..N-1 present;
+  - adding a closure changes only dates that land on it;
+  - an override never comes later than the official bar;
+  - a publish never mutates existing outcomes.
+- **Mutation testing of rules.** Shift an offset by one unit; at least one golden case must fail, or coverage is inadequate.
+- **Differential testing** against the legacy rule outcomes and office calculators where they exist.
+
+### 13.3 Static analysis (publish time)
+
+- **Overlap and gap** under the declared hit policy: rules as boxes in the attribute space.
+- **Cycles** across families and outcome-created Actions.
+- **Anchor validity**: no dangling references to retired versions.
+- **Mandatory-bar guard** for org overrides.
+- **Field-write conflicts**: two rules writing the same field under overlapping conditions.
+- **Reader isolation**: Docketing policies are never loaded by Signals readers.
+
+### 13.4 Impact preview (dry-run on the tenant's data)
+
+- **Runs on** a proposed rule version, an official release, a calendar change or a settings toggle. It re-evaluates the tenant's open Actions and families without side effects.
+- **Reports:**
+  - created / changed (old → new) / superseded / unchanged, by matter and asset;
+  - per-type detail, including emails that would fire and to whom;
+  - "cannot evaluate" errors;
+  - dependent org rules flagged "base changed";
+  - a per-line explanation.
+- **Official releases** reach each tenant as a **tailored impact report** before they apply. Apply is scheduled or approved per tenant policy (D-DK-13).
+- **Apply options**: new Actions only (default), or recalculate selected open items as a **change set**. A change set can be rolled back by compensation; irreversible items are listed up front.
+- **Phase 4: shadow mode** (D-DK-11).
+
+---
+
+## 14. Configuration
+
+**Principle:** the engine always computes the full family and plan; settings control only what is materialized.
+
+**Classification**
+- Mandatory (cannot be disabled; may be reduced to a bare docket date with acknowledgement), Recommended, Optional.
+- The classification is part of the counsel-verified official pack, never tenant-editable (D-DK-05).
+
+**Profiles**
+- Essential / Standard / Comprehensive presets, with per-rule exceptions.
+
+**Toggles**
+- Effective-dated, audited, apply to new Actions by default.
+- Preview before saving: "disabling this deactivates N dependent rules and affects M open items".
+
+---
+
+## 15. Phasing
+
+| Phase | Scope | Gate |
+|---|---|---|
+| **0 — Inventory and spikes** | (a) Policy-store fit with the ontology owner: rule-type options, scope "Official", record-time columns, reader isolation test. (b) Rule schema v1 + date library + calendars for USPTO/EPO/WIPO; the 38 edge cases as tests. (c) Legacy migration spike on US, EP, PCT: parse coverage and gap report. (d) Fit check of the schema against the 5 `TodoGenerationService` rules. (e) IP rights data model decision (D-DK-16). (f) Content Understanding vs JPS extraction probe on synthetic office notices; grounding shape for `.eml`. (g) Licensing and provenance inquiries (D-DK-01). (h) **Volume sizing** by the method in §15.1: decides the docket build and impact preview host (D-DK-19) | Schema accepted by owner + ontology; 38 edge cases green; migration coverage known; volume note with D-DK-19 answered |
+| **1 — Official-rule spine** (sellable with no AI) | `Spaarke.Rules` core; Docketing domain on the policy store; content repo + CI + signed releases; executor (CreateEvent, Close/Supersede, UpdateField, Notify, Email-as-draft); Decision Record; stamps and explanation; miss sweep; reminders; configuration profiles; static analysis; **impact preview and tenant-tailored release reports**; manual intake + one authenticated feed (MyEPO or USPTO) + reconciliation; **docket build** for onboarding with the old-docket reconciliation diff (§8.4); read-only MCP tools with the date echo check. Initial jurisdiction set (US, EP, PCT/WIPO, Madrid, Hague, EUIPO + 5–8) | Golden set 100%; counsel-verified packs; preview accurate on a seeded dataset; reconciliation running |
+| **2 — Email and request intake** | Office-notice detector + asset match rungs; Content Understanding extraction; confirmation queue (three-part review card); dual-path verification; docketing harness in request intake (client instructions, associate reports) | Email Triage gate decisions logged; extraction accuracy on labeled corpus ≥ threshold; no green Action without an exact identifier match |
+| **3 — Organization rules** | Additional rules, then alternatives with guards; template authoring; tenant approver separation; base-changed flags; `UpdateRecordFamily`; external email release | Org publish blocked without test, preview and source; override guard verified on Mandatory rules |
+| **4 — Authoring, monitoring, expansion** | AI rule-authoring assistant (official and org); law-change monitoring; shadow mode; long-tail jurisdictions from migrated content; third-party MCP enrichment via gateway; second domain (Todo rules or contract obligations); `CalendarEntry` | Per-feature gates |
+
+### 15.1 How Phase 0 sizes volume
+
+Volume decides one thing: **where docket build and impact preview run** (D-DK-19): inside the BFF, in a Durable Task worker, or in a Container Apps Job. It also sets the reminder and staging table design. Phase 0 settles it with a measured test against targets agreed in advance, not with an estimate.
+
+**Step 1 — Fix the targets first (owner, D-DK-21).** The test only decides something if pass and fail are written down before measuring. Proposed starting values, for the owner to correct:
+
+| Target | Proposed |
+|---|---|
+| Reference customer profiles | Law firms and large corporates hold **many tens of thousands of matters**. Small ~15,000 assets · **Mid ~140,000 (real firm data below)** · Large 300,000+ (to be confirmed), **each split by lifecycle state** |
+| Interactive responsiveness (§8.5) | Single Action: confirm → visible tasks ≤ 1 s (preview ≤ 300 ms). Family of up to ~30 members: ≤ 5 s, larger families continue in the background with progress |
+| Onboarding: docket build including the reconciliation diff | Mid overnight (≤ 8 h); Large over a weekend (≤ 48 h) |
+| Impact preview of a release on a tenant | Mid ≤ 15 min; Large ≤ 1 h |
+| Steady state | Miss and reminder sweeps ≤ 5 min per run; an inbound Action becomes tasks in ≤ 1 min |
+| Interference guard while a build runs | BFF interactive p95 latency rises ≤ 10%; no 429s on user-facing calls |
+
+**Step 2 — Build the workload model from real shapes.** Volume is profile size × lifecycle mix × multipliers, so measure the multipliers.
+
+Most matters are not generating events. The model splits every profile by lifecycle state, because each state loads the engine very differently:
+
+| State | Typical share `[Open]` | Engine load |
+|---|---|---|
+| **Active prosecution** (pending applications, oppositions) | Minority | Office actions and responses: most interactive Actions and most email/feed intake |
+| **In force** (granted or registered) | Majority | Only `CycleSchedule` renewals, annuities and maintenance windows, plus occasional watch periods. Few events, but they are **all present at onboarding** |
+| **Closed** (abandoned, lapsed, expired, transferred out) | Large share for long-standing customers | Nothing after onboarding. Imported for history, never evaluated as live |
+
+This matters most for docket build: closed matters are skipped, and in-force matters need only their next cycle.
+
+**Reference profile: a real mid-sized law firm** (owner data, 2026-12-07):
+
+| | Total | Active | In force | Closed |
+|---|---|---|---|---|
+| Trademarks | 90,000 | 10,000 (11%) | 50,000 (56%) | 30,000 (33%) |
+| Patents | 40,000 | 10,000 (25%) | 20,000 (50%) | 10,000 (25%) |
+| Designs | 8,000 | 2,500 (31%) | 2,500 (31%) | 3,000 (38%) |
+| **All** | **138,000** | **22,500 (16%)** | **72,500 (53%)** | **43,000 (31%)** |
+
+Consequences:
+- **Rescale the profiles.** A mid-sized firm is ~140,000 assets, not 20,000. The proposed profiles become Small ~15,000 · **Mid ~140,000 (this firm)** · Large 300,000+ (to be confirmed).
+- **Docket build evaluates ~95,000 assets, not 138,000.** The 43,000 closed matters are imported for history only.
+- **Rough build output (multipliers to be measured):**
+  - active: 22,500 × ~5 open family items ≈ 110,000 tasks;
+  - in force: 72,500 × ~1.5 next-cycle items ≈ 110,000;
+  - total **≈ 220,000 tasks**.
+- **The history import is the bigger load, and it is the import project's, not the engine's.** All 138,000 assets × ~10 historical Actions ≈ 1.4 million rows, plus the old docket.
+- **Steady state is modest:**
+  - prosecution: 22,500 pending × ~1–2 office events a year ≈ 25,000–45,000 Actions a year;
+  - cycles: ~20,000 patent annuities + ~5,000 trademark renewals + ~500 design renewals ≈ 25,000 a year;
+  - together roughly **200–300 Actions per working day**, well within the interactive and job paths;
+  - sweeps run over **~220,000+ open tasks**.
+- **Write-rate sensitivity** (the rate is what M3 measures; these are not measured numbers):
+
+  | Sustained rows/s | 220,000-task build | 1.4M-row history import |
+  |---|---|---|
+  | 20 | ~3 h | ~19 h |
+  | 100 | ~37 min | ~4 h |
+  | 300 | ~12 min | ~1.3 h |
+
+  Even at the low rate the build fits overnight; the history import is what needs a weekend at that rate. So the docket build host decision may well land on BFF jobs, and onboarding planning should focus on the import.
+
+Then measure the multipliers:
+- **From the legacy rule set (available now):**
+  - how many outcomes one trigger creates, per jurisdiction and IP type;
+  - how many recurring cycles each asset type carries.
+  - This gives the **tasks per Action** and **open items per asset** multipliers.
+- **From portfolio shapes:**
+  - assets by IP type and jurisdiction;
+  - designations per international filing and designs per filing;
+  - historical Actions per asset;
+  - old-docket rows per asset.
+
+  Sources, in order of preference:
+  1. **Counts only** (no content) from design partners or prior Helios/HIPC customers. The owner supplies these.
+  2. Public portfolios of real applicants from USPTO ODP and EPO OPS, as a proxy for jurisdiction mix and history depth.
+  3. The legacy 2019–2022 snapshot tables.
+- **Output:** a small parameterized model giving, per profile, the rows written at build, the rows read, the steady-state Actions per day and the open tasks. A rough first pass, to be replaced:
+
+  | Mid profile (20,000 assets) | Rows |
+  |---|---|
+  | Migrated Actions (~15 per asset) | ~300,000 |
+  | Old-docket tasks imported | ~200,000 |
+  | Open tasks created by the build (~10 per asset) | ~200,000 |
+
+  At bulk-write rates the writes are hours, not minutes, which is why this must be measured.
+
+**Step 3 — Generate synthetic portfolios from the model.**
+- Extend the existing data generator (`C:\code_files\SPAARKE-DATA-CLI`, scenario-based) to emit portfolios per profile with realistic histories.
+- Include an **"old docket" with planted discrepancies**: known misses, wrong dates, custom deadlines. The reconciliation diff (§8.4) then has a known answer, which tests its correctness as well as its speed.
+- Synthetic data only. No customer data in dev or CI.
+
+**Step 4 — Measure on a dedicated performance environment.** A dev Dataverse environment sized like a customer's, as the BFF's application user; owner approval and capacity needed. Microsoft's limits apply **per user per web server** and environments differ in web-server count, so results are treated as a floor and checked once on a customer-shaped environment.
+
+| # | Measure | How |
+|---|---|---|
+| M1 | Engine compute: evaluations/s; memory of the compiled index for ~5,000 rules | BenchmarkDotNet on the pure core with the migrated legacy rules |
+| M2 | Fact reads: assets + Actions/s | Paged FetchXML / Web API at parallelism 1–16 |
+| M3 | Write throughput: rows/min into `sprk_event` | (a) the current single-create path, (b) `ExecuteMultiple` / `$batch`, (c) `CreateMultiple` / `UpsertMultiple`; batch sizes 100–1,000; parallelism 1–32; counting 429s and Retry-After |
+| M4 | End-to-end docket build: Small and Mid, Large once or extrapolated from Mid | Including a forced kill and resume mid-run |
+| M5 | Interference | Run M4 inside a BFF test instance while a load test drives interactive endpoints on the same application user; measure p95 change and 429s |
+| M6 | Sweep queries | Due-date and status queries over 100,000–500,000 events |
+| M7 | Impact preview | A release change touching all US patent rules, over the Mid profile |
+| M8 | Table type | Elastic vs standard for the reminder delivery log and the import staging table |
+| M9 | Interactive latency | Single Action preview and commit, and a 30-member PCT national-entry family (records + field copy + tasks), measured p50/p95 while M4 runs in the background. Also confirms which identity the events write path uses (§8.5) |
+
+**Step 5 — Decide by the thresholds.**
+
+| Result | Decision |
+|---|---|
+| Build and preview meet their targets **inside the BFF** and interference stays within the guard | BFF chunked jobs on the consolidated run mode: fewest moving parts |
+| Targets met only outside the BFF, or interference breaks the guard | A separate host. Use a **Durable Task worker** if the work needs fan-out/fan-in, progress, per-chunk retry and a wait for approval. Use a **Container Apps Job** if one checkpointed batch is enough. Owner approval (ADR-052) |
+| Write throughput can't meet the target even with bulk messages and parallelism | Options, in order: phase the build (by jurisdiction or matter group, live as each completes); stage into an elastic table and promote; relax the target. A **second application user for bulk work** would multiply the per-user limits, but it is an identity change and needs security sign-off (ADR-028) |
+
+The deliverable is `notes/volume-sizing.md` with the model, the measurements and the D-DK-19 decision. It goes into the spec's NFRs as tested numbers.
+
+---
+
+## 16. Constraints, placement and coordination
+
+### 16.1 Component justification (root CLAUDE.md §11), first pass
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `Spaarke.Rules` shared library | Signals evaluator (set-based, FetchXML); eBilling's in-memory evaluator (one invoice) | Neither does deadline arithmetic, calendars or outcome plans; per the eBilling first-principles note, the evaluation loop is workload-specific while store, validation seam and outputs are shared. Shared because the content-repo CI and the BFF both run it (§16.4) | No deterministic deadline computation exists anywhere |
+| Docketing rule types and domain-conditional required columns (org rules); scope "Official" + release columns on `sprk_ruleset` (manifest) | `sprk_policy` / `sprk_policyversion` / `sprk_ruleset` / `sprk_procedure` | **Extending them**, not adding a store | Org rules have nowhere to live; releases have no applied-at record for bitemporal answers |
+| Official release bundle (one file per release) | `sprk_storedfile` | Reuses stored files; the bundle format and signature are new | Thousands of rule rows copied into every environment each quarter (§5.1) |
+| Docket build (bulk mode, reconciliation diff, bulk write-path entry) | Intake run record; consolidated run mode; `Spaarke.Dataverse` write path | Extends the run mode with a bulk job type; a validate-then-bulk-write entry point instead of a bypass | Onboarding either floods users with historical tasks and alerts, or the docket is entered by hand |
+| Stamp and intake columns on `sprk_event` | `sprk_event` deadline columns + event types | Extending | Outcomes can't show their creator; preview can't find a rule's open items |
+| Office calendars (in the release bundle; a tenant table only for firm closures, if needed) | None (no holiday or calendar code) | — | Deadlines roll wrongly on office closures |
+| `sprk_policytestcase` (org rules), `sprk_rulesimulation` | eBilling rule review; `sprk_storedfile` for the diff | New tables; the diff reuses stored files | Org rules can't be tested or previewed before publish |
+| Evaluation `IJobHandler`, executor | Intake run core (being extracted by consolidation) | Use the consolidated run mode | Actions never become tasks |
+| Sweeps (miss, reminder, reconciliation) | `IScheduledJob` host | New jobs on the existing host | Misses are silent; reminders never fire |
+| Office-notice detector, asset-match use of external identifiers | Communication engine rungs, `IdentifierReverseLookupRung` | Extending the ladder | Office emails are filed but not docketed |
+| Docketing harness | Intake harness registry | New harness on the registry | Instructions and associate reports stay manual |
+| Office connectors | Connect design (unbuilt) | Implement the Connect contract | No green trigger source; no reconciliation |
+| MCP tools | `/mcp/legal-operations` | New `[McpArea]` tools | Copilot can't explain or compute deadlines |
+
+### 16.2 Hot-path declaration
+
+```xml
+<hot-path-declaration>
+  <bff-api>YES — Services/Rules (new), evaluation/executor jobs, sweeps, Communication engine detector + rungs, intake docketing harness, Api/Mcp/LegalOperations/Rules, admin endpoints; Spaarke.Dataverse additions; policy-store columns (Services/Signals reader isolation, with ontology-platform-r1)</bff-api>
+  <spaarke-ai>YES (Phase 2+) — docket review queue / three-part review card in the Console; rule-explanation panel</spaarke-ai>
+  <ci-workflows>YES — rules-core golden/property/mutation test gate; content-repo release pipeline (signed bundles)</ci-workflows>
+  <skill-directives>NO</skill-directives>
+  <root-CLAUDE-md>NO</root-CLAUDE-md>
+</hot-path-declaration>
+```
+
+### 16.3 Placement Justification (first pass)
+
+- **Interactive evaluation and commit (§8.5): in the BFF request** (B4: tied to a live request; preview ≤ 300 ms target). Family creation over the interactive budget continues as an ADR-004 job.
+- **Evaluation, executor, sweeps and MCP tools: in the BFF.**
+  - B2: every step uses BFF domain code (write path, events capability, Decision Record, ownership, notifications, communication).
+  - B3: low volume.
+  - Sweeps are `IScheduledJob` under the distributed lease (one dispatch per schedule).
+  - The hand-rolled deadline state has its written reason in §11.2.
+- **Rules core: a shared library**, so it runs in the BFF and in content-repo CI without referencing `Sprk.Bff.Api`. Publish-size delta: NodaTime is small. Measure per task (≤ 60 MB ceiling).
+- **Docket build and impact preview:** host decided by the Phase 0 volume test (§15.1) against owner-set targets (D-DK-21). The candidates are BFF chunked jobs, a Durable Task worker (own host, Durable Task Scheduler Consumption SKU) or a Container Apps Job. Any separate host or Durable Task Scheduler resource needs owner approval (🔔, ADR-052, D-DK-19). A separate host runs the pure `Spaarke.Rules` core and writes only through the bulk write-path entry in `Spaarke.Dataverse`; it never references `Sprk.Bff.Api`.
+- **Feed connectors:** BFF pollers first. Functions (Flex, per stamp) when F1/F3 is material, decided with the Connect project (D-DK-18).
+- **Content Understanding:** a new Azure resource per stamp (provisioning), owner approval.
+
+### 16.4 ADR tensions (to resolve before the spec)
+
+| ADR / rule | Tension | Proposed path |
+|---|---|---|
+| ADR-052 | Deadlines and reminders are a hand-rolled state machine, not Durable Task | **C (comply)**, with the written reason in §11.2 |
+| Root CLAUDE.md §11 / ADR-052 ("shared logic in `src/server/shared/*`") | A new `src/server/shared/Spaarke.Rules` project. ADR-012 covers frontend packages only, but the reuse-governance review warned against over-promotion of shared packages in general | **C**: justify by the second consumer (content-repo CI, and any later Function host, which may not reference `Sprk.Bff.Api`); otherwise keep it inside the BFF and run content CI against a test host |
+| D-27 / D-63 (ontology) | `sprk_finalduedate` is never written by the BFF due-date route; the engine needs the statutory bar | **A**: the rule-created Task path may write it; the user route stays refusing. Ontology owner agrees |
+| Policy-store ownership | Tables and `Services/Signals/**` are owned by `spaarke-ontology-platform-r1` | Additive columns and options under their review; a reader-isolation test |
+| ADR-002 | Rule invariants (one published version per window, override guard) | **C**: BFF write path owns them; no plugins |
+| ADR-002 / write-path architecture (one server-side owner per invariant) | Docket build writes 100,000s of rows with bulk messages, possibly from a host outside the BFF | **A or B**: a validate-then-bulk-write entry point in `Spaarke.Dataverse` that runs the same invariant checks, never a bypass; agree with the write-path owners (D-DK-22) |
+| ADR-015 | Unpublished applications (export control, confidentiality) in AI calls and messages | **C**: ids-only messages; no document content in queues; tenant model deployments; no provider retention |
+| ADR-001 | Power Platform USPTO connector exists (preview) | **C**: not used |
+
+### 16.5 Dependencies and coordination
+
+| Project | What we need / they need |
+|---|---|
+| `spaarke-ontology-platform-r1` | Owner of the policy store, Signals readers and terminology (component model §3). Agree on: the Docketing domain, rule types, the "Official" scope, record-time columns, D-27/D-63, new terms ("outcome plan", "deadline family", "watch") |
+| `spaarke-intake-pipeline-r1` | Docketing harness on the registry. No change to `Services/Intake/**` before their Phase 1 closes |
+| `spaarke-ai-platform-consolidation-r1` | The shared durable run mode for coded workflows (evaluation and preview runs use it) |
+| `spaarke-connect-integration-module-r1` | Connector contract for office feeds; host decision |
+| Email workspace / communication projects | Detector + rung additions to the Communication engine |
+| `spaarkeai-mcp-bff-api-r1/r2` | MCP tool pattern; follow it, don't change the host |
+| `customer-provisioning-orchestration-r1` | Per-stamp resources: Content Understanding, Key Vault entries for feed credentials, release bundle delivery. **Customer onboarding import** (the 10,000s of migrated records) is theirs or the data CLI's; the docket build that follows is ours (§8.4) |
+| Field Mapping Framework owners (`field-mapping-server-write-path-r1` lineage) | Purpose key on mapping profiles; `CreateFamilyMembers` through `RecordCreationService`; rule-driven use of the update-time push with field ownership (D-DK-23) |
+| `SPAARKE-DATA-CLI` | Synthetic portfolio generator for the Phase 0 volume test, with planted old-docket discrepancies (§15.1) |
+| `ebilling-r1` | Precedent and shared code for rule drafting and review (`billing-rule-draft`) |
+| `smart-todo-r5` | `TodoGenerationService` as the candidate second domain (Phase 4) |
+| New: **IP rights data model** | Asset facts and design-level children (D-DK-16) |
+
+---
+
+## 17. Decisions for the owner
+
+Numbering continues v0.2's `D-DK-*`. **Bold** = needed before `/design-to-spec`.
+
+| ID | Decision | Recommendation |
+|---|---|---|
+| **D-DK-14** | Rules store | **Split by content owner** (§5.1): the official library (4,000+ rules) as signed release bundles with one manifest row per release; organization rules as policy-store rows in the Docketing domain (reserved by D-26). No separate `sprk_rule*` tables |
+| **D-DK-21** | Volume and responsiveness targets for the Phase 0 test | Reference profiles (~15k / **~140k, from real firm data** / 300k+ assets) **with lifecycle mix** (Mid: 16% active, 53% in force, 31% closed); onboarding SLA (Mid ≤ 8 h, Large ≤ 48 h); interactive (single Action ≤ 1 s, family ≤ 5 s); preview latency; interference guard (§15.1); owner to correct |
+| **D-DK-23** | Family creation and field copying | `CreateFamilyMembers` on the existing Field Mapping Framework, adding a **purpose key** to mapping profiles; inherited vs local field ownership for cross-member updates (§8.6); agree with the framework's owners |
+| **D-DK-16** | IP rights records (patent / trademark / design + design-level children) | A **separate parallel project**; the engine works against a fact contract and fixtures until then |
+| **D-DK-20** | Official-pack authoring home | **Content repository (rules-as-code)** with CI, PR review by counsel, signed releases imported read-only. Org rules in Dataverse |
+| **D-DK-01** | Build vs license country-law content | Migrate and verify the existing global set for core jurisdictions. Confirm its provenance and licensing, and ask Anaqua/Helios, CPI and Clarivate about the long tail |
+| **D-DK-07** | Initial jurisdiction set | US, EP, PCT/WIPO, Madrid, Hague, EUIPO + 5–8 by client volume |
+| D-DK-15 | Outcome ledger | Run record + stamps + Decision Record; a dedicated table only if Phase 0 finds an unmet query |
+| D-DK-17 | Extraction engine | Content Understanding vs JPS structured outputs, decided by the Phase 0 probe |
+| D-DK-18 | Feed connector host and the Connect dependency | Implement the Connect contract; BFF pollers first |
+| D-DK-19 | Host for docket build and impact preview | Decided by the §15.1 volume test: BFF chunked jobs if they meet the targets; otherwise a Durable Task worker or a Container Apps Job (🔔 owner approval) |
+| D-DK-22 | Bulk write path for docket build | A validate-then-bulk-write entry point in `Spaarke.Dataverse` (same invariants, bulk messages); a second application user for bulk work only with security sign-off |
+| D-DK-02 | Liability and assurance model | Assurance tiers labelled in the UI (counsel-verified / migrated-draft / org rule) |
+| D-DK-08 | Gate defaults | External email: draft only, no tenant auto-send in R1. Legal-status fields: Confirm |
+| D-DK-09 | Org-rule roles | Separate author and approver |
+| D-DK-10 | Org override of a Mandatory rule | Earlier-or-equal only; later is blocked |
+| D-DK-11 | Shadow mode | Phase 4 |
+| D-DK-12 | Field-write trust order | After the Phase 0 field inventory |
+| D-DK-13 | Release cadence and tenant apply policy | Quarterly + hotfix; tenant chooses auto-apply or approve, always with an impact report |
+| D-DK-03 | Feed access per office | MyEPO multi-tenant terms; EUIPO "non-transferable" licence; USPTO ODP account model; per-tenant keys where required |
+
+## 18. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Content operations are a permanent cost (every incumbent staffs a law team) | Plan staffing and cadence (D-DK-01/13); AI drafting and law-change monitoring reduce, not remove, it |
+| Legacy content quality (no usable dates, free-text outcomes, missing sources) | Migrated rules stay drafts until tested and verified; assurance tier shown in the UI |
+| Office API churn and access terms | One connector per office, contract tests, reconciliation; BYO credentials |
+| Trigger-event misclassification (where AI errors concentrate) | Deterministic rungs first, dual-path verification, yellow gate, labeled-corpus ratchet, pinned models |
+| Onboarding storm: imported history fires as live tasks, emails and miss alerts | Docket build mode (§8.4): triggers suppressed for the import batch, as-of-cutover evaluation, outbound effects off, past-due list instead of misses, reconciliation diff before apply |
+| Dataverse throttling makes onboarding slow or starves interactive use | Bulk messages in parallel with self-throttling; host chosen by measurement against targets (§15.1) |
+| Policy-store coupling with Signals and Billing | Reader isolation test; domain-scoped loaders; ontology owner review |
+| Liability | Audit trail, four-eyes options, reconciliation and a visible "may have been missed" view are what an excusable-neglect argument needs `[Research §6]` |
+| FTO: patents exist on rule-update notification and customisable client rules (v0.2 §14) | FTO review before building those features (not legal advice) |
+
+## 19. Answers to the skeleton's open questions (2026-11-18)
+
+- **OQ-1** (what is a "task"): an `sprk_event` with the Task event type, created by a rule from an Action. `sprk_todo` is a separate outcome (`CreateTodo`) for the Todo domain.
+- **OQ-2** (rules as data or code): data. A closed typed JSON schema; rule *types* and derived attributes are code.
+- **OQ-3** (trigger model): both. Event-triggered (a confirmed Action) and scheduled (miss, reminder and reconciliation sweeps, cycle materialization).
+- **OQ-4** (date calculation from jurisdiction rules): yes, for IP offices in R1. Court rules later, on the same engine.
+
+## Appendix A — Prior art in the codebase (from the skeleton, updated)
+
+| Existing | Where | Relevance |
+|---|---|---|
+| Ontology policy store + Signals evaluator | `Services/Signals/`, `docs/data-model/sprk_ruleset.md`, `sprk_procedure.md` | The store this design extends; the state-predicate strategy |
+| `TodoGenerationService` (5 hard-coded rules, `IScheduledJob`) | `Services/Workspace/TodoGenerationService.cs` | Candidate second domain; fit check in Phase 0 |
+| Event-sourced Todo defect | `projects/smart-todo-r5/notes/INBOUND-event-sourced-todo-generation-broken.md` | Behind `EnableEventSourcedGeneration=false`; resolve before moving those rules |
+| Deferred "full rule engine" | `projects/x-events-and-workflow-automation-r1/design.md` §7 | Earlier intent; §8 already said AI must not compute compliance-critical dates |
+| Intake pipeline (merged) | `Services/Intake/` | Harness registry, run record, approval |
+| Communication engine | `Services/Communication/Engine/` | Detectors and rungs for office-notice intake |
+| Decision Record | `Services/Signals/DecisionRecordWriter.cs` | Gate-decision record |
+| Notification spine | `Services/Notifications/OutboxService.cs` (ADR-047) | `Notify` outcome |
+| MCP server | `Api/Mcp/` | Read-only engine tools |
+| Legacy global IP rule set; Helios D365 platform | `C:\code_files\spaarke legal rules\`, `IPRulesEngine-*.bacpac`, `helios ip platform\` | Seed content and taxonomy (§12) |

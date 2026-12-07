@@ -94,6 +94,8 @@
 - [PCF ESLint CI](spaarke-pcf-client-quality-eslint-2026-06.md) — --legacy-peer-deps skipped eslint peer
 
 ## .NET / Azure hosting / messaging
+- [Rules engine MS platform + Ignite 2026](rules-engine-ms-platform-ignite-2026-12-07.md) — Dataverse rows + sweep, not Durable per deadline; DTS limits; AF durable ext GA
+- [Rules engine: AI+rules, representation, dates, IP data/MCP](rules-engine-ai-ipdata-research-2026-12-07.md) — typed JSON + flat date steps; no office MCP; anchor not chain
 - [Azure Monitor OTel log sampling](azure-monitor-otel-log-sampling-2026-10-27.md) — EnableTraceBasedLogsSampler=true drops logs
 - [.NET 8->10 migration](dotnet-8-to-10-migration-2026-08-10.md) — .NET 8 EOS 2026-11-10
 - [.NET 10 breaking-changes re-scrape](net10-breaking-changes-rescrape-2026-08-11.md) — no new entries
