@@ -3,7 +3,9 @@
 # spaarkeai-word-add-in-r1 task 158 part 2D: scripts/Repair-EmailDocumentFiling.ps1 drives the BFF's email-document filing manual run
 # (POST /api/admin/jobs/email-document-filing-alignment/runs, polled on the status route) and writes two report files. These tests
 # prove, with no live call (az and Invoke-RestMethod are mocked):
-#   1. the default run sends mode 'report'; -Apply sends mode 'apply' and only after the typed confirmation;
+#   1. the default run sends mode 'report'; -Apply sends mode 'apply' and only after the typed confirmation, which names the
+#      commit of the checkout the script sits in (git -C <its repo root> rev-parse HEAD, whatever the current directory); a copy
+#      outside a git checkout is refused, and -Apply from a script with local changes is refused (issue #3877);
 #   2. no Dataverse URL is ever called, and the script holds no Dataverse Web API address;
 #   3. afterId paging continues with the previous run's resumeAfter until passComplete; a failed listing is an error;
 #   4. the counts-only summary holds no GUID (and no name); the full report carries the ids, the counts and the columns.
@@ -71,17 +73,40 @@ BeforeAll {
         $global:RepairRunSeq = 0
     }
 
-    function script:Invoke-Script([hashtable] $Parameters) {
+    # Issue #3877: a throwaway git checkout holding a copy of the script (committed), or a copy outside any checkout.
+    function script:New-ScriptCopy([switch] $InACheckout) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) ('repair-email-repo-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $dir 'scripts') -Force | Out-Null
+        $copy = Join-Path $dir 'scripts/Repair-EmailDocumentFiling.ps1'
+        Copy-Item $script:Script $copy
+        if ($InACheckout) {
+            & git -C $dir init -q 2>&1 | Out-Null
+            & git -C $dir add -A 2>&1 | Out-Null
+            & git -C $dir -c user.name=pester -c user.email= -c commit.gpgsign=false commit -q -m 'fixture' 2>&1 | Out-Null
+            $script:CopyCommit = ([string](& git -C $dir rev-parse HEAD)).Trim()
+        }
+        $script:CopyDirs.Add($dir)
+        return $copy
+    }
+
+    function script:Invoke-Script([hashtable] $Parameters, [string] $Path = $script:Script) {
         $out = Join-Path ([IO.Path]::GetTempPath()) ('repair-email-' + [guid]::NewGuid().ToString('N'))
         $script:OutDir = $out
         $splat = @{ BffBaseUrl = $script:Base; BffApiClientId = 'fake-client-id'; OutputPath = $out }
         foreach ($k in $Parameters.Keys) { $splat[$k] = $Parameters[$k] }
-        $information = & $script:Script @splat 6>&1
+        $information = & $Path @splat 6>&1
         return $information
     }
 }
 
 Describe 'Repair-EmailDocumentFiling.ps1' {
+    BeforeAll {
+        $script:CopyDirs = New-Object System.Collections.Generic.List[string]
+        # A copy outside a checkout must find none above it either (the temp folder is under no repository; this makes sure).
+        $script:PriorCeiling = $env:GIT_CEILING_DIRECTORIES
+        $env:GIT_CEILING_DIRECTORIES = ([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    }
+
     BeforeEach {
         Mock Start-Sleep { }
         Mock Invoke-RestMethod {
@@ -99,6 +124,8 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
     AfterAll {
         Remove-Item function:global:az -ErrorAction SilentlyContinue
         Remove-Variable -Scope Global -Name RepairCalls, RepairQueue, RepairCurrent, RepairRunSeq -ErrorAction SilentlyContinue
+        $env:GIT_CEILING_DIRECTORIES = $script:PriorCeiling
+        foreach ($dir in $script:CopyDirs) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
     Context 'mode' {
@@ -115,25 +142,36 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             $global:RepairCalls | Where-Object { $_.Method -eq 'Get' } | ForEach-Object { $_.Uri | Should -Be "$($script:Base)/api/admin/jobs/email-document-filing-alignment/status" }
         }
 
-        It '-Apply sends mode apply once the exact typed confirmation is given' {
-            Initialize-Bff @(New-Result 'report' @() $null $true)
-            $real = [regex]::Match((Invoke-Script @{} | Out-String), 'blob SHA: ([0-9a-f]{40})').Groups[1].Value
-            $real | Should -Not -BeNullOrEmpty
+        It '-Apply sends mode apply once the exact typed confirmation is given, naming the checkout''s commit' {
+            $copy = New-ScriptCopy -InACheckout
             Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
 
-            Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($real.Substring(0, 12))" } | Out-Null
+            Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy | Out-Null
 
             $posts = @($global:RepairCalls | Where-Object Method -eq 'Post')
             $posts.Count | Should -Be 1
             ($posts[0].Body | ConvertFrom-Json).mode | Should -Be 'apply'
         }
 
+        It '-Apply confirmed with the blob SHA instead of the commit sends NOTHING' {
+            $copy = New-ScriptCopy -InACheckout
+            Initialize-Bff @(New-Result 'report' @() $null $true)
+            $blob = [regex]::Match((Invoke-Script @{} $copy | Out-String), 'blob SHA: ([0-9a-f]{40})').Groups[1].Value
+            $blob | Should -Not -BeNullOrEmpty
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($blob.Substring(0, 12))" } $copy } | Should -Throw '*not confirmed*'
+
+            $global:RepairCalls.Count | Should -Be 0
+        }
+
         It '-Apply without the typed confirmation sends NOTHING' {
+            $copy = New-ScriptCopy -InACheckout
             Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
             Mock Read-Host { 'yes' }
 
-            { Invoke-Script @{ Apply = $true } } | Should -Throw '*not confirmed*'
-            { Invoke-Script @{ Apply = $true; ConfirmApply = 'APPLY' } } | Should -Throw '*not confirmed*'
+            { Invoke-Script @{ Apply = $true } $copy } | Should -Throw '*not confirmed*'
+            { Invoke-Script @{ Apply = $true; ConfirmApply = 'APPLY' } $copy } | Should -Throw '*not confirmed*'
 
             $global:RepairCalls.Count | Should -Be 0
         }
@@ -144,6 +182,45 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             $text = (Invoke-Script @{} | Out-String)
 
             $text | Should -Match 'git blob SHA: [0-9a-f]{40}'
+        }
+    }
+
+    Context 'the checkout it runs from (issue #3877)' {
+        It 'reads the commit of the script''s own checkout, whatever the current directory' {
+            $copy = New-ScriptCopy -InACheckout
+            Initialize-Bff @(New-Result 'report' @() $null $true)
+            # The current directory is this repository (another commit): the copy's own checkout still decides.
+            Push-Location $PSScriptRoot
+            try { $text = (Invoke-Script @{} $copy | Out-String) } finally { Pop-Location }
+
+            $text | Should -Match "commit: $($script:CopyCommit)"
+            $script:CopyCommit | Should -Not -Be ([string](& git -C $PSScriptRoot rev-parse HEAD)).Trim()
+            $full = Get-ChildItem $script:OutDir -Filter '*-full.json' | Get-Content -Raw | ConvertFrom-Json
+            $full.scriptCommit | Should -Be $script:CopyCommit
+        }
+
+        It 'refuses, before any call, a copy that is in no git checkout: in report mode and with -Apply' {
+            $copy = New-ScriptCopy
+            Initialize-Bff @(New-Result 'report' @() $null $true)
+            # The current directory IS a checkout (this repository): it must not stand in for the script's own.
+            Push-Location $PSScriptRoot
+            try {
+                { Invoke-Script @{} $copy } | Should -Throw '*must be run from a git checkout of the deployed commit*'
+                { Invoke-Script @{ Apply = $true; ConfirmApply = 'APPLY 000000000000' } $copy } | Should -Throw '*must be run from a git checkout*'
+            } finally { Pop-Location }
+
+            $global:RepairCalls.Count | Should -Be 0
+        }
+
+        It 'refuses -Apply when the script has local changes against the commit, before any call' {
+            $copy = New-ScriptCopy -InACheckout
+            Add-Content -LiteralPath $copy -Value '# a local change'
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy } |
+                Should -Throw '*local changes*'
+
+            $global:RepairCalls.Count | Should -Be 0
         }
     }
 

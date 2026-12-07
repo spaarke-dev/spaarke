@@ -29,9 +29,16 @@
 
     SAFETY MODEL
       - Report is the DEFAULT: a run with neither -Apply nor anything else sends mode 'report' and writes nothing.
-      - -Apply sends mode 'apply' and needs a TYPED confirmation: -ConfirmApply "APPLY <script blob sha, first 12 characters>"
-        (the value printed at the start), or the same text typed at the prompt. The owner's Apply go is for an exact script
-        SHA, which the script prints first (git blob SHA of this file).
+      - RUN IT FROM A GIT CHECKOUT OF THE DEPLOYED COMMIT. The script identifies itself by the commit of the checkout it sits
+        in: `git -C <the script's repo root> rev-parse HEAD`, where the repo root is found from the script's own folder, so the
+        current directory does not matter. A copy of the script outside a git checkout is refused, in every mode, before any
+        call. It prints that commit (and its own git blob SHA) first.
+      - -Apply sends mode 'apply' and needs a TYPED confirmation: -ConfirmApply "APPLY <commit, first 12 characters>" (the
+        commit printed at the start), or the same text typed at the prompt. The owner's Apply go is for that exact commit.
+        -Apply is refused when the script has local changes against that commit (the commit would not name the script that
+        runs).
+      - The BFF's manual run writes only when EmailDocumentFilingAlignment:WritesEnabled is exactly true on the app (absent
+        or unparsable = off); otherwise -Apply is answered 409 writes_disabled.
       - Idempotent and resumable: every step is keyed on observed state in the BFF; a re-run changes nothing already done.
       - A run that could not list the communications, or a pass that stops making progress, is an error, never "complete".
 
@@ -47,7 +54,7 @@
     Write. Needs the typed confirmation (see -ConfirmApply).
 
 .PARAMETER ConfirmApply
-    The typed confirmation for -Apply: "APPLY <first 12 characters of the script's blob SHA>". Without it the script asks.
+    The typed confirmation for -Apply: "APPLY <first 12 characters of the checkout's commit>". Without it the script asks.
 
 .PARAMETER OutputPath
     Where the two report files go (default .\email-document-filing-<timestamp>).
@@ -63,6 +70,7 @@
         -Apply -ConfirmApply "APPLY 0123456789ab"
 
 .NOTES
+    Must be run from a git checkout of the deployed commit (issue #3877); see SAFETY MODEL.
     Task note: projects/spaarkeai-word-add-in-r1/notes/158-notes.md. Live runs are manual gates (the main session runs them).
     The job runs on the App Service instance that serves the request; run it against a single-instance app (dev).
 #>
@@ -89,22 +97,32 @@ $SummaryColumns = 'sprk_matter', 'sprk_project', 'sprk_workassignment', 'sprk_in
     'sprk_relatedworkassignment', 'sprk_relatedinvoice', 'sprk_relatedevent', 'sprk_relatedorganization', 'sprk_relatedcontact',
     'sprk_relatedservicerequest'
 
-function Get-ScriptBlobSha {
-    # The git blob SHA of this file, which is what a commit and the owner's Apply go name. git applies the repository's line-ending
-    # rules; without git, the SHA of the file with CRLF read as LF.
-    $sha = $null
+function Get-ScriptRepoRoot {
+    # The root of the git checkout this script sits in, found from the script's own folder (never the current directory).
+    # No checkout: refused, so the commit printed and confirmed always names the script that runs (issue #3877).
+    $root = $null
     try {
-        $out = & git hash-object $PSCommandPath 2>$null
-        if ($LASTEXITCODE -eq 0 -and $out -match '^[0-9a-f]{40}$') { $sha = $out }
-    } catch { $sha = $null }
-    if (-not $sha) {
-        $text = [IO.File]::ReadAllText($PSCommandPath).Replace("`r`n", "`n")
-        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
-        $header = [Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)`0")
-        $sha1 = [Security.Cryptography.SHA1]::Create()
-        $sha = ([BitConverter]::ToString($sha1.ComputeHash([byte[]]($header + $bytes))) -replace '-', '').ToLowerInvariant()
+        $out = & git -C $PSScriptRoot rev-parse --show-toplevel 2>$null
+        if ($LASTEXITCODE -eq 0 -and $out) { $root = ([string]$out).Trim() }
+    } catch { $root = $null }
+    if (-not $root) {
+        throw "Repair-EmailDocumentFiling.ps1 must be run from a git checkout of the deployed commit; no git repository was found at '$PSScriptRoot' (or git is not installed). Nothing was sent."
     }
-    return $sha
+    return $root
+}
+
+function Get-ScriptIdentity([string] $Root) {
+    # The checkout's commit (what the owner's Apply go names), this file's git blob SHA, and whether this file differs from
+    # that commit. Every git call names the repo root, so the current directory does not matter.
+    $commit = ([string](& git -C $Root rev-parse HEAD 2>$null)).Trim()
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') {
+        throw "The checkout at '$Root' has no commit (git rev-parse HEAD failed). Run from a checkout of the deployed commit. Nothing was sent."
+    }
+    $blob = ([string](& git -C $Root hash-object $PSCommandPath 2>$null)).Trim()
+    if ($LASTEXITCODE -ne 0 -or $blob -notmatch '^[0-9a-f]{40}$') { $blob = $null }
+    $changes = & git -C $Root status --porcelain -- $PSCommandPath 2>$null
+    $modified = ($LASTEXITCODE -ne 0) -or [bool]$changes
+    return [pscustomobject]@{ Commit = $commit; BlobSha = $blob; Modified = $modified }
 }
 
 function Get-BffToken {
@@ -231,12 +249,13 @@ function Merge-Runs($Runs) {
     return $m
 }
 
-function New-FullReport($M, [string] $Sha) {
+function New-FullReport($M, [string] $Sha, [string] $Commit) {
     $perOutcome = [ordered]@{}
     foreach ($o in $Outcomes) { $perOutcome[$o] = $M.backfill[$o] }
     $written = @($M.columnsWritten | Sort-Object) + @('ownerid', 'sprk_accesspermission') | Select-Object -Unique
     return [ordered]@{
         mode = $mode
+        scriptCommit = $Commit
         scriptBlobSha = $Sha
         runs = $M.runs
         communicationsExamined = $M.examined
@@ -333,12 +352,17 @@ function New-Summary($M) {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------
-$sha = Get-ScriptBlobSha
-Write-Host "Repair-EmailDocumentFiling.ps1 git blob SHA: $sha"
+$identity = Get-ScriptIdentity (Get-ScriptRepoRoot)
+$sha = $identity.BlobSha
+Write-Host "Repair-EmailDocumentFiling.ps1 commit: $($identity.Commit)"
+Write-Host "Repair-EmailDocumentFiling.ps1 git blob SHA: $sha$(if ($identity.Modified) { ' (the script has local changes against that commit)' })"
 Write-Host "Mode: $mode"
 
 if ($Apply) {
-    $expected = "APPLY $($sha.Substring(0, 12))"
+    if ($identity.Modified) {
+        throw "Apply refused: the script has local changes against commit $($identity.Commit), so that commit does not name it. Run from a clean checkout of the deployed commit. Nothing was sent."
+    }
+    $expected = "APPLY $($identity.Commit.Substring(0, 12))"
     $typed = if ($ConfirmApply) { $ConfirmApply } else { Read-Host "Apply WRITES to the documents of existing email communications. Type '$expected' to continue" }
     if ($typed -cne $expected) { throw "Apply was not confirmed (expected exactly '$expected'). Nothing was sent." }
 }
@@ -367,7 +391,7 @@ $merged = Merge-Runs $runs
 $stamp = '{0:yyyyMMdd-HHmmss}' -f (Get-Date)
 $fullPath = Join-Path $OutputPath "email-document-filing-$mode-$stamp-full.json"
 $summaryPath = Join-Path $OutputPath "email-document-filing-$mode-$stamp-summary.md"
-(New-FullReport $merged $sha) | ConvertTo-Json -Depth 12 | Out-File -FilePath $fullPath -Encoding utf8
+(New-FullReport $merged $sha $identity.Commit) | ConvertTo-Json -Depth 12 | Out-File -FilePath $fullPath -Encoding utf8
 (New-Summary $merged) | Out-File -FilePath $summaryPath -Encoding utf8
 
 Write-Host ''
