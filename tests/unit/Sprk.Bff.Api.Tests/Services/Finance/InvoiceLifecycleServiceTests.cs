@@ -670,6 +670,12 @@ public sealed class InvoiceLifecycleServiceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(_records.Object);
+        // Task 199: the lifecycle refreshes the parents' finance rollup after Approved -> Cancelled, so it resolves FinanceRollupService,
+        // which reads through IDataverseService and records through DecisionRecordWriter (the host's Dataverse and Signals modules,
+        // outside AddFinanceModule; no flag gates either).
+        services.AddSingleton(Mock.Of<IDataverseService>());
+        services.AddSingleton(new Sprk.Bff.Api.Tests.Services.Signals.DecisionRecordWriterTests.Harness().Writer);
+        services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>());
         services.AddFinanceModule(configuration);
 
         using var provider = services.BuildServiceProvider();

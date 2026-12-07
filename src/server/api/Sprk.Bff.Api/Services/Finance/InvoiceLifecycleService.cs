@@ -341,13 +341,24 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
         IFieldMappingDataverseService records,
         ILogger<InvoiceLifecycleService> logger,
         JobSubmissionService? jobs = null,
-        IGenericEntityService? entities = null)
+        IGenericEntityService? entities = null,
+        FinanceRollupService? rollup = null)
     {
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _jobs = jobs;
         _entities = entities;
+        RefreshInvoiceParents = rollup is null ? null : rollup.RefreshInvoiceParentsAsync;
     }
+
+    /// <summary>
+    /// Ebilling-r1 task 199 (EB-D-274): <see cref="FinanceRollupService.RefreshInvoiceParentsAsync"/>, run after a committed Approved to
+    /// Cancelled move, the one <see cref="TransitionAsync"/> move that takes an invoice out of counted spend (In Review to Approved counts
+    /// only once the approve record exists, so <see cref="InvoiceApprovalService"/> refreshes after that; Approved to Sent to AP and Sent to AP
+    /// to Paid stay counted; the moves out of In Review were never counted). Null (no rollup registered, or a test host): no refresh. Best
+    /// effort inside; a test sets its own.
+    /// </summary>
+    internal Func<Guid, CancellationToken, Task>? RefreshInvoiceParents { get; init; }
 
     /// <summary>082c-2: whether <see cref="InvoiceReviewDetail.Column"/> exists (the process-wide probe; a test sets its own).</summary>
     internal ReviewDetailColumnProbe ReviewDetailProbe { get; init; } = ReviewDetailColumnProbe.Shared;
@@ -572,6 +583,14 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
 
             _logger.LogInformation("Invoice {InvoiceId} moved {From} to {Target} (version {Version})", invoiceId, current, target, version);
             await EnqueueIndexAsync(invoiceId, version).ConfigureAwait(false);
+
+            // Task 199 (EB-D-274): the status write above has committed, so the rollup's read no longer counts this invoice. Best effort: the
+            // refresh logs its own faults, so the move's result is the same either way; the caller's cancellation propagates.
+            if (current == InvoiceLifecycleStatus.Approved && target == InvoiceLifecycleStatus.Cancelled && RefreshInvoiceParents is { } refresh)
+            {
+                await refresh(invoiceId, ct).ConfigureAwait(false);
+            }
+
             return InvoiceTransitionResult.Moved(current, target);
         }
 
