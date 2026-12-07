@@ -60,7 +60,7 @@ Describe 'Repair-EmailDocumentFiling.ps1: unconfirmed statuses (ruling 1)' {
     }
 
     AfterAll {
-        Remove-Item function:global:az -ErrorAction SilentlyContinue
+        Remove-Item -Path Function:\az -ErrorAction SilentlyContinue # (function:global:az does not remove it)
         Remove-Variable -Scope Global -Name UnconfirmedQueue, UnconfirmedCurrent -ErrorAction SilentlyContinue
     }
 

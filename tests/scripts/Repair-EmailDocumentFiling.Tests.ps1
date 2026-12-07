@@ -140,7 +140,7 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
     }
 
     AfterAll {
-        Remove-Item function:global:az -ErrorAction SilentlyContinue
+        Remove-Item -Path Function:\az -ErrorAction SilentlyContinue # (function:global:az does not remove it)
         Remove-Variable -Scope Global -Name RepairCalls, RepairQueue, RepairCurrent, RepairRunSeq -ErrorAction SilentlyContinue
         $env:GIT_CEILING_DIRECTORIES = $script:PriorCeiling
         # (function:global:git does not remove a global function from this scope; the Function: drive path does.)
