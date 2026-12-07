@@ -4575,8 +4575,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ApplyContentOwner(attachmentDoc, copyOwner);
 
                 // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
-                // its filing, owner and Access Permission in this one create. A secure copy's own record link is never overwritten
-                // (a different record in the same column leaves it unfiled and marked: condition 5).
+                // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
+                // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
                 var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, filedCommunication, requestedBy, ct))
                     .DocumentId;
 

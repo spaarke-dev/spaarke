@@ -138,6 +138,45 @@ public partial class OutboundAttachmentArchiveTests
             entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(secureMatter, "filed where the question was asked");
     }
 
+    // ── round 5b item 1 (owner ruling 2026-10-06, option A): a secure source's copy keeps its own secure placement ───────
+
+    [Fact]
+    public async Task ResolvedSend_TheCopyOfASecureSource_KeepsOnlyItsSecureRecord_AndIsNotFiledLikeTheEmail()
+    {
+        // The email is Resolved on an ordinary matter (sprk_matter); the attachment's source is filed to a SECURE project
+        // (sprk_project). The copy goes to the project's container carrying the project, and nothing of the email's filing is
+        // added to it: it is as protected as its source (before round 5b it was filed to both, and so filed on its own for good).
+        var secureProject = Guid.NewGuid();
+        var source = Doc("drive-secure-p1", "item-plan", "privileged-plan.docx");
+        var h = await BuildAsync([source], (world, _) =>
+        {
+            world.Rows[("sprk_project", secureProject)] = new Entity("sprk_project", secureProject)
+            {
+                ["sprk_issecure"] = true,
+                ["sprk_containerid"] = "drive-secure-p1",
+                ["owningbusinessunit"] = new EntityReference("businessunit", TestRecordContainerResolver.PointerWorldRootBusinessUnit),
+            };
+            world.SecureClaims["drive-secure-p1"] = ("sprk_project", secureProject);
+            var row = TestRecordContainerResolver.DocumentPointerWorld.Document(source.Id);
+            row["sprk_project"] = new EntityReference("sprk_project", secureProject);
+            world.Rows[("sprk_document", source.Id)] = row;
+        });
+
+        var response = await h.Sut.SendAsync(Filed(Request(SendMode.SharedMailbox, source)));
+
+        response.ArchivedDocumentId.Should().NotBeNull("(warning: {0})", response.ArchivalWarning);
+        var copy = h.ArchivedAttachments.Should().ContainSingle().Subject.Entity;
+        copy.GetAttributeValue<string>("sprk_graphdriveid").Should().Be("drive-secure-p1", "in its source's secure container");
+        copy.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(secureProject, "the source's secure record");
+        copy.GetAttributeValue<EntityReference>("sprk_matter").Should().BeNull("never the email's matter");
+        copy.Attributes.Keys.Should().NotContain(k => k.StartsWith("sprk_related", StringComparison.Ordinal) && k != "sprk_relatedcommunication");
+        DocumentQuestions(h).Should().NotContain(c => c.Parents.Any(p => p.RecordId == FiledMatterId) && c.Parents.Any(p => p.RecordId == secureProject),
+            "the copy is never asked about with the email's filing staged on it");
+        h.ArchivedEmls.Should().ContainSingle().Which.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id
+            .Should().Be(FiledMatterId, "the email's own .eml is still filed like it");
+        h.DocumentUpdates.Should().BeEmpty();
+    }
+
     // ── an internal-only C: its documents stay hidden on the external lists (1 hop, derived) ─────────────────────────────
 
     [Fact]

@@ -26,6 +26,11 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>Filing could not be decided (uac-r2 condition 5): the document was created unfiled, as before, and an
         /// "unfiled at create" entry was put in C's retry marker.</summary>
         CreatedUnfiled,
+
+        /// <summary>Task 158 round 5b (owner ruling 2026-10-06, outbound archive option A): the row already held a record link
+        /// outside C's filing (the copy of a secure source, carrying the source's secure record). It is as protected as its source
+        /// and was created exactly as the caller built it: no filing of C, no entry, no Error.</summary>
+        LeftAsBuilt,
     }
 
     /// <summary>What <see cref="CreateFiling.CreateAsync"/> created and how.</summary>
@@ -40,9 +45,10 @@ public sealed partial class EmailDocumentFilingMirror
     /// condition 3) and the Access Permission the shared new-document decision gives it
     /// (<see cref="CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync"/>; condition 4), all in the ONE create call
     /// (condition 2). Not Resolved, not an email, an invoice-submission document or a document the classifier does not call an
-    /// email document of C: nothing of C's filing is written (condition 6). When filing cannot be decided (an owner refused or not
-    /// read, a secure placement refused, an Access Permission not decided, a read fault, a staged column already naming another
-    /// record): the document is created unfiled exactly as the caller built it, C's retry marker gets an "unfiled at create" entry
+    /// email document of C: nothing of C's filing is written (condition 6). A row that already holds a record link outside C's
+    /// filing (a secure source's copy) is created as built (<see cref="CreateFilingOutcome.LeftAsBuilt"/>, round 5b). When filing
+    /// cannot be decided (an owner refused or not read, a secure placement refused, an Access Permission not decided, a read
+    /// fault, a staged column already naming another of C's records): the document is created unfiled exactly as the caller built it, C's retry marker gets an "unfiled at create" entry
     /// bound to C's filing then (<see cref="BindingOf"/>; Q1 limits 1-2, this class alone writes one), and an Error naming the
     /// ids and a reason code is logged (condition 5). It never throws for any of that: only the caller's own create can throw.
     /// </summary>
@@ -105,6 +111,8 @@ public sealed partial class EmailDocumentFilingMirror
         {
             internal static Plan NotConfirmed { get; } = new(CreateFilingOutcome.NotConfirmed, null, new Dictionary<string, object>(), null);
 
+            internal static Plan LeftAsBuilt { get; } = new(CreateFilingOutcome.LeftAsBuilt, null, new Dictionary<string, object>(), null);
+
             internal static Plan Undecided(string reason) =>
                 new(CreateFilingOutcome.CreatedUnfiled, reason, new Dictionary<string, object>(), null);
         }
@@ -146,6 +154,14 @@ public sealed partial class EmailDocumentFilingMirror
                 Apply(document, plan);
 
             var documentId = await _appOnly.CreateAsync(document, ct).ConfigureAwait(false);
+            if (plan.Outcome == CreateFilingOutcome.LeftAsBuilt)
+            {
+                _logger.LogInformation(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} already held a record link "
+                    + "outside the communication's filing; it was created as built, not filed like the communication.",
+                    documentId, communicationId);
+            }
+
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
 
@@ -191,6 +207,16 @@ public sealed partial class EmailDocumentFilingMirror
             // Hand-linked documents never follow (owner 2026-12-06): THE classifier decides, as for the mirror and the backfill.
             if (EmailDocumentClassifier.Classify([document], communicationId)[document.Id] == EmailDocumentClass.LinkedOnly)
                 return Plan.NotConfirmed;
+
+            // Owner ruling 2026-10-06 (outbound archive option A): a row that already holds a filing link (any of them, as the
+            // mirror reads them: FiledRecordsOf) to a record outside C's filing is the copy of a secure source, carrying that
+            // source's secure record. It is as protected as the source and goes to the source's placement only: C's filing is
+            // never added to it (it would then follow C as filed on its own) and it is no undecided filing either.
+            var ofC = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All)
+                .Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id))
+                .ToHashSet();
+            if (FiledRecordsOf(document).Any(r => !ofC.Contains(r)))
+                return Plan.LeftAsBuilt;
 
             var staged = new Entity(document.LogicalName, document.Id);
             foreach (var attribute in document.Attributes)

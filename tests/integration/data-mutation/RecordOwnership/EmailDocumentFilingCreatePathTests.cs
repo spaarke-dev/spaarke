@@ -14,6 +14,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -163,6 +164,83 @@ public sealed class EmailDocumentFilingCreatePathTests
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed);
         creates.Single().Attributes.Keys.Should().BeEquivalentTo(NewAttachmentRow().Attributes.Keys, "nothing is written");
         world.MarkerWrites.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Round 5b item 1 (owner ruling 2026-10-06, outbound archive option A; uac-r2's twins): the copy of a SECURE source is left
+    // as built — it keeps the source's secure placement only, and a later re-file of C leaves it there
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
+
+    /// <summary>An outbound attachment copy of a secure source, as the send builds it: <see cref="NewAttachmentRow"/> plus the
+    /// source's secure record link (CommunicationService.SecureCopyOwnershipOf stages it before the create).</summary>
+    private static Entity SecureSourceCopyRow(string column, EntityReference secureRecord)
+    {
+        var row = NewAttachmentRow();
+        row[column] = secureRecord;
+        return row;
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matter")] // C's primary is a matter too: the same column
+    [InlineData("sprk_project", "sprk_project")] // C's project is in sprk_relatedproject, the copy's in sprk_project: another column
+    public async Task MustNotFire_ACopyOfASecureSource_IsLeftAsBuilt_NotFiledLikeC_NotMarked_AndAReFileOfCLeavesItOnItsSecureRecord(
+        string column, string table)
+    {
+        var world = World();
+        var log = world.MirrorLog;
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        var secure = new EntityReference(table, table == "sprk_matter" ? SecureMatter : SecureProject);
+        var built = SecureSourceCopyRow(column, secure);
+        var builtKeys = built.Attributes.Keys.ToList();
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(built, CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.LeftAsBuilt);
+        result.ReasonCode.Should().BeNull();
+        var created = creates.Should().ContainSingle().Subject;
+        created.Attributes.Keys.Should().BeEquivalentTo(builtKeys, "nothing of C's filing, owner or Access Permission is added");
+        Held(created, column).Should().Be(secure.Id, "the source's secure record only");
+        world.MarkerWrites.Should().BeEmpty("no \"unfiled at create\" entry: it is not undecided");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error, "no false \"created unfiled\" Error");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Information
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()));
+
+        // C is re-filed afterwards: the copy is filed on its own (its secure record is none of C's), so it stays where it is.
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "the re-file never writes the copy");
+        Held(world.Row(NewAttachment), column).Should().Be(secure.Id, "still on its secure record");
+        foreach (var other in EmailDocumentFilingMap.OwnedColumns.Where(c => c != column))
+            Held(world.Row(NewAttachment), other).Should().BeNull($"{other}: never C's old or new record");
+        world.DocumentWrites.Should().NotContain(w => w.Id == NewAttachment);
+    }
+
+    [Fact]
+    public async Task MustFire_ACopyOfANonSecureSource_IsFiledLikeC_AndFollowsAReFileOfC()
+    {
+        // The twin: a non-secure source's copy carries no record link of its own (option A: it goes where C's content goes), so
+        // it is created filed like C and follows C's next re-file.
+        var world = World();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        Held(creates.Single(), "sprk_matter").Should().Be(OldMatter);
+        Held(creates.Single(), "sprk_relatedproject").Should().Be(Project);
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(NewMatter, "it follows C");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
