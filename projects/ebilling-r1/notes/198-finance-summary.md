@@ -184,4 +184,26 @@ budget: spend 0); `GetSummary_NothingCountedAndNoBudget_ReturnsNoData` kept; `Ge
 the round 1 service and tool, the budget-only, budget-and-uncounted and velocity-label tests fail; the rest pass. The workflow test passes
 before and after (the workflow needed no change).
 
-`ActiveSignals` and its tool text are unchanged (owner decision pending).
+`ActiveSignals` and its tool text were left for a separate decision (EB-D-277, below).
+
+## Owner decision 2026-12-07 (EB-D-277): spend alerts are not available here
+
+The owner chose "not available" for spend and budget alerts in task 198. Task 201 will add a real read of a matter's open finance Threshold
+Signals (option 2 under "ActiveSignals: escalation" above). Until then:
+
+- `FinanceSummaryService` keeps `ActiveSignals` as an empty list; the DTO shape and the REST body are unchanged.
+- `GetMatterFinanceTool`:
+  - The description no longer promises "the active spend signals (budget exceeded, budget warning, velocity spike)"; it says "Spend and
+    budget alerts are not included in this answer."
+  - The text line "Active spend signals: N" becomes "Spend and budget alerts: not available here." whenever the list is empty (always,
+    today). A non-empty list keeps the existing "Active spend signals: N" line, so task 201 needs no text change to start listing.
+  - `structuredContent.activeSignals` stays as it is (an empty array).
+- `MatterSummaryWorkflow.BuildFinance` passed the empty list to the narrator as `"activeSignals": []`, which a model reads as "no alerts". It
+  now passes nothing (null, omitted from the operand) when the list is empty, so the narrator says nothing about alerts. A non-empty list
+  is passed as before.
+
+Tests: `GetSummary_OverBudgetWithNoSignalRead_NeverSaysZeroAlerts` (real service, over budget: the tool says alerts are not available and
+never "0"; the workflow passes no alert list); `BuildFinance_OverBudgetWithNoSignals_PassesNoAlertListToTheNarrator`; the zero-spend
+workflow test also checks no `activeSignals`; the tool's tools/list test pins the description; the budget-sentence theory (empty list, incl.
+the over-budget row) pins "not available here"; the 300-signal contract test pins that a non-empty list keeps "Active spend signals: 300".
+Against the round 2 tool and workflow, 8 of these fail (the 300-signal pin passes there too).
