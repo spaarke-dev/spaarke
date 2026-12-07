@@ -378,10 +378,10 @@ public class FinanceRollupService
             ct,
             (columns, token) => ReadStoredAsync(parentEntityName, parentId, columns, token));
 
+        // ADR-015: ids and counts only, never spend (task 198).
         _logger.LogInformation(
-            "Finance rollup complete for {Entity} {EntityId}: " +
-            "TotalSpend={TotalSpend:C}, Invoices={InvoiceCount}, Budget={Budget:C}, Utilization={Utilization:F1}%",
-            parentEntityName, parentId, totalSpend, invoiceCount, totalBudget, utilization);
+            "Finance rollup complete for {Entity} {EntityId}: Invoices={InvoiceCount}",
+            parentEntityName, parentId, invoiceCount);
 
         return new RecalculateFinanceResponse
         {

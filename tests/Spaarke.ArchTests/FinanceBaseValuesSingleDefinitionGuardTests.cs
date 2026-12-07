@@ -89,6 +89,49 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         Assert.DoesNotContain("sprk_spendsignal", code, StringComparison.Ordinal);
     }
 
+    // ebilling-r1 task 198 (ADR-015, NFR-05): finance logs carry ids and counts only, never a spend amount. A message-template placeholder that
+    // names a spend, budget or remaining-budget amount is the leak (five such sites were found and removed in task 198). Scope: the BFF's
+    // Services/Finance/** and Api/Finance/**. Comment lines are ignored. Enforced by: this source scan (CI and the Stop hook).
+    private static readonly Regex SpendAmountPlaceholder = new(@"\{(TotalSpend|Budget:C|BudgetAmount|RemainingBudget|CurrentSpend)", RegexOptions.Compiled);
+
+    internal static IReadOnlyList<string> FilesLoggingASpendAmount(IEnumerable<(string Path, string Code)> sources) =>
+        sources.Where(s => SpendAmountPlaceholder.IsMatch(StripComments(s.Code))).Select(s => s.Path).OrderBy(p => p, StringComparer.Ordinal).ToList();
+
+    private static IEnumerable<(string Path, string Code)> FinanceLogScanScope()
+    {
+        var bff = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
+        var roots = new[] { Path.Combine(bff, "Services", "Finance"), Path.Combine(bff, "Api", "Finance") };
+        return SourceScan.ServerSourceFiles()
+            .Where(f => roots.Any(r => f.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            .Select(f => (RelativeToBff(f), File.ReadAllText(f)));
+    }
+
+    [Fact(DisplayName = "ebilling-r1 198 (ADR-015): no finance log template names a spend, budget or remaining-budget amount")]
+    public void NoFinanceLogTemplate_NamesASpendAmount()
+    {
+        var scope = FinanceLogScanScope().ToList();
+        Assert.NotEmpty(scope);
+        var found = FilesLoggingASpendAmount(scope);
+        Assert.True(found.Count == 0,
+            "logs a spend amount (ADR-015: ids and counts only; drop the {TotalSpend / {Budget:C / {BudgetAmount / {RemainingBudget / {CurrentSpend placeholder and its argument): "
+            + string.Join(", ", found));
+    }
+
+    [Fact(DisplayName = "ebilling-r1 198 control: the spend-log scan fires on an amount placeholder and stays quiet on ids, counts and comments")]
+    public void TheSpendLogScan_FiresOnAnAmount_AndStaysQuietOnIdsCountsAndComments()
+    {
+        var found = FilesLoggingASpendAmount(new[]
+        {
+            ("Services/Finance/A.cs", "_logger.LogInformation(\"Done {EntityId}: TotalSpend={TotalSpend:C}\", id, total);"),
+            ("Services/Finance/B.cs", "_logger.LogDebug(\"Budget {BudgetAmount:C}\", budget);"),
+            ("Api/Finance/C.cs", "logger.LogInformation(\"Summary {MatterId}, CurrentSpend={CurrentSpend:C}\", id, spend);"),
+            ("Services/Finance/D.cs", "_logger.LogInformation(\"Done {EntityId}: Invoices={InvoiceCount}, Budgets={BudgetCount}\", id, n, m);"),
+            ("Services/Finance/E.cs", "// once logged {TotalSpend:C}; removed in task 198\nvar budget = totals.TotalBudget;"),
+        });
+
+        Assert.Equal(new[] { "Api/Finance/C.cs", "Services/Finance/A.cs", "Services/Finance/B.cs" }, found);
+    }
+
     // ebilling-r1 D-130 (ontology-r1 review): widened from the three named consumers to ALL of src/server/**. A new reader that names an
     // invoice amount column can be a second copy of the spend rule (and drift back to the billed total). The files below already name a
     // column and are NOT spend sums (reasons from projects/ebilling-r1/notes/049-spend-approved-total.md "Paths left alone"); FinanceBaseValues

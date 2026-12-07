@@ -80,6 +80,12 @@ The summary logs the matter id and counts (counted invoices, signals, recent inv
 `FinanceEndpoints.GetFinanceSummary` logged `CurrentSpend` (with `:C`); it now logs ids and counts only, since the summary now carries real
 spend. Contract test `Summary_Reader_Gets200_AndNoLogLineCarriesTheSpend` pins it.
 
+Five more log sites wrote spend amounts: `FinanceRollupEndpoints.cs` (TotalSpend, utilization), `FinanceRollupService.cs` (TotalSpend, Budget,
+utilization) and `FinancialCalculationToolHandler.cs` (TotalSpend, Budget, RemainingBudget; TotalSpend; BudgetAmount). Found in passing; fixed in
+scope. They now log entity ids, invoice counts, budget-record counts and duration only. ArchTest `NoFinanceLogTemplate_NamesASpendAmount` fails on
+any `{TotalSpend`, `{Budget:C`, `{BudgetAmount`, `{RemainingBudget` or `{CurrentSpend` placeholder in `Services/Finance/**` and `Api/Finance/**`
+(non-comment lines); it fired on the three old files and passes on the fix; a control test proves it fires and stays quiet.
+
 ## Tests
 
 | Test | Case |
