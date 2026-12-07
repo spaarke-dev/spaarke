@@ -1075,10 +1075,10 @@
             <Description description="Id of the record the run is about (GUID) (FR-13)." languagecode="1033" />
           </Descriptions>
         </attribute>
-        <attribute PhysicalName="sprk_reviewid">
+        <attribute PhysicalName="sprk_reviewref">
           <Type>nvarchar</Type>
-          <Name>sprk_reviewid</Name>
-          <LogicalName>sprk_reviewid</LogicalName>
+          <Name>sprk_reviewref</Name>
+          <LogicalName>sprk_reviewref</LogicalName>
           <RequiredLevel>none</RequiredLevel>
           <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
           <ImeMode>auto</ImeMode>
@@ -1109,7 +1109,7 @@
           <MaxLength>100</MaxLength>
           <Length>200</Length>
           <displaynames>
-            <displayname description="Review Id" languagecode="1033" />
+            <displayname description="Review Reference" languagecode="1033" />
           </displaynames>
           <Descriptions>
             <Description description="The server-issued review id returned with a contract review result. A reply is a Spaarke review only with a valid id (FR-06)." languagecode="1033" />

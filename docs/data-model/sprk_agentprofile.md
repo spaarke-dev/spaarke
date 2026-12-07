@@ -49,11 +49,11 @@ The shape of the JSON bodies is owned by the BFF compiler (the profile tasks), n
 | `sprk_profileversion` | Lookup -> `sprk_agentprofileversion` (delete **Restrict**) | The profile version the run used. Restrict: a version a run names cannot be deleted (provenance). Relationship `sprk_agentprofileversion_playbookrun_profileversion`. Empty when the run used no profile. Note: `sprk_userprofile` also has a `sprk_profileversion` (a whole number, the questionnaire schema version); the two are on different tables and unrelated. |
 | `sprk_gatedecision` | Text (100) | What the one confirmation gate decided: the `GateOutcome` name (`Execute`, `ExecuteWithUndo`, `ConfirmDialog`, `Elicit`, `HonestBlock`). Empty when no gated step ran. Text rather than a choice so a new outcome needs no schema change. |
 | `sprk_routecode` | Text (50) | The server-issued route code, derived from the run id and checked by lookup (FR-13). Filterable. |
-| `sprk_reviewid` | Text (100) | The server-issued review id returned with a contract review result (FR-06). Filterable. |
+| `sprk_reviewref` | Text (100) | The server-issued review id returned with a contract review result (FR-06). Filterable. Named `-ref`, not `-id`, because it is text, not a lookup (mcp-r2, 2026-12-07). |
 | `sprk_conversationhash` | Text (128) | Keyed hash of `X-Microsoft-AI-ConversationId`. The raw value is never stored (NFR-02). |
 | `sprk_agenthash` | Text (128) | Keyed hash of `X-Microsoft-AI-AgentId`. Empty when the caller sent none (Cowork). The raw value is never stored (NFR-02). |
 
-The names are the ones proposed in the task. They are **proposed to the successor of spaarkeai-mcp-bff-api-r2 (the owner of `sprk_playbookrun` columns)** and are not final until that owner confirms (project CLAUDE.md section 4). A git search on master and the active branches on 2026-12-06 found no other use of these names on `sprk_playbookrun`.
+**Confirmed by spaarkeai-mcp-bff-api-r2 (the owner of `sprk_playbookrun` columns), 2026-12-07**, with the review column named `sprk_reviewref`. No collision with existing run or node columns. New writes go through `PlaybookRunRecordStore` only (written on the run's own path; a write failure is logged with an outcome code and never fails the run; no worker). Creating the columns on DEV needs the owner's go (task 040).
 
 ## Agreement types and the practice map
 

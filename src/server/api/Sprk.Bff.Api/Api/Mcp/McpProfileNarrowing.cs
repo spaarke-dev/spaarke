@@ -79,7 +79,9 @@ internal static class McpProfileNarrowing
         var narrowed = Narrow(tools, governed, access);
         if (!access.IsResolved)
         {
-            logger?.LogInformation(
+            // Debug, not Information: this fires on every request of every caller without a profile (mcp-r2 review, 2026-12-07).
+            // The exception path above stays Warning.
+            logger?.LogDebug(
                 "MCP profile narrowing: {Hidden} profile-governed tool(s) hidden, caller refused with {RefusalCode}. Correlation {CorrelationId}.",
                 governed.Count, access.RefusalCode, http.TraceIdentifier);
         }
