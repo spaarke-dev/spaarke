@@ -352,7 +352,8 @@ public static class FinanceModule
         // Scoped: composes financial summary for a matter from multiple sources
         // Sources (ebilling-r1 task 198, ISS-063 #3832): the counted invoices from FinanceBaseValues.ReadCountedInvoicesAsync (D-103
         // statuses with the approve record, EB-D-208), the budget sum and the spend/velocity formulas of FinanceRollupService, so the
-        // figures equal the rollup's; recent invoices (last 5). Active signals: always empty (no writer; owner decision pending).
+        // figures equal the rollup's; recent invoices (last 5). A budget with no counted invoice gives spend 0 (EB-D-275). Active signals:
+        // always empty; spend alerts are "not available here" until task 201 reads them as the caller (EB-D-277).
         // sprk_spendsnapshot and sprk_spendsignal are no longer read. Takes BillingDecisionRecorder (writer id) and TimeProvider,
         // both already registered.
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)

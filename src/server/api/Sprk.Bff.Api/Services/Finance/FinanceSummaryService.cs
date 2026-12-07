@@ -43,7 +43,8 @@ public interface IFinanceSummaryService
 /// - Budget: <see cref="FinanceRollupService.QueryBudgetAsync"/> (the sum of the matter's budgets), the rollup's own read. Variance is
 ///   budget minus counted spend; with no Budget row it is 0, so a consumer reads "no budget recorded", not "over budget" (review F1).
 /// - Active signals: always empty. The retired <c>sprk_spendsignal</c> table has no writer (task 197), and no existing read returns a
-///   matter's active spend, budget or utilization Threshold Signals (task 198 notes; owner decision pending).
+///   matter's active spend, budget or utilization Threshold Signals. Owner decision EB-D-277: consumers say alerts are "not
+///   available here"; task 201 adds a caller-identity read.
 /// - Recent invoices: last 5 invoices ordered by date descending, any status.
 /// A matter with neither a counted invoice nor a Budget row has no financial data (null). A matter with a budget and no counted invoice (none
 /// yet, or only In Review, held or unrecorded ones) gets a summary with spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275).

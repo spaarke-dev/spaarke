@@ -209,3 +209,12 @@ the over-budget row) pins "not available here"; the 300-signal contract test pin
 Against the round 2 tool and workflow, 8 of these fail (the 300-signal pin passes there too).
 
 Round 4 (velocity basis): `MatterSummaryWorkflow` now passes `velocityBasis` ("this month so far compared with all of last month; low early in a month") beside `velocityPct`, exactly when `velocityPct` is present, because task 198 made the narrator receive a velocity for the first time and its prompt (`sum-matter-narrate-v1.prompt.json`, not edited) does not explain it; pinned by `BuildFinance_VelocityBasis_TravelsExactlyWithVelocity`.
+
+## Re-check of rounds 2-4 (Sonnet, scoped): PASS
+
+- F2 fixed in the next commit: stale "owner decision pending" comments (FinanceModule.cs, FinanceSummaryService.cs) and the summary route description now say EB-D-275 / EB-D-277.
+- K: a budget-only summary is cached for the 5-minute TTL, so the first approval on that matter shows up to 5 minutes late (the existing TTL limit, now on a new transition; InvalidateSummaryAsync has no caller).
+- K: budget rows summing to exactly 0 with no counted invoice read as "No budget is recorded".
+- K: structuredContent keeps `activeSignals: []` (REST parity) while the text says alerts are not available; task 201 fills it.
+- K: a no-data matter now costs two reads per call (invoices and budget; null is never cached); a budget-read fault there is a 500/unavailable instead of a 404 (fail closed, K2).
+- K: the Dataverse-hosted narrator prompt's `inputShape` does not list `velocityBasis` (unvalidated metadata); add it on the next prompt edit.

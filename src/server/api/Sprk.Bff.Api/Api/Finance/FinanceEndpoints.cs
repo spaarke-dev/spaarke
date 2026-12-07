@@ -98,8 +98,8 @@ public static class FinanceEndpoints
             .WithName("GetFinanceSummary")
             .WithSummary("Get financial summary for a matter")
             .WithDescription(
-                "Returns aggregated financial data for a matter: current spend, budget variance, " +
-                "active signals, and recent invoices. Results are cached for performance.")
+                "Returns aggregated financial data for a matter: counted spend, budget, variance, month-to-date velocity " +
+                "and recent invoices. activeSignals is empty until task 201. Results are cached for performance.")
             .Produces<FinanceSummaryDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
