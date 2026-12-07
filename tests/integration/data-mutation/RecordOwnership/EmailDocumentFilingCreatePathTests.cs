@@ -466,6 +466,104 @@ public sealed class EmailDocumentFilingCreatePathTests
         world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "unfiled, it follows nothing (rule B)");
     }
 
+    // ── round 5 item 4: a pass whose documents could not be listed keeps C's marker (and its entries) as it is ─────────────
+
+    /// <summary>C's columns as the mirror's alignment reads them (<c>CommunicationColumns</c>): the K1 read and each attempt's.</summary>
+    private static readonly string[] AlignmentRead = RegardingFieldMap.AllRegardingFields
+        .Append("sprk_regardingrecordid").Append("sprk_regardingrecordtype").Append("sprk_communicationtype")
+        .Append("sprk_associationstatus").ToArray();
+
+    /// <summary>The <paramref name="nth"/> (1-based) read of C with the alignment's columns faults; every other read is the
+    /// world's.</summary>
+    private static void FaultAlignmentRead(EmailFilingMirrorWorld world, int nth)
+    {
+        var seen = 0;
+        world.AppOnly
+            .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                if (table == "sprk_communication" && columns.SequenceEqual(AlignmentRead) && ++seen == nth)
+                    return Task.FromException<Entity>(new InvalidOperationException("Test: C could not be read."));
+                return Task.FromResult(Copy(world.Directory.Row(table, id)));
+            });
+    }
+
+    private static Entity Copy(Entity row)
+    {
+        var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+        foreach (var (column, value) in row.Attributes)
+            copy[column] = value;
+        return copy;
+    }
+
+    [Fact]
+    public async Task Q1_ARetryThatFaultsBeforeItsPassesRun_KeepsTheMarkerAsItIs_AndTheNextRetryFilesTheDocument()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        var marker = world.CommunicationRow.GetAttributeValue<string>(Marker);
+        var writes = world.MarkerWrites.Count;
+        FaultAlignmentRead(world, nth: 1); // the retry's K1 read of C, before its passes
+
+        var first = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        first.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.StillPending);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker, "byte for byte: no overflow marker, entry kept");
+        world.MarkerWrites.Should().HaveCount(writes, "nothing written");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
+
+        FaultAlignmentRead(world, nth: 0); // no fault any more
+        var second = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        second.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the kept entry is honoured by the next run");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Q1_APassOtherThanTheRetry_WhoseDocumentsCannotBeRead_KeepsTheMarkerAndItsEntryAsTheyAre()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        var marker = world.CommunicationRow.GetAttributeValue<string>(Marker);
+        FaultAlignmentRead(world, nth: 2); // the first attempt's read of C, inside the passes
+
+        // A plain writer's pass that leaves C's filing and status as they are.
+        var answer = await world.NewMirror().AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                AssociationStatusSet = AssociationStatusCodes.Resolved,
+                SecureExitCaller = null,
+            },
+            current: null,
+            _ => Task.FromResult(true),
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker,
+            "the overflow marker would drop the entry and add nothing: the marker is left as it is");
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment);
+    }
+
+    [Fact]
+    public async Task Q1_MustNotFire_AReFileThatMovedC_AndCannotReadItsDocuments_StillRecordsTheOldRecordInTheOverflowMarker()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        FaultAlignmentRead(world, nth: 1); // the re-file's K1 read of C after its write
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        var stored = StoredMarker(world);
+        stored.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        stored.Overflow.Should().BeTrue("the documents are unknown and the pass moved C: its old record must stay recorded");
+        stored.Prior.Select(r => r.Id).Should().Contain(OldMatter);
+    }
+
     [Fact]
     public async Task Q1_TheEntryIsConsumedAfterOneRun_EvenWhenThatRunCouldNotFileIt()
     {

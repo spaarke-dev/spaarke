@@ -1596,7 +1596,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// (the last failure is CRITICAL). A marker written meanwhile that this mirror cannot read is never overwritten (CRITICAL,
     /// naming the pending ids; gate K-2). When C's filing (as a record set) is no longer the one this pass targeted, another
     /// re-file of C landed and decided its documents itself: this pass's pending ids are NOT merged (a Warning naming them;
-    /// gate K-1), and the re-file is answered unfinished.
+    /// gate K-1), and the re-file is answered unfinished. Task 158 round 5 (item 4): with the pending documents unknown, a valid
+    /// marker C holds is left as it is when the pass adds no record to it (<see cref="AddsNoRecord"/>).
     /// Always <see langword="false"/>: something is pending.
     /// </summary>
     private async Task<bool> SetMarkerAsync(Guid communicationId, PassState pass)
@@ -1617,8 +1618,25 @@ public sealed partial class EmailDocumentFilingMirror
         // after that read (a create meanwhile) is kept through the merge below.
         var kept = pass.KeptCreateEntries;
         IReadOnlyDictionary<Guid, string> created = kept;
+        // Task 158 round 5 (item 4): the records this pass itself would add to the marker's prior.
+        var ownPrior = prior.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet();
         for (var attempt = 1; ; attempt++)
         {
+            // Task 158 round 5 (item 4): a pass whose documents could not be listed (pending unknown) over a valid marker C
+            // already holds leaves that marker AS IT IS when it would add no record to it (its own prior is in the marker's prior
+            // or is C's filing as its write leaves it: the retry, or a pass that moved nothing of C's filing). The capped
+            // overflow marker it wrote before would drop the marker's "unfiled at create" entries and pending list for nothing.
+            // A pass that moved C (its prior names a record the marker does not) still writes the overflow marker, so that
+            // record is not lost (its entries are void then: C's binding changed).
+            if (pending is null && stored.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
+                && AddsNoRecord(ownPrior, stored, pass.FilingOfThisWrite))
+            {
+                _logger.LogWarning(
+                    "Email-document mirror: the email documents of communication {CommunicationId} could not all be listed; its "
+                    + "retry marker already marks it and this pass adds no record to it, so it is left as it is.", communicationId);
+                return false;
+            }
+
             var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending, created);
             if (result.Value is null)
             {
@@ -1764,6 +1782,16 @@ public sealed partial class EmailDocumentFilingMirror
             && stored.Created.All(e => written.Created.TryGetValue(e.Key, out var b) && b == e.Value);
     }
 
+    /// <summary>Task 158 round 5 (item 4): whether every record of <paramref name="ownPrior"/> is already in
+    /// <paramref name="stored"/>'s prior or in <paramref name="filing"/> (C's filing as the pass's write leaves it).</summary>
+    private static bool AddsNoRecord(
+        IReadOnlySet<(string Table, Guid Id)> ownPrior, EmailDocumentFilingPendingMarker.ParsedMarker stored,
+        IReadOnlyList<EntityReference>? filing)
+    {
+        var recorded = stored.Prior.Concat(filing ?? []).Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet();
+        return ownPrior.All(recorded.Contains);
+    }
+
     /// <summary>The columns the F-4 merge re-reads: the marker, the row version, and C's filing (gate K-1).</summary>
     private static readonly string[] MarkerMergeColumns =
         RegardingFieldMap.AllRegardingFields.Append(PendingMarkerColumn).Append(VersionNumberColumn).ToArray();
@@ -1870,6 +1898,10 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>Task 158 round 4b (uac-r2 Q1 limits 1-3): this pass is the marked retry, which honours the marker's "unfiled at
         /// create" entries and consumes every one it read, filed or not.</summary>
         internal bool HonoursCreateEntries { get; set; }
+
+        /// <summary>Task 158 round 5 (item 4): C's filing as the write this alignment follows leaves it (the session's gate G-1
+        /// filing; for the retry, C's filing as read, since it writes none); <see langword="null"/>: not known.</summary>
+        internal IReadOnlyList<EntityReference>? FilingOfThisWrite { get; set; }
 
         /// <summary>Task 158 round 4b: C's binding (<see cref="CreateFiling.BindingOf"/>) as this pass's last attempt read C;
         /// <see langword="null"/>: no attempt read it.</summary>
@@ -2159,7 +2191,10 @@ public sealed partial class EmailDocumentFilingMirror
         {
             var communicationId = _request.RecordId;
             var changed = new Dictionary<Guid, Entity>();
-            var pass = new PassState();
+            // Task 158 round 5 (item 4): the retry is the retry from its first step, so a fault before its passes run is settled
+            // as the retry's (never as an ordinary pass's). And C's filing as this write leaves it, for SetMarkerAsync's
+            // "adds nothing" test.
+            var pass = new PassState { HonoursCreateEntries = HonourCreateEntries, FilingOfThisWrite = _filingOfThisWrite };
             bool? aligned;
             try
             {
