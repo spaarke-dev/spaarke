@@ -34,6 +34,24 @@ class StandardsLineTests(unittest.TestCase):
         self.assertEqual(out["standards_line"], "Acme NDA – Mutual v1.2 (customer playbook)")
 
 
+class BaselineLineTests(unittest.TestCase):
+    """A one-sided baseline names its side; the mutual one keeps the line it always had."""
+
+    def test_mutual_and_unsided_baselines_keep_the_plain_line(self):
+        for side in ("mutual", "Mutual", None, ""):
+            self.assertEqual(playbook_parse.baseline_standards_line("1.3", side), "Spaarke baseline positions (not tailored) v1.3")
+        self.assertEqual(playbook_parse.baseline_standards_line("1.3", "mutual", "receiving"),
+                         "Spaarke baseline positions (not tailored) v1.3, applied to a receiving review")
+
+    def test_one_sided_baselines_name_their_side(self):
+        self.assertEqual(playbook_parse.baseline_standards_line("1.0", "receiving"),
+                         "Spaarke baseline positions, receiving (not tailored) v1.0")
+        self.assertEqual(playbook_parse.baseline_standards_line("1.0", "Disclosing", "disclosing"),
+                         "Spaarke baseline positions, disclosing (not tailored) v1.0")
+        self.assertEqual(playbook_parse.baseline_standards_line("1.0", "receiving", "mutual"),
+                         "Spaarke baseline positions, receiving (not tailored) v1.0, applied to a mutual review")
+
+
 class CollapseRepeatedVersionTests(unittest.TestCase):
     def test_must_fire(self):
         for text, want in [

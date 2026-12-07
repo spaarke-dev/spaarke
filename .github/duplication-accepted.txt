@@ -18,46 +18,10 @@
 # --- Deliberate (no fix planned) ---
 # (none at present; the write-handler pair from #2866 dropped below the floor)
 
-
-# --- Tracked: wizard code-page bootstrap (#2966, remainder #3052) ---
-src/solutions/CommunicationReconciliation/src/main.tsx | src/solutions/EmailPage/src/main.tsx | #3052 | bootstrapAuth glue around createCodePageAuthInitializer; shared helper planned.
-
 # ===== #2974: older clusters recorded (2026-11-24). Jest scaffolding (__mocks__, jest.setup, jest.config) is excluded in .jscpd.json instead. =====
 
-
-# --- Tracked: code-page scaffolding, more pairs (#3052) ---
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/vite.wizard.shared.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/CommunicationReconciliation/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/DailyBriefing/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/LegalWorkspace/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/Reporting/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/SpaarkeAi/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/Notepad/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CommunicationReconciliation/vite.config.ts | src/solutions/EmailPage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/DocumentUploadWizard/vite.config.ts | src/solutions/PlaybookLibrary/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_communicationspage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_invoicespage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_kpiassessmentspage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/LegalWorkspace/src/config/publicConfig.ts | src/solutions/SpaarkeAi/src/config/publicConfig.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/LegalWorkspace/src/App.tsx | src/solutions/SpeAdminApp/src/App.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/Reporting/vite.config.ts | src/solutions/SpeAdminApp/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/sprk_invoicespage/src/main.tsx | src/solutions/sprk_kpiassessmentspage/src/main.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-
-# --- Tracked: PCF host boilerplate (#3095) ---
-src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx | src/client/pcf/RecordHeader/control/RecordHeaderHost.tsx | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
-src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
-src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/ThemeService.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
-
-# --- Tracked: Reconciliation host wiring (#3099) ---
-src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx | src/solutions/CommunicationReconciliation/src/main.tsx | #3099 | Reconciliation widget and page build the same host wiring; one host-props hook planned.
-
-# --- Tracked: re-declared result and Web API types (#3100) ---
-src/client/shared/Spaarke.DailyBriefing.Components/src/types/notifications.ts | src/solutions/LegalWorkspace/src/types/xrm.ts | #3100 | Re-declared result and Web API types; one shared copy planned.
-src/client/shared/Spaarke.DailyBriefing.Components/src/types/notifications.ts | src/solutions/LegalWorkspace/src/types/result.ts | #3100 | Re-declared result and Web API types; one shared copy planned.
+# --- Deliberate: PCF ReactControl lifecycle skeleton (#3095, closed as a record) ---
+src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Theme wiring is shared (ui-components PcfThemeHost); what remains is the ReactControl class skeleton (fields, constructor, init/updateView signatures) of two unrelated controls. A shared base control would add ComponentFramework types to ui-components for no behaviour.
 
 # --- Deliberate: two SecureRecordOwnerRoleSet readers (#3103, closed as a record) ---
 src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/SecureRecordOwnerRoleSet.cs | src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordOwnerRoleSet.cs | #3103 | Two readers by design (control plane has no BFF reference); SecureRecordOwnerRoleSetParityTests keeps them in step.
-
-# --- Tracked: SmartTodo leftovers after #3060 (#3097, #3052) ---
-src/client/pcf/CommunicationConnections/CommunicationConnections/bffWrites.ts | src/solutions/SmartTodo/src/services/childRecordWrites.ts | #3097 | Same lazy MSAL wrapper around a BFF write; one shared provider planned.
-src/solutions/Notepad/vite.config.ts | src/solutions/SmartTodo/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.

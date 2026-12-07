@@ -48,6 +48,7 @@ import {
   Spinner,
   makeStyles,
   mergeClasses,
+  messageBarClassNames,
   tokens,
 } from '@fluentui/react-components';
 
@@ -138,6 +139,11 @@ const useStyles = makeStyles({
     paddingLeft: tokens.spacingHorizontalXL,
     paddingRight: tokens.spacingHorizontalXL,
     ...thinScrollbarStyle,
+    // #3898: a MessageBar that is a direct child of this column must keep its content height. Its root has an explicit
+    // `min-height: 36px`, which replaces the flex item's automatic minimum (its content), so once the step is taller than
+    // the dialog the bar is squashed to 36px while its text and options overflow it and paint over the next sibling (the
+    // step's heading). Everything else keeps the default shrink behaviour.
+    [`& > .${messageBarClassNames.root}`]: { flexShrink: 0 },
   },
   // Added only with `resetKey` (task 165): the content area is a programmatic focus target, not a tab stop, so no ring.
   contentFocusTarget: { outlineStyle: 'none' },

@@ -98,12 +98,10 @@ public class FinancialCalculationToolHandler : IAiToolHandler
 
             stopwatch.Stop();
 
+            // ADR-015: ids and counts only, never spend (task 198).
             _logger.LogInformation(
-                "FinancialCalculation completed for {EntityType} {EntityId}: " +
-                "TotalSpend={TotalSpend:C}, InvoiceCount={InvoiceCount}, " +
-                "Budget={Budget:C}, RemainingBudget={RemainingBudget:C} (duration={Duration}ms)",
-                entityType, entityId, totals.TotalSpendToDate, totals.InvoiceCount,
-                totals.TotalBudget, totals.RemainingBudget, stopwatch.ElapsedMilliseconds);
+                "FinancialCalculation completed for {EntityType} {EntityId}: InvoiceCount={InvoiceCount} (duration={Duration}ms)",
+                entityType, entityId, totals.InvoiceCount, stopwatch.ElapsedMilliseconds);
 
             // Return as JSON for playbook consumption
             var resultJson = JsonSerializer.Serialize(new
@@ -155,8 +153,8 @@ public class FinancialCalculationToolHandler : IAiToolHandler
         var invoiceCount = invoices.Count;
 
         _logger.LogDebug(
-            "{ParentEntity} {ParentId} has {InvoiceCount} counted invoices with total spend {TotalSpend:C}",
-            parentEntity, parentId, invoiceCount, totalSpend);
+            "{ParentEntity} {ParentId} has {InvoiceCount} counted invoices",
+            parentEntity, parentId, invoiceCount);
 
         var budget = await GetBudgetAmountAsync(parentEntity, budgetLookup, parentId, ct).ConfigureAwait(false);
         var budgetValue = budget ?? 0m;
@@ -196,8 +194,8 @@ public class FinancialCalculationToolHandler : IAiToolHandler
 
         var totalBudget = FinanceBaseValues.SumMoney(budgetResults.Entities, Budget_TotalBudget);
         _logger.LogDebug(
-            "Budget amount for {ParentEntity} {ParentId}: {BudgetAmount:C} (from {BudgetCount} budget record(s))",
-            parentEntity, parentId, totalBudget, budgetResults.Entities.Count);
+            "Budget read for {ParentEntity} {ParentId} ({BudgetCount} budget record(s))",
+            parentEntity, parentId, budgetResults.Entities.Count);
         return totalBudget;
     }
 }

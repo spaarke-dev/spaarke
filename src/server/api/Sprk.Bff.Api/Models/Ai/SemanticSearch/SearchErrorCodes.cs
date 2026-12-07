@@ -170,6 +170,13 @@ public static class SearchErrorCodes
     /// </summary>
     public const string NoReadableDocuments = "NO_READABLE_DOCUMENTS";
 
+    /// <summary>
+    /// The check of what the caller may access could not run (it timed out or did not get an answer), so nothing is claimed
+    /// about the caller's access: a 503, never a 403. The same value as the warning
+    /// <see cref="SearchWarningCode.AccessCheckUnavailable"/> (GitHub #3699, #3701).
+    /// </summary>
+    public const string AccessCheckUnavailable = SearchWarningCode.AccessCheckUnavailable;
+
     // ========================================================================
     // Record Search error codes (POST /api/ai/search/records)
     // ========================================================================

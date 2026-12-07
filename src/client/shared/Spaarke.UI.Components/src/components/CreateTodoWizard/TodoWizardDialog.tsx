@@ -43,7 +43,7 @@ import {
 
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
-import { sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import { attachWizardFilesToEmail, sendComposedEmail } from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -286,7 +286,14 @@ const TodoWizardDialog: React.FC<ICreateTodoWizardProps> = ({
         if (context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0) {
           // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments).
           // Per FR-15: the association entity type is sprk_todo (NOT sprk_event)
-          const emailResult = await sendComposedEmail(context.followOn.email, {
+          // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+          const withFiles = attachWizardFilesToEmail(
+            context.followOn.email,
+            context.uploadedFiles,
+            result.documentIdByFileId
+          );
+          if (withFiles.warning) warnings.push(withFiles.warning);
+          const emailResult = await sendComposedEmail(withFiles.email, {
             associations: [{ entityType: 'sprk_todo', entityId: todoId, entityName: todoName }],
             authenticatedFetch,
             bffBaseUrl,

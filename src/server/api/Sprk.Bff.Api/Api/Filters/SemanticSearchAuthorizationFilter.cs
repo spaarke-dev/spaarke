@@ -83,6 +83,14 @@ public sealed record SemanticSearchAuthorization
     /// </para>
     /// </remarks>
     public bool RequiresPerRowParentAuthorization { get; init; }
+
+    /// <summary>
+    /// For <c>scope=documentIds</c>: some named documents could not be checked (the check timed out or got no answer), so
+    /// <see cref="AuthorizedDocumentIds"/> holds only the ids confirmed readable. The response says so
+    /// (<c>ACCESS_CHECK_UNAVAILABLE</c>, <c>PARTIAL_RESULTS</c>) rather than leaving the short page to read as "the others are not
+    /// readable" (GitHub #3699).
+    /// </summary>
+    public bool AccessCheckIncomplete { get; init; }
 }
 
 /// <summary>
@@ -149,6 +157,12 @@ public enum SemanticSearchAccessOutcome
 
     /// <summary>Allowed. On the search phase, <see cref="SemanticSearchAccess.Response"/> holds the rows the caller may see.</summary>
     Allowed = 17,
+
+    /// <summary>
+    /// The request-phase access check could not run (it timed out or got no answer), so nothing is said about the caller's access
+    /// (REST: 503 <c>ACCESS_CHECK_UNAVAILABLE</c>; never a 403). GitHub #3699. Numbered after <see cref="Allowed"/> so no existing value moves.
+    /// </summary>
+    AccessCheckUnavailable = 18,
 }
 
 /// <summary>
@@ -194,6 +208,13 @@ public sealed record SemanticSearchAccess
     /// <summary>The count phase's request, narrowed to what was authorized.</summary>
     internal SemanticSearchRequest? CountRequest { get; private init; }
 
+    /// <summary>
+    /// On the count phase: some named documents could not be checked, so <see cref="CountRequest"/> counts only the ids confirmed
+    /// readable and the response must say so (<c>ACCESS_CHECK_UNAVAILABLE</c>, <c>PARTIAL_RESULTS</c>), as a partial search page
+    /// does (GitHub #3699).
+    /// </summary>
+    internal bool AccessCheckIncomplete { get; private init; }
+
     internal static SemanticSearchAccess Refused(SemanticSearchAccessOutcome outcome, string reasonCode, string detail) =>
         new(outcome, reasonCode, detail);
 
@@ -203,8 +224,15 @@ public sealed record SemanticSearchAccess
     internal static SemanticSearchAccess SearchAllowed(SemanticSearchResponse response) =>
         new(SemanticSearchAccessOutcome.Allowed, null, null) { Response = response };
 
-    internal static SemanticSearchAccess CountAllowed(SemanticSearchRequest countRequest) =>
-        new(SemanticSearchAccessOutcome.Allowed, null, null) { CountRequest = countRequest };
+    internal static SemanticSearchAccess CountAllowed(SemanticSearchRequest countRequest, bool accessCheckIncomplete = false) =>
+        new(SemanticSearchAccessOutcome.Allowed, null, null) { CountRequest = countRequest, AccessCheckIncomplete = accessCheckIncomplete };
+
+    /// <summary>
+    /// The request-phase access check could not run. Says nothing about the caller's access, so it is never a denial.
+    /// <paramref name="detail"/> is fixed text and does not mention timeouts.
+    /// </summary>
+    internal static SemanticSearchAccess AccessCheckUnavailable(string detail) =>
+        new(SemanticSearchAccessOutcome.AccessCheckUnavailable, SearchErrorCodes.AccessCheckUnavailable, detail);
 
     internal static SemanticSearchAccess CallerContextUnavailable(string reasonCode) =>
         new(SemanticSearchAccessOutcome.CallerContextUnavailable, reasonCode, "Caller context not available.");
@@ -545,6 +573,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             SemanticSearchAccessOutcome.TooManyDocumentIds => (400, "Too Many Document Ids"),
             SemanticSearchAccessOutcome.InvalidDocumentIds => (400, "Invalid Document Ids"),
             SemanticSearchAccessOutcome.NoReadableDocuments => (403, "Forbidden"),
+            SemanticSearchAccessOutcome.AccessCheckUnavailable => (503, "Service Unavailable"),
             _ => (0, string.Empty),
         };
 
@@ -744,19 +773,24 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 "entityId must be a non-empty GUID."));
         }
 
-        // GitHub #3494: the check has AccessStepTimeLimit. One that does not finish in time is denied, as one that faulted is.
-        var (inTime, snapshot) = await ReadWithinTimeLimitAsync(
+        // GitHub #3494: the check has AccessStepTimeLimit. GitHub #3699: a check that did not finish in time, or that got no answer
+        // (it faulted), is "could not check" (503), never a denial: it says nothing about the caller's access. Still fail closed:
+        // no search runs.
+        var (inTime, snapshot) = await ReadOrNoAnswerAsync(
             token => _authorizationService.GetCallerRecordAccessAsync(callerObjectId, entitySetName, parentId, callerToken, token),
             AccessStepTimeLimit, clock, ct);
 
-        if (!inTime)
+        if (!inTime || snapshot is null || IsUnanswered(snapshot))
         {
             _logger?.LogWarning(
-                "Semantic search: the parent-record check on {EntitySet} did not finish within {LimitMs} ms; denied (fail closed)",
+                "Semantic search: the parent-record check on {EntitySet} could not be completed (limit {LimitMs} ms); answered as unavailable (fail closed)",
                 entitySetName, (long)AccessStepTimeLimit.TotalMilliseconds);
+
+            return (null, SemanticSearchAccess.AccessCheckUnavailable(
+                "We couldn't confirm your access to this record right now. Try again in a moment."));
         }
 
-        if (snapshot is null || !snapshot.AccessRights.HasFlag(AccessRights.Read))
+        if (!snapshot.AccessRights.HasFlag(AccessRights.Read))
         {
             // Uniform 403 whether the record is unreadable or absent — distinguishing them would
             // confirm the existence of records the caller cannot see. The error CODE is uniform here
@@ -765,7 +799,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             _logger?.LogWarning(
                 "Semantic search DENIED: caller {CallerId} has no Read on {EntitySet}({ParentId}) "
                 + "(rights={Rights})",
-                callerObjectId, entitySetName, parentId, snapshot?.AccessRights ?? AccessRights.None);
+                callerObjectId, entitySetName, parentId, snapshot.AccessRights);
 
             return (null, SemanticSearchAccess.Refused(
                 SemanticSearchAccessOutcome.EntityAccessDenied,
@@ -795,8 +829,14 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     /// Narrowing the SET makes both routes see only what the caller may see; refusing documentIds counts for every
     /// caller who is not internal would also close it, but would take a working count away from callers counting
     /// documents they may see. One call over the readable ids (an unreadable id is never sent); a document it hides is
-    /// dropped like an unreadable one (all hidden → the same 403); a narrowing fault hides every id; an internal
+    /// dropped like an unreadable one (all hidden → 403 <c>NO_READABLE_DOCUMENTS</c>, the same as all unreadable); a
+    /// narrowing that faults or runs out of time hides every id as UNANSWERED, not as denied (GitHub #3699: partial → warnings,
+    /// all → 503 <c>ACCESS_CHECK_UNAVAILABLE</c>); so does a document hidden while the caller's externality could not be read
+    /// (the narrowing was applied as the fail-closed default, so the hiding says nothing about the caller). An internal
     /// systemuser makes no call and no read.
+    /// <para><b>One time limit, split (GitHub #3699).</b> The readability read and the narrowing together finish within
+    /// <see cref="DocumentIdsCheckTimeLimit"/>: the read gets at most <see cref="DocumentIdsReadTimeLimit"/>, the narrowing what is
+    /// left of the whole. Ids the read had answered when its limit passed are kept and narrowed; the rest are unanswered.</para>
     /// </remarks>
     private async Task<(SemanticSearchAuthorization?, SemanticSearchAccess?)> AuthorizeDocumentIdsScopeAsync(
         SemanticSearchRequest request,
@@ -852,43 +892,98 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
 
         // ONE batch read of the caller's snapshots (#3730), the same answer per id as GetCallerAccessAsync: Read on an id
         // authorizes it, anything else does not. Where the concurrency is, and why it is safe:
-        //   * AuthorizationService.GetCallerAccessManyAsync and CachedAccessDataSource run nothing concurrently: the cache
-        //     is read per id in order, the misses go to the data source as one batch, and each answer is cached (or, when
-        //     faulted, not cached) one at a time.
+        //   * AuthorizationService.GetCallerAccessManyAsync reads the cache per id in order and sends the misses to the data
+        //     source as one batch. The source reports each answer as its read completes (#3699), possibly from several threads at
+        //     once: CachedAccessDataSource stores it under its own key (a faulted one is not stored) and the AnsweredSnapshots
+        //     below records it under a lock, so neither shares state between reports.
         //   * DataverseAccessDataSource does one token exchange and one user lookup, then reads the documents at most four
         //     at a time. Each read carries its token on its own HttpRequestMessage (issue #1576), the class's one
         //     per-instance mutable field (the app-only token) is not touched on this OBO path, and each read writes only
         //     its own result slot; every read is awaited before the list is returned. A read that faults leaves its id at
         //     None (fail closed); caller cancellation propagates, as it did from the per-id loop.
-        var snapshots = await _authorizationService.GetCallerAccessManyAsync(
-            callerObjectId, candidates, callerToken, ct);
+        //
+        // GitHub #3699: the read and the narrowing share ONE time limit (DocumentIdsCheckTimeLimit); the read gets at most
+        // DocumentIdsReadTimeLimit of it. An id answered "no Read" is a real answer; an id with no answer (its read faulted, or
+        // the limit passed) is "could not check", never "no access". When the read does not finish, the ids it had answered are
+        // kept (each is also cached, so a retry reads only the rest).
+        var clock = ClockOf(httpContext);
+        var checkStarted = clock.GetTimestamp();
+        var answers = new AnsweredSnapshots(candidates.Count);
+        var (inTime, snapshots) = await ReadOrNoAnswerAsync(
+            token => _authorizationService.GetCallerAccessManyAsync(
+                callerObjectId, candidates, callerToken, token, answers.Record),
+            DocumentIdsReadTimeLimit, clock, ct);
+        var arrived = answers.Close();
 
+        var unanswered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < candidates.Count; i++)
         {
-            if (i < snapshots.Count && snapshots[i].AccessRights.HasFlag(AccessRights.Read))
+            var snapshot = inTime && snapshots is not null && i < snapshots.Count ? snapshots[i] : arrived[i];
+            if (snapshot is null || IsUnanswered(snapshot))
+            {
+                unanswered.Add(candidates[i]);
+            }
+            else if (snapshot.AccessRights.HasFlag(AccessRights.Read))
             {
                 authorized.Add(candidates[i]);
             }
         }
 
-        // Task 188 round 4d (#2199): THE external document narrowing over the readable ids — see the remarks.
+        // Task 188 round 4d (#2199): THE external document narrowing over the readable ids — see the remarks. Inside the same time
+        // limit (what is left of it, so the whole phase never outlasts DocumentIdsCheckTimeLimit). A narrowing that cannot answer
+        // (out of time, or faulted) leaves those ids unanswered: withheld, as before (fail closed), and announced. Its token is
+        // the limit's: at the limit the narrowing stops, and an abandoned one makes no further read.
         if (authorized.Count > 0)
         {
-            var visibility = await InternalPlaneDocumentNarrowing.ForCallerAsync(
-                httpContext, authorized.Select(id => (string?)id).ToList(), "semantic-search-document-ids", _logger);
-            if (visibility.Narrowed)
+            var askedNarrowing = authorized.Select(id => (string?)id).ToList();
+            var (narrowedInTime, visibility) = await ReadOrNoAnswerAsync(
+                token => InternalPlaneDocumentNarrowing.ForCallerAsync(
+                    httpContext, askedNarrowing, "semantic-search-document-ids", _logger, token),
+                DocumentIdsCheckTimeLimit - clock.GetElapsedTime(checkStarted), clock, ct);
+
+            if (!narrowedInTime || visibility is null || visibility.Faulted)
             {
-                var hidden = authorized.RemoveWhere(id => !visibility.IsShown(id));
-                if (hidden > 0)
+                unanswered.UnionWith(authorized);
+                authorized.Clear();
+            }
+            else if (visibility.Narrowed)
+            {
+                var hiddenIds = authorized.Where(id => !visibility.IsShown(id)).ToList();
+                authorized.ExceptWith(hiddenIds);
+                if (hiddenIds.Count > 0)
                 {
                     _logger?.LogInformation(
                         "Semantic search: the external document narrowing withheld {Hidden} of {Readable} readable documents",
-                        hidden, hidden + authorized.Count);
+                        hiddenIds.Count, hiddenIds.Count + authorized.Count);
+                }
+
+                // The caller's externality could not be read, so the narrowing ran as the fail-closed default: a document it hid
+                // might be one an internal caller sees. Withheld all the same (never served), but "could not check", not "no
+                // access" (GitHub #3699).
+                if (visibility.ExternalityUnknown)
+                {
+                    unanswered.UnionWith(hiddenIds);
                 }
             }
         }
 
-        // Every requested document was unreadable: refuse rather than return an empty result set. An
+        if (unanswered.Count > 0)
+        {
+            _logger?.LogWarning(
+                "Semantic search: access could not be checked for {Unanswered} of {Count} requested documents (limit {LimitMs} ms); "
+                + "withheld (fail closed)",
+                unanswered.Count, candidates.Count, (long)DocumentIdsCheckTimeLimit.TotalMilliseconds);
+        }
+
+        // Nothing could be confirmed readable and some ids never got an answer: that is "could not check" (503), not "no access".
+        // A 403 would claim something about the caller that Dataverse did not say.
+        if (authorized.Count == 0 && unanswered.Count > 0)
+        {
+            return (null, SemanticSearchAccess.AccessCheckUnavailable(
+                "We couldn't confirm your access to these documents right now. Try again in a moment."));
+        }
+
+        // Every requested document was unreadable (each one ANSWERED): refuse rather than return an empty result set. An
         // empty 200 reads as "there is nothing there", which is a claim about content; a 403 is a claim
         // about the caller, which is the true one.
         if (authorized.Count == 0)
@@ -910,9 +1005,11 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         return (new SemanticSearchAuthorization
         {
             Scope = SearchScope.DocumentIds,
-            AuthorizedDocumentIds = authorized
+            AuthorizedDocumentIds = authorized,
+            AccessCheckIncomplete = unanswered.Count > 0,
         }, null);
     }
+
     /// <summary>
     /// How many candidate rows to draw from the index per permitted row the caller asked for, when
     /// <c>scope=all</c> results must be authorized row by row.
@@ -970,6 +1067,105 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     internal static readonly TimeSpan AccessStepTimeLimit = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// The longest an access step that checks a LIST waits on Dataverse (GitHub #3699, #3701): the <c>scope=documentIds</c>
+    /// readability read plus the external document narrowing, together, and a record search page's per-record checks together.
+    /// </summary>
+    /// <remarks>
+    /// Longer than <see cref="AccessStepTimeLimit"/> because the work grows with the list, and a short limit would cut off healthy
+    /// requests. Up to 100 documents are read at most four at a time, and up to 50 record checks run one after another; with cold
+    /// caches a healthy list takes several seconds to about ten, so 15 s leaves headroom without letting an outage run toward the
+    /// App Service front end's limit (about 230 s). A list that runs out of time fails closed and says so (503, or a warning on
+    /// a partial page); it is never answered as "no access".
+    /// </remarks>
+    internal static readonly TimeSpan DocumentIdsCheckTimeLimit = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// The most of <see cref="DocumentIdsCheckTimeLimit"/> the <c>scope=documentIds</c> readability read may use (GitHub #3699). The
+    /// external document narrowing that follows gets what is left of the whole limit, never less than
+    /// <c>DocumentIdsCheckTimeLimit - DocumentIdsReadTimeLimit</c>, so ids the read answered can still be narrowed when the read
+    /// itself ran out of time; and the whole phase, read plus narrowing, still ends within the one 15 s limit (no time is added
+    /// after it).
+    /// </summary>
+    /// <remarks>
+    /// Ten seconds is the several-seconds-to-about-ten a healthy cold-cache read of up to 100 documents takes (the reason for the
+    /// 15 s whole); the five seconds kept back is several times what the one narrowing call takes when healthy. When the read is
+    /// cut off at ten seconds, the answers it had already produced are kept (and cached, so a retry converges).
+    /// </remarks>
+    internal static readonly TimeSpan DocumentIdsReadTimeLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The answers a <c>scope=documentIds</c> batch read has produced so far (GitHub #3699). The data source reports each document's
+    /// snapshot as its read completes, from several threads; this keeps them under a lock and, once the read has ended or been
+    /// abandoned, <see cref="Close"/> hands back what had arrived and ignores anything a still-running read reports later, so the
+    /// decision is made over one fixed set.
+    /// </summary>
+    private sealed class AnsweredSnapshots(int count)
+    {
+        private readonly object _gate = new();
+        private readonly AccessSnapshot?[] _slots = new AccessSnapshot?[count];
+        private bool _closed;
+
+        public void Record(int index, AccessSnapshot snapshot)
+        {
+            lock (_gate)
+            {
+                if (!_closed && index >= 0 && index < _slots.Length)
+                {
+                    _slots[index] = snapshot;
+                }
+            }
+        }
+
+        public AccessSnapshot?[] Close()
+        {
+            lock (_gate)
+            {
+                _closed = true;
+                return (AccessSnapshot?[])_slots.Clone();
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ReadWithinTimeLimitAsync{T}"/> that also treats a fault of the read as "no answer" (GitHub #3699): a request-phase
+    /// check that could not run says nothing about the caller's access, so the caller answers "could not check" rather than letting a
+    /// fault become a denial or an unhandled error. The caller's own cancellation still propagates. Answered = false for both a
+    /// timeout and a fault.
+    /// </summary>
+    private Task<(bool Answered, T? Answer)> ReadOrNoAnswerAsync<T>(
+        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, CancellationToken cancellationToken) =>
+        ReadOrNoAnswerAsync(read, limit, clock, _logger, cancellationToken);
+
+    /// <summary>
+    /// The instance <c>ReadOrNoAnswerAsync</c> for a caller with no filter instance (the record search's page check, GitHub #3701):
+    /// a fault of the read is "no answer", the caller's own cancellation propagates.
+    /// </summary>
+    internal static async Task<(bool Answered, T? Answer)> ReadOrNoAnswerAsync<T>(
+        Func<CancellationToken, Task<T>> read, TimeSpan limit, TimeProvider clock, ILogger? logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ReadWithinTimeLimitAsync(read, limit, clock, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Semantic search: an access check faulted; treated as unanswered (fail closed)");
+            return (false, default);
+        }
+    }
+
+    /// <summary>
+    /// True when a snapshot carries no answer about the caller's access: a read faulted, so it is <c>None</c> and
+    /// <see cref="AccessSnapshot.Faulted"/>. A faulted snapshot that still holds Read (a degraded probe) is an answer.
+    /// </summary>
+    internal static bool IsUnanswered(AccessSnapshot snapshot) =>
+        snapshot.Faulted && !snapshot.AccessRights.HasFlag(AccessRights.Read);
+
+    /// <summary>
     /// Runs one access read with at most <paramref name="limit"/> to finish (GitHub #3494). Returns the read's answer when it
     /// finished in time; <c>InTime = false</c> when it did not, or when no time was left to start it. The read's token is
     /// cancelled at the limit, and the wait itself is bounded as well, because a read may not observe its token: an abandoned
@@ -1013,7 +1209,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     }
 
     /// <summary>The clock the access steps' time limits run on: the request's registered <see cref="TimeProvider"/>.</summary>
-    private static TimeProvider ClockOf(HttpContext httpContext) =>
+    internal static TimeProvider ClockOf(HttpContext httpContext) =>
         httpContext.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
 
 
@@ -1097,7 +1293,56 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             response, accessTrim, CallerResolution.ResolveObjectId(httpContext.User), logger, cancellationToken,
             ClockOf(httpContext));
 
+        // GitHub #3699: a scope=documentIds page searched over only the ids confirmed readable says so, so the short page is not
+        // read as "the other documents are not readable".
+        if (authorization.AccessCheckIncomplete)
+        {
+            response = WithPartialAccessCheckWarnings(response);
+        }
+
         return SemanticSearchAccess.SearchAllowed(response);
+    }
+
+    /// <summary>
+    /// Adds <c>ACCESS_CHECK_UNAVAILABLE</c> (some named documents could not be checked and were left out) and
+    /// <c>PARTIAL_RESULTS</c> (the page may be incomplete, as for <c>scope=all</c>) unless the response already carries them.
+    /// </summary>
+    private static SemanticSearchResponse WithPartialAccessCheckWarnings(SemanticSearchResponse response) =>
+        response with { Metadata = response.Metadata with { Warnings = PartialAccessCheckWarnings(response.Metadata.Warnings) } };
+
+    /// <summary>
+    /// <see cref="WithPartialAccessCheckWarnings(SemanticSearchResponse)"/> for a count (<c>POST /api/ai/search/count</c>): a count
+    /// over only the confirmed-readable ids says so (GitHub #3699), so the smaller number is not read as the whole answer.
+    /// </summary>
+    internal static SemanticSearchCountResponse WithPartialAccessCheckWarnings(SemanticSearchCountResponse response) =>
+        response with { Warnings = PartialAccessCheckWarnings(response.Warnings) };
+
+    /// <summary>The one warning merge for a partial access check: <paramref name="existing"/> plus whichever of the two is missing.</summary>
+    private static List<SearchWarning> PartialAccessCheckWarnings(IReadOnlyList<SearchWarning>? existing)
+    {
+        var warnings = existing is not null
+            ? new List<SearchWarning>(existing)
+            : new List<SearchWarning>();
+
+        if (!warnings.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable))
+        {
+            warnings.Add(new SearchWarning
+            {
+                Code = SearchWarningCode.AccessCheckUnavailable,
+                Message = "Some of the documents you named were left out because document access could not be checked right now. Try again.",
+            });
+        }
+
+        if (!warnings.Any(w => w.Code == SearchWarningCode.PartialResults))
+        {
+            warnings.Add(new SearchWarning
+            {
+                Code = SearchWarningCode.PartialResults,
+                Message = "These results cover only the documents whose access could be checked; matches in the others are not included.",
+            });
+        }
+
+        return warnings;
     }
 
     /// <summary>
@@ -1134,7 +1379,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 + "(scope=entity) or a specific set of documents (scope=documentIds).");
         }
 
-        return SemanticSearchAccess.CountAllowed(NarrowToAuthorized(request, authorization));
+        return SemanticSearchAccess.CountAllowed(NarrowToAuthorized(request, authorization), authorization.AccessCheckIncomplete);
     }
 
     /// <summary>

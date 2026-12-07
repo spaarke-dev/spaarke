@@ -322,6 +322,7 @@ public sealed class AccessBatchReadTests
         // eviction ran between the early document's read and that write would be undone by storing the early answer, so
         // an answer older than MaxBatchMissAgeToCache is returned to this request but never stored.
         await using var world = await CacheWorld.StartAsync();
+        world.Source.Streams = false; // a source that answers only when its whole batch ends: the age rule is for it (#3699)
         var early = Documents[0];
         var late = Documents[1];
         world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
@@ -342,6 +343,58 @@ public sealed class AccessBatchReadTests
         {
             (await world.EntryAsync(late)).Should().NotBeNull("an answer read as the batch ended is stored, as by the single read");
         }
+    }
+
+    [Fact]
+    public async Task CachedBatch_AStreamingSourceReportsAnEarlyRead_SoItIsStored_EvenThoughTheBatchEndsMuchLater()
+    {
+        // #3699 (second review, F2): the mirror of the test above with the PRODUCTION source, which reports each document's
+        // answer as its own read completes. The early answer is stored because it was reported fresh; were it only stored when the
+        // whole batch ended it would be older than MaxBatchMissAgeToCache by then and be dropped.
+        await using var world = await CacheWorld.StartAsync();
+        world.Source.Streams.Should().BeTrue("this test is about the production source's own reports");
+        var early = Documents[0];
+        var late = Documents[1];
+        world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
+
+        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken))!;
+        var batchEnded = DateTimeOffset.UtcNow;
+
+        (batchEnded - snapshots[0].CachedAt).Should().BeGreaterThan(CachedAccessDataSource.MaxBatchMissAgeToCache,
+            "the early read finished well before the batch ended (the instrument's precondition)");
+        snapshots[0].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write);
+        (await world.EntryAsync(early)).Should().NotBeNull("an answer reported as its own read completed is stored, however long the rest of the batch takes");
+    }
+
+    [Fact]
+    public async Task CachedBatch_CancelledAfterOneReadCompleted_HasReportedAndStoredThatAnswer_AndOnlyThat()
+    {
+        // #3699 (second review, F2): production streaming, end to end. One document answers at once, the other is still being
+        // read when the caller stops waiting. What had arrived is reported through onAnswered and kept in the cache, so the
+        // next request reads only the document that did not arrive.
+        await using var world = await CacheWorld.StartAsync();
+        var answered = Documents[0];
+        var pending = Documents[1];
+        world.Dataverse.RpaDelayFor[pending] = TimeSpan.FromSeconds(60);
+        var reported = new ConcurrentBag<int>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var batch = world.Cached.GetUserAccessManyAsync(
+            Oid, new[] { answered, pending }, CallerToken, (index, _) => reported.Add(index), cts.Token);
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(20);
+        while (!reported.Contains(0) && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        reported.Should().Contain(0, "the completed read is reported before the batch ends");
+        cts.Cancel();
+        var act = async () => await batch;
+        await act.Should().ThrowAsync<OperationCanceledException>("the caller stopped waiting");
+
+        reported.Should().BeEquivalentTo(new[] { 0 }, "the document still being read was never reported");
+        (await world.EntryAsync(answered)).Should().NotBeNull("the answer that had arrived is stored although the batch was cut short");
+        (await world.EntryAsync(pending)).Should().BeNull("a read that never answered stores nothing");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -987,6 +1040,32 @@ public sealed class AccessBatchReadTests
         {
             Interlocked.Increment(ref _batchCalls);
             return GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct);
+        }
+
+        /// <summary>
+        /// False makes this a source that answers only when its WHOLE batch ends (it reports every answer then, as the interface's
+        /// default does), True (the default) is the production source, which reports each answer as its read completes (GitHub #3699).
+        /// </summary>
+        public bool Streams { get; set; } = true;
+
+        /// <summary>The streaming entry the cache decorator asks (#3699): counted as the same one batch.</summary>
+        async Task<IReadOnlyList<AccessSnapshot>?> IAccessDataSource.GetUserAccessManyAsync(
+            string userId, IReadOnlyList<string> resourceIds, string? userAccessToken,
+            Action<int, AccessSnapshot>? onAnswered, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _batchCalls);
+            if (Streams)
+            {
+                return await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered, ct);
+            }
+
+            var reply = (await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct))!;
+            for (var i = 0; i < reply.Count; i++)
+            {
+                onAnswered?.Invoke(i, reply[i]);
+            }
+
+            return reply;
         }
     }
 
