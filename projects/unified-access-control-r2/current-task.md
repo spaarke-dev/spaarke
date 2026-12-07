@@ -40,7 +40,7 @@
 - provisioning-r1: no L2 Worker deploy from master ≥ 18c8aa0d1c and no ACME BFF past it until SpaarkeMaster 1.3.7.0 is published/imported.
 
 ## Dev state
-- **HOLD (code-reuse-r1, 2026-12-07): no SpaarkeMaster import into DEV** until code-reuse-r1 sends its PR number (owner retired MatterHeader in DEV by hand; the repo solution still binds it). Candidate 65 is BFF-only.
+- **HOLD (code-reuse-r1, 2026-12-07): no SpaarkeMaster import into DEV** until code-reuse-r1 PR #3864 (auto-merge on) has MERGED (owner retired MatterHeader in DEV by hand; the repo solution still binds it). Candidate 65 is BFF-only.
 - `RecordRepair:Pass:GoLive` UNSET. Do NOT deploy SemanticSearch v1.1.95 (#3482). Keep the specialist spike + the mcp-r2 file probe (local merge commits in each candidate).
 - External Collaborators unit `cc8d322f-0bf1-f111-a5ed-002248359bb2`, role `c40baa44-0bf1-f111-a5ed-3833c5eb8024`, default team `ce8d322f-…` (0 roles, 0 profiles). Placement and External-team share writes are ON since 2026-12-06 (191i steps 5, 7); re-own writes ON since 19:37:59Z.
 - `sprk_communication.sprk_documentfilingpending` exists on dev and is field-secured (9 columns locked).
