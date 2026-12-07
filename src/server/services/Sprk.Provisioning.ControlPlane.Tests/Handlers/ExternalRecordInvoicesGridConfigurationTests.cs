@@ -404,7 +404,7 @@ public sealed class ExternalRecordInvoicesGridConfigurationTests
 
     public static TheoryData<string, string> VerifierFailedCases() => new()
     {
-        { Empty, "ABSENT, so every external record's Invoices section shows a load error" },
+        { Empty, "ABSENT, so the Invoices section of a Project or Matter shows a load error" },
         { RowJson(stateCode: 1), "INACTIVE (statecode 1); the external grid read does not filter on state" },
         { RowJson(configJson: "{}"), "DRIFTS from config/external-record-invoices.gridconfiguration.json" },
         { RowJson(entity: "sprk_document"), "DRIFTS" },

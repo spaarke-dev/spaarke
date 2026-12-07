@@ -442,6 +442,26 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalRecordInvoices.external-record-invoices.gridconfiguration.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- #2960 (D-25): the external record events row definition, the same file
+         scripts/Apply-ExternalRecordEventsGridConfiguration.ps1 applies on a release (a wrapper: only its
+         configJson member is written to sprk_configjson). Seeded by DataverseWebApiFixedGridConfigSeeder (H12b, scope
+         "external-record-events") and asserted by GridConfigurationRowVerifier (H13 step 7i);
+         ExternalRecordEventsGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\external-record-events.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\ExternalRecordEvents\external-record-events.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalRecordEvents.external-record-events.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- #2960 (D-25): the external invoice files row definition, the same file
+         scripts/Apply-ExternalInvoiceFilesGridConfiguration.ps1 applies on a release (a wrapper: only its
+         configJson member is written to sprk_configjson). Seeded by DataverseWebApiFixedGridConfigSeeder (H12b, scope
+         "external-invoice-files") and asserted by GridConfigurationRowVerifier (H13 step 7j);
+         ExternalInvoiceFilesGridConfiguration reads it. -->
+    <EmbeddedResource Include="..\..\..\..\config\external-invoice-files.gridconfiguration.json"
+                       Link="Handlers\AppConfigSeed\ExternalInvoiceFiles\external-invoice-files.gridconfiguration.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.ExternalInvoiceFiles.external-invoice-files.gridconfiguration.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- #2300: the ontology policy definitions, the same files scripts/Apply-DoLanePolicies.ps1 applies by hand
          (the intake file through scripts/intake/Apply-IntakeApprovalPolicy.ps1). Seeded by DataverseWebApiPolicySeeder (H12b,
          scope "policies"); PolicyDefinition reads them. -->

@@ -170,12 +170,28 @@ public static class AppConfigSeedScopes
 
     /// <summary>
     /// The external record Invoices row (<c>sprk_gridconfiguration</c> <c>5697ed77-9be7-431d-b786-ee03d2040e7d</c>, #2960 / D-25) the
-    /// external SPA's record template loads for every record's Invoices section. Seeded by
+    /// external SPA's record template loads for the Invoices section of a Project or Matter. Seeded by
     /// <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-record-invoices.gridconfiguration.json</c>
     /// (only its <c>configJson</c> member is written): create, update on drift, read back (the port of
     /// <c>scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1</c>).
     /// </summary>
     public const string ExternalRecordInvoices = "external-record-invoices";
+
+    /// <summary>
+    /// The external record Events row (<c>sprk_gridconfiguration</c> <c>2783b41c-d54c-43e2-82f4-52d2d18ca5fa</c>, #2960 / D-25) the external SPA loads for the Events section of a Project, Matter or Work Assignment.
+    /// Seeded by <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-record-events.gridconfiguration.json</c> (only its
+    /// <c>configJson</c> member is written): create, update on drift, read back (the port of
+    /// <c>scripts/Apply-ExternalRecordEventsGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string ExternalRecordEvents = "external-record-events";
+
+    /// <summary>
+    /// The invoice Files row (<c>sprk_gridconfiguration</c> <c>885658af-2ab9-4bd2-be7b-df002ca214b8</c>, #2960 / D-25) the external SPA loads for the Files section of an Invoice.
+    /// Seeded by <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-invoice-files.gridconfiguration.json</c> (only its
+    /// <c>configJson</c> member is written): create, update on drift, read back (the port of
+    /// <c>scripts/Apply-ExternalInvoiceFilesGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string ExternalInvoiceFiles = "external-invoice-files";
 
     /// <summary>
     /// The ontology policies (<c>sprk_policy</c> + <c>sprk_policyversion</c>, #2300) the stamp's nightly signal evaluator runs: the three

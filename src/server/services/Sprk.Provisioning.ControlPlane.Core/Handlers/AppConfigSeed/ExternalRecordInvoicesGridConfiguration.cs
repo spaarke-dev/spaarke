@@ -2,8 +2,8 @@
 // ExternalRecordInvoicesGridConfiguration.cs
 //
 // #2960 (D-25): the sprk_gridconfiguration row "External record invoices" (fixed id
-// 5697ed77-9be7-431d-b786-ee03d2040e7d) the external SPA's record template loads for the Invoices section of every
-// external record (spaarke-SPA-external-access-platform-r4; the BFF read side admits the id in
+// 5697ed77-9be7-431d-b786-ee03d2040e7d) the external SPA's record template loads for the Invoices section of a Project or
+// Matter (spaarke-SPA-external-access-platform-r4; the BFF read side admits the id in
 // ExternalAccessModule.OutsideCounselGridConfigurationIds). Its content is
 // config/external-record-invoices.gridconfiguration.json, embedded at build time (one source of truth, the file
 // scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1 applies on a release).
@@ -26,7 +26,7 @@
 //   - Existing: ExternalRecordDocumentsGridConfiguration is the sibling definition; DataverseWebApiFixedGridConfigSeeder and
 //     GridConfigurationRowVerifier already seed and check any FixedGridConfigurationDefinition.
 //   - Extension: a third subclass of FixedGridConfigurationDefinition (identity, embedded file, lint); no new seeder or verifier.
-//   - Cost of doing nothing: on a stamp provisioned through L2 alone, every external record's Invoices section shows a load
+//   - Cost of doing nothing: on a stamp provisioned through L2 alone, the Invoices section of a Project or Matter shows a load
 //     error (the shared grid cannot read its configuration), as the Documents section did before #3426.
 // -----------------------------------------------------------------------------
 
@@ -90,7 +90,7 @@ internal sealed class ExternalRecordInvoicesGridConfiguration : FixedGridConfigu
         "the external grid read does not filter on state, but the release script's -Verify treats an inactive row as not configured";
 
     /// <inheritdoc/>
-    internal override string AbsentImpact => "so every external record's Invoices section shows a load error";
+    internal override string AbsentImpact => "so the Invoices section of a Project or Matter shows a load error";
 
     /// <inheritdoc/>
     internal override string ApplyScript => "scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1";

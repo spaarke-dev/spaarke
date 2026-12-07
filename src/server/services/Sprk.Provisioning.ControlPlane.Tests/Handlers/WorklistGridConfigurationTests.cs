@@ -316,7 +316,12 @@ public sealed class WorklistGridConfigurationTests
         // #2960: the external record Invoices row (1e) follows the Documents row; the workspace layouts follow it.
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalRecordInvoices);
         order.IndexOf(AppConfigSeedScopes.ExternalRecordInvoices).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordDocuments) + 1);
-        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordInvoices) + 1);
+        // #2960: the external record Events row (1f) and the invoice Files row (1g) follow the Invoices row; the workspace layouts follow them.
+        order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalRecordEvents);
+        order.IndexOf(AppConfigSeedScopes.ExternalRecordEvents).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordInvoices) + 1);
+        order.Should().ContainSingle(s => s == AppConfigSeedScopes.ExternalInvoiceFiles);
+        order.IndexOf(AppConfigSeedScopes.ExternalInvoiceFiles).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalRecordEvents) + 1);
+        order.IndexOf(AppConfigSeedScopes.WorkspaceLayout).Should().Be(order.IndexOf(AppConfigSeedScopes.ExternalInvoiceFiles) + 1);
 
         // Each registration seeds its own row: a scope wired to the other row's definition would write one row twice.
         var rowByScope = scope.ServiceProvider.GetServices<IAppConfigSeeder>()
@@ -327,6 +332,8 @@ public sealed class WorklistGridConfigurationTests
             [AppConfigSeedScopes.Worklist] = WorklistGridConfiguration.FixedRowId,
             [AppConfigSeedScopes.ExternalRecordDocuments] = ExternalRecordDocumentsGridConfiguration.FixedRowId,
             [AppConfigSeedScopes.ExternalRecordInvoices] = ExternalRecordInvoicesGridConfiguration.FixedRowId,
+            [AppConfigSeedScopes.ExternalRecordEvents] = ExternalRecordEventsGridConfiguration.FixedRowId,
+            [AppConfigSeedScopes.ExternalInvoiceFiles] = ExternalInvoiceFilesGridConfiguration.FixedRowId,
         });
     }
 
