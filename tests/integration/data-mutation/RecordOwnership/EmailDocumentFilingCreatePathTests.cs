@@ -772,6 +772,31 @@ public sealed class EmailDocumentFilingCreatePathTests
             .And.NotContain("exhibit.pdf", "ids and reasons only");
     }
 
+    [Theory]
+    [InlineData("no pair", "C has no regarding pair")]
+    [InlineData("not an email", "C is not an email")]
+    public async Task Round5e_Item4_CStillResolvedButNoLongerAResolvedEmailWithAPair_TheErrorGivesItsOwnReason(string change, string reason)
+    {
+        // Round 5e item 4: C is still Resolved at the entry write, but has lost its regarding pair, or is no email: each is
+        // logged with its own reason, never "C not resolved".
+        var world = World();
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => world.Directory.Write("sprk_communication", CommunicationId,
+            change == "no pair"
+                ? new Dictionary<string, object?> { ["sprk_regardingrecordid"] = null }
+                : new Dictionary<string, object?> { ["sprk_communicationtype"] = new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.TeamsMessage) }));
+
+        var result = await UndecidableOwner(world, log).CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        world.MarkerWrites.Should().BeEmpty("no entry");
+        var error = log.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle().Subject;
+        error.Message.Should().Contain(NewAttachment.ToString()).And.Contain(CommunicationId.ToString())
+            .And.Contain("left unfiled").And.Contain(reason).And.NotContain("C not resolved")
+            .And.NotContain("exhibit.pdf", "ids and reasons only");
+    }
+
     [Fact]
     public async Task Item2_APersonFiledTheDocumentBeforeTheEntryWrite_NoEntry_ItIsLeftAlone_AndTheErrorSaysDocumentAlreadyFiled()
     {

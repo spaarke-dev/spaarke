@@ -496,8 +496,14 @@ public sealed partial class EmailDocumentFilingMirror
             /// <summary>The entry is in C's marker.</summary>
             Marked,
 
-            /// <summary>C as the entry write read it is no Resolved email with a pair: no entry.</summary>
+            /// <summary>C as the entry write read it is not Resolved: no entry.</summary>
             CommunicationNotResolved,
+
+            /// <summary>C as the entry write read it is no email (round 5e item 4): no entry.</summary>
+            CommunicationNotEmail,
+
+            /// <summary>C as the entry write read it is a Resolved email with no regarding pair (round 5e item 4): no entry.</summary>
+            CommunicationHasNoPair,
 
             /// <summary>The document is filed to a record already (a person filed it): no entry, it is left alone.</summary>
             DocumentAlreadyFiled,
@@ -513,6 +519,8 @@ public sealed partial class EmailDocumentFilingMirror
         private static string? ReasonOf(CreateEntryOutcome outcome) => outcome switch
         {
             CreateEntryOutcome.CommunicationNotResolved => "C not resolved",
+            CreateEntryOutcome.CommunicationNotEmail => "C is not an email",
+            CreateEntryOutcome.CommunicationHasNoPair => "C has no regarding pair",
             CreateEntryOutcome.DocumentAlreadyFiled => "document already filed",
             CreateEntryOutcome.DocumentNotAFollower => "document not an email document of C",
             _ => null,
@@ -547,11 +555,13 @@ public sealed partial class EmailDocumentFilingMirror
                         return CreateEntryOutcome.NotMarked;
                     }
 
-                    if (!IsEmail(row) || !IsConfirmed(row)
-                        || !Guid.TryParse(row.GetAttributeValue<string>(RegardingRecordIdColumn)?.Trim(), out var pair) || pair == Guid.Empty)
-                    {
+                    // Round 5e item 4: each way C is not a Resolved email with a pair has its own reason.
+                    if (!IsEmail(row))
+                        return CreateEntryOutcome.CommunicationNotEmail;
+                    if (!IsConfirmed(row))
                         return CreateEntryOutcome.CommunicationNotResolved;
-                    }
+                    if (!Guid.TryParse(row.GetAttributeValue<string>(RegardingRecordIdColumn)?.Trim(), out var pair) || pair == Guid.Empty)
+                        return CreateEntryOutcome.CommunicationHasNoPair;
 
                     // The document as it is now, read once (Q1 limit 4 at its birth: a person may have filed it since the create).
                     if (document is null)
