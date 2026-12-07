@@ -8,6 +8,7 @@
 //     re-file that keeps the primary, and a secure parent, keep today's answer. Defect a (uac-r2 2026-12-07): a PLAIN writer's
 //     change of the pair (EmailDocumentFilingMirror.AroundPlainWriteAsync, which every plain writer runs) re-decides the owner
 //     through the one owner path, RecordOwnershipResolver.ReparentAsync; a pair move that keeps the first parent leaves it.
+//     Defect b: a re-file whose owner write fails puts the pair back with the lookups.
 //
 // The REAL filing route, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse and the caller's rights
 // are the only doubles, ADR-038 §4).
@@ -367,5 +368,62 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         _world.Directory.Version("sprk_communication", CommunicationId).Should().Be(communication, "nothing is written to C");
         OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
         _world.MarkerWrites.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Defect b (uac-r2 2026-12-07): a failed owner write puts the regarding pair back with the lookups
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task AReFileMakingTheBuTwoProjectPrimary_WhoseOwnerWriteFails_PutsThePairBackWithTheLookup()
+    {
+        // Must fire. The re-file adds the BU2 project as C's primary (its lookup and the pair, with the pair's display columns);
+        // the owner write to the BU2 team fails, so the change is put back. Before defect b only the lookup was put back: C was
+        // left with the project as its primary (the pair) and filed under the matter alone, owned in BU1.
+        Given(holdsTheProject: false);
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingrecordname"] = "Matter One",
+            ["sprk_regardingrecordurl"] = "/main.aspx?etn=sprk_matter&id=" + OldMatter.ToString("D"),
+        });
+        var failure = new InvalidOperationException("Test: missing prvAssignsprk_communication");
+        _world.Directory.AssignmentFault = failure;
+        var change = new Dictionary<string, object?>
+        {
+            ["sprk_regardingproject"] = ProjectRef(BuTwoProject),
+            ["sprk_regardingrecordid"] = BuTwoProject.ToString("D"),
+            ["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", ProjectType),
+            ["sprk_regardingrecordname"] = "Project Beta",
+            ["sprk_regardingrecordurl"] = "/main.aspx?etn=sprk_project&id=" + BuTwoProject.ToString("D"),
+        };
+
+        var act = () => _world.Resolver.ReparentAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["sprk_regardingproject"] = ProjectRef(BuTwoProject),
+                },
+                RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", change),
+                WhenUnfiled = UnfiledOwnership.KeepCreator,
+                SecureExitCaller = _world.Caller(AccessRights.Read | AccessRights.AppendTo),
+            },
+            _ =>
+            {
+                _world.Directory.Write("sprk_communication", CommunicationId, change);
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(failure);
+        var row = _world.CommunicationRow;
+        Held(row, "sprk_regardingproject").Should().BeNull("the lookup the change set is put back");
+        row.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(OldMatter.ToString("D"), "the pair is put back too");
+        Held(row, "sprk_regardingrecordtype").Should().Be(MatterType);
+        row.GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("Matter One");
+        row.GetAttributeValue<string>("sprk_regardingrecordurl").Should().Be("/main.aspx?etn=sprk_matter&id=" + OldMatter.ToString("D"));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam, "the owner write failed");
     }
 }

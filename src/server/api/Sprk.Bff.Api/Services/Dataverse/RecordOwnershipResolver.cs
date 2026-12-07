@@ -3099,6 +3099,29 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             Remember(column);
         }
 
+        // spaarkeai-word-add-in-r1 task 158 part 3f, defect b (uac-r2 2026-12-07): the ADR-024 regarding pair the change writes is
+        // part of what the row is filed under (it names a communication's primary record, which decides its owner and governs its
+        // email documents), so a failed owner assignment puts it back with the lookups: its id and its type when the change writes
+        // them, its URL when it writes one, and with a new id the display columns that describe it (name, number). The row was read
+        // whole above, so a display column the change did not write is put back to the value it already holds.
+        var pairWritten = request.RegardingPairWritten;
+        if (pairWritten.SetsId)
+        {
+            Remember(CoreAncestorResolver.RegardingRecordIdColumn);
+            Remember("sprk_regardingrecordname");
+            Remember("sprk_regardingrecordnumber");
+        }
+
+        if (pairWritten.SetsType)
+        {
+            Remember(CoreAncestorResolver.RegardingRecordTypeColumn);
+        }
+
+        if (pairWritten.SetsUrl)
+        {
+            Remember(RegardingPairWrite.RecordUrlColumn);
+        }
+
         // #2143 round 6: a change that moves the message to a thread filed under other parents changes what it is filed under.
         changesAParent |= !threadBefore.ToHashSet().SetEquals(threadAfter);
 
