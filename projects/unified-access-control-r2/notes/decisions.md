@@ -595,3 +595,7 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **NotConfirmed race: option A.** On the NotConfirmed outcome only, the helper re-reads C once after the create. If C is now Resolved, the new document is still filed to nothing and it is a follower, the helper writes one "unfiled at create" entry bound to C's re-read binding. The retry runs under the Q1 limits unchanged. The reason: confirming soon after arrival is an everyday path, and a document left unfiled with no entry never reaches a defined outcome.
   - **Item 4 deviation accepted:** a faulted pass that moved C still writes the overflow marker.
   - **Known limits accepted:** #3882, the two-write move, the K-1 second re-file, and the 42000-character overflow.
+- **158 round 5d (2026-12-07):**
+  - **Undecided and NotConfirmed entries use one rule:** the entry is bound to C as the fresh read in the entry write shows it. It is written only when C is Resolved with a pair and the document is still an unfiled follower. Otherwise no entry is written and the Error log says plainly that the document was left unfiled.
+  - **Copy of a secure document:** any stamped filing link means the copy is left as built, whatever C's records are (option a). This applies the 2026-10-06 ruling as written; the copy never follows C off its secure placement.
+  - **Known limits accepted:** a concurrent entry dropped after a faulted pass that moved C (logged Critical), and the {M}→{M,P} faulted pass that leaves the marker as it was.
