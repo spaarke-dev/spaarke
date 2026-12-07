@@ -1656,6 +1656,7 @@ public sealed partial class EmailDocumentFilingMirror
             if (pending is null && stored.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
                 && AddsNoRecord(ownPrior, stored, pass.FilingOfThisWrite))
             {
+                pass.MarkerWritten = true; // C's marker already covers this set (an overflow marker lists every document)
                 logger.LogWarning(
                     "Email-document mirror: the email documents of communication {CommunicationId} could not all be listed; its "
                     + "retry marker already marks it and this pass adds no record to it, so it is left as it is.", communicationId);
@@ -1674,6 +1675,7 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (SameMarker(stored, EmailDocumentFilingPendingMarker.Parse(result.Value)))
             {
+                pass.MarkerWritten = true;
                 logger.LogInformation(
                     "Email-document mirror: the email documents of communication {CommunicationId} are still not all filed with it; "
                     + "its retry marker already says so (same prior, pending documents and time), so it was not rewritten.",
@@ -1765,6 +1767,7 @@ public sealed partial class EmailDocumentFilingMirror
                 return false;
             }
 
+            pass.MarkerWritten = true;
             if (result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow)
             {
                 logger.LogError(
@@ -1927,6 +1930,10 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>Task 158 round 5 (item 4): C's filing as the write this alignment follows leaves it (the session's gate G-1
         /// filing; for the retry, C's filing as read, since it writes none); <see langword="null"/>: not known.</summary>
         internal IReadOnlyList<EntityReference>? FilingOfThisWrite { get; set; }
+
+        /// <summary>Task 158 round 5d (item 5): <see cref="SetMarkerAsync(IGenericEntityService, ILogger, Guid, PassState)"/> left C's
+        /// marker holding this pass's set — it wrote it, or C already held that marker (or one that covers it).</summary>
+        internal bool MarkerWritten { get; set; }
 
         /// <summary>Task 158 round 4b: C's binding (<see cref="CreateFiling.BindingOf"/>) as this pass's last attempt read C;
         /// <see langword="null"/>: no attempt read it.</summary>

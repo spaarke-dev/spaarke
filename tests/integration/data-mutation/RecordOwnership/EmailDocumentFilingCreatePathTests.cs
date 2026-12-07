@@ -529,6 +529,28 @@ public sealed class EmailDocumentFilingCreatePathTests
         Held(world.Row(NewAttachment), "ownerid").Should().Be(expected.OwningTeamId, "re-decided through the resolver, not the old unit kept");
     }
 
+    [Fact]
+    public async Task Item5_AReFileOfASecureCOntoAnotherRecordDuringTheCreate_NeverSharesTheDocumentWithTheOldSecureRecordsPeople()
+    {
+        // Round 5d item 5: C is on the secure matter when the plan is decided and is re-filed onto an ordinary matter during the
+        // create. The document is marked pending, and is not shared with the old secure record's sharee by the create (the
+        // retry's move re-syncs it). The normal filed create still shares at once:
+        // ASecureEmail_ItsDocumentCreatedFiled_IsSharedAtOnceWithThePeopleOfTheSecureRecord.
+        var world = World(matter: SecureMatter);
+        world.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
+        world.Shares.OrdinaryRoot("sprk_project", Project);
+        world.Shares.OrdinaryRoot("sprk_matter", NewMatter);
+        CreateIn(world, NewAttachment, []);
+        ReFiledDuringTheCreate(world, NewMatter);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        StoredMarker(world).Pending.Should().Equal(NewAttachment);
+        world.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
+            .Should().BeNull("never shared with the people of the secure record C has left");
+    }
+
     [Theory]
     [InlineData("sprk_matter", "sprk_matter")]
     [InlineData("sprk_project", "sprk_project")]

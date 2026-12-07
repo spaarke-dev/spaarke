@@ -175,8 +175,10 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (plan.Outcome == CreateFilingOutcome.Filed)
             {
-                await MirrorSecureShareesAsync(documentId, communicationId).ConfigureAwait(false);
-                await MarkIfReFiledMeanwhileAsync(communicationId, documentId, current!).ConfigureAwait(false);
+                // Round 5d item 5: the re-filed-meanwhile check first. A document it marked pending is on C's earlier filing, and
+                // the retry's move re-syncs its sharees; sharing it now would give the earlier secure record's people access.
+                if (!await MarkIfReFiledMeanwhileAsync(communicationId, documentId, current!).ConfigureAwait(false))
+                    await MirrorSecureShareesAsync(documentId, communicationId).ConfigureAwait(false);
             }
 
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
@@ -354,9 +356,10 @@ public sealed partial class EmailDocumentFilingMirror
         /// A marker C already holds is merged by that same rule: its prior and the plan's filing unioned, its pending documents and
         /// this one unioned (an overflow marker stays overflow), its <c>since</c> and its "unfiled at create" entries kept. Only a
         /// document created FILED comes here (a copy left as built, an unfiled or a not-confirmed document never does). A marker
-        /// this helper cannot read is never overwritten. Never throws.
+        /// this helper cannot read is never overwritten. Never throws. <see langword="true"/> when the document was marked pending
+        /// (C's marker now holds it: round 5d item 5, its sharee sync is then left to the retry's move).
         /// </summary>
-        private async Task MarkIfReFiledMeanwhileAsync(Guid communicationId, Guid documentId, Entity planned)
+        private async Task<bool> MarkIfReFiledMeanwhileAsync(Guid communicationId, Guid documentId, Entity planned)
         {
             try
             {
@@ -364,7 +367,7 @@ public sealed partial class EmailDocumentFilingMirror
                     .RetrieveAsync(CommunicationTable, communicationId, CreateEntryColumns, CancellationToken.None)
                     .ConfigureAwait(false);
                 if (now is null || string.Equals(BindingOf(now), BindingOf(planned), StringComparison.Ordinal))
-                    return;
+                    return false;
 
                 var held = EmailDocumentFilingPendingMarker.Parse(now.GetAttributeValue<string>(PendingMarkerColumn));
                 if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
@@ -373,7 +376,7 @@ public sealed partial class EmailDocumentFilingMirror
                         "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created "
                         + "on its earlier filing, and it carries a retry marker this mirror cannot read; the marker is not "
                         + "overwritten and the document is not marked.", communicationId, documentId);
-                    return;
+                    return false;
                 }
 
                 _logger.LogWarning(
@@ -393,12 +396,14 @@ public sealed partial class EmailDocumentFilingMirror
                     FilingOfThisWrite = filingNow,
                 };
                 await SetMarkerAsync(_appOnly, _logger, communicationId, pass).ConfigureAwait(false);
+                return pass.MarkerWritten;
             }
             catch (Exception ex)
             {
                 _logger.LogCritical(ex,
                     "Email-document create: whether communication {CommunicationId} was re-filed while document {DocumentId} was "
                     + "created could not be settled; the document may be left on its earlier filing.", communicationId, documentId);
+                return false;
             }
         }
 
