@@ -38,13 +38,44 @@ internal sealed record EmailDocumentEnrichment(
     bool? RestrictedTarget,
     DocumentContainerFinding Container);
 
+/// <summary>Task 158 round 5e (item 2, uac-r2 option b): the pending documents of one marked communication, counted for the dry
+/// run. <paramref name="OnSecure"/>: owned in the Secure Record business unit (a proxy: it may over-count; a person may be needed
+/// to move them); <paramref name="Unknown"/>: their owner could not be read or the Secure Record unit could not be decided.</summary>
+internal readonly record struct PendingOnSecureCount(int OnSecure, int Unknown);
+
 /// <summary>The Dataverse reads the enrichment makes, as delegates so a test stands its own records behind them.</summary>
+/// <param name="SecureBusinessUnit">Task 158 round 5e (item 2): THE Secure Record business unit
+/// (<see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>); <see langword="null"/>: not composed, every pending
+/// document is counted as not known.</param>
+/// <param name="OwningBusinessUnitOfDocument">Task 158 round 5e (item 2): a document's <c>owningbusinessunit</c> (app-only, read
+/// only); <see langword="null"/>: not composed.</param>
 internal sealed record EmailDocumentEnrichmentSources(
     Func<ExternalGrantRootType, Guid, CancellationToken, Task<bool>> HasActiveGrantOnRoot,
     Func<Guid, CancellationToken, Task<Guid?>> RequesterOfServiceRequest,
     Func<Guid, CancellationToken, Task<bool>> ContactHasActiveGrant,
     Func<string, Guid, CancellationToken, Task<ContainerDecision>> ContainerOf,
-    Func<string, Guid, CancellationToken, Task<int?>> AccessPermissionOf);
+    Func<string, Guid, CancellationToken, Task<int?>> AccessPermissionOf,
+    Func<CancellationToken, Task<(Guid? Id, bool Ambiguous)>>? SecureBusinessUnit = null,
+    Func<Guid, CancellationToken, Task<Guid?>>? OwningBusinessUnitOfDocument = null)
+{
+    /// <summary>Task 158 round 5e (item 2): these sources with the two pending-owner reads through <paramref name="appOnly"/> (the
+    /// BFF's own identity; reads only): the Secure Record unit by <see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>
+    /// and a document's <c>owningbusinessunit</c>.</summary>
+    internal EmailDocumentEnrichmentSources WithPendingOwnerReads(IGenericEntityService appOnly, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(appOnly);
+        ArgumentNullException.ThrowIfNull(configuration);
+        return this with
+        {
+            SecureBusinessUnit = ct => SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(appOnly, configuration, ct),
+            OwningBusinessUnitOfDocument = async (document, ct) =>
+            {
+                var row = await appOnly.RetrieveAsync("sprk_document", document, ["owningbusinessunit"], ct).ConfigureAwait(false);
+                return row?.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("owningbusinessunit")?.Id;
+            },
+        };
+    }
+}
 
 /// <summary>
 /// spaarkeai-word-add-in-r1 task 158 part 2C2 (spa-r4 items b and c, the POML's escalation trigger): what the records a backfill
@@ -83,6 +114,7 @@ internal sealed class EmailDocumentBackfillEnrichment
     private readonly Dictionary<Guid, Task<Read<bool>>> _externalByContact = new();
     private readonly Dictionary<(string Table, Guid Id), Task<Read<int?>>> _accessByRecord = new();
     private readonly Dictionary<(string Table, Guid Id), Task<Read<ContainerDecision>>> _containerByRecord = new();
+    private Task<Read<(Guid? Id, bool Ambiguous)>>? _secureBusinessUnit;
 
     /// <summary>What one read answered: <paramref name="Known"/> false = it threw (logged), so nothing is known.</summary>
     private readonly record struct Read<T>(bool Known, T Value);
@@ -100,8 +132,9 @@ internal sealed class EmailDocumentBackfillEnrichment
         ExternalDataService external,
         RecordContainerResolver containers,
         IGenericEntityService appOnly,
+        IConfiguration configuration,
         ILogger<EmailDocumentBackfillEnrichment> logger)
-        : this(Production(dataverse, external, containers, appOnly), logger)
+        : this(Production(dataverse, external, containers, appOnly).WithPendingOwnerReads(appOnly, configuration), logger)
     {
     }
 
@@ -141,6 +174,61 @@ internal sealed class EmailDocumentBackfillEnrichment
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Task 158 round 5e (item 2, uac-r2 option b, conditions 1-3): of <paramref name="pending"/> (the documents a marked
+    /// communication's retry marker lists), how many are owned in the Secure Record business unit — THE shared rule,
+    /// <see cref="SecureRecordOwnerTeam.IsInSecureBusinessUnit"/> over <see cref="SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync"/>
+    /// (read once per run), the same pair the ownership resolver, the share synchronizer and the reconciler use. A proxy for "the
+    /// no-person retry cannot move it off its secure record": it may over-count (the move may keep it under a secure record), never
+    /// under-counts a document it could read. Reads only, app-only; nothing is written. A document whose owner cannot be read, or
+    /// every document when the Secure Record unit cannot be decided, is counted <see cref="PendingOnSecureCount.Unknown"/>, never
+    /// dropped. Never throws (cancellation aside).
+    /// </summary>
+    internal async Task<PendingOnSecureCount> PendingOnSecureAsync(IReadOnlyList<Guid> pending, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(pending);
+        if (pending.Count == 0)
+            return default;
+
+        if (_sources.SecureBusinessUnit is not { } secureBusinessUnit || _sources.OwningBusinessUnitOfDocument is not { } owningBusinessUnitOf)
+        {
+            _logger.LogWarning("Email-document backfill report: the pending documents' owners are not read in this composition; "
+                + "{Count} reported as not known.", pending.Count);
+            return new PendingOnSecureCount(0, pending.Count);
+        }
+
+        _secureBusinessUnit ??= ReadAsync(() => secureBusinessUnit(ct), "Secure Record business unit", Guid.Empty);
+        var secure = await _secureBusinessUnit.ConfigureAwait(false);
+        if (!secure.Known || secure.Value.Ambiguous)
+        {
+            _logger.LogWarning("Email-document backfill report: the Secure Record business unit could not be decided; {Count} pending "
+                + "document(s) reported as not known.", pending.Count);
+            return new PendingOnSecureCount(0, pending.Count);
+        }
+
+        if (secure.Value.Id is not { } secureId)
+            return default; // this environment has no Secure Record business unit: no document is owned in it
+
+        var onSecure = 0;
+        var unknown = 0;
+        foreach (var document in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            var owner = await ReadAsync(() => owningBusinessUnitOf(document, ct), "owning business unit", document).ConfigureAwait(false);
+            switch (owner.Known ? SecureRecordOwnerTeam.IsInSecureBusinessUnit(owner.Value, secureId) : null)
+            {
+                case true:
+                    onSecure++;
+                    break;
+                case null:
+                    unknown++;
+                    break;
+            }
+        }
+
+        return new PendingOnSecureCount(onSecure, unknown);
     }
 
     private static bool IsFillOrReshape(BackfillDocumentOutcome outcome) =>

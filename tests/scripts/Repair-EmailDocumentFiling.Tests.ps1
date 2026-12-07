@@ -390,4 +390,27 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             $script:Full.scriptBlobSha | Should -Match '^[0-9a-f]{40}$'
         }
     }
+
+    Context 'pending documents in retry markers (task 158 round 5e item 2, uac-r2 option b)' {
+        BeforeEach {
+            # One run: a marked communication whose marker lists 2 pending documents, 1 owned in the Secure Record unit.
+            $marked = [ordered]@{ id = $script:C; skipped = 'marker'; markerPending = 'listed'; pending = 2; pendingOnSecure = 1
+                pendingOnSecureUnknown = 0; targets = @(); stamp = @(); documents = @() }
+            $pending = [ordered]@{ documents = 2; pendingOnSecure = 1; pendingOnSecureUnknown = 0
+                pendingOnSecureLabel = 'pendingOnSecure (proxy: may over-count; a person may be needed)'; overflowMarkers = 0; unreadableMarkers = 0 }
+            Initialize-Bff @((New-Result 'report' @($marked) $script:C $true @{ pending = $pending }))
+            Invoke-Script @{} | Out-Null
+            $script:Summary = Get-ChildItem $script:OutDir -Filter '*-summary.md' | Get-Content -Raw
+            $script:Full = Get-ChildItem $script:OutDir -Filter '*-full.json' | Get-Content -Raw | ConvertFrom-Json
+        }
+
+        It 'shows the total, the per-communication counts and the labelled pendingOnSecure sub-count' {
+            $script:Summary | Should -Match ([regex]::Escape('**Pending documents in those retry markers:** **2** (per communication: 2); pendingOnSecure (proxy: may over-count; a person may be needed): **1** (not known: 0).'))
+            $script:Full.counts.pendingInRetryMarkers.documents | Should -Be 2
+            $script:Full.counts.pendingInRetryMarkers.pendingOnSecure | Should -Be 1
+            $script:Full.counts.pendingInRetryMarkers.pendingOnSecureLabel | Should -Be 'pendingOnSecure (proxy: may over-count; a person may be needed)'
+            $script:Full.ids.pendingByCommunication.$($script:C).pending | Should -Be 2
+            $script:Full.ids.pendingByCommunication.$($script:C).pendingOnSecure | Should -Be 1
+        }
+    }
 }

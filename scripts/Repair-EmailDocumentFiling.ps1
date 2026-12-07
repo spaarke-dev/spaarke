@@ -23,7 +23,10 @@
     filing; one filed to exactly the communication's records gets the create-path columns; every other document is left. A
     hand-linked document (linked to a communication with no email archive, archive parent or email source type) is never
     written. A communication that is not Resolved (Suggested, Pending Review, Unresolved, Ambiguous or no status; each counted), carries the retry marker, is no email, or has an invoice-submission document is
-    skipped and counted. A document saved under an .eml archive with no communication link is linked to its communication.
+    skipped and counted. For a communication skipped for its retry marker, the report counts the pending documents the marker
+    lists, per communication and in total, and of them pendingOnSecure (proxy: may over-count; a person may be needed): those
+    owned in the Secure Record business unit, which the scheduled retry (no person) may not be able to move (the BFF reads
+    them; nothing is written). A document saved under an .eml archive with no communication link is linked to its communication.
     A write can change the document's owner (a Secure team or the parents' team) and the file may move containers afterwards
     (the relocator moves it); the report counts both.
 
@@ -96,6 +99,8 @@ $base = $BffBaseUrl.TrimEnd('/')
 $mode = if ($Apply) { 'apply' } else { 'report' }
 $Outcomes = 'filled', 'wouldFill', 'reshaped', 'wouldReshape', 'leftEqual', 'leftFiled', 'linkedOnly', 'heldSecureExit', 'conflict', 'failed'
 $WrittenOutcomes = 'filled', 'wouldFill', 'reshaped', 'wouldReshape'
+# Task 158 round 5e (item 2, uac-r2 option b): the label of the pending-on-secure sub-count, as the BFF names it.
+$PendingOnSecureLabel = 'pendingOnSecure (proxy: may over-count; a person may be needed)'
 $TypedRootColumns = 'sprk_matter', 'sprk_project', 'sprk_workassignment', 'sprk_relatedmatter', 'sprk_relatedproject', 'sprk_relatedworkassignment'
 $SummaryColumns = 'sprk_matter', 'sprk_project', 'sprk_workassignment', 'sprk_invoice', 'sprk_relatedmatter', 'sprk_relatedproject',
     'sprk_relatedworkassignment', 'sprk_relatedinvoice', 'sprk_relatedevent', 'sprk_relatedorganization', 'sprk_relatedcontact',
@@ -202,6 +207,8 @@ function Merge-Runs($Runs) {
         enrichment = [ordered]@{ external = 0; externalUnknown = 0; restrictedTarget = 0; restrictedUnknown = 0
             crossSecureContainer = 0; willRelocate = 0; containerUndecided = 0; noFile = 0 }
         definitions = $null
+        pending = [ordered]@{ documents = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0; overflowMarkers = 0; unreadableMarkers = 0 }
+        pendingByCommunication = [ordered]@{}
         ids = [ordered]@{}
         stampIds = [ordered]@{}
         skippedCommunications = [ordered]@{}
@@ -226,6 +233,8 @@ function Merge-Runs($Runs) {
         foreach ($k in @($m.stamp.Keys)) { $m.stamp[$k] += [int](Get-Prop $r.stamp $k 0) }
         foreach ($k in @($m.backfill.Keys)) { $m.backfill[$k] += [int](Get-Prop $r.backfill $k 0) }
         foreach ($k in @($m.enrichment.Keys)) { $m.enrichment[$k] += [int](Get-Prop $r.enrichment $k 0) }
+        $runPending = Get-Prop $r 'pending'
+        foreach ($k in @($m.pending.Keys)) { $m.pending[$k] += [int](Get-Prop $runPending $k 0) }
         if ($r.enrichment -and $r.enrichment.definitions) { $m.definitions = $r.enrichment.definitions }
         $m.passComplete = [bool]$r.passComplete
 
@@ -234,6 +243,15 @@ function Merge-Runs($Runs) {
             $skipped = Get-Prop $c 'skipped'
             if ($skipped) { $m.skippedCommunications[$skipped].Add([string]$c.id) }
             if (Get-Prop $c 'listingTooLarge') { $m.skippedCommunications['listingTooLarge'].Add([string]$c.id) }
+            $markerPending = Get-Prop $c 'markerPending'
+            if ($markerPending) {
+                $m.pendingByCommunication[[string]$c.id] = [ordered]@{
+                    markerPending = $markerPending
+                    pending = Get-Prop $c 'pending'
+                    pendingOnSecure = Get-Prop $c 'pendingOnSecure'
+                    pendingOnSecureUnknown = Get-Prop $c 'pendingOnSecureUnknown'
+                }
+            }
             foreach ($s in @(Get-Prop $c 'stamp' @())) { if ($s) { $m.stampIds[$s.outcome].Add([string]$s.id) } }
             foreach ($d in @(Get-Prop $c 'documents' @())) {
                 if (-not $d) { continue }
@@ -286,6 +304,14 @@ function New-FullReport($M, [string] $Sha, [string] $Commit) {
             perTargetTable = $M.perTable
             perTargetColumn = $M.perColumn
             skippedCommunications = $M.skips
+            pendingInRetryMarkers = [ordered]@{
+                documents = $M.pending.documents
+                pendingOnSecure = $M.pending.pendingOnSecure
+                pendingOnSecureLabel = $PendingOnSecureLabel
+                pendingOnSecureUnknown = $M.pending.pendingOnSecureUnknown
+                overflowMarkers = $M.pending.overflowMarkers
+                unreadableMarkers = $M.pending.unreadableMarkers
+            }
             stamp = $M.stamp
             indexRefreshesPending = $M.backfill.indexRefreshesPending
             enrichment = [ordered]@{
@@ -302,6 +328,7 @@ function New-FullReport($M, [string] $Sha, [string] $Commit) {
             documentsPerOutcome = $M.ids
             stampPerOutcome = $M.stampIds
             skippedCommunications = $M.skippedCommunications
+            pendingByCommunication = $M.pendingByCommunication
             failedCommunications = $M.failedCommunications
         }
         columnsWritten = [ordered]@{
@@ -341,6 +368,9 @@ function New-Summary($M) {
     $lines.Add("- **Restricted:** the code has no such veto: a document is written whatever its target's access permission. For information, documents landing on a Restricted record: **$($M.enrichment.restrictedTarget)** (not known: $($M.enrichment.restrictedUnknown)).")
     $lines.Add("- **Invoice submission:** communications skipped: **$($M.skips.submission)**.")
     $lines.Add("- **Retry marker (task 154):** communications skipped, left to the scheduled retry: **$($M.skips.marker)**.")
+    $perCommunication = @($M.pendingByCommunication.Values | Where-Object { $_.markerPending -eq 'listed' } | ForEach-Object { [int]$_.pending })
+    $perText = if ($perCommunication.Count -gt 0) { $perCommunication -join ', ' } else { 'none' }
+    $lines.Add("- **Pending documents in those retry markers:** **$($M.pending.documents)** (per communication: $perText); $($PendingOnSecureLabel): **$($M.pending.pendingOnSecure)** (not known: $($M.pending.pendingOnSecureUnknown)). Markers that list no documents: overflow $($M.pending.overflowMarkers); unreadable $($M.pending.unreadableMarkers).")
     $lines.Add("- **Fill empty only:** documents left because they are already filed elsewhere: **$($M.backfill.leftFiled)**; already aligned: **$($M.backfill.leftEqual)**; left in all: **$($M.backfill.leftFiled + $M.backfill.leftEqual)**.")
     $lines.Add("- **Hand-linked documents** (never written): **$($M.backfill.linkedOnly)**.")
     $lines.Add("- **Unconfirmed communications** (only Resolved is confirmed; nothing is written for any other status): Suggested **$($M.skips.suggested)**; Pending Review **$($M.skips.pendingReview)**; Unresolved **$($M.skips.unresolved)**; Ambiguous **$($M.skips.ambiguous)**; no status **$($M.skips.noStatus)**; another status value **$($M.skips.otherStatus)**.")

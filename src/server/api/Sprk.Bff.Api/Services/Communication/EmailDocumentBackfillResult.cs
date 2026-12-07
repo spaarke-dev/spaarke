@@ -37,6 +37,24 @@ public enum BackfillSkipReason
     OtherStatus,
 }
 
+/// <summary>Task 158 round 5e (item 2, uac-r2 option b): what the dry run knows of the pending documents in the retry marker of a
+/// communication it skipped for that marker (<see cref="BackfillSkipReason.Marker"/>).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum BackfillMarkerPending
+{
+    /// <summary>Not skipped for a marker.</summary>
+    None,
+
+    /// <summary>The marker is valid and lists its pending documents (<see cref="EmailDocumentBackfillResult.MarkerPending"/>).</summary>
+    Listed,
+
+    /// <summary>The marker is overflow: its pending documents are not known.</summary>
+    Overflow,
+
+    /// <summary>The marker cannot be read: its pending documents are not known.</summary>
+    Unreadable,
+}
+
 /// <summary>What the backfill decided for, or did to, one document. The first six are decisions (the "would" forms are report mode);
 /// the last four are what a write ended in.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -138,6 +156,14 @@ public sealed record EmailDocumentBackfillResult
     /// <summary>More than <c>EmailDocumentFilingMirror.MaxEmailDocuments</c> documents link to C (or are saved under its archives):
     /// the listing was not read, so nothing was decided or written for C, never a prefix. Reported as unfinished.</summary>
     public bool ListingTooLarge { get; init; }
+
+    /// <summary>Task 158 round 5e (item 2): for a communication skipped for its marker, whether the marker lists its pending
+    /// documents; <see cref="BackfillMarkerPending.None"/> otherwise.</summary>
+    public BackfillMarkerPending MarkerPendingState { get; init; }
+
+    /// <summary>Task 158 round 5e (item 2): the pending documents the marker lists (parsed from it; ids only), when
+    /// <see cref="MarkerPendingState"/> is <see cref="BackfillMarkerPending.Listed"/>; empty otherwise. Read, never written.</summary>
+    public IReadOnlyList<Guid> MarkerPending { get; init; } = [];
 
     /// <summary>How many written documents' index refresh did not settle (each logged as a Warning).</summary>
     public int IndexRefreshesPending { get; init; }

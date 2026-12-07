@@ -585,10 +585,20 @@ public sealed partial class EmailDocumentFilingMirror
             return result with { Skipped = UnconfirmedSkipOf(current) };
         if (!IsEmail(current))
             return result with { Skipped = BackfillSkipReason.NotEmail };
-        if (EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn)).State
-            != EmailDocumentFilingPendingMarker.MarkerState.Absent)
+        var marker = EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn));
+        if (marker.State != EmailDocumentFilingPendingMarker.MarkerState.Absent)
         {
-            return result with { Skipped = BackfillSkipReason.Marker };
+            // Task 158 round 5e (item 2, uac-r2 option b): the report counts the marker's pending documents (parsed; no read,
+            // no write); an overflow or unreadable marker says so instead of a count.
+            var named = marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && !marker.Overflow;
+            return result with
+            {
+                Skipped = BackfillSkipReason.Marker,
+                MarkerPendingState = marker.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid
+                    ? BackfillMarkerPending.Unreadable
+                    : named ? BackfillMarkerPending.Listed : BackfillMarkerPending.Overflow,
+                MarkerPending = named ? marker.Pending.Distinct().ToArray() : [],
+            };
         }
 
         IReadOnlyList<Entity> listed;

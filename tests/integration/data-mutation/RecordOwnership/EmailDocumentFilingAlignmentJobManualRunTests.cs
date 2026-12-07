@@ -125,7 +125,12 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
             (_, _) => Task.FromResult(false),
             (_, id, _) => Task.FromResult(_containers.GetValueOrDefault(id)
                                           ?? new ContainerDecision(ContainerDecisionOutcome.ResolvedFallback, "drive-a")),
-            (_, _, _) => Task.FromResult<int?>(Standard));
+            (_, _, _) => Task.FromResult<int?>(Standard))
+            // Round 5e item 2: the pending-owner reads as production composes them (app-only, the shared Secure Record unit rule).
+            .WithPendingOwnerReads(_world.AppOnly.Object, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName,
+            }).Build());
         var services = new ServiceCollection();
         services.AddScoped<IGenericEntityService>(_ => _world.AppOnly.Object);
         services.AddScoped(_ => _world.NewMirror());
@@ -329,6 +334,67 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         json.GetProperty("stamp").GetProperty("skippedSubmission").GetInt32().Should().Be(1);
         json.GetProperty("backfill").GetProperty("filled").GetInt32().Should().Be(0);
         json.GetProperty("failed").GetInt32().Should().Be(0);
+    }
+
+    private static readonly Guid PendingOnASecureRow = Guid.Parse("15415415-0000-4000-8000-000000000a11");
+    private static readonly Guid PendingOnAnOrdinaryRow = Guid.Parse("15415415-0000-4000-8000-000000000a12");
+
+    [Fact]
+    public async Task Round5e_Item2_AMarkedC_CountsItsPendingDocuments_AndThoseOwnedInTheSecureRecordUnit_ReadingOnly()
+    {
+        // Round 5e item 2 (uac-r2 option b): a Resolved C skipped for its marker, which lists one pending document owned by the
+        // Secure Record unit's team and one owned in an ordinary unit. The dry run counts both, and 1 under the proxy label.
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [PendingOnASecureRow, PendingOnAnOrdinaryRow]).Value!;
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved)));
+        _world.Directory.WithRecord("sprk_document", PendingOnASecureRow, OwnershipDirectory.SecureBu,
+            owningTeam: OwnershipDirectory.SecureNamedTeam);
+        _world.Directory.WithRecord("sprk_document", PendingOnAnOrdinaryRow, OwnershipDirectory.ChildBu,
+            owningTeam: OwnershipDirectory.ChildTeam);
+        var attempts = ThrowOnAnyWrite();
+
+        var (_, json) = await ManualAsync(NewJob(), mode: "report");
+
+        attempts.Should().BeEmpty("reads only: no document, no marker");
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.Directory.Row("sprk_communication", Before2).GetAttributeValue<string>(Marker).Should().Be(marker, "the marker is unchanged");
+        json.GetProperty("skips").GetProperty("marker").GetInt32().Should().Be(1);
+        var pending = json.GetProperty("pending");
+        pending.GetProperty("documents").GetInt32().Should().Be(2, "both pending documents, parsed from the marker");
+        pending.GetProperty("pendingOnSecure").GetInt32().Should().Be(1, "the one owned in the Secure Record unit");
+        pending.GetProperty("pendingOnSecureUnknown").GetInt32().Should().Be(0);
+        pending.GetProperty("pendingOnSecureLabel").GetString().Should().Be("pendingOnSecure (proxy: may over-count; a person may be needed)");
+        var c = json.GetProperty("communications").EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == Before2);
+        c.GetProperty("skipped").GetString().Should().Be("marker");
+        c.GetProperty("markerPending").GetString().Should().Be("listed");
+        c.GetProperty("pending").GetInt32().Should().Be(2);
+        c.GetProperty("pendingOnSecure").GetInt32().Should().Be(1);
+        json.GetProperty("enrichment").GetProperty("definitions").GetProperty("pendingOnSecure").GetString()
+            .Should().StartWith("pendingOnSecure (proxy: may over-count; a person may be needed)");
+    }
+
+    [Fact]
+    public async Task Round5e_Item2_APendingDocumentWhoseOwnerCannotBeRead_IsCountedUnknown_NeverDropped()
+    {
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [PendingOnASecureRow, PendingOnAnOrdinaryRow]).Value!;
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved)));
+        _world.Directory.WithRecord("sprk_document", PendingOnASecureRow, OwnershipDirectory.SecureBu,
+            owningTeam: OwnershipDirectory.SecureNamedTeam);
+        _world.AppOnly
+            .Setup(e => e.RetrieveAsync(
+                It.Is<string>(t => t == "sprk_document"), It.Is<Guid>(id => id == PendingOnAnOrdinaryRow), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Test: the owner read faults."));
+
+        var (result, json) = await ManualAsync(NewJob(), mode: "report");
+
+        result.Success.Should().BeTrue("a count that is not known is reported, not a failure");
+        var pending = json.GetProperty("pending");
+        pending.GetProperty("documents").GetInt32().Should().Be(2);
+        pending.GetProperty("pendingOnSecure").GetInt32().Should().Be(1);
+        pending.GetProperty("pendingOnSecureUnknown").GetInt32().Should().Be(1, "the unreadable owner is counted, never dropped");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

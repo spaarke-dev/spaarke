@@ -27,7 +27,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// is an id: no name, address or file name.</para>
 /// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/>): <c>mode</c>, <c>afterId</c>, <c>resumeAfter</c> (the last
 /// communication covered), <c>passComplete</c> (the listing ended before the cap), the C-level <c>skips</c>, the <c>stamp</c> and
-/// <c>backfill</c> totals, the <c>enrichment</c> totals with the definitions they use, and <c>communications</c> with each
+/// <c>backfill</c> totals, the <c>enrichment</c> totals with the definitions they use, the <c>pending</c> totals of the skipped
+/// communications' retry markers (task 158 round 5e item 2: the pending documents, and pendingOnSecure, a proxy), and <c>communications</c> with each
 /// document's decision and findings. The caller loops <c>afterId</c> = <c>resumeAfter</c> until <c>passComplete</c>.</para>
 /// <para><b>The write switch</b> (<see cref="WritesEnabledKey"/> not <c>true</c>, #3876) also refuses an apply: the route answers 409, and the
 /// job fails an apply run that reaches it, so a stopped system is stopped for every writer of this job.</para>
@@ -44,6 +45,10 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
     private const string CommunicationTypeColumn = "sprk_communicationtype";
 
+    /// <summary>Task 158 round 5e (item 2, uac-r2 option b, condition 2): the label of the pending-on-secure sub-count, as the report
+    /// and the script show it.</summary>
+    internal const string PendingOnSecureLabel = "pendingOnSecure (proxy: may over-count; a person may be needed)";
+
     /// <summary>The definitions the run's enrichment counts use, written into every result so a report is self-explanatory.</summary>
     internal static readonly IReadOnlyDictionary<string, string> Definitions = new Dictionary<string, string>
     {
@@ -59,6 +64,12 @@ public sealed partial class EmailDocumentFilingAlignmentJob
             + "document whose target container differs from that drive, secure or not (it includes crossSecureContainer); the file "
             + "is moved later by DocumentContainerRelocator, not by the backfill. containerUndecided: the container could not be "
             + "decided. noFile: the document records no drive.",
+        ["pendingOnSecure"] = PendingOnSecureLabel + ". Of the pending documents a skipped communication's retry marker lists "
+            + "(parsed from the marker), those owned in the Secure Record business unit (owningbusinessunit, by the one shared "
+            + "Secure Record unit rule). The */2 retry has no person, and the core refuses to move a document off a secure record "
+            + "without one, so these may need a person; some may not (the move may keep them under a secure record). "
+            + "pendingOnSecureUnknown: the owner could not be read, or the Secure Record unit could not be decided. An overflow or "
+            + "unreadable marker lists no documents: counted in overflowMarkers / unreadableMarkers. Reads only.",
     };
 
     /// <summary>
@@ -198,6 +209,15 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                         noFile = report.NoFile,
                         definitions = Definitions,
                     },
+                    pending = new
+                    {
+                        documents = report.PendingDocuments,
+                        pendingOnSecure = report.PendingOnSecure,
+                        pendingOnSecureUnknown = report.PendingOnSecureUnknown,
+                        pendingOnSecureLabel = PendingOnSecureLabel,
+                        overflowMarkers = report.OverflowMarkers,
+                        unreadableMarkers = report.UnreadableMarkers,
+                    },
                     communications = report.Communications,
                 },
                 ResultJsonOptions));
@@ -240,7 +260,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 stamp = await mirror.StampArchiveChildrenAsync(communication.Id, apply, ct).ConfigureAwait(false);
                 var backfill = await mirror.BackfillAsync(communication.Id, apply, ct).ConfigureAwait(false);
                 var enriched = await enrichment.EnrichAsync(backfill, ct).ConfigureAwait(false);
-                report.Add(communication.Id, stamp, backfill, enriched);
+                var pendingOnSecure = await enrichment.PendingOnSecureAsync(backfill.MarkerPending, ct).ConfigureAwait(false);
+                report.Add(communication.Id, stamp, backfill, enriched, pendingOnSecure);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -251,7 +272,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 if (stamp is not null)
                 {
                     report.Add(communication.Id, stamp, new EmailDocumentBackfillResult { CommunicationId = communication.Id, Applied = apply },
-                        new Dictionary<Guid, EmailDocumentEnrichment>());
+                        new Dictionary<Guid, EmailDocumentEnrichment>(), default);
                 }
 
                 _logger.LogWarning(ex, "{Prefix} Manual run: communication {CommunicationId} faulted and is counted as failed. correlationId={CorrelationId}",
@@ -318,6 +339,17 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public int ListingTooLarge { get; private set; }
 
+        // Task 158 round 5e (item 2): the pending documents the skipped communications' markers list, and the proxy sub-count.
+        public int PendingDocuments { get; private set; }
+
+        public int PendingOnSecure { get; private set; }
+
+        public int PendingOnSecureUnknown { get; private set; }
+
+        public int OverflowMarkers { get; private set; }
+
+        public int UnreadableMarkers { get; private set; }
+
         public int StampSkippedSubmission { get; private set; }
 
         public int StampListingTooLarge { get; private set; }
@@ -349,7 +381,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public void Add(
             Guid communicationId, ArchiveChildStampResult stamp, EmailDocumentBackfillResult backfill,
-            IReadOnlyDictionary<Guid, EmailDocumentEnrichment> enriched)
+            IReadOnlyDictionary<Guid, EmailDocumentEnrichment> enriched, PendingOnSecureCount pendingOnSecure)
         {
             Stamp.Add(stamp);
             if (stamp.Skipped == BackfillSkipReason.Submission)
@@ -385,6 +417,21 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                     break;
                 case BackfillSkipReason.Marker:
                     Marker++;
+                    break;
+            }
+
+            switch (backfill.MarkerPendingState)
+            {
+                case BackfillMarkerPending.Listed:
+                    PendingDocuments += backfill.MarkerPending.Count;
+                    PendingOnSecure += pendingOnSecure.OnSecure;
+                    PendingOnSecureUnknown += pendingOnSecure.Unknown;
+                    break;
+                case BackfillMarkerPending.Overflow:
+                    OverflowMarkers++;
+                    break;
+                case BackfillMarkerPending.Unreadable:
+                    UnreadableMarkers++;
                     break;
             }
 
@@ -436,6 +483,10 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 skipped = backfill.Skipped == BackfillSkipReason.None ? null : Camel(backfill.Skipped),
                 stampSkipped = stamp.Skipped == BackfillSkipReason.None ? null : Camel(stamp.Skipped),
                 listingTooLarge = backfill.ListingTooLarge || stamp.ListingTooLarge ? true : (bool?)null,
+                markerPending = backfill.MarkerPendingState == BackfillMarkerPending.None ? null : Camel(backfill.MarkerPendingState),
+                pending = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? backfill.MarkerPending.Count : (int?)null,
+                pendingOnSecure = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.OnSecure : (int?)null,
+                pendingOnSecureUnknown = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.Unknown : (int?)null,
                 targets = backfill.Targets.Select(t => new { column = t.Column, table = t.Table, record = t.RecordId }).ToArray(),
                 stamp = stamp.Documents.Select(d => new { id = d.DocumentId, outcome = Camel(d.Outcome) }).ToArray(),
                 documents = backfill.Documents.Select(d => DocumentJson(d, enriched.GetValueOrDefault(d.DocumentId))).ToArray(),
