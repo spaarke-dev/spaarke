@@ -1280,6 +1280,41 @@ public class PlaybookRouteAuthorizationContractTests
         /// </summary>
         public System.Threading.Channels.Channel<TaskCompletionSource<AccessSnapshot>>? HeldDocumentCalls { get; set; }
 
+        /// <summary>
+        /// When non-empty, only these documents are held by <see cref="HeldDocumentCalls"/>; every other document answers as it would
+        /// without a hold (a read that completes while another does not). GitHub #3699.
+        /// </summary>
+        public HashSet<Guid> HeldOnlyDocuments { get; } = new();
+
+        /// <summary>
+        /// When true, this source has a batch read as the production data source does: the documents are read one after another and
+        /// each answer is reported to the caller's callback as it completes, the list is returned when the last one ends. False (the
+        /// default) is a source with no batch read, which the caller asks per id. GitHub #3699.
+        /// </summary>
+        public bool StreamBatch { get; set; }
+
+        public Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+            string userId, IReadOnlyList<string> resourceIds, string? userAccessToken, CancellationToken ct = default) =>
+            GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered: null, ct);
+
+        public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+            string userId, IReadOnlyList<string> resourceIds, string? userAccessToken, Action<int, AccessSnapshot>? onAnswered, CancellationToken ct)
+        {
+            if (!StreamBatch)
+            {
+                return null;
+            }
+
+            var results = new AccessSnapshot[resourceIds.Count];
+            for (var i = 0; i < results.Length; i++)
+            {
+                results[i] = await GetUserAccessAsync(userId, resourceIds[i], userAccessToken, ct);
+                onAnswered?.Invoke(i, results[i]);
+            }
+
+            return results;
+        }
+
         /// <summary>Documents whose read faults: they answer <see cref="AccessRights.None"/> marked <see cref="AccessSnapshot.Faulted"/> (no answer). GitHub #3699.</summary>
         public HashSet<Guid> FaultedDocuments { get; } = new();
 
@@ -1288,7 +1323,7 @@ public class PlaybookRouteAuthorizationContractTests
         {
             var id = Guid.Parse(resourceId);
             Calls.Add(new AccessCall(AccessPath.Document, Documents, id, !string.IsNullOrEmpty(userAccessToken)));
-            if (HeldDocumentCalls is { } held)
+            if (HeldDocumentCalls is { } held && (HeldOnlyDocuments.Count == 0 || HeldOnlyDocuments.Contains(id)))
             {
                 var call = new TaskCompletionSource<AccessSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
                 ct.Register(() => call.TrySetCanceled(ct));

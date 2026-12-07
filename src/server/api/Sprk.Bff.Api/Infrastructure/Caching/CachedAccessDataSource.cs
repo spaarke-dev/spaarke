@@ -209,12 +209,14 @@ public class CachedAccessDataSource : IAccessDataSource
     /// when it was cached) and a miss returns the inner answer unchanged, so every <c>CachedAt</c> keeps its meaning for
     /// <c>DocumentContainerRelocator.MayWriteAsync</c>, which refuses an answer older than its question.</para>
     /// <para><b>A late write must not undo a revocation (#3730 review pass 2, K1).</b> The single read caches its answer the
-    /// moment Dataverse answers. A batch caches its misses only after the WHOLE inner batch ends, which can be seconds
+    /// moment Dataverse answers. Since #3699 a batch does the same when its inner source streams its answers (the production
+    /// <see cref="DataverseAccessDataSource"/> does): each miss is stored as its own read completes. A source that only answers
+    /// when its WHOLE batch ends is stored from that end, which can be seconds
     /// after one document's own read (up to four reads at a time, each with its own probe fallback). If a share or owner
     /// change on that document runs <c>MembershipCacheInvalidator</c> inside that window, the eviction finds nothing to
     /// remove, and the pre-revocation answer written afterwards would be served for the whole TTL. So a miss whose
     /// <see cref="AccessSnapshot.CachedAt"/> (the time its Dataverse read finished, set by the inner source) is older than
-    /// <see cref="MaxBatchMissAgeToCache"/> when the batch ends is NOT stored. It is still returned to this request, exactly
+    /// <see cref="MaxBatchMissAgeToCache"/> when it is reported is NOT stored. It is still returned to this request, exactly
     /// as a read in flight during a revocation always was; only the next request reads it again. The clock is
     /// <see cref="DateTimeOffset.UtcNow"/>, the same one the inner source stamps <c>CachedAt</c> with.</para>
     /// <para>No <c>tid</c>: nothing is read from or written to the cache, exactly as for the single read.</para>
@@ -222,11 +224,25 @@ public class CachedAccessDataSource : IAccessDataSource
     /// through <see cref="GetUserAccessAsync"/> (cache-aware, one read per id) instead of this method reading per id and
     /// losing the answers it has when one read throws.</para>
     /// </remarks>
-    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+    public Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
         string userId,
         IReadOnlyList<string> resourceIds,
         string? userAccessToken,
         CancellationToken ct = default)
+        => GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered: null, ct);
+
+    /// <summary>
+    /// <see cref="GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, CancellationToken)"/> that reports each
+    /// document's answer as it is known (GitHub #3699): a hit at once, a miss as its inner read completes. Each answer is also
+    /// STORED as it completes, so a batch cut short by a time limit has still cached every answer that arrived, and the next
+    /// request reads only the rest. See the remarks there for the rules a stored answer follows.
+    /// </summary>
+    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        Action<int, AccessSnapshot>? onAnswered,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
         ArgumentNullException.ThrowIfNull(resourceIds);
@@ -246,7 +262,7 @@ public class CachedAccessDataSource : IAccessDataSource
         var tenantId = TenantFor(_httpContextAccessor?.HttpContext?.User);
         if (tenantId is null)
         {
-            return await AccessDataSourceBatch.ReadBatchAsync(_inner, userId, resourceIds, userAccessToken, ct);
+            return await AccessDataSourceBatch.ReadBatchAsync(_inner, userId, resourceIds, userAccessToken, ct, onAnswered);
         }
 
         var results = new AccessSnapshot[resourceIds.Count];
@@ -259,6 +275,7 @@ public class CachedAccessDataSource : IAccessDataSource
             if (cached is not null)
             {
                 results[i] = cached;
+                onAnswered?.Invoke(i, cached);
             }
             else
             {
@@ -268,35 +285,64 @@ public class CachedAccessDataSource : IAccessDataSource
 
         if (misses.Count > 0)
         {
+            // GitHub #3699: each miss is stored the moment its own read completes (the inner source reports it), not only when
+            // the whole batch ends, so a batch cut short by a time limit has already cached what it answered. The age rule below
+            // holds for every report: a source that streams reports a fresh answer (age about zero, so stored); one that does not
+            // reports every answer once its batch ends (an old one is returned, not stored, as before). The reports may arrive
+            // from several threads; each touches only its own key and its own `reported` slot.
+            var reported = new bool[misses.Count];
             var read = await AccessDataSourceBatch.ReadBatchAsync(
-                _inner, userId, misses.Select(i => resourceIds[i]).ToList(), userAccessToken, ct);
+                _inner, userId, misses.Select(i => resourceIds[i]).ToList(), userAccessToken, ct,
+                (j, snapshot) =>
+                {
+                    if (j < 0 || j >= misses.Count)
+                    {
+                        return;
+                    }
+
+                    var index = misses[j];
+                    StoreBatchMissIfFresh(tenantId, cacheIds[index], snapshot);
+                    reported[j] = true;
+                    onAnswered?.Invoke(index, snapshot);
+                });
             if (read is null)
             {
                 return null;
             }
 
-            // One "now" for the whole batch: each miss's age is measured against the moment the batch ended (see remarks).
-            var batchEnded = DateTimeOffset.UtcNow;
             for (var j = 0; j < misses.Count; j++)
             {
                 var index = misses[j];
                 results[index] = read[j];
-                if (batchEnded - read[j].CachedAt > MaxBatchMissAgeToCache)
+                if (!reported[j])
                 {
-                    _logger.LogInformation(
-                        "[AUTH-CACHE] NOT caching {Resource} {CacheId}: its Dataverse read finished {AgeMs}ms before the batch " +
-                        "ended (limit {LimitMs}ms), so an eviction in between could be undone (#3730). Returned to this " +
-                        "request only.",
-                        DocumentAccessResource, cacheIds[index], (long)(batchEnded - read[j].CachedAt).TotalMilliseconds,
-                        (long)MaxBatchMissAgeToCache.TotalMilliseconds);
-                    continue;
+                    // Never reported on its own (a slot the batch had to fault, or one a source reported nowhere): the same rule at
+                    // the batch's end.
+                    StoreBatchMissIfFresh(tenantId, cacheIds[index], read[j]);
                 }
-
-                CacheUnlessFaulted(tenantId, DocumentAccessResource, cacheIds[index], read[j]);
             }
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// Stores one batch miss unless it is a fault or its Dataverse read finished more than <see cref="MaxBatchMissAgeToCache"/>
+    /// ago (#3730 review pass 2, K1).
+    /// </summary>
+    private void StoreBatchMissIfFresh(string tenantId, string cacheId, AccessSnapshot snapshot)
+    {
+        var age = DateTimeOffset.UtcNow - snapshot.CachedAt;
+        if (age > MaxBatchMissAgeToCache)
+        {
+            _logger.LogInformation(
+                "[AUTH-CACHE] NOT caching {Resource} {CacheId}: its Dataverse read finished {AgeMs}ms before it was reported " +
+                "(limit {LimitMs}ms), so an eviction in between could be undone (#3730). Returned to this request only.",
+                DocumentAccessResource, cacheId, (long)age.TotalMilliseconds, (long)MaxBatchMissAgeToCache.TotalMilliseconds);
+            return;
+        }
+
+        CacheUnlessFaulted(tenantId, DocumentAccessResource, cacheId, snapshot);
     }
 
     /// <inheritdoc />

@@ -331,14 +331,14 @@ public sealed class Issue3699_DocumentSearchRequestPhaseUnavailableTests
         host.DocumentIndex.Returns(Doc(Guid.NewGuid(), "SECRET-ONE", id: readable));
 
         var search = host.RestDocumentsAsync(DocumentIdsScope(readable));
-        // The readability read answers after 10 s; the narrowing then has only the 5 s left of the one 15 s limit.
+        // The readability read answers after 9 s (inside its own 10 s); the narrowing then has the 6 s left of the one 15 s limit.
         var read = await held.Reader.ReadAsync().AsTask().WaitAsync(Guard);
-        clock.Advance(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(9));
         read.SetResult(Snapshot(readable, AccessRights.Read));
         await narrowingStarted.Task.WaitAsync(Guard);
 
-        clock.Advance(TimeSpan.FromSeconds(4));
-        search.IsCompleted.Should().BeFalse("4 s of the narrowing's 5 s have passed");
+        clock.Advance(TimeSpan.FromSeconds(5));
+        search.IsCompleted.Should().BeFalse("5 s of the narrowing's 6 s have passed");
         clock.Advance(TimeSpan.FromSeconds(1));
         var rest = await search.WaitAsync(AfterTheLimit);
 

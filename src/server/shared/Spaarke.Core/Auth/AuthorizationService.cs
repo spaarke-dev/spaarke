@@ -414,6 +414,11 @@ public class AuthorizationService : IAuthorizationService
     /// <param name="resourceIds">The documents being asked about. Each must be non-blank.</param>
     /// <param name="userAccessToken">The caller's bearer token. No default, for the reason given on <see cref="GetCallerAccessAsync"/>.</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="onAnswered">
+    /// Optional (GitHub #3699): called with <c>(index, snapshot)</c> as each document's answer is known, so a caller that stops
+    /// waiting (a time limit) keeps what had arrived. May be called from several threads; see
+    /// <see cref="AccessDataSourceBatch.ReadAsync"/>. Not called for the no-token denial.
+    /// </param>
     /// <remarks>
     /// Same rules as <see cref="GetCallerAccessAsync"/>: an absent token yields <see cref="AccessRights.None"/> for every id
     /// and the data source is not consulted. With a token, ONE <see cref="IAccessDataSource.GetUserAccessManyAsync"/>
@@ -424,7 +429,8 @@ public class AuthorizationService : IAuthorizationService
         string userId,
         IReadOnlyList<string> resourceIds,
         string? userAccessToken,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<int, AccessSnapshot>? onAnswered = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
         ArgumentNullException.ThrowIfNull(resourceIds);
@@ -451,7 +457,7 @@ public class AuthorizationService : IAuthorizationService
                 .ToArray();
         }
 
-        return await AccessDataSourceBatch.ReadAsync(_accessDataSource, userId, resourceIds, userAccessToken, ct);
+        return await AccessDataSourceBatch.ReadAsync(_accessDataSource, userId, resourceIds, userAccessToken, ct, onAnswered);
     }
 
     /// <summary>

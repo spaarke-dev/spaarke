@@ -587,10 +587,11 @@ public sealed class SemanticSearchCountNarrowingTests : IAsyncLifetime
         var denied = await CountAsync(hidden);
         var unreadable = await CountAsync(Guid.NewGuid());
 
-        if (@case is HiddenDocumentCases.NarrowingFault)
+        if (@case is HiddenDocumentCases.NarrowingFault or HiddenDocumentCases.LookupFault)
         {
-            // A narrowing that could not decide is "could not check" (503 ACCESS_CHECK_UNAVAILABLE), not the 403 of an unreadable
-            // document (#3699): it says nothing about the caller's access. Nothing is counted either way.
+            // A narrowing that could not decide, and a narrowing applied because the caller's externality could not be read, are "could
+            // not check" (503 ACCESS_CHECK_UNAVAILABLE), not the 403 of an unreadable document (#3699): neither says anything about the
+            // caller's access (a hidden document might be one an internal caller sees). Nothing is counted either way.
             denied.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
             (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString().Should().Be("ACCESS_CHECK_UNAVAILABLE");
             unreadable.StatusCode.Should().Be(HttpStatusCode.Forbidden);

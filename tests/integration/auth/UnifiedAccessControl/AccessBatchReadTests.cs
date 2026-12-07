@@ -322,6 +322,7 @@ public sealed class AccessBatchReadTests
         // eviction ran between the early document's read and that write would be undone by storing the early answer, so
         // an answer older than MaxBatchMissAgeToCache is returned to this request but never stored.
         await using var world = await CacheWorld.StartAsync();
+        world.Source.Streams = false; // a source that answers only when its whole batch ends: the age rule is for it (#3699)
         var early = Documents[0];
         var late = Documents[1];
         world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
@@ -987,6 +988,32 @@ public sealed class AccessBatchReadTests
         {
             Interlocked.Increment(ref _batchCalls);
             return GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct);
+        }
+
+        /// <summary>
+        /// False makes this a source that answers only when its WHOLE batch ends (it reports every answer then, as the interface's
+        /// default does), True (the default) is the production source, which reports each answer as its read completes (GitHub #3699).
+        /// </summary>
+        public bool Streams { get; set; } = true;
+
+        /// <summary>The streaming entry the cache decorator asks (#3699): counted as the same one batch.</summary>
+        async Task<IReadOnlyList<AccessSnapshot>?> IAccessDataSource.GetUserAccessManyAsync(
+            string userId, IReadOnlyList<string> resourceIds, string? userAccessToken,
+            Action<int, AccessSnapshot>? onAnswered, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _batchCalls);
+            if (Streams)
+            {
+                return await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered, ct);
+            }
+
+            var reply = (await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct))!;
+            for (var i = 0; i < reply.Count; i++)
+            {
+                onAnswered?.Invoke(i, reply[i]);
+            }
+
+            return reply;
         }
     }
 

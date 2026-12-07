@@ -54,20 +54,40 @@ internal static class InternalPlaneDocumentNarrowing
     /// <param name="documentIds">The document ids the request names (sprk_documentid values).</param>
     /// <param name="surface">A fixed label for the log line (no ids).</param>
     /// <param name="logger">Optional logger.</param>
+    /// <param name="cancellationToken">
+    /// What stops the lookup and the narrowing (GitHub #3699): a caller that bounds the call in time (the document search's
+    /// request phase) passes its limit-linked token, so work abandoned at the limit stops; everyone else gets the request's
+    /// <see cref="HttpContext.RequestAborted"/>, as before.
+    /// </param>
+    /// <remarks>
+    /// A caller whose externality could not be read (a failed lookup) is narrowed as external, exactly as before; the answer says
+    /// so (<see cref="CallerDocumentVisibility.ExternalityUnknown"/>), so a caller that tells "hidden" from "could not check" can.
+    /// Every other caller reads the same shown set.
+    /// </remarks>
     internal static async Task<CallerDocumentVisibility> ForCallerAsync(
-        HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger)
+        HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(documentIds);
-        var ct = httpContext.RequestAborted;
+        var ct = cancellationToken == default ? httpContext.RequestAborted : cancellationToken;
 
         var asked = documentIds.ToList();
-        if (asked.Count == 0 || !await IsExternalOrUnknownCallerAsync(httpContext, surface, logger, ct).ConfigureAwait(false))
+        if (asked.Count == 0)
         {
             return CallerDocumentVisibility.NotNarrowed;
         }
 
-        return await NarrowForExternalCallerAsync(httpContext, asked, surface, logger).ConfigureAwait(false);
+        // The classifier resolves the request's services before its first await (see there), so this call is the one place the
+        // request scope is touched ahead of the limit.
+        var externality = await ClassifyCallerAsync(httpContext, surface, logger, ct).ConfigureAwait(false);
+        if (externality == CallerExternalityState.Internal)
+        {
+            return CallerDocumentVisibility.NotNarrowed;
+        }
+
+        var visibility = await NarrowForExternalCallerAsync(httpContext, asked, surface, logger, ct).ConfigureAwait(false);
+        return externality == CallerExternalityState.Unknown ? visibility.WithExternalityUnknown() : visibility;
     }
 
     /// <summary>The rule name a document the narrowing hides is denied under (logs only; the reason code is
@@ -199,11 +219,12 @@ internal static class InternalPlaneDocumentNarrowing
     /// must read the document ids app-only only after it knows the caller is narrowed (the analysis routes).
     /// </summary>
     internal static async Task<CallerDocumentVisibility> NarrowForExternalCallerAsync(
-        HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger)
+        HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(documentIds);
-        var ct = httpContext.RequestAborted;
+        var ct = cancellationToken == default ? httpContext.RequestAborted : cancellationToken;
         var asked = documentIds.ToList();
 
         var ids = new HashSet<Guid>();
@@ -221,6 +242,9 @@ internal static class InternalPlaneDocumentNarrowing
         DocumentNarrowingResult narrowing;
         try
         {
+            // GitHub #3699: a narrowing whose token is already cancelled (the limit passed while the caller was classified) never
+            // starts: no request service is touched and no app-only read is made after the limit.
+            ct.ThrowIfCancellationRequested();
             var narrow = httpContext.RequestServices.GetRequiredService<InternalRouteDocumentNarrowing>();
             narrowing = await narrow(ids, ct).ConfigureAwait(false);
         }
@@ -268,20 +292,55 @@ internal static class InternalPlaneDocumentNarrowing
     /// <c>lookup-failed</c>, a throw, or a resolver that cannot be resolved) counts as external and the narrowing applies.
     /// </summary>
     internal static async Task<bool> IsExternalOrUnknownCallerAsync(
+        HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct) =>
+        await ClassifyCallerAsync(httpContext, surface, logger, ct).ConfigureAwait(false) != CallerExternalityState.Internal;
+
+    /// <summary>
+    /// <see cref="IsExternalOrUnknownCallerAsync"/>'s answer with the third case kept apart (GitHub #3699): the caller is
+    /// <see cref="CallerExternalityState.Internal"/>, <see cref="CallerExternalityState.External"/> (flagged, or no active
+    /// systemuser: a real answer), or <see cref="CallerExternalityState.Unknown"/> because the lookup could not run (a throw, an
+    /// unresolved <see cref="CallerExternality.LookupFailedReason"/>, or a resolver the request cannot provide). The narrowing
+    /// applies to both of the last two, so nothing a failed lookup could have shown is served; only a caller that reports
+    /// "could not check" separately from "hidden" reads the difference.
+    /// </summary>
+    /// <remarks>Both resolvers are taken from the request's services before the first await, so a lookup abandoned at a time
+    /// limit never reaches back into a request scope that may have ended.</remarks>
+    internal static async Task<CallerExternalityState> ClassifyCallerAsync(
         HttpContext httpContext, string surface, ILogger? logger, CancellationToken ct)
     {
+        ICallerSystemUserResolver callers;
+        ISystemUserIdentityResolver identities;
         try
         {
             var services = httpContext.RequestServices;
-            var resolution = await services.GetRequiredService<ICallerSystemUserResolver>()
-                .ResolveAsync(httpContext.User, ct).ConfigureAwait(false);
-            if (!resolution.IsResolved || !Guid.TryParse(resolution.SystemUserId, out var systemUserId))
+            callers = services.GetRequiredService<ICallerSystemUserResolver>();
+            identities = services.GetRequiredService<ISystemUserIdentityResolver>();
+        }
+        catch (Exception ex)
+        {
+            LogExternalityUnknown(logger, ex, surface);
+            return CallerExternalityState.Unknown;
+        }
+
+        try
+        {
+            var resolution = await callers.ResolveAsync(httpContext.User, ct).ConfigureAwait(false);
+            if (!resolution.IsResolved
+                && string.Equals(resolution.UnresolvedReason, CallerExternality.LookupFailedReason, StringComparison.Ordinal))
             {
-                return true;
+                // The resolver swallowed a fault: the caller was not found because the lookup failed, not because no row exists.
+                LogExternalityUnknown(logger, null, surface);
+                return CallerExternalityState.Unknown;
             }
 
-            return await services.GetRequiredService<ISystemUserIdentityResolver>()
-                .IsExternalAsync(systemUserId, ct).ConfigureAwait(false);
+            if (!resolution.IsResolved || !Guid.TryParse(resolution.SystemUserId, out var systemUserId))
+            {
+                return CallerExternalityState.External;
+            }
+
+            return await identities.IsExternalAsync(systemUserId, ct).ConfigureAwait(false)
+                ? CallerExternalityState.External
+                : CallerExternalityState.Internal;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -289,13 +348,29 @@ internal static class InternalPlaneDocumentNarrowing
         }
         catch (Exception ex)
         {
-            logger?.LogWarning(ex,
-                "[DOC-NARROWING] {Surface}: the caller's external flag could not be read; applying the external document "
-                + "narrowing (fail closed: only documents it hides are withheld)",
-                surface);
-            return true;
+            LogExternalityUnknown(logger, ex, surface);
+            return CallerExternalityState.Unknown;
         }
     }
+
+    private static void LogExternalityUnknown(ILogger? logger, Exception? ex, string surface) =>
+        logger?.LogWarning(ex,
+            "[DOC-NARROWING] {Surface}: the caller's external flag could not be read; applying the external document "
+            + "narrowing (fail closed: only documents it hides are withheld)",
+            surface);
+}
+
+/// <summary>Whether a request's caller is an internal systemuser, as far as it could be read. See <see cref="InternalPlaneDocumentNarrowing.ClassifyCallerAsync"/>.</summary>
+internal enum CallerExternalityState
+{
+    /// <summary>A resolved systemuser, not flagged external: not narrowed.</summary>
+    Internal = 0,
+
+    /// <summary>Flagged external, or no active systemuser row (including no principal): narrowed. A real answer.</summary>
+    External = 1,
+
+    /// <summary>The lookup could not run: narrowed (fail closed), but nothing is known about the caller.</summary>
+    Unknown = 2,
 }
 
 /// <summary>
@@ -326,6 +401,17 @@ internal sealed class CallerDocumentVisibility
 
     /// <summary>True when the narrowing could not decide, so nothing is shown because nothing was answered.</summary>
     internal bool Faulted { get; private init; }
+
+    /// <summary>
+    /// True when the caller's externality could not be read, so the external narrowing was applied as the fail-closed default
+    /// (GitHub #3699). A document it hid might have been shown to an internal caller: the hiding is "could not check", not an
+    /// answer about the caller. What is shown is unchanged by this flag.
+    /// </summary>
+    internal bool ExternalityUnknown { get; private init; }
+
+    /// <summary>This answer, marked <see cref="ExternalityUnknown"/>.</summary>
+    internal CallerDocumentVisibility WithExternalityUnknown() =>
+        new(Narrowed, _visible) { Faulted = Faulted, ExternalityUnknown = true };
 
     /// <summary>True when the narrowing applied to this caller.</summary>
     internal bool Narrowed { get; }

@@ -63,6 +63,50 @@ public interface IAccessDataSource
         => Task.FromResult<IReadOnlyList<AccessSnapshot>?>(null);
 
     /// <summary>
+    /// <see cref="GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, CancellationToken)"/> that also reports each
+    /// document's answer the moment it is known (GitHub #3699), so a caller that stops waiting (a time limit, a cancellation) keeps
+    /// the answers that had already arrived instead of losing the whole batch, and a caching decorator stores each answer as it
+    /// completes.
+    /// </summary>
+    /// <param name="userId">As for the four-argument overload.</param>
+    /// <param name="resourceIds">As for the four-argument overload.</param>
+    /// <param name="userAccessToken">As for the four-argument overload.</param>
+    /// <param name="onAnswered">
+    /// Called with <c>(index into <paramref name="resourceIds"/>, that document's snapshot)</c> as each slot is settled. It may be
+    /// called from several threads at once, so it must be thread-safe, quick and must not throw; a slot may be reported before the
+    /// returned list exists and is still in the list when the call returns. A snapshot reported here is the one the list carries
+    /// for that slot (a faulted one is reported too: the caller decides what a fault means). Null means no reports.
+    /// </param>
+    /// <param name="ct">Cancellation token. Slots reported before it fired stay reported.</param>
+    /// <remarks>
+    /// <b>Default implementation:</b> the four-argument overload, then one report per slot once it has returned (a source with no
+    /// streaming reports nothing earlier than that). It exists beside, not instead of, the four-argument overload, so existing
+    /// implementations and test doubles keep compiling and behaving as they did. <paramref name="ct"/> has no default, so a call
+    /// with a token and no callback keeps meaning the four-argument overload.
+    /// </remarks>
+    async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        Action<int, AccessSnapshot>? onAnswered,
+        CancellationToken ct)
+    {
+        var reply = await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct).ConfigureAwait(false);
+        if (onAnswered is not null && reply is not null && reply.Count == resourceIds.Count)
+        {
+            for (var i = 0; i < reply.Count; i++)
+            {
+                if (reply[i] is { } snapshot)
+                {
+                    onAnswered(i, snapshot);
+                }
+            }
+        }
+
+        return reply;
+    }
+
+    /// <summary>
     /// Gets the caller's access rights on a record of an ARBITRARY entity type — the same question
     /// <see cref="GetUserAccessAsync"/> answers, but not restricted to <c>sprk_document</c>.
     /// </summary>
@@ -134,19 +178,26 @@ public static class AccessDataSourceBatch
 {
     /// <summary>
     /// One snapshot per id of <paramref name="resourceIds"/>, in input order, from
-    /// <see cref="IAccessDataSource.GetUserAccessManyAsync"/>; per id when the batch gives no complete reply.
+    /// <see cref="IAccessDataSource.GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, CancellationToken)"/>; per id when the batch gives no complete reply.
     /// </summary>
+    /// <param name="onAnswered">
+    /// Optional (GitHub #3699): called with <c>(index, snapshot)</c> as each id's answer is known, from the batch as the source
+    /// streams it and from the per-id fallback after each id, so a caller that stops waiting keeps what had arrived. See
+    /// <see cref="IAccessDataSource.GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, Action{int, AccessSnapshot}?, CancellationToken)"/>:
+    /// it may be called from several threads. Only a slot that answers for its own id is reported.
+    /// </param>
     public static async Task<IReadOnlyList<AccessSnapshot>> ReadAsync(
         IAccessDataSource source,
         string userId,
         IReadOnlyList<string> resourceIds,
         string? userAccessToken,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<int, AccessSnapshot>? onAnswered = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(resourceIds);
 
-        var batch = await ReadBatchAsync(source, userId, resourceIds, userAccessToken, ct).ConfigureAwait(false);
+        var batch = await ReadBatchAsync(source, userId, resourceIds, userAccessToken, ct, onAnswered).ConfigureAwait(false);
         if (batch is not null)
         {
             return batch;
@@ -156,6 +207,7 @@ public static class AccessDataSourceBatch
         for (var i = 0; i < results.Length; i++)
         {
             results[i] = await source.GetUserAccessAsync(userId, resourceIds[i], userAccessToken, ct).ConfigureAwait(false);
+            onAnswered?.Invoke(i, results[i]);
         }
 
         return results;
@@ -171,7 +223,8 @@ public static class AccessDataSourceBatch
         string userId,
         IReadOnlyList<string> resourceIds,
         string? userAccessToken,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<int, AccessSnapshot>? onAnswered = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(resourceIds);
@@ -182,7 +235,20 @@ public static class AccessDataSourceBatch
             return results;
         }
 
-        var reply = await source.GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct).ConfigureAwait(false);
+        // With no callback the four-argument overload is asked, exactly as before (a double that sets that one up is unaffected).
+        // With one, the streaming overload is asked and each reported slot passes the same check as a slot of the final reply.
+        var reply = onAnswered is null
+            ? await source.GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct).ConfigureAwait(false)
+            : await source.GetUserAccessManyAsync(
+                userId, resourceIds, userAccessToken,
+                (index, snapshot) =>
+                {
+                    if (index >= 0 && index < resourceIds.Count && NamesTheAskedDocument(resourceIds[index], snapshot))
+                    {
+                        onAnswered(index, snapshot);
+                    }
+                },
+                ct).ConfigureAwait(false);
         if (reply is null || reply.Count != resourceIds.Count)
         {
             return null;
@@ -195,9 +261,7 @@ public static class AccessDataSourceBatch
             // own spelling; ids that are not GUIDs are taken by position, as before. When the ASKED id is a GUID, a slot
             // whose id is blank or not a GUID names no document at all, so it is a fault too (#3730 review pass 2, K3).
             var slot = reply[i];
-            if (slot is not null
-                && Guid.TryParse(resourceIds[i], out var asked)
-                && (!Guid.TryParse(slot.ResourceId, out var answered) || answered != asked))
+            if (slot is not null && !NamesTheAskedDocument(resourceIds[i], slot))
             {
                 slot = null;
             }
@@ -213,6 +277,14 @@ public static class AccessDataSourceBatch
 
         return results;
     }
+
+    /// <summary>
+    /// Whether <paramref name="slot"/> answers for <paramref name="askedId"/>: always for an id that is not a GUID (taken by
+    /// position); for a GUID id, only a slot that names the same GUID.
+    /// </summary>
+    private static bool NamesTheAskedDocument(string askedId, AccessSnapshot slot) =>
+        !Guid.TryParse(askedId, out var asked)
+        || (Guid.TryParse(slot.ResourceId, out var answered) && answered == asked);
 }
 
 /// <summary>

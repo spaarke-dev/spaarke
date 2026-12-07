@@ -307,6 +307,12 @@ public static class SemanticSearchEndpoints
 
             var response = await searchService.CountAsync(countRequest, tenantId, cancellationToken);
 
+            // GitHub #3699: a count over only the ids confirmed readable says so, as a partial search page does.
+            if (countAccess.AccessCheckIncomplete)
+            {
+                response = SemanticSearchAuthorizationFilter.WithPartialAccessCheckWarnings(response);
+            }
+
             logger.LogInformation(
                 "Semantic search count completed for tenant {TenantId}: {Count} documents",
                 tenantId, response.Count);
