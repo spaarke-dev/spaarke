@@ -425,6 +425,13 @@ in r2 depends on v1.2's wording or the old 3-year baseline (r2 is pre-design; ch
   **reads the standard from that declaration, never from a file name**, so a version bump needs no r2 change.
 - Before r2 changes any shared item (the five D7 items), it sends a shared-change notice under that process.
 
+**Server side follows (intake-pipeline-r1, 2026-12-06):** the server's pinned standard moves to "Spaarke NDA – Mutual"
+v1.3 in PR #3857, merged right after accelerator PR #3855; `accelerator.yaml` `standard:` moves in the same commit. Server
+edit plans carry `review_basis { playbook, version, source }` (e.g. `playbook: null, version: "1.3", source:
+"spaarke-baseline"`) and the provenance line "Spaarke baseline positions (not tailored) v1.3". **v1's provenance
+line and output metadata use the same shape and wording** (the user's own playbook when one is attached, otherwise the
+baseline), so standalone and connected outputs read alike.
+
 **Park or fold, answered (2026-12-04, "Keep it separate"; owner in the specialist-legal-agents-r1 session, recorded in
 its `decisions.md` at `b4534306ba`):** accelerator-claude-r2 stays a **separate project**, not folded into
 accelerator-r1. v1 stays inside the D7 standalone edition with the five single-sourced items and no output
