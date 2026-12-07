@@ -572,3 +572,11 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - An undecidable case is created unfiled with the retry marker, logged, and never fails the inbound email. Not Resolved means nothing is written.
   - Tests: resolved, secure, internal-only, unresolved, idempotence with the backfill, and the undecidable case.
   - Existing rows stay for the backfill (condition n).
+- **158 round 4, Q1 (condition 5 against F1 rule B):** Option A, a narrow amendment to rule B. A document filed to nothing follows C at retry when C's marker holds a create-path entry ("unfiled at create") for it. Limits:
+  - Only the shared create helper writes the entry, keyed by document id, in the create sequence.
+  - The entry is bound to C's filing at create time, and is void once C is re-filed, changes status or loses its marker.
+  - It is one-shot.
+  - The document must still be a classifier follower and still filed to nothing.
+  - The retry runs the usual M5, owner and stamp path.
+  - Must-not-fire: a document a person left unfiled or linked by hand.
+- **158 round 4, Q2 (condition 3):** the create asks `RecordOwnershipResolver` for the document itself (`ForChild(document)` with C's filing staged), so the create and the mirror agree. The idempotence test covers the send `.eml`; any dev send `.eml` that would change unit is counted and left for the backfill.
