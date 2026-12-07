@@ -27,12 +27,6 @@
 /**
  * Renderer kind for a single header field. When omitted, the renderer is derived
  * from the field's Dataverse attribute type (design.md §5.2 `fields[].renderer`).
- *
- * `percent` and `timeline` (ebilling-r1 task 200) are CONFIG-ONLY: no attribute
- * type derives them, so a layout that does not name them renders exactly as before.
- * - `percent`  — a number shown as stored (0–100 scale) with a `%` suffix.
- * - `timeline` — a JSON array memo (`[{"month":"2026-10","spend":12500}]`) drawn
- *   as a bar chart; see {@link RecordHeaderTimelineConfig}.
  */
 export type RecordHeaderFieldRenderer =
   | 'text'
@@ -43,33 +37,12 @@ export type RecordHeaderFieldRenderer =
   | 'datetime'
   | 'number'
   | 'currency'
-  | 'boolean'
-  | 'percent'
-  | 'timeline';
-
-/**
- * Value kind of a timeline series. Drives how the host formats the bar values.
- */
-export type RecordHeaderTimelineValueKind = 'money' | 'number' | 'percent';
-
-/**
- * Optional row-shape override for the `timeline` renderer. Every key is optional;
- * the defaults are `month` / `spend` / `money` (the stored finance timeline shape).
- */
-export interface RecordHeaderTimelineConfig {
-  /** Row key holding the bar label (a string). Default `month`. */
-  readonly labelKey?: string;
-  /** Row key holding the bar value (a finite number). Default `spend`. */
-  readonly valueKey?: string;
-  /** How the value is formatted. Default `money`. */
-  readonly valueKind?: RecordHeaderTimelineValueKind;
-}
+  | 'boolean';
 
 /**
  * One field cell in the header's `FieldGrid`.
  *
- * Closed set per spec FR-01 / design.md §5.2 — do NOT add keys beyond these nine
- * (the ninth, `timeline`, was added by ebilling-r1 task 200 for the `timeline` renderer).
+ * Closed set per spec FR-01 / design.md §5.2 — do NOT add keys beyond these eight.
  * In particular, there is intentionally no `lookup` escape hatch: lookup targets are
  * resolved from entity metadata at render time (design.md §5.4), not authored in
  * config (design decision, closed 2026-08-24).
@@ -102,8 +75,6 @@ export interface RecordHeaderFieldConfig {
   readonly required?: boolean;
   /** Max visible lines for a `textarea` renderer before it scrolls. */
   readonly maxLines?: number;
-  /** Row-shape override for a `timeline` renderer. Ignored by every other renderer. */
-  readonly timeline?: RecordHeaderTimelineConfig;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

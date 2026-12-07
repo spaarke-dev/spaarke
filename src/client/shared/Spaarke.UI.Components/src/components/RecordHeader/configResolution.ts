@@ -50,7 +50,6 @@ import type {
   RecordHeaderConfiguration,
   RecordHeaderFieldConfig,
   RecordHeaderFieldRenderer,
-  RecordHeaderTimelineConfig,
 } from '../../types/RecordHeaderConfiguration';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -192,12 +191,6 @@ export interface ResolvedHeaderField {
    * type — present iff the config supplied a positive number.
    */
   readonly maxLines?: number;
-  /**
-   * Row-shape override for a `timeline` cell, passed through from config only
-   * when the maker supplied an object (ebilling-r1 task 200). Absent otherwise, so
-   * every existing layout resolves to exactly the keys it always had.
-   */
-  readonly timeline?: RecordHeaderTimelineConfig;
 }
 
 /**
@@ -256,8 +249,6 @@ const HEADER_FIELD_RENDERERS: ReadonlyArray<string> = [
   'number',
   'currency',
   'boolean',
-  'percent',
-  'timeline',
 ];
 
 /** Prefix on every `console.warn` this module emits — greppable in a browser console. */
@@ -500,13 +491,6 @@ function buildResolvedField(
       ? Math.floor(fieldConfig.maxLines)
       : undefined;
 
-  // timeline: passed through only for a timeline cell whose config supplied an
-  // object. The PCF applies the month / spend / money defaults.
-  const timeline =
-    renderer === 'timeline' && fieldConfig.timeline !== null && typeof fieldConfig.timeline === 'object'
-      ? fieldConfig.timeline
-      : undefined;
-
   return {
     name,
     label,
@@ -515,7 +499,6 @@ function buildResolvedField(
     readOnly,
     required,
     ...(maxLines !== undefined ? { maxLines } : {}),
-    ...(timeline !== undefined ? { timeline } : {}),
   };
 }
 

@@ -1154,46 +1154,4 @@ describe('resolveHeaderConfig', () => {
       ]);
     });
   });
-
-  // ebilling-r1 task 200: config-only percent / timeline renderers
-  describe('percent and timeline renderers', () => {
-    it('honours renderer percent and timeline from config', () => {
-      const result = resolveHeaderConfig(
-        manifest([
-          { name: 'sprk_field', renderer: 'percent' },
-          { name: 'sprk_other', renderer: 'timeline' },
-        ]),
-        singleAttributeMetadata('Decimal')
-      );
-      expect(result.fields.map(f => f.renderer)).toEqual(['percent', 'timeline']);
-    });
-
-    it('passes a timeline config object through on a timeline cell only', () => {
-      const timeline = { labelKey: 'period', valueKey: 'amount', valueKind: 'number' };
-      const result = resolveHeaderConfig(
-        manifest([
-          { name: 'sprk_field', renderer: 'timeline', timeline },
-          { name: 'sprk_other', renderer: 'number', timeline },
-        ]),
-        singleAttributeMetadata('Memo')
-      );
-      expect(result.fields[0].timeline).toEqual(timeline);
-      expect(Object.keys(result.fields[1])).not.toContain('timeline');
-    });
-
-    it('adds no timeline key when the config omits it', () => {
-      const result = resolveHeaderConfig(
-        manifest([{ name: 'sprk_field', renderer: 'timeline' }]),
-        singleAttributeMetadata('Memo')
-      );
-      expect(Object.keys(result.fields[0])).toEqual(['name', 'label', 'span', 'renderer', 'readOnly', 'required']);
-    });
-
-    it('never derives percent or timeline from an attribute type', () => {
-      for (const t of ['Decimal', 'Double', 'Memo', 'String', 'Integer']) {
-        const result = resolveHeaderConfig(manifest([{ name: 'sprk_field' }]), singleAttributeMetadata(t));
-        expect(['percent', 'timeline']).not.toContain(result.fields[0].renderer);
-      }
-    });
-  });
 });

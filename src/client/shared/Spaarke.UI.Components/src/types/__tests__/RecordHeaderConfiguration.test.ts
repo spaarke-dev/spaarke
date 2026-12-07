@@ -186,18 +186,4 @@ describe('isValidRecordHeaderConfiguration', () => {
       expect(source).not.toMatch(/from\s+['"]\.\.\/services/);
     });
   });
-
-  // ebilling-r1 task 200: the guard does not check renderer names, so a layout
-  // with the new renderers and an old layout both validate.
-  it('returns true for a layout using the percent and timeline renderers', () => {
-    const config = {
-      _version: '1.0',
-      title: 'Financials',
-      fields: [
-        { name: 'sprk_a', renderer: 'percent', readOnly: true },
-        { name: 'sprk_b', renderer: 'timeline', span: 3, timeline: { labelKey: 'month', valueKey: 'spend' } },
-      ],
-    };
-    expect(isValidRecordHeaderConfiguration(config)).toBe(true);
-  });
 });
