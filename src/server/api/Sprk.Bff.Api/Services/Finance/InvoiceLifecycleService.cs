@@ -585,10 +585,12 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
             await EnqueueIndexAsync(invoiceId, version).ConfigureAwait(false);
 
             // Task 199 (EB-D-274): the status write above has committed, so the rollup's read no longer counts this invoice. Best effort: the
-            // refresh logs its own faults, so the move's result is the same either way; the caller's cancellation propagates.
+            // refresh logs its own faults, so the move's result is the same either way. The move has committed, so the refresh does not take
+            // the caller's token (a cancellation now would turn a committed move into an exception). No verb cancels an Approved invoice
+            // today; a future one calls this while it holds its own locks, so it may prefer to refresh after releasing them, as approve does.
             if (current == InvoiceLifecycleStatus.Approved && target == InvoiceLifecycleStatus.Cancelled && RefreshInvoiceParents is { } refresh)
             {
-                await refresh(invoiceId, ct).ConfigureAwait(false);
+                await refresh(invoiceId, CancellationToken.None).ConfigureAwait(false);
             }
 
             return InvoiceTransitionResult.Moved(current, target);

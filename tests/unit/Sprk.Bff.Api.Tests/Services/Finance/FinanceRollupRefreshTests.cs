@@ -33,24 +33,44 @@ public sealed class FinanceRollupRefreshTests
 
     // ── Approve: which outcomes refresh ──
 
-    [Fact(DisplayName = "199: an approve that answers Approved refreshes the invoice's parents once, after its approve record is written")]
-    public async Task Approve_Approved_RefreshesOnce_AfterTheRecord()
+    [Fact(DisplayName = "199: an approve that answers Approved refreshes the invoice's parents once: after its approve record, with every lock released, on no request token")]
+    public async Task Approve_Approved_RefreshesOnce_AfterTheRecord_AndTheLocks()
     {
         var w = new ApprovalWorld();
         w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
         var recordsAtRefresh = -1;
-        w.RefreshParents = (id, _) =>
+        var heldAtRefresh = new List<string>();
+        var tokenAtRefresh = new CancellationToken(canceled: true);
+        w.RefreshParents = (id, token) =>
         {
             recordsAtRefresh = w.ApproveRecords.Count;
+            heldAtRefresh.AddRange(w.Locks.Acquired.Where(w.Locks.IsHeld));
+            tokenAtRefresh = token;
             w.Refreshes.Add(id);
             return Task.CompletedTask;
         };
 
-        var result = await w.ApproveAs(AliceUser);
+        using var request = new CancellationTokenSource();
+        var result = await w.Service().ApproveAsync(w.InvoiceId, AliceUser, null, CallerToken, request.Token);
 
         result.Outcome.Should().Be(ApprovalOutcome.Approved);
         w.Refreshes.Should().Equal(w.InvoiceId);
         recordsAtRefresh.Should().Be(1, "the invoice counts only once its approve record exists (EB-D-208)");
+        w.Locks.Acquired.Should().NotBeEmpty("the approve holds its decision and line locks while it writes");
+        heldAtRefresh.Should().BeEmpty("the refresh runs after both locks are released");
+        tokenAtRefresh.CanBeCanceled.Should().BeFalse("the verb has committed: a client leaving now must not turn the Approved answer into an exception");
+    }
+
+    [Fact(DisplayName = "199: a repeat approve of an approved invoice (AlreadyApproved) refreshes nothing more")]
+    public async Task Approve_AlreadyApproved_RefreshesNothingMore()
+    {
+        var w = new ApprovalWorld();
+        w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
+        (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Approved);
+
+        (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.AlreadyApproved);
+
+        w.Refreshes.Should().Equal(w.InvoiceId);
     }
 
     [Fact(DisplayName = "199: a refused 014 transition (409) refreshes nothing")]
@@ -79,8 +99,8 @@ public sealed class FinanceRollupRefreshTests
         w.Refreshes.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "199: an Incomplete approve refreshes nothing; its claimant's repeat answers Approved and refreshes once then")]
-    public async Task Approve_Incomplete_RefreshesOnlyOnTheFinishingRepeat()
+    [Fact(DisplayName = "199: an Incomplete approve (status moved, a later step not finished) refreshes, since the invoice may already count; its claimant's finishing repeat refreshes again")]
+    public async Task Approve_Incomplete_Refreshes_AndTheFinishingRepeatRefreshesAgain()
     {
         var w = new ApprovalWorld();
         w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
@@ -88,10 +108,10 @@ public sealed class FinanceRollupRefreshTests
         w.CloseFailsOnce[fails] = SignalAutomatedCloseOutcome.ChangedSinceRead;
 
         (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Incomplete);
-        w.Refreshes.Should().BeEmpty();
+        w.Refreshes.Should().Equal(w.InvoiceId);
 
         (await w.ApproveAs(AliceUser)).Outcome.Should().Be(ApprovalOutcome.Approved);
-        w.Refreshes.Should().Equal(w.InvoiceId);
+        w.Refreshes.Should().Equal(w.InvoiceId, w.InvoiceId);
     }
 
     [Fact(DisplayName = "199: with the REAL refresh over a Dataverse that fails, the approve still answers exactly what it answers without a refresh")]
@@ -225,9 +245,9 @@ public sealed class FinanceRollupRefreshTests
         var service = new InvoiceLifecycleService(records.Object, NullLogger<InvoiceLifecycleService>.Instance)
         {
             ReviewDetailProbe = ReviewDetailColumnProbe.Fixed(present: true),
-            RefreshInvoiceParents = (id, _) =>
+            RefreshInvoiceParents = (id, token) =>
             {
-                order.Add("refresh " + id);
+                order.Add("refresh " + id + (token.CanBeCanceled ? " (request token)" : ""));
                 return Task.CompletedTask;
             },
         };
@@ -239,7 +259,8 @@ public sealed class FinanceRollupRefreshTests
     {
         var (service, order) = Lifecycle(InvoiceLifecycleStatus.Approved);
 
-        (await service.TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Cancelled)).Outcome.Should().Be(InvoiceTransitionOutcome.Transitioned);
+        using var request = new CancellationTokenSource();
+        (await service.TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Cancelled, null, request.Token)).Outcome.Should().Be(InvoiceTransitionOutcome.Transitioned);
 
         order.Should().Equal("status write", "refresh " + InvoiceId);
     }
@@ -298,5 +319,27 @@ public sealed class FinanceRollupRefreshTests
         response.RemainingBudget.Should().Be(0m);
         response.BudgetUtilizationPercent.Should().Be(0m);
         written[0]["sprk_remainingbudget"].Should().Be(0m);
+    }
+
+    [Theory(DisplayName = "199: the FinancialCalculation AI tool reports remaining budget by the same rule: 0 with no Budget row, budget - spend with one")]
+    [InlineData(false, 0)]
+    [InlineData(true, 300)]
+    public async Task FinancialTool_RemainingBudget_FollowsTheSharedRule(bool budgetRow, decimal expected)
+    {
+        var world = new SpendWorld();
+        world.Approved(FinanceBaseValues.MatterEntity, MatterId, 700m);
+        if (budgetRow)
+        {
+            world.Budget(FinanceBaseValues.MatterEntity, MatterId, 1000m);
+        }
+
+        var tool = new Sprk.Bff.Api.Services.Finance.Tools.FinancialCalculationToolHandler(world.Service().Object, Recorder(),
+            new Mock<Sprk.Bff.Api.Telemetry.FinanceTelemetry>().Object, NullLogger<Sprk.Bff.Api.Services.Finance.Tools.FinancialCalculationToolHandler>.Instance);
+        var result = await tool.ExecuteAsync(new Sprk.Bff.Api.Services.Ai.ToolParameters(new Dictionary<string, object> { ["matterId"] = MatterId }), CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.Error);
+        using var json = System.Text.Json.JsonDocument.Parse((string)result.Data!);
+        json.RootElement.GetProperty("totalSpend").GetDecimal().Should().Be(700m);
+        json.RootElement.GetProperty("remainingBudget").GetDecimal().Should().Be(expected, "the stored column and the finance summary give the same figure");
     }
 }

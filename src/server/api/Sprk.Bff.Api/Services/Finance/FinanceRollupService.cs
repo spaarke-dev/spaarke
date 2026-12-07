@@ -178,10 +178,11 @@ public class FinanceRollupService
         // Not the caller's cancellation; an HttpClient timeout (TaskCanceledException with ct not cancelled) is a pending failure too.
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            // ADR-015: the exception type only. Its message can echo the value (a Dataverse money out-of-range fault), and this path now runs
+            // on every approve (task 199).
             logger.LogError(
-                ex,
-                "Pending Spend (D-104) not updated for {Entity} {EntityId}; the counted rollup was written and the stored pending value is unchanged",
-                parentEntityName, parentId);
+                "Pending Spend (D-104) not updated for {Entity} {EntityId} ({ExceptionType}); the counted rollup was written and the stored pending value is unchanged",
+                parentEntityName, parentId, ex.GetType().Name);
             return false;
         }
     }
@@ -456,17 +457,17 @@ public class FinanceRollupService
 
     /// <summary>
     /// Ebilling-r1 task 199 (EB-D-274): the one call site that refreshes the stored rollup of an invoice's parents after a server-side change
-    /// to counted spend: after an approve once its approve record exists (<see cref="InvoiceApprovalService"/>), and after an Approved to
+    /// to counted spend: after an approve that moved the invoice to Approved (<see cref="InvoiceApprovalService"/>), and after an Approved to
     /// Cancelled move (<see cref="InvoiceLifecycleService"/>). It reads the invoice's matter and project (app-only, like every read here) and
     /// recalculates each one that is set, through <see cref="RecalculateMatterAsync"/> and <see cref="RecalculateProjectAsync"/> (the same
     /// entry SignalReevaluationJob and the recalculate routes use; no second computation). It writes only the parent's rollup columns.
     /// <para>Best effort: the verb has already committed, so a fault is logged as a Warning with ids and the exception type only (ADR-015, no
-    /// amounts) and goes no further. The form keeps its previous figures until the next recalculation. The caller's cancellation
-    /// propagates.</para>
+    /// amounts) and goes no further. The form keeps its previous figures until the next recalculation. Both callers pass
+    /// <see cref="CancellationToken.None"/> (their verb has committed); a cancellation of the token given here propagates.</para>
     /// </summary>
     public virtual async Task RefreshInvoiceParentsAsync(Guid invoiceId, CancellationToken ct)
     {
-        Entity invoice;
+        Entity? invoice;
         try
         {
             invoice = await _dataverseService.RetrieveAsync(
@@ -477,6 +478,12 @@ public class FinanceRollupService
             _logger.LogWarning(
                 "Invoice {InvoiceId}: its parents' finance rollup was not refreshed; the invoice could not be read ({ExceptionType})",
                 invoiceId, ex.GetType().Name);
+            return;
+        }
+
+        if (invoice is null)
+        {
+            _logger.LogWarning("Invoice {InvoiceId}: its parents' finance rollup was not refreshed; the invoice read returned nothing", invoiceId);
             return;
         }
 

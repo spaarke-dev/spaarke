@@ -681,6 +681,7 @@ public sealed class InvoiceLifecycleServiceTests
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<IInvoiceLifecycleService>().Should().BeOfType<InvoiceLifecycleService>();
+        scope.ServiceProvider.GetRequiredService<IInvoiceLifecycleService>().Should().BeOfType<InvoiceLifecycleService>()
+            .Which.RefreshInvoiceParents.Should().NotBeNull("task 199: DI supplies the rollup, so an Approved -> Cancelled move refreshes the parents");
     }
 }

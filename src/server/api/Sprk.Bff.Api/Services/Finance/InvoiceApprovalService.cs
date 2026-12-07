@@ -648,13 +648,16 @@ public sealed class InvoiceApprovalService
             await ReleaseAsync(decisionKey, owner, invoiceId).ConfigureAwait(false);
         }
 
-        // Task 199 (EB-D-274): the invoice counts once its approve record exists, and only an Approved answer says this call wrote (or
-        // finished) it, so only then are the matter and project rollups refreshed. It runs after the locks are released and is best effort
-        // (FinanceRollupService.RefreshInvoiceParentsAsync logs a fault and goes no further), so the answer stays the one above. A refused,
-        // conflicting or Incomplete approve refreshes nothing; an Incomplete one's claimant repeat answers Approved and refreshes then.
-        if (result.Outcome == ApprovalOutcome.Approved)
+        // Task 199 (EB-D-274): the invoice counts once its status is Approved and its approve record exists. An Approved answer says this
+        // call wrote (or finished) both; an Incomplete one says the status moved and a later step (possibly after the record) did not
+        // finish, so the invoice may already count. Both refresh the matter and project rollups: the recalculation reads what is stored, so
+        // a refresh before the record is a no-op. Refused, conflicting and unavailable answers moved nothing and refresh nothing.
+        // It runs after the locks are released and is best effort (RefreshInvoiceParentsAsync logs a fault and goes no further). The verb
+        // has committed, so the refresh does not take the request's token: a client that leaves now must still get (and the endpoint must
+        // still act on) the answer above, e.g. its adjustment notice; the Dataverse client's own timeouts bound the call.
+        if (result.Outcome is ApprovalOutcome.Approved or ApprovalOutcome.Incomplete)
         {
-            await _refreshParents(invoiceId, ct).ConfigureAwait(false);
+            await _refreshParents(invoiceId, CancellationToken.None).ConfigureAwait(false);
         }
 
         return result;
