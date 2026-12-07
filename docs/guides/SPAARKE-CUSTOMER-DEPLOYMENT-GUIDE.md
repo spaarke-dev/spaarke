@@ -1088,6 +1088,15 @@ skips the ontology writer unit's default team and fails if that team is on the r
 ArchTest `CreatorPersonColumnSecuredGuardTests` fails a build where a stamped table's `Entity.xml` does not declare
 the column `<IsSecured>1</IsSecured>`; it cannot see the environment, so the `-Verify` run is the deploy gate.
 
+**Dataverse prerequisite — apply BEFORE deploying a BFF that carries the document "Modified by" change (#3677):
+`scripts/Set-DocumentModifiedByPersonSchema.ps1 -Verify` must exit 0.** That BFF selects `sprk_modifiedbyperson` (a lookup
+to `systemuser` on `sprk_document` only) in every document search details query and stamps it with the calling person on a
+document PUT, an Office save and a check-in. Dataverse refuses a query or write naming a column it does not have, so until
+the column exists document search and those writes fail: schema first, BFF second. Run it with `-EnvironmentUrl` only —
+dry run, then `-Apply`, then `-Verify`. Unlike `sprk_createdbyperson` this column is **not** field-secured, on purpose: it is
+informational (nothing decides access from it) and `-Verify` FAILs if it is secured. Details:
+`docs/data-model/sprk_document-modified-by-person.md`.
+
 **Dataverse prerequisite — contact access-level and identity bookkeeping columns are field-secured.** Only the BFF and
 Standing Grant Administrators write them; every user keeps reading the ones a person needs to see.
 `scripts/Set-ExternalAccessContactSecuritySchema.ps1` secures `sprk_accesspermissiongrant`, `sprk_identityplane` and the
