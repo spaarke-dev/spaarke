@@ -371,11 +371,25 @@ public class DataverseAccessDataSource : IAccessDataSource
     /// (<c>AuthorizationService</c> denies without a caller token), so synchronising it would buy nothing.</para>
     /// <para>Never <see langword="null"/>: this source has a batch read.</para>
     /// </remarks>
-    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+    public Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
         string userId,
         IReadOnlyList<string> resourceIds,
         string? userAccessToken,
         CancellationToken ct = default)
+        => GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered: null, ct);
+
+    /// <summary>
+    /// <see cref="GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, CancellationToken)"/> that reports each
+    /// document's answer as its read completes (GitHub #3699): the concurrent reads call <paramref name="onAnswered"/> right after
+    /// writing their own slot, so a caller that cancels at a time limit keeps every answer that had arrived. The same single
+    /// code path serves both overloads; with no callback nothing changes.
+    /// </summary>
+    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        Action<int, AccessSnapshot>? onAnswered,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
         ArgumentNullException.ThrowIfNull(resourceIds);
@@ -395,6 +409,7 @@ public class DataverseAccessDataSource : IAccessDataSource
             for (var i = 0; i < results.Length; i++)
             {
                 results[i] = await GetUserAccessAsync(userId, resourceIds[i], userAccessToken: null, ct).ConfigureAwait(false);
+                onAnswered?.Invoke(i, results[i]);
             }
 
             return results;
@@ -424,6 +439,7 @@ public class DataverseAccessDataSource : IAccessDataSource
                 for (var i = 0; i < results.Length; i++)
                 {
                     results[i] = NoAccess(userId, resourceIds[i], lookup.Faulted);
+                    onAnswered?.Invoke(i, results[i]);
                 }
 
                 return results;
@@ -438,6 +454,7 @@ public class DataverseAccessDataSource : IAccessDataSource
                 {
                     results[index] = await ReadDocumentSnapshotAsync(userId, systemUserId, resourceId, dataverseToken, ct)
                         .ConfigureAwait(false);
+                    onAnswered?.Invoke(index, results[index]);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
