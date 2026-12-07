@@ -161,3 +161,28 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 5. **Main forms only.** The control reaches the form through `Xrm.Page`: the dirty check, `data.refresh(false)` and the subgrid watch all use it. Place it on a main form, not in a dialog, quick-create form or side pane, where `Xrm.Page` is not that form. Values, labels and the toolbar do not depend on it.
 6. **Dark mode chart.** `BarChart` is `@fluentui/react-charting` (Fluent v8 theming) under a Fluent v9 `FluentProvider`. Neither `@spaarke/visuals` nor VisualHost applies a v8 theme bridge, so the chart may keep light colours in dark mode. This is checked in the UI test; `@spaarke/visuals` is not changed here.
 7. **Form placement.** No open PR edits the Matter or Project form XML (checked 2026-12-07). Placement is a live Dataverse change: it needs the owner's go and solution import via `scripts/Import-SolutionScoped.ps1`. Without the go, the form XML goes to task 153 (acceptance criterion 7).
+
+## 8. Review triage (2026-12-07)
+
+| Pass | Finding | Class | Outcome |
+|---|---|---|---|
+| Opus adversarial | Focus lost on Refresh (disabled button plus remount) | F1 | Fixed: in-place silent re-read; `disabledFocusable` slot flag (ffb7f2a7aa, 384c3a6c2f) |
+| Opus | Subgrid change during an in-flight call dropped | F1 | Fixed: one pending re-run |
+| Opus | Dirty-form auto-refresh left stale figures after save | F1 | Fixed: deferred re-read when the form is clean |
+| Opus | Absolute `refreshApiPath` would send the token elsewhere | F4 | Fixed: only a single-slash relative path counts; values URL-encoded |
+| Opus | Timeline `valueKind` had no effect | F4 | Removed (BarChart takes raw numbers) |
+| Opus | Doc named RecordHeader for the timeline | F2 | Fixed (e7fe7cb29a) |
+| Opus | 403 message unreachable: the finance route denies with 404 | K2 | Fixed: 403 and 404 both show the no-access text |
+| Opus | Failed read looked like empty data | F1 | Fixed: "The figures could not be loaded." |
+| Opus | Refresh state carried across a record change | K1 | Fixed: generation check |
+| Opus | Footer overlap when collapsed; trailing currency symbol | cosmetic | Fixed |
+| Opus | Dark-mode chart colours (react-charting v8 theming) | open | UI test (checklist AM) |
+| Opus | Form reached through `Xrm.Page` | K1 | Documented (§7.5) |
+| Implementer | Baseline from the first load event dropped the first invoice on an empty matter | F1 | Fixed: baseline at attach time (5aee49119f) |
+| Sonnet re-check | Failure line stayed after a successful Refresh | F1 | Fixed: values win over the stale error (93ea526e9d) |
+| Sonnet | A stalled refresh left the button busy | K | Fixed: 60 s timeout with abort (93ea526e9d) |
+| Sonnet | A failed silent re-read is not shown | K2 | Known limit of the shared hook's silent mode |
+| Sonnet | Possible auto-refresh loop if `data.refresh` remounted the PCF and the grid read 0 before loading | K (low confidence) | Not reproducible from code (`data.refresh` calls `updateView`); watch in the UI test |
+| Sonnet | Spinner not announced inside the labelled button | K | Known limit; the busy state is exposed by `aria-disabled` |
+| Sonnet | Currency parse ignores Arabic-Indic digits and bidi marks | K | Known limit |
+| Sonnet | Narrow races (stale outcome vs effect; initial read vs silent re-read) | K | Harmless leftovers; known limit |
