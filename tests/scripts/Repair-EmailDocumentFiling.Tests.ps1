@@ -395,8 +395,8 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
         BeforeEach {
             # One run: a marked communication whose marker lists 2 pending documents, 1 owned in the Secure Record unit.
             $marked = [ordered]@{ id = $script:C; skipped = 'marker'; markerPending = 'listed'; pending = 2; pendingOnSecure = 1
-                pendingOnSecureUnknown = 0; targets = @(); stamp = @(); documents = @() }
-            $pending = [ordered]@{ documents = 2; pendingOnSecure = 1; pendingOnSecureUnknown = 0
+                pendingOnSecureUnknown = 0; createEntries = 3; targets = @(); stamp = @(); documents = @() }
+            $pending = [ordered]@{ documents = 2; createEntries = 3; pendingOnSecure = 1; pendingOnSecureUnknown = 0
                 pendingOnSecureLabel = 'pendingOnSecure (proxy: may over-count; a person may be needed)'; overflowMarkers = 0; unreadableMarkers = 0 }
             Initialize-Bff @((New-Result 'report' @($marked) $script:C $true @{ pending = $pending }))
             Invoke-Script @{} | Out-Null
@@ -405,12 +405,19 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
         }
 
         It 'shows the total, the per-communication counts and the labelled pendingOnSecure sub-count' {
-            $script:Summary | Should -Match ([regex]::Escape('**Pending documents in those retry markers:** **2** (per communication: 2); pendingOnSecure (proxy: may over-count; a person may be needed): **1** (not known: 0).'))
+            $script:Summary | Should -Match ([regex]::Escape('**Pending documents in those retry markers:** **2** (per communication: 2); pendingOnSecure (proxy: may over-count; a person may be needed): **1** (not known: 0)'))
             $script:Full.counts.pendingInRetryMarkers.documents | Should -Be 2
             $script:Full.counts.pendingInRetryMarkers.pendingOnSecure | Should -Be 1
             $script:Full.counts.pendingInRetryMarkers.pendingOnSecureLabel | Should -Be 'pendingOnSecure (proxy: may over-count; a person may be needed)'
             $script:Full.ids.pendingByCommunication.$($script:C).pending | Should -Be 2
             $script:Full.ids.pendingByCommunication.$($script:C).pendingOnSecure | Should -Be 1
+        }
+
+        It 'shows the unfiled-at-create entries apart, never in pendingOnSecure (round 5f item 1)' {
+            $script:Summary | Should -Match ([regex]::Escape('(not known: 0); unfiled-at-create entries (documents created unfiled that the retry files; never in pendingOnSecure): **3**.'))
+            $script:Full.counts.pendingInRetryMarkers.createEntries | Should -Be 3
+            $script:Full.counts.pendingInRetryMarkers.pendingOnSecure | Should -Be 1
+            $script:Full.ids.pendingByCommunication.$($script:C).createEntries | Should -Be 3
         }
     }
 }

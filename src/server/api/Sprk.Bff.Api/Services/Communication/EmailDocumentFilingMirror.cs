@@ -598,6 +598,7 @@ public sealed partial class EmailDocumentFilingMirror
                     ? BackfillMarkerPending.Unreadable
                     : named ? BackfillMarkerPending.Listed : BackfillMarkerPending.Overflow,
                 MarkerPending = named ? marker.Pending.Distinct().ToArray() : [],
+                MarkerCreateEntries = marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid ? marker.Created.Count : 0,
             };
         }
 

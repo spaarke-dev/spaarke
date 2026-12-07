@@ -69,7 +69,9 @@ public sealed partial class EmailDocumentFilingAlignmentJob
             + "Secure Record unit rule). The */2 retry has no person, and the core refuses to move a document off a secure record "
             + "without one, so these may need a person; some may not (the move may keep them under a secure record). "
             + "pendingOnSecureUnknown: the owner could not be read, or the Secure Record unit could not be decided. An overflow or "
-            + "unreadable marker lists no documents: counted in overflowMarkers / unreadableMarkers. Reads only.",
+            + "unreadable marker lists no documents: counted in overflowMarkers / unreadableMarkers. createEntries: the marker's "
+            + "\"unfiled at create\" entries (documents created unfiled that the retry files), counted apart and never in "
+            + "pendingOnSecure. Reads only.",
     };
 
     /// <summary>
@@ -212,6 +214,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                     pending = new
                     {
                         documents = report.PendingDocuments,
+                        createEntries = report.CreateEntries,
                         pendingOnSecure = report.PendingOnSecure,
                         pendingOnSecureUnknown = report.PendingOnSecureUnknown,
                         pendingOnSecureLabel = PendingOnSecureLabel,
@@ -346,6 +349,9 @@ public sealed partial class EmailDocumentFilingAlignmentJob
 
         public int PendingOnSecureUnknown { get; private set; }
 
+        // Task 158 round 5f (item 1): the markers' "unfiled at create" entries, apart from the pending documents.
+        public int CreateEntries { get; private set; }
+
         public int OverflowMarkers { get; private set; }
 
         public int UnreadableMarkers { get; private set; }
@@ -420,6 +426,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                     break;
             }
 
+            CreateEntries += backfill.MarkerCreateEntries;
             switch (backfill.MarkerPendingState)
             {
                 case BackfillMarkerPending.Listed:
@@ -487,6 +494,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob
                 pending = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? backfill.MarkerPending.Count : (int?)null,
                 pendingOnSecure = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.OnSecure : (int?)null,
                 pendingOnSecureUnknown = backfill.MarkerPendingState == BackfillMarkerPending.Listed ? pendingOnSecure.Unknown : (int?)null,
+                createEntries = backfill.MarkerPendingState == BackfillMarkerPending.None ? (int?)null : backfill.MarkerCreateEntries,
                 targets = backfill.Targets.Select(t => new { column = t.Column, table = t.Table, record = t.RecordId }).ToArray(),
                 stamp = stamp.Documents.Select(d => new { id = d.DocumentId, outcome = Camel(d.Outcome) }).ToArray(),
                 documents = backfill.Documents.Select(d => DocumentJson(d, enriched.GetValueOrDefault(d.DocumentId))).ToArray(),

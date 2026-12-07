@@ -165,6 +165,10 @@ public sealed record EmailDocumentBackfillResult
     /// <see cref="MarkerPendingState"/> is <see cref="BackfillMarkerPending.Listed"/>; empty otherwise. Read, never written.</summary>
     public IReadOnlyList<Guid> MarkerPending { get; init; } = [];
 
+    /// <summary>Task 158 round 5f (item 1): how many "unfiled at create" entries the marker holds (documents created unfiled that
+    /// the scheduled retry files); 0 when it holds none or cannot be read. Counted apart from <see cref="MarkerPending"/>.</summary>
+    public int MarkerCreateEntries { get; init; }
+
     /// <summary>How many written documents' index refresh did not settle (each logged as a Warning).</summary>
     public int IndexRefreshesPending { get; init; }
 

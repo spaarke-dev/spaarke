@@ -207,7 +207,7 @@ function Merge-Runs($Runs) {
         enrichment = [ordered]@{ external = 0; externalUnknown = 0; restrictedTarget = 0; restrictedUnknown = 0
             crossSecureContainer = 0; willRelocate = 0; containerUndecided = 0; noFile = 0 }
         definitions = $null
-        pending = [ordered]@{ documents = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0; overflowMarkers = 0; unreadableMarkers = 0 }
+        pending = [ordered]@{ documents = 0; createEntries = 0; pendingOnSecure = 0; pendingOnSecureUnknown = 0; overflowMarkers = 0; unreadableMarkers = 0 }
         pendingByCommunication = [ordered]@{}
         ids = [ordered]@{}
         stampIds = [ordered]@{}
@@ -250,6 +250,7 @@ function Merge-Runs($Runs) {
                     pending = Get-Prop $c 'pending'
                     pendingOnSecure = Get-Prop $c 'pendingOnSecure'
                     pendingOnSecureUnknown = Get-Prop $c 'pendingOnSecureUnknown'
+                    createEntries = Get-Prop $c 'createEntries'
                 }
             }
             foreach ($s in @(Get-Prop $c 'stamp' @())) { if ($s) { $m.stampIds[$s.outcome].Add([string]$s.id) } }
@@ -306,6 +307,7 @@ function New-FullReport($M, [string] $Sha, [string] $Commit) {
             skippedCommunications = $M.skips
             pendingInRetryMarkers = [ordered]@{
                 documents = $M.pending.documents
+                createEntries = $M.pending.createEntries
                 pendingOnSecure = $M.pending.pendingOnSecure
                 pendingOnSecureLabel = $PendingOnSecureLabel
                 pendingOnSecureUnknown = $M.pending.pendingOnSecureUnknown
@@ -370,7 +372,7 @@ function New-Summary($M) {
     $lines.Add("- **Retry marker (task 154):** communications skipped, left to the scheduled retry: **$($M.skips.marker)**.")
     $perCommunication = @($M.pendingByCommunication.Values | Where-Object { $_.markerPending -eq 'listed' } | ForEach-Object { [int]$_.pending })
     $perText = if ($perCommunication.Count -gt 0) { $perCommunication -join ', ' } else { 'none' }
-    $lines.Add("- **Pending documents in those retry markers:** **$($M.pending.documents)** (per communication: $perText); $($PendingOnSecureLabel): **$($M.pending.pendingOnSecure)** (not known: $($M.pending.pendingOnSecureUnknown)). Markers that list no documents: overflow $($M.pending.overflowMarkers); unreadable $($M.pending.unreadableMarkers).")
+    $lines.Add("- **Pending documents in those retry markers:** **$($M.pending.documents)** (per communication: $perText); $($PendingOnSecureLabel): **$($M.pending.pendingOnSecure)** (not known: $($M.pending.pendingOnSecureUnknown)); unfiled-at-create entries (documents created unfiled that the retry files; never in pendingOnSecure): **$($M.pending.createEntries)**. Markers that list no documents: overflow $($M.pending.overflowMarkers); unreadable $($M.pending.unreadableMarkers).")
     $lines.Add("- **Fill empty only:** documents left because they are already filed elsewhere: **$($M.backfill.leftFiled)**; already aligned: **$($M.backfill.leftEqual)**; left in all: **$($M.backfill.leftFiled + $M.backfill.leftEqual)**.")
     $lines.Add("- **Hand-linked documents** (never written): **$($M.backfill.linkedOnly)**.")
     $lines.Add("- **Unconfirmed communications** (only Resolved is confirmed; nothing is written for any other status): Suggested **$($M.skips.suggested)**; Pending Review **$($M.skips.pendingReview)**; Unresolved **$($M.skips.unresolved)**; Ambiguous **$($M.skips.ambiguous)**; no status **$($M.skips.noStatus)**; another status value **$($M.skips.otherStatus)**.")

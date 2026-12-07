@@ -375,6 +375,32 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
     }
 
     [Fact]
+    public async Task Round5f_Item1_AMarkerHoldingOnlyCreateEntries_IsReportedWithItsCreateEntries_ApartFromPendingAndPendingOnSecure()
+    {
+        // Round 5f item 1: a valid marker with two "unfiled at create" entries and no pending re-file reads createEntries 2,
+        // pending 0 — never "Pending documents: 0" alone — and the entries are never counted in pendingOnSecure.
+        var entries = new Dictionary<Guid, string> { [PendingOnASecureRow] = "0123456789abcdef", [PendingOnAnOrdinaryRow] = "0123456789abcdef" };
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [], [], entries).Value!;
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved)));
+        _world.Directory.WithRecord("sprk_document", PendingOnASecureRow, OwnershipDirectory.SecureBu,
+            owningTeam: OwnershipDirectory.SecureNamedTeam);
+        var attempts = ThrowOnAnyWrite();
+
+        var (_, json) = await ManualAsync(NewJob(), mode: "report");
+
+        attempts.Should().BeEmpty();
+        var pending = json.GetProperty("pending");
+        pending.GetProperty("createEntries").GetInt32().Should().Be(2);
+        pending.GetProperty("documents").GetInt32().Should().Be(0);
+        pending.GetProperty("pendingOnSecure").GetInt32().Should().Be(0, "create entries are unfiled: never in pendingOnSecure");
+        var c = json.GetProperty("communications").EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == Before2);
+        c.GetProperty("createEntries").GetInt32().Should().Be(2);
+        c.GetProperty("pending").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
     public async Task Round5e_Item2_APendingDocumentWhoseOwnerCannotBeRead_IsCountedUnknown_NeverDropped()
     {
         var marker = EmailDocumentFilingPendingMarker.Serialize(
