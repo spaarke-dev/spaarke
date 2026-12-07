@@ -113,3 +113,20 @@ Recorded in the project `CLAUDE.md` decision log. Next: uac-r2 reviews the desig
   - (ii) narrow the mirror by the same source-type rule. R2-S4 allows narrowing.
 - uac-r2 prefers (ii) if the change is small and tested, so that the mirror and the backfill use one rule.
 - **Owner chose (ii), 2026-12-06: "Narrow the mirror".** Built in part 2C1, so the mirror and the backfill share one classifier.
+
+## 5. Part 3 findings and owner rulings (2026-12-06)
+
+- **Gap 2 is done** (dc3843daaa). A non-parent regarding set or clear that reaches `ReparentAsync` now runs the mirror session.
+- **Gap 1 is open.**
+  - The panel Confirm (`advanceAssociationStatus`) and the Undo status clear (line ~350, `sprk_associationstatus` = null) write from the client.
+  - No existing BFF route accepts a status-only write: the filing PATCH refuses it (round 36), the child-records PATCH refuses `sprk_communication` (round 28), and confirm-affinity always answers 200.
+  - **Owner: widen the filing PATCH to accept a status-only body.** A body mixing status and filing stays 400. Needs uac-r2's agreement and their three pinning tests:
+    - `CommunicationFiling_WithTheAssociationStatus_Is400_TheStatusIsTheCallersOwnUpdate`
+    - `Filing_ABodyNamingAnythingButTheFiling_Is400_BeforeAnyRightsQuestion`
+    - `CommunicationFiling_ARefusedReFile_400_...`
+- **Status semantics.** The mirror (`TargetsOf`) treated only Suggested as unconfirmed. Dev email counts on 2026-12-06: Resolved 172, Suggested 80, Pending Review 22, Ambiguous 6, Unresolved 1, no status 92 (created 2026-04-04 to 2026-11-25).
+  - **Owner: only Resolved is confirmed.** Every other status, including none, is unconfirmed. Nothing is written, and each status is counted.
+- **Also found:**
+  - A refused panel Confirm looks like success: `EmailConnectionsReview.confirmCandidate` ignores the result.
+  - A pair-type-only change (`sprk_regardingrecordtype`, making another lookup the primary) runs no mirror.
+  - The task 154 test `AfterANonParentOnlyChange_TheNextParentMove_...` no longer tests what its name says.
