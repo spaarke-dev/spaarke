@@ -286,13 +286,23 @@ public sealed class SystemWriteModifiedByPersonTests
             TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance);
         var payload = new RagIndexingJobPayload
         {
-            TenantId = "tenant-abc", DriveId = "drive-001", ItemId = "item-001", FileName = "contract.pdf",
-            DocumentId = "doc-001", Source = "UnitTest", EnqueuedAt = DateTimeOffset.UtcNow,
+            TenantId = "tenant-abc",
+            DriveId = "drive-001",
+            ItemId = "item-001",
+            FileName = "contract.pdf",
+            DocumentId = "doc-001",
+            Source = "UnitTest",
+            EnqueuedAt = DateTimeOffset.UtcNow,
         };
         var job = new JobContract
         {
-            JobId = Guid.NewGuid(), JobType = RagIndexingJobHandler.JobTypeName, SubjectId = "doc-001",
-            CorrelationId = Guid.NewGuid().ToString(), IdempotencyKey = string.Empty, Attempt = 1, MaxAttempts = 3,
+            JobId = Guid.NewGuid(),
+            JobType = RagIndexingJobHandler.JobTypeName,
+            SubjectId = "doc-001",
+            CorrelationId = Guid.NewGuid().ToString(),
+            IdempotencyKey = string.Empty,
+            Attempt = 1,
+            MaxAttempts = 3,
             Payload = JsonDocument.Parse(JsonSerializer.Serialize(payload)),
         };
 
