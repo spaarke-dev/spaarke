@@ -15,7 +15,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization reviews; two adversarial passes for auth or security work. |
 | **Live** | Dev BFF `b841ac0897` (candidate 65, C:/wtdep65) since 2026-12-07 05:36:57Z; GATE PASS. Rollback `4ade5f9186` (C:/wtdep64). |
 | **Next candidate (66)** | **The owner chose to WAIT for task 158 (#3907).** Then: build = live b841ac0897 + origin/master in a fresh short worktree, commit "candidate 66: live X + master Y", Release build, and ask the owner for a go on the exact SHA. It carries #3912 (8489a2081b, create latency; send field-mapping-r1 the SHA and go-live time so they can re-time the matter create), spa-r4 #3854 (deploy the BFF before the SPA), ebilling #3848 + #3886 (send ebilling-r1 the SHA for checklist AJ/AK), and #3871 (`IsFallback`; must reach dev before or with the next SpaarkeAi deploy). After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
-| **Next action** | Wait for: (1) word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers; (2) the gate3912 Opus pass on field-mapping-r1's #3912 plus their second pass, then one verdict. |
+| **Next action** | Wait for word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers. The 191 F3 search re-check is due after ~22:00Z 2026-12-07. |
 
 ## Gates in flight
 
