@@ -129,7 +129,9 @@ public sealed partial class EmailDocumentFilingMirror
         /// Creates <paramref name="document"/> through the app-only entity service the helper holds (the one create the
         /// <see cref="PlanAsync"/> outcome was decided for: Q1 limit 1 holds by construction, no caller supplies its own create),
         /// filed like C when C is a Resolved email (see the class remarks). <paramref name="current"/> is C as the caller holds it
-        /// (its type, status, pair and regarding lookups: <see cref="CurrentColumns"/>); <see langword="null"/>: read here, app-only.
+        /// (its type, status, pair and regarding lookups: <see cref="CurrentColumns"/>); <see langword="null"/>: read here, app-only,
+        /// just before the create (task 158 round 5 item 2: every production caller passes <see langword="null"/>). A document
+        /// created filed is marked for the retry when C was re-filed during the create (<see cref="MarkIfReFiledMeanwhileAsync"/>).
         /// </summary>
         internal async Task<CreateFilingResult> CreateAsync(
             Entity document, Guid communicationId, Entity? current, RecordRequester? requestedBy, CancellationToken ct)
@@ -171,7 +173,10 @@ public sealed partial class EmailDocumentFilingMirror
             }
 
             if (plan.Outcome == CreateFilingOutcome.Filed)
+            {
                 await MirrorSecureShareesAsync(documentId, communicationId).ConfigureAwait(false);
+                await MarkIfReFiledMeanwhileAsync(communicationId, documentId, current!).ConfigureAwait(false);
+            }
 
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
@@ -329,6 +334,64 @@ public sealed partial class EmailDocumentFilingMirror
                     "Email-document create: document {DocumentId} of communication {CommunicationId} was created filed, but the "
                     + "mirror of its secure record's sharees stopped ({ExceptionType}); the two-minute reconcile completes it.",
                     documentId, communicationId, ex.GetType().Name);
+            }
+        }
+
+        /// <summary>
+        /// Task 158 round 5 (item 2): the plan was decided on C as read just before the create (<paramref name="planned"/>). A re-file
+        /// of C that landed meanwhile, whose own pass listed C's documents before this one existed, would leave the new document on
+        /// C's earlier filing for good. So C is read again right after the create; when its binding (<see cref="BindingOf"/>: pair,
+        /// status, filing) differs from the plan's, C's marker is set through THE marker set (<c>SetMarkerAsync</c>: conditional on
+        /// C's row version, with its F-4 merge and K-1 rule) as a pending re-file — <c>prior</c> the plan's filing, <c>pending</c>
+        /// this document — so the next retry moves it under the normal rule (its owner re-decided through the resolver on the way).
+        /// A marker C already holds is merged by that same rule: its prior and the plan's filing unioned, its pending documents and
+        /// this one unioned (an overflow marker stays overflow), its <c>since</c> and its "unfiled at create" entries kept. Only a
+        /// document created FILED comes here (a copy left as built, an unfiled or a not-confirmed document never does). A marker
+        /// this helper cannot read is never overwritten. Never throws.
+        /// </summary>
+        private async Task MarkIfReFiledMeanwhileAsync(Guid communicationId, Guid documentId, Entity planned)
+        {
+            try
+            {
+                var now = await _appOnly
+                    .RetrieveAsync(CommunicationTable, communicationId, CreateEntryColumns, CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (now is null || string.Equals(BindingOf(now), BindingOf(planned), StringComparison.Ordinal))
+                    return;
+
+                var held = EmailDocumentFilingPendingMarker.Parse(now.GetAttributeValue<string>(PendingMarkerColumn));
+                if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+                {
+                    _logger.LogCritical(
+                        "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created "
+                        + "on its earlier filing, and it carries a retry marker this mirror cannot read; the marker is not "
+                        + "overwritten and the document is not marked.", communicationId, documentId);
+                    return;
+                }
+
+                _logger.LogWarning(
+                    "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created on "
+                    + "its earlier filing; the document is marked for the alignment pass.", communicationId, documentId);
+                var valid = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid;
+                var filingNow = EmailDocumentFilingMap.FilingOf(now, RegardingFieldMap.All);
+                var pass = new PassState
+                {
+                    MarkerRead = true,
+                    Marker = held,
+                    Version = VersionOf(now),
+                    Prior = PriorFiling.Of(
+                        false, EmailDocumentFilingMap.FilingOf(planned, RegardingFieldMap.All), PriorOfMarker(held)),
+                    Pending = valid && held.Overflow ? null : held.Pending.Append(documentId).Distinct().ToArray(),
+                    TargetedFiling = filingNow,
+                    FilingOfThisWrite = filingNow,
+                };
+                await SetMarkerAsync(_appOnly, _logger, communicationId, pass).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex,
+                    "Email-document create: whether communication {CommunicationId} was re-filed while document {DocumentId} was "
+                    + "created could not be settled; the document may be left on its earlier filing.", communicationId, documentId);
             }
         }
 

@@ -1607,7 +1607,13 @@ public sealed partial class EmailDocumentFilingMirror
     /// marker C holds is left as it is when the pass adds no record to it (<see cref="AddsNoRecord"/>).
     /// Always <see langword="false"/>: something is pending.
     /// </summary>
-    private async Task<bool> SetMarkerAsync(Guid communicationId, PassState pass)
+    private Task<bool> SetMarkerAsync(Guid communicationId, PassState pass) =>
+        SetMarkerAsync(_appOnly, _logger, communicationId, pass);
+
+    /// <summary><see cref="SetMarkerAsync(Guid, PassState)"/> through <paramref name="appOnly"/> and <paramref name="logger"/>: THE
+    /// marker set (the alignment passes, and task 158 round 5 item 2: the create-time helper, <see cref="CreateFiling"/>).</summary>
+    private static async Task<bool> SetMarkerAsync(
+        IGenericEntityService appOnly, ILogger logger, Guid communicationId, PassState pass)
     {
         IEnumerable<EntityReference> prior = (pass.Prior?.References ?? []).Concat(pass.WrittenRecords).ToArray();
         var pending = pass.Pending;
@@ -1638,7 +1644,7 @@ public sealed partial class EmailDocumentFilingMirror
             if (pending is null && stored.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
                 && AddsNoRecord(ownPrior, stored, pass.FilingOfThisWrite))
             {
-                _logger.LogWarning(
+                logger.LogWarning(
                     "Email-document mirror: the email documents of communication {CommunicationId} could not all be listed; its "
                     + "retry marker already marks it and this pass adds no record to it, so it is left as it is.", communicationId);
                 return false;
@@ -1647,7 +1653,7 @@ public sealed partial class EmailDocumentFilingMirror
             var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending, created);
             if (result.Value is null)
             {
-                _logger.LogCritical(
+                logger.LogCritical(
                     "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it, and the "
                     + "retry marker was not written ({Outcome}); the marker it already holds, if any, stays.",
                     communicationId, result.Outcome);
@@ -1656,7 +1662,7 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (SameMarker(stored, EmailDocumentFilingPendingMarker.Parse(result.Value)))
             {
-                _logger.LogInformation(
+                logger.LogInformation(
                     "Email-document mirror: the email documents of communication {CommunicationId} are still not all filed with it; "
                     + "its retry marker already says so (same prior, pending documents and time), so it was not rewritten.",
                     communicationId);
@@ -1665,7 +1671,7 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (version is null)
             {
-                _logger.LogCritical(
+                logger.LogCritical(
                     "Email-document mirror: communication {CommunicationId} carries no row version, so its retry marker was not "
                     + "written (a conditional write needs one).", communicationId);
                 return false;
@@ -1673,13 +1679,13 @@ public sealed partial class EmailDocumentFilingMirror
 
             try
             {
-                await WriteMarkerAsync(communicationId, version, result.Value).ConfigureAwait(false);
+                await WriteMarkerAtVersionAsync(appOnly, communicationId, version, result.Value).ConfigureAwait(false);
             }
             catch (System.Data.DBConcurrencyException ex)
             {
                 if (attempt >= MaxMarkerSetAttempts)
                 {
-                    _logger.LogCritical(ex,
+                    logger.LogCritical(ex,
                         "Email-document mirror: communication {CommunicationId} changed each time its retry marker was written "
                         + "({Attempts} attempts); the email documents still pending are not marked, and the re-file is answered "
                         + "unfinished.", communicationId, attempt);
@@ -1691,7 +1697,7 @@ public sealed partial class EmailDocumentFilingMirror
                 IReadOnlyList<EntityReference> filingNow;
                 try
                 {
-                    var row = await _appOnly
+                    var row = await appOnly
                         .RetrieveAsync(CommunicationTable, communicationId, MarkerMergeColumns, CancellationToken.None)
                         .ConfigureAwait(false);
                     current = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
@@ -1700,7 +1706,7 @@ public sealed partial class EmailDocumentFilingMirror
                 }
                 catch (Exception readFault)
                 {
-                    _logger.LogCritical(readFault,
+                    logger.LogCritical(readFault,
                         "Email-document mirror: communication {CommunicationId} changed after this pass read its retry marker, and "
                         + "the marker could not be read again, so it was not written.", communicationId);
                     return false;
@@ -1709,7 +1715,7 @@ public sealed partial class EmailDocumentFilingMirror
                 if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
                 {
                     // Uac-r2 gate K-2: CRITICAL — the documents this pass left pending are named nowhere else.
-                    _logger.LogCritical(
+                    logger.LogCritical(
                         "Email-document mirror: communication {CommunicationId} now carries a retry marker this mirror cannot read; it is "
                         + "not overwritten, the re-file is answered unfinished, and the documents this pass left pending are not "
                         + "marked: {PendingDocumentIds}.", communicationId, PendingIdsOf(pass.Pending));
@@ -1720,7 +1726,7 @@ public sealed partial class EmailDocumentFilingMirror
                 // have cleared the marker): this pass's pending ids, decided against the filing it targeted, are not revived.
                 if (pass.TargetedFiling is not { } targeted || !SameRecords(targeted, filingNow))
                 {
-                    _logger.LogWarning(
+                    logger.LogWarning(
                         "Email-document mirror: communication {CommunicationId} was re-filed again before this pass could mark it; its "
                         + "pending documents are not merged into the marker, and the re-file is answered unfinished: "
                         + "{PendingDocumentIds}.", communicationId, PendingIdsOf(pass.Pending));
@@ -1742,14 +1748,14 @@ public sealed partial class EmailDocumentFilingMirror
             }
             catch (Exception ex)
             {
-                _logger.LogCritical(ex, "Email-document mirror: the retry marker of communication {CommunicationId} could not be written.",
+                logger.LogCritical(ex, "Email-document mirror: the retry marker of communication {CommunicationId} could not be written.",
                     communicationId);
                 return false;
             }
 
             if (result.Outcome == EmailDocumentFilingPendingMarker.SerializeOutcome.CappedOverflow)
             {
-                _logger.LogError(
+                logger.LogError(
                     "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
                     + "marker; it was written as overflow.", communicationId);
 
@@ -1757,13 +1763,13 @@ public sealed partial class EmailDocumentFilingMirror
                 // lost and their documents are left for the backfill. C and the count only.
                 if (created.Count > 0)
                 {
-                    _logger.LogCritical(
+                    logger.LogCritical(
                         "Email-document mirror: the overflow retry marker of communication {CommunicationId} cannot carry its "
                         + "unfiled-at-create entries; {LostEntries} entries were lost.", communicationId, created.Count);
                 }
             }
 
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Email-document mirror: the email documents of communication {CommunicationId} are not all filed with it; marked "
                 + "for the alignment pass.", communicationId);
             return false;

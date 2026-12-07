@@ -294,6 +294,141 @@ public sealed class EmailDocumentFilingCreatePathTests
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Round 5 item 2: a re-file of C that lands during the create never leaves the new document on C's old filing for good
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>C is moved to <paramref name="matter"/> (its primary) in every world, as a re-file whose own pass missed the
+    /// new document would leave it.</summary>
+    private static void ReFile(EmailFilingMirrorWorld world, Guid matter)
+    {
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingmatter"] = MatterRef(matter),
+            ["sprk_regardingrecordid"] = matter.ToString(),
+        });
+        world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(matter));
+        world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", MatterRef(matter));
+    }
+
+    /// <summary>The double: C is read for the plan as it was, and re-filed to <paramref name="matter"/> just before its SECOND
+    /// read (the helper's read right after the create: C's row version and marker with its filing) — a re-file that landed between
+    /// the plan and the create.</summary>
+    private static void ReFiledDuringTheCreate(EmailFilingMirrorWorld world, Guid matter)
+    {
+        var fired = false;
+        world.AppOnly
+            .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                if (!fired && table == "sprk_communication" && columns.Contains("versionnumber") && columns.Contains("sprk_regardingrecordid"))
+                {
+                    fired = true;
+                    ReFile(world, matter);
+                }
+
+                return Task.FromResult(Copy(world.Directory.Row(table, id)));
+            });
+    }
+
+    [Fact]
+    public async Task MustFire_AReFileOfCDuringTheCreate_MarksTheDocumentPendingWithThePlansFilingAsPrior_AndTheRetryMovesIt()
+    {
+        var world = World();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        ReFiledDuringTheCreate(world, NewMatter);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        Held(creates.Single(), "sprk_matter").Should().Be(OldMatter, "created with the plan's filing");
+        var marker = StoredMarker(world);
+        marker.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        marker.Overflow.Should().BeFalse();
+        marker.Prior.Select(r => (r.LogicalName, r.Id)).Should().BeEquivalentTo(
+            new[] { ("sprk_matter", OldMatter), ("sprk_project", Project) }, "the plan's filing");
+        marker.Pending.Should().Equal(NewAttachment);
+        marker.Created.Should().BeEmpty("a pending re-file, not an entry");
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(NewMatter, "the next retry moves it to C's new filing");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AReFileOfCDuringTheCreate_OverAMarkerCAlreadyHolds_MergesByTheMarkerSetsRule()
+    {
+        // C already holds a marker: a re-file pending on OtherProject's old document and an "unfiled at create" entry.
+        var world = World();
+        var since = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+        var entry = new Dictionary<Guid, string> { [OtherAttachment] = EmailDocumentFilingMirror.CreateFiling.BindingOf(world.CommunicationRow) };
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            [Marker] = EmailDocumentFilingPendingMarker.Serialize(since, [ProjectRef(OtherProject)], [Eml], entry).Value,
+        });
+        CreateIn(world, NewAttachment, []);
+        ReFiledDuringTheCreate(world, NewMatter);
+
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        var marker = StoredMarker(world);
+        marker.Since.Should().Be(since, "kept: when it was first set");
+        marker.Prior.Select(r => r.Id).Should().BeEquivalentTo(new[] { OtherProject, OldMatter, Project }, "unioned");
+        marker.Pending.Should().BeEquivalentTo(new[] { Eml, NewAttachment }, "unioned");
+        marker.Created.Should().ContainKey(OtherAttachment, "its entries are kept");
+    }
+
+    [Fact]
+    public async Task AReFileOfCOntoASecureRecordDuringTheCreate_TheRetryReDecidesTheOwner_TheSecureTeam()
+    {
+        var world = World();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        ReFiledDuringTheCreate(world, SecureMatter);
+
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        Held(creates.Single(), "ownerid").Should().Be(Held(world.CommunicationRow, "ownerid"), "created with the plan's owner");
+        StoredMarker(world).Pending.Should().Equal(NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(SecureMatter);
+        var expected = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
+        expected.IsSecureOwner.Should().BeTrue("secure-if-any: the Secure Record Owners team");
+        Held(world.Row(NewAttachment), "ownerid").Should().Be(expected.OwningTeamId, "re-decided through the resolver, not the old unit kept");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matter")]
+    [InlineData("sprk_project", "sprk_project")]
+    public async Task MustNotFire_ACopyOfASecureSource_WithAReFileOfCDuringTheCreate_StaysOnItsSecureRecord_AndIsNeverMarked(
+        string column, string table)
+    {
+        var world = World();
+        CreateIn(world, NewAttachment, []);
+        ReFiledDuringTheCreate(world, NewMatter);
+        var secure = new EntityReference(table, table == "sprk_matter" ? SecureMatter : SecureProject);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(
+            SecureSourceCopyRow(column, secure), CommunicationId, null, null, CancellationToken.None);
+        ReFile(world, NewMatter); // whether or not the helper read C again, the re-file has landed now
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.LeftAsBuilt);
+        world.MarkerWrites.Should().BeEmpty("never marked pending");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned, "nothing is marked");
+        Held(world.Row(NewAttachment), column).Should().Be(secure.Id, "still on its secure record");
+        world.DocumentWrites.Should().NotContain(w => w.Id == NewAttachment, "never moved off it");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Condition 5 and the Q1 amendment (limits 1-6)
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 

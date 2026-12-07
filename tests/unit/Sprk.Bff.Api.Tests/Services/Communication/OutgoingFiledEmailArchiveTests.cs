@@ -552,6 +552,37 @@ public class OutgoingFiledEmailArchiveTests
     [Theory]
     [InlineData(SendMode.SharedMailbox)]
     [InlineData(SendMode.User)]
+    public async Task ArchivedEml_IsFiledLikeTheCommunicationAsReadJustBeforeItsCreate_NotAsTheSendBuiltIt(SendMode mode)
+    {
+        // Task 158 round 5 (item 2a): a person re-files the communication to another matter after it was created and before
+        // its .eml is (the Graph send and the upload run in between). The .eml follows the communication as it is THEN.
+        var h = Build(asRead: row =>
+        {
+            row["sprk_regardingmatter"] = new EntityReference("sprk_matter", OtherMatterId);
+            row["sprk_regardingrecordid"] = OtherMatterId.ToString();
+        });
+
+        await h.Sut.SendAsync(Request(mode) with { Associations = [Matter(MatterId)] }, mode == SendMode.User ? UserContext() : null);
+
+        h.Communications.Single().Entity.GetAttributeValue<EntityReference>("sprk_regardingmatter").Id.Should().Be(MatterId,
+            "the send built and created it on the first matter");
+        var eml = h.ArchivedEmls.Should().ContainSingle().Subject.Entity;
+        eml.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(OtherMatterId,
+            "filed like the communication as read just before the create, never the row the send built");
+        LinkColumnsOn(eml).Should().Equal(["sprk_matter"]);
+    }
+
+    /// <summary>The communication as a read answers it, changed by <paramref name="change"/> (a write that landed meanwhile).</summary>
+    private static Entity? AsRead(Entity? row, Action<Entity>? change)
+    {
+        if (row is not null)
+            change?.Invoke(row);
+        return row;
+    }
+
+    [Theory]
+    [InlineData(SendMode.SharedMailbox)]
+    [InlineData(SendMode.User)]
     public async Task BudgetInquiryShape_ArchivedEml_IsLinkedToTheMatter(SendMode mode)
     {
         var h = Build();
@@ -785,7 +816,7 @@ public class OutgoingFiledEmailArchiveTests
     private static Harness Build(
         Entity? sourceCommunication = null, string? optedOutMailbox = null, bool uploadFails = false, Entity? targetThread = null,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver? coreAncestors = null,
-        string[]? accountAddresses = null, bool accountReadFails = false)
+        string[]? accountAddresses = null, bool accountReadFails = false, Action<Entity>? asRead = null)
     {
         var options = new CommunicationOptions
         {
@@ -800,7 +831,11 @@ public class OutgoingFiledEmailArchiveTests
         entityService
             .Setup(s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
-                sourceCommunication is not null && sourceCommunication.Id == id ? sourceCommunication : null!);
+                sourceCommunication is not null && sourceCommunication.Id == id
+                    ? sourceCommunication
+                    // Task 158 round 5 (item 2): one Dataverse — the create-time helper reads the communication itself just
+                    // before each document's create, and gets the row the send created.
+                    : AsRead(OutboundAttachmentArchiveTests.CreatedRow(created, id), asRead)!);
         entityService
             .Setup(s => s.RetrieveAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>

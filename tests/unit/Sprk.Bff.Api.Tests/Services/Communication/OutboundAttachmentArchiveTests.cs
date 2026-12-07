@@ -787,6 +787,20 @@ public partial class OutboundAttachmentArchiveTests
     private static List<Upload> AttachmentUploads(Harness h, params SourceDocument[] documents)
         => h.Uploads.Where(u => documents.Any(d => d.Content.AsSpan().SequenceEqual(u.Content))).ToList();
 
+    /// <summary>Task 158 round 5 (item 2): the communication row the send created under <paramref name="id"/>, as a read answers
+    /// it (a copy); <see langword="null"/> when none was created.</summary>
+    internal static Entity? CreatedRow(IEnumerable<(Entity Entity, Guid Id)> created, Guid id)
+    {
+        var (row, _) = created.LastOrDefault(c => c.Entity.LogicalName == "sprk_communication" && c.Id == id);
+        if (row is null)
+            return null;
+
+        var copy = new Entity("sprk_communication", id);
+        foreach (var (column, value) in row.Attributes)
+            copy[column] = value;
+        return copy;
+    }
+
     private static Task<Harness> BuildAsync(params SourceDocument[] documents) => BuildAsync(documents, arrange: null);
 
     /// <param name="documents">The source documents the send attaches.</param>
@@ -876,6 +890,11 @@ public partial class OutboundAttachmentArchiveTests
             .Setup(s => s.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, Guid id, string[] columns, CancellationToken ct) =>
                 world.EntityService!.RetrieveAsync(entity, id, columns, ct));
+        // Task 158 round 5 (item 2): one Dataverse — the create-time helper reads the communication itself just before each
+        // document's create (and once after it), and gets the row the send created.
+        entityService
+            .Setup(s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => CreatedRow(created, id)!);
         if (onDemand is not null)
         {
             entityService
