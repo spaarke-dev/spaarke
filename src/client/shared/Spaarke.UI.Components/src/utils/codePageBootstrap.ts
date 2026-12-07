@@ -1,6 +1,6 @@
 /**
- * The auth + theme bootstrap the e-billing code pages share (#2965): theme, the optional Navigator side pane, and the fail-closed auth
- * bootstrap with its retry.
+ * The auth + theme bootstrap a non-wizard code page mounts through (#3052; first extracted for the e-billing pages in #2965): theme, the
+ * optional Navigator side pane, and the fail-closed auth bootstrap with its retry.
  *
  * Auth stays the page's own contract (ADR-028): the page passes ITS `setRuntimeConfig` (`config/runtimeConfig.ts`) and ITS
  * `ensureAuthInitialized` (`services/authInit.ts`, a `createCodePageAuthInitializer`), so the singleton, the `proactiveRefresh` choice and
@@ -8,18 +8,25 @@
  * Insights -> `setRuntimeConfig` -> `ensureAuthInitialized` (`initAuth`) -> fall back to the signed-in user's tenant id. The page mounts its
  * content only after `ready`; when the bootstrap fails the page shows its retry state (fail closed), never an unauthenticated page.
  *
+ * Users: the e-billing pages (ApExport, RuleReview, InvoiceFiles, InvoiceReview, RecordProcedures), EmailPage and
+ * CommunicationReconciliation (`useCodePageBootstrap`), and DailyBriefing (`bootstrapCodePageAuth` only: it has its own timeout and error state).
+ *
  * Why not `useWizardPageBootstrap`: it builds the wizard's Xrm data / upload / compose services and DEGRADES to "ready" when auth fails
  * (the wizard mounts and its calls 401). These pages must not mount without auth, and they need none of those services.
+ *
+ * Not in `pcf-safe`: a PCF has no code-page auth bootstrap. Hooks only, so React 16/17-compatible as ADR-012 asks of the barrel.
  */
 
 import * as React from 'react';
 import {
-  resolveCodePageTheme,
-  setupCodePageThemeListener,
-  AppInsightsService,
-  ensureNavigatorSidePane,
-} from '@spaarke/ui-components';
-import { resolveRuntimeConfig, getAuthProvider, getTelemetryConnectionString, type IRuntimeConfig } from '@spaarke/auth';
+  resolveRuntimeConfig,
+  getAuthProvider,
+  getTelemetryConnectionString,
+  type IRuntimeConfig,
+} from '@spaarke/auth';
+import { AppInsightsService } from '../services/AppInsightsService';
+import { ensureNavigatorSidePane } from './ensureNavigatorSidePane';
+import { resolveCodePageTheme, setupCodePageThemeListener } from './themeStorage';
 
 /** The two page-owned auth functions the bootstrap sequences. */
 export interface CodePageAuthDeps {
@@ -28,7 +35,10 @@ export interface CodePageAuthDeps {
 }
 
 /** Bootstrap auth (config + MSAL + tenant ID); the page waits on this before it mounts. */
-export async function bootstrapAuth({ setRuntimeConfig, ensureAuthInitialized }: CodePageAuthDeps): Promise<void> {
+export async function bootstrapCodePageAuth({
+  setRuntimeConfig,
+  ensureAuthInitialized,
+}: CodePageAuthDeps): Promise<void> {
   const config = await resolveRuntimeConfig();
   // Application Insights at runtime from this environment's connection string (#1537); never awaited, never rejects.
   void AppInsightsService.initializeFromRuntime(() => getTelemetryConnectionString(config.bffBaseUrl));
@@ -97,7 +107,7 @@ export function useCodePageBootstrap({
     let cancelled = false;
     setBootstrapError(null);
     setReady(false);
-    bootstrapAuth({
+    bootstrapCodePageAuth({
       setRuntimeConfig: config => authDeps.current.setRuntimeConfig(config),
       ensureAuthInitialized: () => authDeps.current.ensureAuthInitialized(),
     })
