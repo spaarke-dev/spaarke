@@ -18,7 +18,11 @@ namespace Sprk.Bff.Api.Tests.Infrastructure.DI;
 /// </summary>
 /// <remarks>The send path (<see cref="CommunicationService"/>, a singleton) opens a scope from the factory it holds for each
 /// create; the inbound path (<see cref="IncomingCommunicationProcessor"/>, a singleton) creates in a scope of its own factory, and
-/// also resolves the shared new-document Access Permission decision (<see cref="CoreAncestorResolver"/>) there.</remarks>
+/// also resolves the shared new-document Access Permission decision (<see cref="CoreAncestorResolver"/>) there. These pin the
+/// HOST's registration only. That each call site hands what its scope serves to the helper (a document created filed under a
+/// secure email is shared at once) is pinned by behaviour tests (round 5d item 4):
+/// <c>OutboundAttachmentArchiveTests.ResolvedSendToASecureMatter_ItsDocumentsCreatedFiled_AreSharedAtOnceWithTheSecureRecordsPeople_ThroughTheScopesSynchronizer</c>
+/// and <c>InboundEmailDocumentCreateFilingTests.Item4_ASecureInboundEmail_ItsDocumentsCreatedFiled_AreSharedAtOnceWithTheSecureRecordsPeople_ThroughTheScopesSynchronizer</c>.</remarks>
 public sealed class EmailDocumentCreateShareeMirrorRegistrationTests : IClassFixture<CustomWebAppFactory>
 {
     private readonly CustomWebAppFactory _factory;

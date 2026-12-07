@@ -84,7 +84,11 @@ public sealed class InboundEmailDocumentCreateFilingTests
                 {
                     _world.Document(id, row.Attributes.Where(a => a.Value is not null && a.Key != "ownerid").Select(a => (a.Key, a.Value!)).ToArray());
                     if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner)
+                    {
                         _world.Directory.Update("sprk_document", id, new Dictionary<string, object> { ["ownerid"] = owner });
+                        if (owner.LogicalName == "team")
+                            _world.Shares.Set("sprk_document", id, "owningteam", owner); // one Dataverse: the synchronizer reads it
+                    }
                 }
 
                 return Task.FromResult(id);
@@ -172,6 +176,9 @@ public sealed class InboundEmailDocumentCreateFilingTests
         services.AddScoped(_ => NonSecureContainerResolver());
         services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
         services.AddSingleton(SecureChildShareWorld.CoreAncestorsOver(() => _world.Stamps));
+        // Round 5d item 4: uac-r2's REAL per-child sharee mirror, Scoped as the host registers it, resolved by the processor from
+        // a scope of this factory (the path production uses).
+        services.AddScoped(_ => SecureChildShareWorld.SynchronizerOver(() => _world.Shares, _world.ShareTable));
         var provider = services.BuildServiceProvider();
 
         var jobSubmission = new Mock<JobSubmissionService>(
@@ -316,6 +323,29 @@ public sealed class InboundEmailDocumentCreateFilingTests
             owner.IsSecureOwner.Should().BeTrue();
             Held(created, "ownerid").Should().Be(owner.OwningTeamId, "the Secure Record Owners team");
         }
+    }
+
+    private static readonly Guid Sharee = Guid.Parse("15415415-0000-4000-8000-0000000005d4");
+
+    [Fact]
+    public async Task Item4_ASecureInboundEmail_ItsDocumentsCreatedFiled_AreSharedAtOnceWithTheSecureRecordsPeople_ThroughTheScopesSynchronizer()
+    {
+        // Round 5d item 4: the inbound call site hands the helper the synchronizer its scope composes. Fails when that call site
+        // passes none: the documents are then shared only at the */2 reconcile, and the helper logs "no secure sharee mirror".
+        _world.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(Sharee), 262167);
+        var log = new CapturingLogger();
+
+        await ProcessAsync(Decision(SecureMatter, AssociationStatusCodes.Resolved), log: log);
+
+        var (eml, attachment) = CreatedDocuments();
+        foreach (var created in new[] { eml, attachment })
+        {
+            Held(created, "sprk_matter").Should().Be(SecureMatter, "created filed");
+            _world.ShareTable.MaskOf("sprk_document", StoredOf(created).Id, DataversePrincipalRef.User(Sharee))
+                .Should().NotBeNull("shared at create with the person who reaches the secure matter through a share");
+        }
+
+        log.Entries.Should().NotContain(e => e.Message.Contains("no secure sharee mirror is composed"));
     }
 
     [Fact]

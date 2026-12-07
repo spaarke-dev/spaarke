@@ -811,12 +811,16 @@ public partial class OutboundAttachmentArchiveTests
     /// <param name="onDemand">An existing communication to archive on demand (<c>ArchiveExistingAsync</c>): its row is the one
     /// read, and its attachment rows (each pointing at one of the source documents) are what the .eml embeds.</param>
     /// <param name="refresh">A world for the REAL post-create Access Permission refresh; absent, the refresh is inert.</param>
+    /// <param name="shareMirror">Task 158 round 5d (item 4): a share world for uac-r2's REAL per-child sharee mirror, which the
+    /// scope serves; each document created lands in it as created (one Dataverse). Absent, the scope serves none.</param>
     private static async Task<Harness> BuildAsync(
         SourceDocument[] documents,
         Action<TestRecordContainerResolver.DocumentPointerWorld, Guid>? arrange,
         bool communicationFromWorld = false,
         OnDemand? onDemand = null,
-        RefreshWorld? refresh = null)
+        RefreshWorld? refresh = null,
+        ShareMirror? shareMirror = null,
+        ILogger<CommunicationService>? logger = null)
     {
         // The REAL RecordContainerResolver (task 166) over a Dataverse world: the root business unit stamps
         // RootBusinessUnitContainer and claims every drive-bu-* container; an unmodelled document is unfiled and owned
@@ -922,6 +926,8 @@ public partial class OutboundAttachmentArchiveTests
                 created.Add((e, id));
                 if (refresh is not null && e.LogicalName == "sprk_document")
                     refresh.Rows[("sprk_document", id)] = ArchivedEmlNarrowing.AsStored(e, id);
+                if (shareMirror is not null && e.LogicalName is "sprk_document" or "sprk_communication")
+                    shareMirror.Land(e, id);
                 return id;
             });
 
@@ -963,8 +969,9 @@ public partial class OutboundAttachmentArchiveTests
             Microsoft.Extensions.Options.Options.Create(options),
             refresh?.Resolver ?? CoreAncestorResolverFixtures.Inert(),
             ownership,
-            Mock.Of<ILogger<CommunicationService>>(),
-            scopeFactory: SpeScopeFactoryStub.Create(spe.Object, communicationContainerResolver, recordContainerResolver));
+            logger ?? Mock.Of<ILogger<CommunicationService>>(),
+            scopeFactory: SpeScopeFactoryStub.Create(
+                spe.Object, communicationContainerResolver, recordContainerResolver, shareMirror?.Synchronizer()));
 
         // The capture lists are shared by reference: the SUT writes into them during the act.
         return new Harness
@@ -978,6 +985,32 @@ public partial class OutboundAttachmentArchiveTests
             Ownership = ownership,
             World = world,
         };
+    }
+
+    /// <summary>Task 158 round 5d (item 4): the share world and table uac-r2's REAL synchronizer reads and writes.</summary>
+    private sealed class ShareMirror
+    {
+        public Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld World { get; } =
+            Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.Standard();
+
+        public Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable Table { get; } = new();
+
+        public Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer Synchronizer() =>
+            Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.SynchronizerOver(() => World, Table);
+
+        /// <summary>A created row (the communication or a document), as created: its record lookups and its owning team (a row
+        /// created with no team owner keeps the creator's ordinary team).</summary>
+        public void Land(Entity created, Guid id)
+        {
+            var columns = created.Attributes
+                .Where(a => a.Value is EntityReference && a.Key != "ownerid")
+                .Select(a => (a.Key, a.Value))
+                .ToList();
+            columns.Add(("owningteam", created.GetAttributeValue<EntityReference>("ownerid") is { LogicalName: "team" } owner
+                ? owner
+                : new EntityReference("team", Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.GeneralTeam)));
+            World.Add(created.LogicalName, id, columns.ToArray());
+        }
     }
 
     /// <summary>The securable roots — non-empty, so the communication resolver does not refuse.</summary>

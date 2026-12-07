@@ -138,6 +138,51 @@ public partial class OutboundAttachmentArchiveTests
             entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(secureMatter, "filed where the question was asked");
     }
 
+    // ── round 5d item 4: the send path hands the helper the synchronizer its scope serves ─────────────────────────────────
+
+    [Fact]
+    public async Task ResolvedSendToASecureMatter_ItsDocumentsCreatedFiled_AreSharedAtOnceWithTheSecureRecordsPeople_ThroughTheScopesSynchronizer()
+    {
+        // CommunicationService.CreateEmailDocumentAsync resolves uac-r2's REAL synchronizer from a scope of its factory and hands
+        // it to the create-time helper. Fails when that call site passes none: the documents are then shared only at the */2
+        // reconcile, and the helper logs "no secure sharee mirror is composed".
+        var secureMatter = Guid.NewGuid();
+        var sharee = Guid.NewGuid();
+        var exhibit = Doc("drive-bu-north", "item-exhibit", "exhibit.pdf");
+        var mirror = new ShareMirror();
+        mirror.World.SecureRoot("sprk_matter", secureMatter);
+        mirror.Table.Seed("sprk_matter", secureMatter, Spaarke.Dataverse.DataversePrincipalRef.User(sharee), 262167);
+        var log = new Sprk.Bff.Api.Tests.Auth.Finance.CapturingLogger<CommunicationService>();
+        var h = await BuildAsync([exhibit], (world, communicationId) =>
+        {
+            SecureMatter(world, secureMatter, "drive-secure-m7");
+            world.Rows[("sprk_communication", communicationId)] = new Entity("sprk_communication", communicationId)
+            {
+                ["sprk_regardingmatter"] = new EntityReference("sprk_matter", secureMatter),
+            };
+        }, communicationFromWorld: true, shareMirror: mirror, logger: log);
+        h.Ownership.AnswerFor = c => c.ChildEntityLogicalName == "sprk_document" && c.Parents.Any(p => p.RecordId == secureMatter)
+            ? RecordOwnerResolution.Owned(Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.SecureTeam) with { IsSecureOwner = true }
+            : null;
+
+        var response = await h.Sut.SendAsync(Request(SendMode.SharedMailbox, exhibit) with
+        {
+            Associations = [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = secureMatter }],
+        });
+
+        response.ArchivedDocumentId.Should().NotBeNull("(warning: {0})", response.ArchivalWarning);
+        var documents = h.ArchivedAttachments.Concat(h.ArchivedEmls).ToList();
+        documents.Should().HaveCount(2);
+        foreach (var (entity, id) in documents)
+        {
+            entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(secureMatter, "created filed");
+            mirror.Table.MaskOf("sprk_document", id, Spaarke.Dataverse.DataversePrincipalRef.User(sharee))
+                .Should().NotBeNull("shared at create with the person who reaches the secure matter through a share");
+        }
+
+        log.Entries.Should().NotContain(e => e.Message.Contains("no secure sharee mirror is composed"));
+    }
+
     // ── round 5b item 1 (owner ruling 2026-10-06, option A): a secure source's copy keeps its own secure placement ───────
 
     [Fact]
