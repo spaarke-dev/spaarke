@@ -261,6 +261,58 @@ public sealed class EmailDocumentFilingCreatePathTests
     }
 
     [Fact]
+    public async Task Q1_APassOtherThanTheRetry_LeavesAValidEntry_AndTheNextRetryFilesTheDocument()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+
+        // A plain writer's pass over C that leaves its filing and status as they are (limit 1: only the retry honours an entry).
+        var answer = await world.NewMirror().AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                AssociationStatusSet = AssociationStatusCodes.Resolved,
+                SecureExitCaller = null,
+            },
+            current: null,
+            _ =>
+            {
+                world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+                {
+                    ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+                });
+                return Task.FromResult(true);
+            },
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull("only the retry honours an entry");
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment, "a pass other than the retry never consumes a valid entry");
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the next */2 run files it");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Q1_APassOtherThanTheRetry_DropsAVoidEntry_AndLeavesTheDocumentToRuleB()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        // C is re-filed (a pass with its own session): the entry, bound to C's filing at create, is void now (limit 2).
+        var answer = await world.RefileAsync(MoveTo(NewMatter));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        StoredMarker(world).Created.Should().BeEmpty("a void entry may be dropped by any pass");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "unfiled, it follows nothing (rule B)");
+    }
+
+    [Fact]
     public async Task Q1_TheEntryIsConsumedAfterOneRun_EvenWhenThatRunCouldNotFileIt()
     {
         var world = World();

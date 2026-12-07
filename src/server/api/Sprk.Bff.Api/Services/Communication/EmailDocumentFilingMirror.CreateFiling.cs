@@ -307,10 +307,12 @@ public sealed partial class EmailDocumentFilingMirror
                         created);
                     if (result.Outcome != EmailDocumentFilingPendingMarker.SerializeOutcome.Written)
                     {
+                        // Known limit (the marker's length bound): the entry is lost and the document is left for the backfill.
+                        // The Critical names C and the count only (the create's Error above names the document).
                         _logger.LogCritical(
-                            "Email-document create: the entry for document {DocumentId}, created unfiled, does not fit the retry marker "
-                            + "of communication {CommunicationId} ({Outcome}); the marker is left as it is.",
-                            documentId, communicationId, result.Outcome);
+                            "Email-document create: the retry marker of communication {CommunicationId} cannot hold another "
+                            + "unfiled-at-create entry; {LostEntries} entry was lost and the marker is left as it is.",
+                            communicationId, 1);
                         return;
                     }
 

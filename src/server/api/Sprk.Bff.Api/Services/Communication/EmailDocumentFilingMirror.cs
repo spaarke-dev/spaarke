@@ -1165,6 +1165,7 @@ public sealed partial class EmailDocumentFilingMirror
     {
         // Task 158 round 4a (uac-r2 Q1): the "unfiled at create" entries this pass may honour (the retry's only), as read at its
         // start; each is checked against C as each attempt reads it (limit 2) and the document as listed then (limit 4).
+        pass.HonoursCreateEntries = honourCreateEntries;
         var createEntries = honourCreateEntries && pass.MarkerRead
                             && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid
             ? pass.Marker.Created
@@ -1180,6 +1181,8 @@ public sealed partial class EmailDocumentFilingMirror
             var communication = await _appOnly
                 .RetrieveAsync(CommunicationTable, communicationId, CommunicationColumns, CancellationToken.None)
                 .ConfigureAwait(false);
+            // Task 158 round 4b: what decides which "unfiled at create" entries are still valid when this pass settles the marker.
+            pass.Binding = CreateFiling.BindingOf(communication);
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
             {
                 // Nothing to mirror now (no longer an email, or unconfirmed): no document moves, and the change is finished for its
@@ -1488,10 +1491,10 @@ public sealed partial class EmailDocumentFilingMirror
         // Task 158 fix round 3: C has nothing to mirror now (unconfirmed, or no email): finished for the writer, marker untouched.
         if (pass.Parked)
         {
-            // Task 158 round 4a (uac-r2 Q1 limits 2-3): C's status is no longer Resolved, so its "unfiled at create" entries are
-            // void; they are consumed (the rest of the marker stays parked as it is).
-            if (pass.MarkerRead && pass.Marker.Created.Count > 0)
-                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
+            // Task 158 round 4a/4b (uac-r2 Q1 limits 2-3): the entries this pass may drop (void ones; every one for the retry) leave
+            // the marker; the rest of it stays parked as it is.
+            if (pass.MarkerRead && pass.DroppedCreateEntries is { Count: > 0 } dropped)
+                await ConsumeCreateEntriesAsync(communicationId, dropped).ConfigureAwait(false);
             return true;
         }
 
@@ -1509,9 +1512,10 @@ public sealed partial class EmailDocumentFilingMirror
 
         if (pass.LeaveMarker)
         {
-            // Task 158 round 4a (Q1 limit 3): entries are one shot even over a marker this pass otherwise leaves as it is.
-            if (pass.MarkerRead && pass.Marker.Created.Count > 0)
-                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
+            // Task 158 round 4a/4b (Q1 limits 2-3): over a marker this pass otherwise leaves as it is, the retry still consumes the
+            // entries it read and any other pass drops the void ones.
+            if (pass.MarkerRead && pass.DroppedCreateEntries is { Count: > 0 } dropped)
+                await ConsumeCreateEntriesAsync(communicationId, dropped).ConfigureAwait(false);
             return aligned && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
         }
 
@@ -1520,6 +1524,29 @@ public sealed partial class EmailDocumentFilingMirror
 
         if (pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent)
             return true;
+
+        // Task 158 round 4b (uac-r2 Q1 limit 1): a pass that does not honour "unfiled at create" entries never consumes a valid
+        // one. Nothing of this writer's is pending, so the marker is reduced to those entries (its own since kept) instead of
+        // cleared, for the marked retry to honour; already reduced to them: no write. The writer's re-file is finished.
+        var kept = pass.KeptCreateEntries;
+        string? remaining = null;
+        if (kept.Count > 0)
+        {
+            var since = pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid ? pass.Marker.Since : DateTime.UtcNow;
+            var reduced = EmailDocumentFilingPendingMarker.Serialize(since, [], [], kept);
+            if (reduced.Outcome != EmailDocumentFilingPendingMarker.SerializeOutcome.Written)
+            {
+                _logger.LogCritical(
+                    "Email-document mirror: the retry marker of communication {CommunicationId} could not be reduced to its "
+                    + "unfiled-at-create entries; it is left as it is.", communicationId);
+                return false;
+            }
+
+            if (SameMarker(pass.Marker, EmailDocumentFilingPendingMarker.Parse(reduced.Value)))
+                return true;
+
+            remaining = reduced.Value;
+        }
 
         if (pass.Version is not { } version)
         {
@@ -1531,7 +1558,7 @@ public sealed partial class EmailDocumentFilingMirror
 
         try
         {
-            await WriteMarkerAsync(communicationId, version, null).ConfigureAwait(false);
+            await WriteMarkerAsync(communicationId, version, remaining).ConfigureAwait(false);
         }
         catch (System.Data.DBConcurrencyException ex)
         {
@@ -1549,7 +1576,8 @@ public sealed partial class EmailDocumentFilingMirror
 
         _logger.LogInformation(
             "Email-document mirror: the email documents of communication {CommunicationId} that follow it are all filed with it; "
-            + "its retry marker was cleared.", communicationId);
+            + "its retry marker was {MarkerOutcome}.", communicationId,
+            remaining is null ? "cleared" : $"reduced to {kept.Count} unfiled-at-create entries for the retry");
         return true;
     }
 
@@ -1578,10 +1606,11 @@ public sealed partial class EmailDocumentFilingMirror
         // a retry that fails again would otherwise change C's row version every run, and every writer whose write of C is
         // conditional on the version it read would get a needless conflict.
         var stored = pass.Marker;
-        // Task 158 round 4a (uac-r2 Q1 limit 3): every pass consumes the "unfiled at create" entries it read at its start (one
-        // shot; a pass other than the retry runs because C changed, so they are void). An entry written after that read (a create
-        // meanwhile) is kept through the merge below.
-        IReadOnlyDictionary<Guid, string> created = EmailDocumentFilingPendingMarker.EmptyCreated;
+        // Task 158 round 4a/4b (uac-r2 Q1 limits 1-3): of the "unfiled at create" entries this pass read at its start, the retry
+        // consumes every one (one shot) and any other pass keeps the valid ones, dropping only the void ones. An entry written
+        // after that read (a create meanwhile) is kept through the merge below.
+        var kept = pass.KeptCreateEntries;
+        IReadOnlyDictionary<Guid, string> created = kept;
         for (var attempt = 1; ; attempt++)
         {
             var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending, created);
@@ -1671,7 +1700,7 @@ public sealed partial class EmailDocumentFilingMirror
                 if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
                 {
                     created = current.Created
-                        .Where(e => !pass.Marker.Created.ContainsKey(e.Key))
+                        .Where(e => !pass.Marker.Created.ContainsKey(e.Key) || kept.ContainsKey(e.Key))
                         .ToDictionary(e => e.Key, e => e.Value);
                     prior = prior.Concat(current.Prior).ToArray();
                     pending = current.Overflow || pending is null ? null : pending.Union(current.Pending).ToArray();
@@ -1692,6 +1721,15 @@ public sealed partial class EmailDocumentFilingMirror
                 _logger.LogError(
                     "Email-document mirror: the pending email documents of communication {CommunicationId} could not be listed in the "
                     + "marker; it was written as overflow.", communicationId);
+
+                // Known limit (the marker's length bound): an overflow marker carries no "unfiled at create" entry, so these are
+                // lost and their documents are left for the backfill. C and the count only.
+                if (created.Count > 0)
+                {
+                    _logger.LogCritical(
+                        "Email-document mirror: the overflow retry marker of communication {CommunicationId} cannot carry its "
+                        + "unfiled-at-create entries; {LostEntries} entries were lost.", communicationId, created.Count);
+                }
             }
 
             _logger.LogWarning(
@@ -1732,11 +1770,11 @@ public sealed partial class EmailDocumentFilingMirror
         WriteMarkerAtVersionAsync(_appOnly, communicationId, version, value);
 
     /// <summary>
-    /// Task 158 round 4a (uac-r2 Q1 limit 3): a parked retry consumes C's "unfiled at create" entries — the marker without them,
-    /// or cleared when nothing else is left in it — conditional on C's row version. A conflict leaves them for the next run
-    /// (Warning); never throws.
+    /// Task 158 round 4a/4b (uac-r2 Q1 limits 2-3): removes C's "unfiled at create" entries named in <paramref name="drop"/>
+    /// (<see langword="null"/>: every one; the parked retry) — the marker without them, or cleared when nothing else is left in
+    /// it — conditional on C's row version. A conflict leaves them for the next run (Warning); never throws.
     /// </summary>
-    private async Task ConsumeCreateEntriesAsync(Guid communicationId)
+    private async Task ConsumeCreateEntriesAsync(Guid communicationId, IReadOnlyCollection<Guid>? drop = null)
     {
         try
         {
@@ -1744,19 +1782,31 @@ public sealed partial class EmailDocumentFilingMirror
                 .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
                 .ConfigureAwait(false);
             var held = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
-            if (held.State != EmailDocumentFilingPendingMarker.MarkerState.Valid || held.Created.Count == 0
-                || VersionOf(row) is not { } version)
+            if (held.State != EmailDocumentFilingPendingMarker.MarkerState.Valid || VersionOf(row) is not { } version)
+                return;
+
+            var removed = held.Created.Keys.Where(id => drop is null || drop.Contains(id)).ToArray();
+            if (removed.Length == 0)
+                return;
+
+            var remaining = held.Created.Where(e => !removed.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value);
+            var clear = held.Pending.Count == 0 && held.Prior.Count == 0 && !held.Overflow && remaining.Count == 0;
+            var value = clear
+                ? null
+                : EmailDocumentFilingPendingMarker.Serialize(held.Since, held.Prior, held.Overflow ? null : held.Pending, remaining).Value;
+            if (!clear && value is null)
             {
+                // Never a clear in place of a marker that could not be written again (it still names pending documents).
+                _logger.LogWarning(
+                    "Email-document mirror: the retry marker of communication {CommunicationId} could not be rewritten without its "
+                    + "consumed entries; it is left as it is.", communicationId);
                 return;
             }
 
-            var value = held.Pending.Count == 0 && held.Prior.Count == 0 && !held.Overflow
-                ? null
-                : EmailDocumentFilingPendingMarker.Serialize(held.Since, held.Prior, held.Overflow ? null : held.Pending).Value;
             await WriteMarkerAsync(communicationId, version, value).ConfigureAwait(false);
             _logger.LogInformation(
-                "Email-document mirror: communication {CommunicationId} is not a confirmed email now; its unfiled-at-create entries "
-                + "were consumed: {DocumentIds}.", communicationId, string.Join(",", held.Created.Keys));
+                "Email-document mirror: unfiled-at-create entries of communication {CommunicationId} were consumed: {DocumentIds}.",
+                communicationId, string.Join(",", removed));
         }
         catch (Exception ex)
         {
@@ -1810,6 +1860,34 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>Owner ruling 2026-12-06: documents linked to C that are no email document of it
         /// (<see cref="EmailDocumentClass.LinkedOnly"/>): never written, never pending.</summary>
         internal HashSet<Guid> HandLinked { get; } = new();
+
+        /// <summary>Task 158 round 4b (uac-r2 Q1 limits 1-3): this pass is the marked retry, which honours the marker's "unfiled at
+        /// create" entries and consumes every one it read, filed or not.</summary>
+        internal bool HonoursCreateEntries { get; set; }
+
+        /// <summary>Task 158 round 4b: C's binding (<see cref="CreateFiling.BindingOf"/>) as this pass's last attempt read C;
+        /// <see langword="null"/>: no attempt read it.</summary>
+        internal string? Binding { get; set; }
+
+        /// <summary>
+        /// Task 158 round 4b (Q1 limits 1-3): the "unfiled at create" entries this pass read that stay in the marker. The retry keeps
+        /// none (one shot). Any other pass keeps each entry still bound to C as it read C, and drops only the void ones (limit 2);
+        /// with C unread it cannot tell, so it keeps them all.
+        /// </summary>
+        internal IReadOnlyDictionary<Guid, string> KeptCreateEntries =>
+            HonoursCreateEntries ? EmailDocumentFilingPendingMarker.EmptyCreated
+            : Binding is null ? Marker.Created
+            : Marker.Created.Where(e => string.Equals(e.Value, Binding, StringComparison.Ordinal)).ToDictionary(e => e.Key, e => e.Value);
+
+        /// <summary>The entries this pass read that leave the marker (the complement of <see cref="KeptCreateEntries"/>).</summary>
+        internal IReadOnlyCollection<Guid> DroppedCreateEntries
+        {
+            get
+            {
+                var kept = KeptCreateEntries;
+                return Marker.Created.Keys.Where(id => !kept.ContainsKey(id)).ToArray();
+            }
+        }
     }
 
     /// <summary>
