@@ -119,7 +119,10 @@ Describe 'a simulated run' {
             }
             if ($path -match '^EntityDefinitions\(LogicalName=''sprk_document''\)\?\$select=EntitySetName') { return @{ EntitySetName = 'sprk_documents' } }
             if ($path -match '^EntityDefinitions\(LogicalName=''sprk_document''\)\?\$select=MetadataId') { return @{ MetadataId = (SimMbp-Guid 'table') } }
-            if ($path -like 'sprk_documents?*_sprk_modifiedbyperson_value eq null*') { return @{ value = @(@{ sprk_documentid = 'd1' }, @{ sprk_documentid = 'd2' }) } }
+            if ($path -like 'sprk_documents?*_sprk_modifiedbyperson_value eq null*') {
+                if ($global:SimMbpScenario -eq 'count-fails') { throw 'simulated throttle while paging documents' }
+                return @{ value = @(@{ sprk_documentid = 'd1' }, @{ sprk_documentid = 'd2' }) }
+            }
             if ($path -like 'sprk_documents?*_sprk_modifiedbyperson_value&*') { return @{ value = @() } }
             if ($path -like "solutions?*uniquename eq '*'") {
                 $n = $path -replace ".*uniquename eq '([^']+)'.*", '$1'
@@ -264,6 +267,16 @@ Describe 'a simulated run' {
         @($run.Writes | Where-Object { $_ -like 'POST AddSolutionComponent' }).Count | Should -Be 0
         $run.Writes | Should -Contain 'POST PublishXml'
         $run.ExitCode | Should -Be 0
+    }
+
+    It '-Apply publishes BEFORE the informational document count, and a count that throws only warns (the publish is never lost)' {
+        SimMbp-Reset; $global:SimMbpScenario = 'count-fails'
+        $run = Invoke-SimulatedRun @{ Apply = $true }
+        $run.Writes | Should -Contain 'POST PublishXml' -Because 'a throw while counting must not leave an applied column unpublished'
+        $run.Text | Should -Match 'Could not count the documents with no sprk_modifiedbyperson'
+        $run.Text | Should -Match 'simulated throttle'
+        $run.ExitCode | Should -Be 0
+        $run.Text.IndexOf('Published sprk_document') | Should -BeLessThan $run.Text.IndexOf('Informational: documents with no modifier person') -Because 'the count runs after the publish'
     }
 
     It '-Apply adds a component that is missing from the solution' {

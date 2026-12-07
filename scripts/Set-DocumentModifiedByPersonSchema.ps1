@@ -250,14 +250,6 @@ else {
     }
 }
 
-# -- INFORMATIONAL: documents the column cannot help (never written) -------------------------------------------------------
-Write-Host "`nInformational: documents with no modifier person recorded"
-if ($attr) {
-    $set = (Invoke-DvGet "EntityDefinitions(LogicalName='$Table')?`$select=EntitySetName").EntitySetName
-    $count = Measure-DvRows "$set`?`$select=$($Table)id&`$filter=_$($Column)_value eq null"
-    Report 'INFO' "$Table : $count document(s) with no $Column (modified before the column existed, or only ever changed by the BFF acting for nobody; their 'Modified by' shows the modifiedby user only when that user is a person)"
-} else { Report 'INFO' "$Table.$Column does not exist yet" }
-
 # -- (c) PUBLISH -----------------------------------------------------------------------------------------------------------
 if ($Apply) {
     # (only when the table has the column: publishing is skipped if the create did not complete)
@@ -265,6 +257,23 @@ if ($Apply) {
         Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities><entity>$Table</entity></entities></importexportxml>" } | Out-Null
         Write-Host "`nPublished $Table." -ForegroundColor Green
     }
+}
+
+# -- INFORMATIONAL: documents the column cannot help (never written) -------------------------------------------------------
+# AFTER the publish, and never fatal: it pages every document, so on a large table it can be slow or throttled, and a failure here
+# must not leave an -Apply that already created the column unpublished. A warning is all it is.
+Write-Host "`nInformational: documents with no modifier person recorded"
+try {
+    if ($attr) {
+        $set = (Invoke-DvGet "EntityDefinitions(LogicalName='$Table')?`$select=EntitySetName").EntitySetName
+        $count = Measure-DvRows "$set`?`$select=$($Table)id&`$filter=_$($Column)_value eq null"
+        Report 'INFO' "$Table : $count document(s) with no $Column (modified before the column existed, or only ever changed by the BFF acting for nobody; their 'Modified by' shows the modifiedby user only when that user is a person)"
+    } else { Report 'INFO' "$Table.$Column does not exist yet" }
+} catch {
+    Write-Warning "Could not count the documents with no $Column (informational only; nothing was changed by it): $($_.Exception.Message)"
+}
+
+if ($Apply) {
     if ($gaps.Count -gt 0) {
         Write-Host "`nAPPLY INCOMPLETE ($($gaps.Count)) -- not everything could be put in place:" -ForegroundColor Red
         $gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
