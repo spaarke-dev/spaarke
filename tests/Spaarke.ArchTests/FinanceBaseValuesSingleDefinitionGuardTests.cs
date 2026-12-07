@@ -89,13 +89,68 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         Assert.DoesNotContain("sprk_spendsignal", code, StringComparison.Ordinal);
     }
 
-    // ebilling-r1 task 198 (ADR-015, NFR-05): finance logs carry ids and counts only, never a spend amount. A message-template placeholder that
-    // names a spend, budget or remaining-budget amount is the leak (five such sites were found and removed in task 198). Scope: the BFF's
-    // Services/Finance/** and Api/Finance/**. Comment lines are ignored. Enforced by: this source scan (CI and the Stop hook).
-    private static readonly Regex SpendAmountPlaceholder = new(@"\{(TotalSpend|Budget:C|BudgetAmount|RemainingBudget|CurrentSpend)", RegexOptions.Compiled);
+    // ebilling-r1 task 198 (ADR-015, NFR-05; review round 1 F2): finance logs carry ids and counts only, never money. Every logger call
+    // (`.Log(`, `.LogTrace(` … `.LogCritical(`) in the BFF's Services/Finance/** and Api/Finance/** is read whole, across lines, with the string
+    // constants of its file that it names; a message-template placeholder whose name contains Spend, Amount, Budget, Total, Billed, Variance,
+    // Utilization or Velocity (any case) fails, unless the name is a count, an id or a size (AllowedPlaceholder). Comment lines are ignored.
+    // Enforced by: this source scan (CI and the Stop hook); TheSpendLogScan_FiresOnMoney_AndStaysQuietOnCountsIdsAndSizes is its control.
+    private static readonly Regex MoneyWord = new("spend|amount|budget|total|billed|variance|utilization|velocity", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LoggerCall = new(@"\.Log(?:Trace|Debug|Information|Warning|Error|Critical)?\s*\(", RegexOptions.Compiled);
+    private static readonly Regex StringLiteral = new(@"""(?:[^""\\]|\\.)*""", RegexOptions.Compiled);
+    private static readonly Regex StringConstant = new(@"const\s+string\s+(\w+)\s*=\s*((?:""(?:[^""\\]|\\.)*""\s*\+?\s*)+);", RegexOptions.Compiled);
+    private static readonly Regex Placeholder = new(@"(?<!\{)\{([A-Za-z_]\w*)(?:[,:][^}]*)?\}", RegexOptions.Compiled);
 
-    internal static IReadOnlyList<string> FilesLoggingASpendAmount(IEnumerable<(string Path, string Code)> sources) =>
-        sources.Where(s => SpendAmountPlaceholder.IsMatch(StripComments(s.Code))).Select(s => s.Path).OrderBy(p => p, StringComparer.Ordinal).ToList();
+    /// <summary>True for a placeholder name that holds no money: a count (*Count: InvoiceCount, BudgetCount, TotalCount), an id (*Id: BudgetId),
+    /// a duration (*Ms) or a size in megabytes (*Mb: BudgetMb, the supporting-documents size limit). No other name in scope needs an
+    /// exception today; add one here only with its reason.</summary>
+    internal static bool AllowedPlaceholder(string name) =>
+        name.EndsWith("Count", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Id", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("Ms", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Mb", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"path: {Name}" for every money placeholder in a logger call's template, in path order.</summary>
+    internal static IReadOnlyList<string> MoneyLogPlaceholders(IEnumerable<(string Path, string Code)> sources)
+    {
+        var found = new List<string>();
+        foreach (var (path, raw) in sources)
+        {
+            var code = StripComments(raw);
+            // A file can declare the same constant name twice (nested types); the scan reads every value of a named constant.
+            var constants = StringConstant.Matches(code)
+                .GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => string.Concat(g.SelectMany(m => StringLiteral.Matches(m.Groups[2].Value)).Select(l => l.Value)), StringComparer.Ordinal);
+            foreach (Match call in LoggerCall.Matches(code))
+            {
+                var span = CallArguments(code, call.Index + call.Length);
+                var text = string.Concat(StringLiteral.Matches(span).Select(l => l.Value))
+                    + string.Concat(constants.Where(c => Regex.IsMatch(span, @"\b" + c.Key + @"\b")).Select(c => c.Value));
+                found.AddRange(Placeholder.Matches(text).Select(p => p.Groups[1].Value)
+                    .Where(n => MoneyWord.IsMatch(n) && !AllowedPlaceholder(n)).Select(n => path + ": {" + n + "}"));
+            }
+        }
+
+        return found.Distinct(StringComparer.Ordinal).OrderBy(f => f, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The text from <paramref name="start"/> (just after a call's opening parenthesis) to its closing one, skipping string literals.</summary>
+    private static string CallArguments(string code, int start)
+    {
+        var depth = 1;
+        var i = start;
+        while (i < code.Length && depth > 0)
+        {
+            var c = code[i];
+            if (c == '"')
+            {
+                i++;
+                while (i < code.Length && code[i] != '"') i += code[i] == '\\' ? 2 : 1;
+            }
+            else if (c == '(') depth++;
+            else if (c == ')') depth--;
+            i++;
+        }
+
+        return code[start..Math.Min(i, code.Length)];
+    }
 
     private static IEnumerable<(string Path, string Code)> FinanceLogScanScope()
     {
@@ -106,30 +161,32 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
             .Select(f => (RelativeToBff(f), File.ReadAllText(f)));
     }
 
-    [Fact(DisplayName = "ebilling-r1 198 (ADR-015): no finance log template names a spend, budget or remaining-budget amount")]
+    [Fact(DisplayName = "ebilling-r1 198 (ADR-015): no finance log template names money (spend, amount, budget, total, billed, variance, utilization, velocity)")]
     public void NoFinanceLogTemplate_NamesASpendAmount()
     {
         var scope = FinanceLogScanScope().ToList();
         Assert.NotEmpty(scope);
-        var found = FilesLoggingASpendAmount(scope);
+        var found = MoneyLogPlaceholders(scope);
         Assert.True(found.Count == 0,
-            "logs a spend amount (ADR-015: ids and counts only; drop the {TotalSpend / {Budget:C / {BudgetAmount / {RemainingBudget / {CurrentSpend placeholder and its argument): "
+            "logs money (ADR-015: ids and counts only; drop the placeholder and its argument, or, if it is a count, id or size, name it so): "
             + string.Join(", ", found));
     }
 
-    [Fact(DisplayName = "ebilling-r1 198 control: the spend-log scan fires on an amount placeholder and stays quiet on ids, counts and comments")]
-    public void TheSpendLogScan_FiresOnAnAmount_AndStaysQuietOnIdsCountsAndComments()
+    [Fact(DisplayName = "ebilling-r1 198 control: the money-log scan fires on money placeholders (multi-line, constants) and stays quiet on counts, ids, sizes and comments")]
+    public void TheSpendLogScan_FiresOnMoney_AndStaysQuietOnCountsIdsAndSizes()
     {
-        var found = FilesLoggingASpendAmount(new[]
+        var found = MoneyLogPlaceholders(new[]
         {
-            ("Services/Finance/A.cs", "_logger.LogInformation(\"Done {EntityId}: TotalSpend={TotalSpend:C}\", id, total);"),
-            ("Services/Finance/B.cs", "_logger.LogDebug(\"Budget {BudgetAmount:C}\", budget);"),
-            ("Api/Finance/C.cs", "logger.LogInformation(\"Summary {MatterId}, CurrentSpend={CurrentSpend:C}\", id, spend);"),
-            ("Services/Finance/D.cs", "_logger.LogInformation(\"Done {EntityId}: Invoices={InvoiceCount}, Budgets={BudgetCount}\", id, n, m);"),
-            ("Services/Finance/E.cs", "// once logged {TotalSpend:C}; removed in task 198\nvar budget = totals.TotalBudget;"),
+            ("A.cs", "_logger.LogInformation(\"Done {EntityId}: TotalSpend={TotalSpend:C}\", id, total);"),
+            ("B.cs", "_logger.LogDebug(\n    \"Budget {Budget} spend {Spend:C}\",\n    budget, spend);"),
+            ("C.cs", "logger.LogWarning(\n  \"Invoice {InvoiceId} billed {Billed} pending {PendingSpend}\", id, b, p);"),
+            ("D.cs", "private const string M = \"Variance {BudgetVariance}\"; void F() { _logger.Log(LogLevel.Information, M, v); }"),
+            ("E.cs", "_logger.LogInformation(\"Done {EntityId}: {InvoiceCount} invoices, {BudgetCount} budgets, budget {BudgetId}, {BudgetMb} MB\", id, n, m, b, s);"),
+            ("F.cs", "// _logger.LogInformation(\"once logged {TotalSpend:C}\", t);\nvar subject = $\"AP export: {total}\";"),
+            ("G.cs", "_logger.LogInformation(\"Rule {{feeTotal}} {RuleId}\", id);"),
         });
 
-        Assert.Equal(new[] { "Api/Finance/C.cs", "Services/Finance/A.cs", "Services/Finance/B.cs" }, found);
+        Assert.Equal(new[] { "A.cs: {TotalSpend}", "B.cs: {Budget}", "B.cs: {Spend}", "C.cs: {Billed}", "C.cs: {PendingSpend}", "D.cs: {BudgetVariance}" }, found);
     }
 
     // ebilling-r1 D-130 (ontology-r1 review): widened from the three named consumers to ALL of src/server/**. A new reader that names an
