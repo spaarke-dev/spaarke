@@ -407,6 +407,44 @@ public class FinanceEndpointsAuthorizationContractTests
             "no line carries the spend amount");
     }
 
+    // Task 198 review: a caller who goes away while the summary is read is not a failed read. The route's catch skips a cancelled request
+    // (as the MCP tool's does), so no Error is logged; before, every cancellation logged "Finance summary retrieval failed" with the exception.
+    [Fact]
+    public async Task Summary_CallerCancels_LogsNoError()
+    {
+        await using var host = await FinanceAuthHost.StartAsync();
+        var matterId = Guid.NewGuid();
+        host.Access.Grant(Matters, matterId, AccessRights.Read);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>()))
+            .Returns(async (Guid _, CancellationToken ct) =>
+            {
+                entered.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                    return null;
+                }
+                finally
+                {
+                    left.SetResult();
+                }
+            });
+
+        using var caller = new CancellationTokenSource();
+        var send = host.SendAsync(BuildRequest("summary", matterId), caller.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        caller.Cancel();
+        await FluentActions.Awaiting(() => send).Should().ThrowAsync<OperationCanceledException>();
+        await left.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // The service has thrown; wait for the request to end (the host's "Request finished" line), or for an Error, before asserting.
+        await host.Logs.WaitForAsync(e => e.Message.Contains("Request finished") || e.Level >= LogLevel.Error, TimeSpan.FromSeconds(30));
+        host.Logs.Entries.Where(e => e.Level >= LogLevel.Error).Select(e => e.Level + ": " + e.Message)
+            .Should().BeEmpty("a cancelled request is not a failed summary read");
+    }
+
     [Fact]
     public async Task Summary_ReaderWithNoFinancialData_GetsTheDocumented404()
     {
@@ -1639,6 +1677,9 @@ public class FinanceEndpointsAuthorizationContractTests
         }
 
         public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) => _client!.SendAsync(request);
+
+        /// <summary>Task 198: a send the caller can cancel (a client that goes away mid-request).</summary>
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => _client!.SendAsync(request, ct);
 
         public void SetupScorecardReads() =>
             Kpi.Setup(k => k.BatchQueryKpiAssessmentsAsync(

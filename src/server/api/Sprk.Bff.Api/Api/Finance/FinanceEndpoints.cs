@@ -634,11 +634,13 @@ public static class FinanceEndpoints
 
             return Results.Ok(summary);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex,
-                "Finance summary retrieval failed. MatterId={MatterId}, CorrelationId={CorrelationId}",
-                matterId, correlationId);
+            // The exception type only, as the MCP tool logs it (ADR-015: a Dataverse message can carry ids and amounts). A caller who has
+            // gone away rethrows: a cancelled request is not a failed read and logs no Error (task 198 review).
+            logger.LogError(
+                "Finance summary retrieval failed ({ExceptionType}). MatterId={MatterId}, CorrelationId={CorrelationId}",
+                ex.GetType().Name, matterId, correlationId);
 
             return Results.Problem(
                 title: "Finance Summary Error",
