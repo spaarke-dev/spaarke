@@ -874,6 +874,32 @@ public sealed class EmailDocumentFilingCreatePathTests
         Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
     }
 
+    [Fact]
+    public async Task Round5e_Item5b_ACreateRowHoldingAnEmptyIdLookup_InOneOfCsColumns_IsCreatedUnfiled_FilingConflict()
+    {
+        // Round 5e item 5(b): after round 5d item 6 (stamped means left as built), FilingConflict is reached only for a lookup
+        // that names no record (an empty id: FiledRecordsOf does not count it). The row is not decided: C's record is never
+        // written over the caller's lookup, and the document is created unfiled with its reason code (condition 5).
+        var world = World();
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        var row = NewAttachmentRow();
+        row["sprk_matter"] = new EntityReference("sprk_matter", Guid.Empty);
+
+        var result = await new EmailDocumentFilingMirror.CreateFiling(world.Resolver, world.Restamper, world.AppOnly.Object, log)
+            .CreateAsync(row, CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        result.ReasonCode.Should().Be(EmailDocumentFilingMirror.CreateFiling.FilingConflict);
+        var created = creates.Should().ContainSingle().Subject;
+        created.GetAttributeValue<EntityReference>("sprk_matter")!.Id.Should().Be(Guid.Empty, "C's record is never written over it");
+        created.Attributes.Should().NotContainKey("sprk_relatedproject", "no column of C's filing is written");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString())
+            && e.Message.Contains(EmailDocumentFilingMirror.CreateFiling.FilingConflict));
+    }
+
     [Theory]
     [InlineData("sprk_matter", "sprk_matter")]
     [InlineData("sprk_project", "sprk_project")]

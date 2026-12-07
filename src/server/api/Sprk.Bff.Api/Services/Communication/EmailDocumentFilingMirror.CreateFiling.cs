@@ -292,7 +292,9 @@ public sealed partial class EmailDocumentFilingMirror
 
                 // A column the caller already set to another record is never overwritten. Round 5d item 6: a row holding any real
                 // filing link is left as built above, so this is reached only for a lookup that names no record (an empty id,
-                // which FiledRecordsOf does not count): that row stays undecided, as before.
+                // which FiledRecordsOf does not count): that row stays undecided, as before. Round 5e item 5(b): kept, not removed —
+                // nothing else stops the create writing C's record over a lookup the caller set, and a malformed row is not
+                // decided (pinned: Round5e_Item5b_ACreateRowHoldingAnEmptyIdLookup_InOneOfCsColumns_IsCreatedUnfiled_FilingConflict).
                 if (staged.GetAttributeValue<EntityReference>(column) is { } held
                     && (held.Id != target.Id || !string.Equals(held.LogicalName, target.LogicalName, StringComparison.OrdinalIgnoreCase)))
                 {
