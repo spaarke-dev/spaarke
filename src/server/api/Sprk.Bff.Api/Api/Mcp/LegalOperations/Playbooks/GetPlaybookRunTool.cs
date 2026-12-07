@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: GET /api/ai/playbooks/runs/{runId} (IPlaybookOrchestrationService.GetRunStatusAsync: in memory, then task 005's durable
 //     record for its starter), reached through IPlaybookRunAi with the detached runs of this process first.
-//   Extension: reused; the tool adds the slim model-visible result and the read-side "interrupted" mapping (D-030-run-model condition 7).
+//   Extension: reused; the tool adds the slim model-visible result and the read-side outcome names (timed_out, #3178; D-030-run-model condition 7).
 //   Cost of doing nothing: a run started from Copilot can never be read back (FR-05, FR-14 fail).
 // =====================================================================================================================
 
@@ -30,10 +30,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 /// caller started. Read-only. Another caller's run and an unknown id give the same not-found.
 /// </summary>
 /// <remarks>
-/// <para><b>Interrupted.</b> A run read from its durable record that still says running although it started more than
-/// <see cref="PlaybookRunLimits.MaxRunDuration"/> plus <see cref="PlaybookRunLimits.InterruptedMargin"/> ago can no longer be running (the
-/// cap ends every run): it was lost to a restart or a scale-in, so it is reported as <c>failed</c> with outcome <c>interrupted</c>. This
-/// mapping is the tool's alone; the REST status route's bytes are unchanged.</para>
+/// <para><b>Timed out.</b> A run whose durable record still says running with no update for longer than <see cref="PlaybookRunLimits.StaleRunningAfter"/> can no longer be running (the cap ends every run): it was lost to a restart or a failed final write. The shared status read (the one the REST status route uses) reports it failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>, and this tool reports outcome <c>timed_out</c> (#3178).</para>
 /// <para><b>Model-visible (ADR-015).</b> Run id, JPS playbook id, status, progress, node counts and a counts-only summary of at most
 /// <see cref="SummaryMaxChars"/> characters; never node output or document content.</para>
 /// </remarks>
@@ -63,8 +60,9 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
     internal const string Description =
         "Use for: the status, progress and result summary of a Spaarke JPS playbook (AI analysis recipe) run that the signed-in user "
         + "started with spaarke_run_playbook. Needs the runId that spaarke_run_playbook returned. A run that is still running says so: "
-        + "call this again shortly. A finished run reports completed or failed with node counts; a run that was interrupted or stopped "
-        + "says so and can be started again. Not for: starting a run (use spaarke_run_playbook); reading an analysis record (use "
+        + "call this again shortly. A finished run reports completed or failed with node counts; a failed run also has a failureCategory: "
+        + "offer to start it again only for transient, and for configuration say an administrator must fix the playbook. A run that was "
+        + "stopped or timed out says so and can be started again. Not for: starting a run (use spaarke_run_playbook); reading an analysis record (use "
         + "spaarke_get_analysis); legal or contract-review playbooks (Markdown or Microsoft contract-review playbooks).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
@@ -162,23 +160,15 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         return run is null ? DocumentToolSupport.Failure(DocumentToolSupport.NotFound, http) : StatusResult(run, time.GetUtcNow());
     }
 
-    /// <summary>
-    /// True when a durable record still says running past the cap plus the margin: the run was lost (condition 7). Only when the record
-    /// has a start time: a record with no <c>sprk_startedon</c> reads <see cref="DateTimeOffset.MinValue"/>, which is not a known start,
-    /// so its stored status is reported as it is.
-    /// </summary>
-    internal static bool IsInterrupted(PlaybookRunView run, DateTimeOffset now) =>
-        run.FromDurableRecord
-        && run.Phase == PlaybookRunPhase.Running
-        && run.StartedAt != DateTimeOffset.MinValue
-        && now - run.StartedAt > PlaybookRunLimits.MaxRunDuration + PlaybookRunLimits.InterruptedMargin;
+    /// <summary>True when the view is a run the shared read timed out (#3178): failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>.</summary>
+    internal static bool IsTimedOut(PlaybookRunView run) =>
+        run.Phase == PlaybookRunPhase.Failed && run.ReasonCode == PlaybookRunReasonCodes.TimedOut;
 
     /// <summary>The status result for a run (pure): <see cref="McpLongRunning.Status"/> with the slim result and one text line.</summary>
     internal static CallToolResult StatusResult(PlaybookRunView run, DateTimeOffset now)
     {
-        var interrupted = IsInterrupted(run, now);
-        var (state, outcome) = interrupted
-            ? (McpRunState.Failed, "interrupted")
+        var (state, outcome) = IsTimedOut(run)
+            ? (McpRunState.Failed, "timed_out")
             : run.Phase switch
             {
                 PlaybookRunPhase.Running => (McpRunState.Running, "running"),
@@ -187,15 +177,17 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
                 _ => (McpRunState.Failed, "failed"),
             };
 
-        var reasonCode = interrupted ? PlaybookRunReasonCodes.Interrupted : Short(run.ReasonCode, ReasonCodeMaxChars);
+        var reasonCode = Short(run.ReasonCode, ReasonCodeMaxChars);
+        // #3615: only a run that failed has a category; a cancelled one says what it says.
+        var failureCategory = outcome is "failed" or "timed_out" ? ClosedCategory(run.FailureCategory) : null;
         var counts = $"Nodes: {run.CompletedNodes} completed, {run.FailedNodes} failed, {run.SkippedNodes} skipped.";
         var sentence = outcome switch
         {
             "running" => run.Progress is { } p ? $"The run is running ({p}% done)." : "The run is running.",
             "completed" => "The run completed.",
-            "interrupted" => "The run was interrupted (Spaarke restarted while it ran) and did not finish; start it again.",
+            "timed_out" => "The run did not finish in time and was marked timed out (category: transient); start it again if it is still needed.",
             "cancelled" => "The run was stopped before it finished; start it again if it is still needed.",
-            _ => "The run failed.",
+            _ => FailedSentence(failureCategory),
         };
         var summary = SearchToolSupport.Clip($"{sentence} {counts}", SummaryMaxChars)!;
 
@@ -208,12 +200,28 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
             run.CompletedNodes,
             run.FailedNodes,
             run.SkippedNodes,
-            summary);
+            summary,
+            failureCategory);
 
         var line = $"JPS playbook run {run.RunId:D}: {summary}"
                    + (state == McpRunState.Running ? $" Call {ToolName} again shortly." : string.Empty);
         return McpLongRunning.Status(run.RunId.ToString("D"), state, state == McpRunState.Running ? run.Progress : null, body, McpText.SingleLine(line));
     }
+
+    /// <summary>The category if it is one of the closed set, else <c>unknown</c> (a view from elsewhere never puts free text in the result); <c>null</c> when none.</summary>
+    private static string? ClosedCategory(string? category) =>
+        string.IsNullOrWhiteSpace(category) ? null : PlaybookFailureCategories.All.Contains(category) ? category : PlaybookFailureCategories.Unknown;
+
+    /// <summary>The one sentence for a failed run (#3615): a retry is suggested for <c>transient</c> only. Fixed text, never the run's own message.</summary>
+    internal static string FailedSentence(string? failureCategory) => failureCategory switch
+    {
+        PlaybookFailureCategories.Transient => "The run failed for a temporary reason (category: transient); starting it again may work.",
+        PlaybookFailureCategories.Configuration => "The run failed because the playbook is not set up correctly (category: configuration). Do not retry: an administrator must fix the playbook.",
+        PlaybookFailureCategories.Access => "The run failed because Spaarke was refused access (category: access). Do not retry until access is fixed.",
+        PlaybookFailureCategories.Input => "The run failed because a document or input could not be used (category: input). Do not retry until that is fixed.",
+        PlaybookFailureCategories.Unknown => "The run failed and its cause is not one Spaarke can classify (category: unknown). Do not assume a retry will help.",
+        _ => "The run failed.",
+    };
 
     private static string? Short(string? value, int maxChars) =>
         string.IsNullOrWhiteSpace(value) ? null : SearchToolSupport.Clip(McpText.SingleLine(value).Trim(), maxChars);
@@ -231,5 +239,6 @@ internal sealed class GetPlaybookRunTool : McpToolDefinition
         int CompletedNodes,
         int FailedNodes,
         int SkippedNodes,
-        string Summary);
+        string Summary,
+        string? FailureCategory = null);
 }

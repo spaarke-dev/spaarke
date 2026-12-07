@@ -462,6 +462,36 @@ public class OutputRouterTests
             "the card always references the STORED ledger output (store-before-render)");
     }
 
+    // ─── #1548: an unverified notification output fails only itself ─────────────────────────────────────
+
+    [Fact]
+    public async Task RouteAsync_NotificationUnverified_FailsOnlyItsOwnOutput_AfterTheStore_AndLogsAWarning()
+    {
+        var seam = new Mock<IActionSeam>();
+        seam.Setup(s => s.CreateNotificationAsync(It.IsAny<CreateNotificationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified));
+        var logger = new Mock<ILogger<OutputRouter>>();
+        var router = new OutputRouter(_sessionManager, logger.Object, actionSeam: seam.Object);
+        var notificationOutput = ParseJson(
+            """{"notification":{"title":"t","body":"b","recipientId":"11111111-1111-1111-1111-111111111111","regardingId":"22222222-2222-2222-2222-222222222222","regardingType":"sprk_invoice"}}""");
+
+        var act = () => router.RouteAsync(
+            BuildSession(), BuildBinding() with { Disposition = BindingDisposition.Notification }, notificationOutput);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>("a notification failure fails its own output loudly, as today"))
+            .WithMessage("*notification creation failed: recipient_access_unverified*");
+        logger.Verify(l => l.Log(
+            LogLevel.Warning, It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains(CreateNotificationResult.RecipientAccessUnverified)),
+            It.IsAny<Exception?>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+
+        // The stored notification entry stays, and the run's next output routes normally on the same session.
+        var stored = _sessionManager.PersistedSessions.Should().ContainSingle().Subject;
+        var next = await router.RouteAsync(stored, BuildBinding(), ParseJson("""{"summary":"ok"}"""));
+
+        next.Session.Outputs.Should().HaveCount(2);
+        next.Session.Outputs!.Select(o => o.Disposition).Should().Equal("notification", "informational");
+    }
     // ─── Helpers ────────────────────────────────────────────────────────────────────────────────
 
     private static Binding BuildBinding() => new()

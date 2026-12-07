@@ -752,9 +752,9 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   const [eventTypes, setEventTypes] = React.useState<CreatableEventType[] | null>(null);
   // The BFF's `canDelete` on this record's event list (R4 review F1, FR-06/07): the delete route's list-level answer (its workforce
   // ceiling, and the sprk_event Delete privilege for a Dataverse-decided caller). Delete is offered only when it is a known `true`
-  // AND the caller created the event AND (#3433) the row's own `canDelete` — now answered for a Dataverse-decided caller (the
-  // route's check of Dataverse's Delete on that row) — is absent or `true` (`rowDeleteAllowed`); null (not said, not loaded yet,
-  // an older BFF) and false hide it.
+  // AND the caller created the event AND (#3433, D-58 #3744) the row's own `canDelete` — the delete route's own row decision, on
+  // every row for every caller — is an explicit `true` (`rowDeleteAllowed`); null (not said, not loaded yet, an older BFF), absent
+  // and false hide it.
   const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   const inRecordTemplate = onCreateActionChange !== undefined;
   const loaded = !loading && !accessFailure && !loadError;
@@ -859,8 +859,8 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       const data = await getRootEvents(root, projectId, { $orderby: 'sprk_duedate asc' });
       const row = data.items.find(e => e.sprk_eventid.toLowerCase() === id.toLowerCase());
       if (!row) throw new RecordNotFoundError('event not in the list');
-      // The opened event takes the list's delete answer with it, narrowed by the row's own answer where the BFF wrote one
-      // (#3433: a Dataverse-decided caller's rows; absent for every other caller).
+      // The opened event takes the list's delete answer with it, ANDed with the row's own answer (#3433, D-58 #3744: on every row;
+      // absent hides Delete).
       return toEventDetailRecord({ ...row, canDelete: data.canDelete === true && rowDeleteAllowed(row) }, regarding);
     },
     [root, projectId, regarding]
@@ -870,7 +870,10 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
       openChild && eventsRootOfRegarding(regarding)
         ? (event: ODataEvent, trigger: HTMLElement): void =>
             openChild('sprk_event', event.sprk_eventid, trigger, 'tasksEvents', {
-              seed: toEventDetailRecord({ ...event, canDelete: listCanDelete === true && rowDeleteAllowed(event) }, regarding),
+              seed: toEventDetailRecord(
+                { ...event, canDelete: listCanDelete === true && rowDeleteAllowed(event) },
+                regarding
+              ),
               read: readFromList,
             })
         : undefined,

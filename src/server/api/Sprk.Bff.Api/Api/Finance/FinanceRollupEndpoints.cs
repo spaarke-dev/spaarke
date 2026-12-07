@@ -27,7 +27,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// CALLER, before any Dataverse read or write. A record the caller cannot read and a record that does not
 /// exist return the SAME 404 (<see cref="FinanceAuthorizationFilter.UniformRecordNotFound"/>), and so does a
 /// record deleted between the check and the compute. The check is deliberately at the ENDPOINT, never in
-/// <see cref="FinanceRollupService"/>, which SpendSnapshotGenerationJobHandler calls with no caller.</para>
+/// <see cref="FinanceRollupService"/>, which SignalReevaluationJob calls with no caller.</para>
 /// </remarks>
 public static class FinanceRollupEndpoints
 {
