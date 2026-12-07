@@ -27,6 +27,13 @@ None of these changes lands on master until the affected owners have replied.
 - Consolidation's D7-1 check compares the BFF pin with that declaration, not with a file name.
 - No UAT build is made from master between the two merges.
 
+**Refined 2026-12-06 after consolidation's D7-1 guard** (PR #3851, a blocking ArchTest). The guard compares the BFF pin with the file named by `standard: { source: practices/nda/positions/<file>.md }` in `practices/nda/accelerator.yaml`. It counts only referenced files and skips one-sided ones.
+
+- **Step 2:** the content PR adds v1.3, Receiving and Disclosing. It declares `standard:` pointing at **v1.2**, and every accelerator reference follows the key: skill baselines, package playbook, Word copy and build tests.
+- **Step 3:** intake's re-pin PR moves the BFF pin and flips the `standard:` line to v1.3 **in one commit**.
+- **Step 4:** delete v1.2.
+- **#3839 and #3851:** whichever merges second removes #3851's four KnownDrift lines for `baseline-mutual.md`.
+
 **Topic ids, Mutual v1.2 → v1.3:** the same 24 ids. None renamed, added or removed (checked 2026-12-06 against the `## topic:` headings). Disclosing v1.0 uses the same 24 ids. Receiving v1.0 omits four by design: `nda.one-sided-carveouts`, `nda.reverse-engineering`, `nda.data-use-licence-back`, `nda.trade-secret-preservation`.
 
 **Known difference between the editions (agreed with intake, 2026-12-06):** the server stays mutual-only for R1. Picking a Receiving or Disclosing standard needs a request-level "our side" input, and the server's entry points don't collect one yet. The accelerator picks the side baseline in its standards protocol. Applies unless the owner decides otherwise.
