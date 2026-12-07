@@ -34,12 +34,12 @@ public sealed class EmailDocumentFilingMirrorArchiveChildStampTests
 
     /// <summary>C on <see cref="NewMatter"/>, its .eml, a parent-only child (no communication link), a child that already holds
     /// another communication's link, and a child of another communication's archive.</summary>
-    private static EmailFilingMirrorWorld World()
+    private static EmailFilingMirrorWorld World(params (string Column, object Value)[] savedChildAlsoHolds)
     {
         var world = new EmailFilingMirrorWorld();
         world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)));
         world.EmlArchive();
-        world.Document(SavedAttachment, ("sprk_parentdocument", EmlRef));
+        world.Document(SavedAttachment, savedChildAlsoHolds.Prepend(("sprk_parentdocument", EmlRef)).ToArray());
         world.Document(LinkedChild, ("sprk_parentdocument", EmlRef), ("sprk_relatedcommunication", OtherCommunication));
         world.Document(ForeignArchive, ("sprk_relatedcommunication", OtherCommunication), ("sprk_isemailarchive", true));
         world.Document(ForeignChild, ("sprk_parentdocument", new EntityReference("sprk_document", ForeignArchive)));
@@ -69,6 +69,62 @@ public sealed class EmailDocumentFilingMirrorArchiveChildStampTests
         world.Directory.Assignments.Should().BeEmpty("the stamp writes one column: no owner move");
         world.MarkerWrites.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task Apply_HoldsUacR2sLimits_FillOnly_ThroughTheAppPath_TheLinkColumnOnly_NoOwnerSecurityOrRecordColumn()
+    {
+        // Task 158 fix round 2, item B (uac-r2 ruling Q2): the stamp links the child to its own email and grants nothing.
+        //  - fill-only: a filled link is never written (LinkedChild);
+        //  - the payload is sprk_relatedcommunication = C and nothing else (no owner, sprk_issecure, sprk_accesspermission or
+        //    any record lookup), and the child's stored values of those stay as they were;
+        //  - it is written by the mirror's app-path writer as a row-versioned write, with no caller identity asked anything.
+        var world = World(("sprk_issecure", true), ("sprk_accesspermission", new OptionSetValue(Restricted)));
+        var before = world.Row(SavedAttachment);
+        var ownerBefore = before.GetAttributeValue<EntityReference>("ownerid")?.Id;
+        var linkedPayloads = new List<Dictionary<string, object>>();
+        world.AppOnly
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                "sprk_document", LinkedChild, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string _, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                linkedPayloads.Add(fields);
+                return Task.CompletedTask;
+            });
+
+        var result = await world.NewMirror().StampArchiveChildrenAsync(CommunicationId, apply: true, CancellationToken.None);
+
+        result.Stamped.Should().Be(1);
+        world.AppOnly.Verify(e => e.UpdateIfRowVersionMatchesAsync(
+            "sprk_document",
+            SavedAttachment,
+            It.IsAny<string>(),
+            It.Is<Dictionary<string, object>>(f => IsTheLinkToCOnly(f)),
+            It.IsAny<CancellationToken>()), Times.Once, "the app-path writer, row-versioned, with the link column only");
+        world.AppOnly.Verify(e => e.UpdateIfRowVersionMatchesAsync(
+            "sprk_document", It.IsNotIn(SavedAttachment), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(),
+            It.IsAny<CancellationToken>()), Times.Never, "no other document is written");
+        world.AppOnly.Verify(e => e.UpdateAsync(
+            "sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()),
+            Times.Never, "never an unconditional write");
+        linkedPayloads.Should().BeEmpty("a filled link is never written, not even with the same value");
+
+        var after = world.Row(SavedAttachment);
+        after.GetAttributeValue<bool>("sprk_issecure").Should().BeTrue("sprk_issecure is never touched");
+        after.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value.Should().Be(Restricted, "sprk_accesspermission is never touched");
+        after.GetAttributeValue<EntityReference>("ownerid")?.Id.Should().Be(ownerBefore!.Value, "the owner is never touched");
+        Held(after, "sprk_matter").Should().BeNull("no record lookup is written");
+        Held(after, "sprk_parentdocument").Should().Be(Eml);
+        world.Directory.Assignments.Should().BeEmpty();
+        world.RightsAsked.Should().BeEmpty("no caller identity is involved: the BFF's app path");
+        world.DocumentRightsAsked.Should().BeEmpty();
+    }
+
+    private static bool IsTheLinkToCOnly(Dictionary<string, object> fields) =>
+        fields.Count == 1
+        && fields.TryGetValue("sprk_relatedcommunication", out var value)
+        && value is EntityReference link
+        && link.LogicalName == "sprk_communication"
+        && link.Id == CommunicationId;
 
     [Fact]
     public async Task Report_CountsWouldStamp_AndWritesNothing()
