@@ -664,3 +664,17 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
     - the single-flight "not kept" test gets distinct pending answers;
     - the window re-checks the generation after storing and removes the entry if it moved;
     - the 049b skip-path assertion is derived from harness state.
+
+## 2026-12-07 ~21:40Z: #3912 fix-diff re-check, PASS (uac-r2 gate)
+
+Fix diff 766ab4246a..dbbb62e647 (field-mapping-r1, create latency, access half). No F-class finding remains.
+- Server: `MakerRightsReadTimeout` = 2 s, fails closed to the inline grant. `DecisionAccessWindow` re-reads the generation after the store and removes only the entry this read stored (`Keep` returns it).
+- Tests:
+  - the single-flight "not kept" test is now a must-fire control (per-call gates; the pre-write read returns a 2xx with different rights and answers last);
+  - the Restricted test runs the queued pass and asserts that the BFF's own access check (`ComposeForCiamContactAsync`) gives None;
+  - the secure skip asserts no share is written, and the queued pass writes the PendingConfirmation row;
+  - 4b: full mask + failed submit → inline grant;
+  - narrowed creator share → inline grant;
+  - 049b is derived from the role table plus written shares at return.
+- Nit (not blocking): the timeout test's 4.5 s upper bound may flake under load.
+- Merge: needs the owner's go in this session for head dbbb62e647, plus field-mapping-r1's second adversarial pass (0085683a34 condition).
