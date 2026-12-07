@@ -51,7 +51,7 @@ export function buildResolveReview(
    * UAC-r2 task 147 r1 (owner round 28 item 1): the BFF re-file every regarding write goes through (build it with
    * `bffRefile`). Without it the review's regarding writes are refused (fail closed).
    */
-  refileThroughBff?: (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<void>,
+  refileThroughBff?: IResolverWriteContext['refileThroughBff'],
   /**
    * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): the BFF status change the review's Confirm and Undo go
    * through (build it with `bffAssociationStatus`, from the same fetch as `refileThroughBff`). Without it the review's

@@ -46,6 +46,9 @@ import {
   applyRegardingSelection,
   advanceAssociationStatus,
   clearPrimaryRegarding,
+  resetAssociationStatus,
+  leftBehindNotice,
+  STILL_FILING_WARNING,
   type PrimaryCandidate,
 } from '../../logic/connections';
 import type { EmailConnectionsReviewProps } from './EmailAssociationsAndTracking.types';
@@ -59,13 +62,6 @@ const candidateKey = (c: Pick<PrimaryCandidate, 'entity' | 'targetId'>): string 
 
 // `sprk_associationstatus` = Resolved (task 002 verified integer).
 const RESOLVED_STATUS = 100000000;
-
-/** Task 158 part 3c: the Confirm's note when some of the email's documents stayed where they were. */
-function leftBehindNotice(count: number): string {
-  return count === 1
-    ? 'Confirmed. 1 document from this email stayed where it was, because you cannot change it.'
-    : `Confirmed. ${count} documents from this email stayed where they were, because you cannot change them.`;
-}
 
 export function EmailConnectionsReview(props: EmailConnectionsReviewProps): React.ReactElement {
   const {
@@ -93,6 +89,10 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   const [error, setError] = React.useState<string | null>(null);
   // Task 158 part 3c: the Confirm's success note — set only when some of the email's documents stayed where they were.
   const [notice, setNotice] = React.useState<string | null>(null);
+  // Task 158 fix round 1 (finding 2): saved, but some of the email's documents are still being filed.
+  const [warning, setWarning] = React.useState<string | null>(null);
+  // Task 158 fix round 1 (finding 4c): the Undo cleared the filing but could not reset the status — the status to retry.
+  const [statusResetRetry, setStatusResetRetry] = React.useState<{ prior: number | null } | null>(null);
   // Task 158 part 3c (uac-r2 condition b): the status each email had before this panel confirmed it (Suggested, Pending
   // Review, ...), so its Undo restores that value. An email confirmed elsewhere has no entry: its Undo sends null.
   const priorStatusByEmail = React.useRef(new Map<string, number | null>());
@@ -109,6 +109,8 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
     setSelectedKey(undefined);
     setError(null);
     setNotice(null);
+    setWarning(null);
+    setStatusResetRetry(null);
     setAddedCandidates([]);
     setSeeAllOpen(false);
   }, [communicationId]);
@@ -196,8 +198,16 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
       setBusy(true);
       setError(null);
       setNotice(null);
+      setWarning(null);
+      setStatusResetRetry(null);
       // The status the panel knew before this Confirm, for the Undo (only an unconfirmed one: a re-confirm keeps the first).
+      // Task 158 fix round 1 (finding 2): recorded BEFORE the call, so a Confirm the BFF saved with some documents still
+      // being filed (no refusal) has it too; a real refusal takes it back.
       const statusBefore = associationStatus;
+      const recordsPrior = statusBefore !== RESOLVED_STATUS && !priorStatusByEmail.current.has(communicationId);
+      if (recordsPrior) {
+        priorStatusByEmail.current.set(communicationId, statusBefore ?? null);
+      }
       try {
         const res = await applyRegardingSelection(writeContext, {
           entityType: c.entity,
@@ -206,24 +216,28 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
           recordName: looksLikeGuid(c.targetName) ? '' : c.targetName,
         });
         if (!res.success) {
+          if (recordsPrior) priorStatusByEmail.current.delete(communicationId);
           setError(res.error ?? 'Could not file this association.');
           return;
         }
         const confirmed = await advanceAssociationStatus(writeContext);
         if (!confirmed.success) {
-          // Task 158 part 3c: the BFF refused the Confirm (403, 404, 409) — nothing was confirmed. The filing just written
-          // stands, so the host re-reads it, but the panel stays unconfirmed and shows the server's words.
+          // Task 158 part 3c: the BFF refused the Confirm (400, 403, 404, or a 409 other than refile_unfinished) — nothing was
+          // confirmed. The filing just written stands, so the host re-reads it, but the panel stays unconfirmed and shows the
+          // server's words.
+          if (recordsPrior) priorStatusByEmail.current.delete(communicationId);
           setError(
             `The record was filed, but the association could not be confirmed: ${confirmed.error ?? 'the status was not saved.'}`
           );
           onAssociationsChanged?.();
           return;
         }
-        if (statusBefore !== RESOLVED_STATUS && !priorStatusByEmail.current.has(communicationId)) {
-          priorStatusByEmail.current.set(communicationId, statusBefore ?? null);
-        }
         if (typeof confirmed.documentsLeftBehind === 'number' && confirmed.documentsLeftBehind > 0) {
           setNotice(leftBehindNotice(confirmed.documentsLeftBehind));
+        }
+        if (confirmed.documentsStillFiling) {
+          // Fix round 1 (finding 2): the Confirm was saved; the panel shows it confirmed, with this warning.
+          setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
         }
         // FR-A4 (R-1): fire-and-forget affinity learning — a HUMAN confirmed this email is regarding
         // c.entity:c.targetId. Host-injected (ADR-012); a no-op when unwired. Best-effort: the impl swallows
@@ -244,7 +258,11 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   // Unfiles the association via the shipped `clearPrimaryRegarding` (nulls the typed lookup +
   // the denorm fields + resets `sprk_associationstatus`), returning the row to Needs-review.
   // Task 158 part 3c: the status goes back to the one this panel saw before its Confirm, or null when it did not see
-  // one (confirmed elsewhere). An unconfirmed status moves no document, so none is moved back.
+  // one (confirmed elsewhere). Fix round 1 (finding 4d; uac-r2 Undo ruling Q1): the filing is cleared first, while the
+  // email is still confirmed, so the email's documents that follow it (its archive, its attachments, the documents saved
+  // under the archive) are un-filed with it; documents linked to it by hand are not moved, and a document the person
+  // cannot change stays where it is and is counted. Then the status is reset; if that fails, the filing stays cleared and
+  // the panel offers a retry of the status reset (never a success).
   // `onAssociationsChanged` re-derives the gate so Fields/Tasks re-lock. Best-effort with
   // an inline error on failure.
   const handleUndoPrimary = React.useCallback(async (): Promise<void> => {
@@ -252,14 +270,24 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
     setBusy(true);
     setError(null);
     setNotice(null);
+    setWarning(null);
+    setStatusResetRetry(null);
     try {
       const prior = priorStatusByEmail.current.get(communicationId) ?? null;
       const res = await clearPrimaryRegarding(writeContext, model.primary.entity ?? '', undefined, prior);
       if (!res.success) {
         setError(res.error ?? 'Could not undo this association.');
+        if (res.filingClearedStatusNotReset) {
+          setStatusResetRetry({ prior });
+          onAssociationsChanged?.();
+        }
         return;
       }
       priorStatusByEmail.current.delete(communicationId);
+      if (typeof res.documentsLeftBehind === 'number' && res.documentsLeftBehind > 0) {
+        setNotice(leftBehindNotice(res.documentsLeftBehind, 'Undone'));
+      }
+      if (res.documentsStillFiling) setWarning(`Undone. ${STILL_FILING_WARNING}`);
       setSelectedKey(undefined);
       onAssociationsChanged?.();
     } catch (err) {
@@ -268,6 +296,29 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
       setBusy(false);
     }
   }, [model.primary, writeContext, onAssociationsChanged, communicationId]);
+
+  // Task 158 fix round 1 (finding 4c): the retry an Undo offers when it cleared the filing but could not reset the status.
+  const handleRetryStatusReset = React.useCallback(async (): Promise<void> => {
+    if (!statusResetRetry) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await resetAssociationStatus(writeContext, statusResetRetry.prior);
+      if (!res.success) {
+        setError(res.error ?? 'The review status was not reset.');
+        return;
+      }
+      setStatusResetRetry(null);
+      priorStatusByEmail.current.delete(communicationId);
+      if (res.documentsStillFiling) setWarning(`Undone. ${STILL_FILING_WARNING}`);
+      setSelectedKey(undefined);
+      onAssociationsChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unexpected error while resetting the review status.');
+    } finally {
+      setBusy(false);
+    }
+  }, [statusResetRetry, writeContext, onAssociationsChanged, communicationId]);
 
   // "New record" (task 064, E1b) → the host opens Quick Start / a Create*Wizard and
   // resolves with the created record's ref (or null when cancelled). A created ref is
@@ -333,11 +384,28 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
       {error && (
         <MessageBar intent="error">
           <MessageBarBody>{error}</MessageBarBody>
+          {statusResetRetry && (
+            <MessageBarActions>
+              <Button
+                size="small"
+                disabled={busy}
+                onClick={() => void handleRetryStatusReset()}
+                data-testid="association-status-reset-retry"
+              >
+                Retry
+              </Button>
+            </MessageBarActions>
+          )}
         </MessageBar>
       )}
       {notice && !error && (
         <MessageBar intent="success" data-testid="association-confirm-notice">
           <MessageBarBody>{notice}</MessageBarBody>
+        </MessageBar>
+      )}
+      {warning && !error && (
+        <MessageBar intent="warning" data-testid="association-still-filing-warning">
+          <MessageBarBody>{warning}</MessageBarBody>
         </MessageBar>
       )}
 

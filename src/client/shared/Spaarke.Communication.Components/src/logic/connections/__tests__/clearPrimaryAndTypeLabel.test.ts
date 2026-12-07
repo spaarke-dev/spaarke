@@ -79,7 +79,7 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     expect(webApiUpdate).not.toHaveBeenCalled();
   });
 
-  it('task 158 part 3c: REFUSES the status reset when the BFF status change is not wired (no webApi write)', async () => {
+  it('task 158 fix 1 finding 4(a): REFUSES before ANY write when the BFF status change is not wired', async () => {
     const refile = jest.fn().mockResolvedValue({});
     const res = await clearPrimaryRegarding(
       {
@@ -93,7 +93,8 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     );
 
     expect(res.success).toBe(false);
-    expect(res.error).toContain('the review status could not be reset');
+    expect(res.error).toContain('not connected to the Spaarke service');
+    expect(refile).not.toHaveBeenCalled();
     expect(webApiUpdate).not.toHaveBeenCalled();
   });
 
@@ -116,7 +117,8 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     );
 
     expect(res.success).toBe(false);
-    expect(res.error).toContain('the review status could not be reset: denied');
+    expect(res.error).toBe('The filing was cleared, but the review status was not reset: denied');
+    expect(res.filingClearedStatusNotReset).toBe(true);
   });
 
   it('REFUSES when the BFF re-file is not wired - nothing goes through webApi (fail closed)', async () => {

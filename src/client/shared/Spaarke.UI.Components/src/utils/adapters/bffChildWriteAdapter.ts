@@ -298,8 +298,11 @@ export async function updateChildRecordViaBff(
   table: string,
   id: string,
   payload: Record<string, unknown>
-): Promise<void> {
-  await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, table, id, payload);
+): Promise<ICommunicationStatusChange> {
+  const response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, table, id, payload);
+  // Task 158 fix round 1 (finding 4e): a communication's filing change that left some of the email's documents behind
+  // answers 200 with the count; every other success is a 204, which says nothing about them.
+  return { documentsLeftBehind: response.status === 200 ? await leftBehindOf(response) : null };
 }
 
 /**
@@ -309,15 +312,39 @@ export async function updateChildRecordViaBff(
  */
 export interface ICommunicationStatusChange {
   documentsLeftBehind: number | null;
+  /**
+   * Task 158 fix round 1 (finding 2): the change WAS saved, but some of the email's documents are not filed with it yet
+   * (409 {@link REFILE_UNFINISHED_CODE}); the server's alignment pass finishes them. Absent on every other answer.
+   */
+  documentsStillFiling?: true;
+}
+
+/**
+ * The BFF's reason code for "the communication's change was saved, but some of its email documents are not filed with it
+ * yet" (409). Not a refusal: the change stands.
+ */
+export const REFILE_UNFINISHED_CODE = 'refile_unfinished';
+
+/**
+ * Whether `err` is the BFF's 409 {@link REFILE_UNFINISHED_CODE} (the change was saved), not a refusal. Read by shape (its
+ * `status` and `reasonCode`, as {@link ChildRecordWriteError} carries them), so a bundle holding two copies of this module
+ * still answers it.
+ */
+export function isRefileUnfinished(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { status, reasonCode } = err as { status?: unknown; reasonCode?: unknown };
+  return status === 409 && reasonCode === REFILE_UNFINISHED_CODE;
 }
 
 /**
  * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): changes a communication's association status ALONE through
  * its filing route, `PATCH /api/communications/{id}/filing` with the body `{ "sprk_associationstatus": status }` (a defined
  * option value, or `null`). The server makes it the caller's own update; Resolved files the email's documents with the
- * communication, and the 200 body counts those the caller could not change ({@link ICommunicationStatusChange}). Rejects
- * with a {@link ChildRecordWriteError} carrying the server's message and `reasonCode` — nothing was written — on a refusal
- * (400, 403, 404, 409), whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
+ * communication, and the 200 body counts those the caller could not change ({@link ICommunicationStatusChange}). Task 158
+ * fix round 1 (finding 2): a 409 {@link REFILE_UNFINISHED_CODE} is no refusal — the status was saved and some of the
+ * email's documents are still being filed — so it resolves with `documentsStillFiling`. Rejects with a
+ * {@link ChildRecordWriteError} carrying the server's message and `reasonCode` — nothing was written — on a refusal (400,
+ * 403, 404, or any other 409), whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
  */
 export async function changeCommunicationStatusViaBff(
   authenticatedFetch: ResponseFetchFn,
@@ -325,20 +352,23 @@ export async function changeCommunicationStatusViaBff(
   communicationId: string,
   status: number | null
 ): Promise<ICommunicationStatusChange> {
-  const response = await patchThroughRefileRoute(
-    authenticatedFetch,
-    bffBaseUrl,
-    'sprk_communication',
-    communicationId,
-    {
+  let response: Response;
+  try {
+    response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, 'sprk_communication', communicationId, {
       sprk_associationstatus: status,
-    }
-  );
+    });
+  } catch (err) {
+    if (isRefileUnfinished(err)) return { documentsLeftBehind: null, documentsStillFiling: true };
+    throw err;
+  }
+  return { documentsLeftBehind: await leftBehindOf(response) };
+}
+
+/** The `documentsLeftBehind` count of a 200 body; `null` when the body does not say. */
+async function leftBehindOf(response: Response): Promise<number | null> {
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   const left = body?.['documentsLeftBehind'];
-  return {
-    documentsLeftBehind: typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : null,
-  };
+  return typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : null;
 }
 
 /** The one PATCH of a BFF re-file route ({@link REFILE_ROUTES}): the 2xx response, or the refusal as a {@link ChildRecordWriteError}. */
@@ -533,7 +563,7 @@ export function withBffChildWrites(
           ? notConfigured(entityName)
           : FILING_ONLY_REFILE_TABLES.has((entityName ?? '').toLowerCase())
             ? updateFilingThenRest(authenticatedFetch!, bffBaseUrl!, inner, entityName, id, data)
-            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data),
+            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data).then(() => undefined),
     deleteRecord: (entityName, id) => inner.deleteRecord(entityName, id),
   };
   Object.defineProperty(service, BFF_CHILD_WRITES, { value: true, enumerable: false });

@@ -703,6 +703,105 @@ describe('EmailConnectionsReview — reconcile variant (owner UAT round-3 2026-0
       );
       expect(props.writeContext.webApi.updateRecord).not.toHaveBeenCalled();
     });
+
+    // ── Task 158 fix round 1 ──
+    const filedReconcileProps = (ctx: IResolverWriteContext, status: number) =>
+      baseProps({
+        variant: 'reconcile',
+        writeContext: ctx,
+        associationStatus: status,
+        associationProvenanceJson: provenance([
+          cand('sprk_regardingmatter', 'sprk_matter', MTR1, 'Acme v Beta', 0.95, { number: 'MAT-1', written: true }),
+          cand('sprk_regardingorganization', 'sprk_organization', ORG1, 'Acme Corp', 0.8, { number: 'ORG-1' }),
+        ]),
+        filedAssociations: [{ entityType: 'sprk_matter', recordId: MTR1, recordName: 'Acme v Beta' }],
+      });
+
+    it('finding 2: a Confirm the BFF saved with documents still being filed (409 refile_unfinished) shows confirmed with a warning, and a later Undo sends the prior status', async () => {
+      const ctx = makeWriteContext();
+      const recordAffinity = jest.fn();
+      const withAffinity = { ...ctx, recordAffinity };
+      // The handler's BFF status function answers the 409 refile_unfinished as saved-with-documents-still-filing.
+      (ctx.associationStatusThroughBff as jest.Mock).mockResolvedValueOnce({
+        documentsLeftBehind: null,
+        documentsStillFiling: true,
+      });
+      const onAssociationsChanged = jest.fn();
+      const view = await renderReady(
+        <EmailConnectionsReview
+          {...filedReconcileProps(withAffinity, STATUS_SUGGESTED)}
+          onAssociationsChanged={onAssociationsChanged}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      const warning = await screen.findByTestId('association-still-filing-warning');
+      expect(warning).toHaveTextContent('Confirmed. Some documents from this email are still being filed.');
+      // Confirmed, not refused: no error, the learning signal fires and the host re-reads the row.
+      expect(screen.queryByText(/could not be confirmed/)).not.toBeInTheDocument();
+      expect(recordAffinity).toHaveBeenCalled();
+      expect(onAssociationsChanged).toHaveBeenCalled();
+
+      view.rerender(
+        <FluentProvider theme={webLightTheme}>
+          <EmailConnectionsReview {...filedReconcileProps(withAffinity, STATUS_RESOLVED)} />
+        </FluentProvider>
+      );
+      fireEvent.click(await screen.findByTestId('candidate-undo'));
+
+      await waitFor(() => expect(ctx.associationStatusThroughBff).toHaveBeenCalledTimes(2));
+      expect((ctx.associationStatusThroughBff as jest.Mock).mock.calls[1]).toEqual([
+        'sprk_communication',
+        HOST_ID,
+        STATUS_SUGGESTED,
+      ]);
+    });
+
+    it('finding 4(e): the Undo says how many documents its clear of the filing left behind', async () => {
+      const ctx = makeWriteContext();
+      (ctx.refileThroughBff as jest.Mock).mockResolvedValue({ documentsLeftBehind: 1 });
+      await renderReady(<EmailConnectionsReview {...filedReconcileProps(ctx, STATUS_RESOLVED)} />);
+
+      fireEvent.click(screen.getByTestId('candidate-undo'));
+
+      const notice = await screen.findByTestId('association-confirm-notice');
+      expect(notice).toHaveTextContent(
+        'Undone. 1 document from this email stayed where it was, because you cannot change it.'
+      );
+    });
+
+    it('finding 4(c): an Undo whose status reset fails after the clear is an error with a Retry, never a success', async () => {
+      const ctx = makeWriteContext();
+      (ctx.associationStatusThroughBff as jest.Mock).mockRejectedValueOnce(new Error('denied'));
+      const onAssociationsChanged = jest.fn();
+      await renderReady(
+        <EmailConnectionsReview
+          {...filedReconcileProps(ctx, STATUS_RESOLVED)}
+          onAssociationsChanged={onAssociationsChanged}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('candidate-undo'));
+
+      expect(
+        await screen.findByText(/The filing was cleared, but the review status was not reset: denied/)
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('association-confirm-notice')).not.toBeInTheDocument();
+      const retry = screen.getByTestId('association-status-reset-retry');
+
+      fireEvent.click(retry);
+
+      await waitFor(() => expect(ctx.associationStatusThroughBff).toHaveBeenCalledTimes(2));
+      expect((ctx.associationStatusThroughBff as jest.Mock).mock.calls[1]).toEqual([
+        'sprk_communication',
+        HOST_ID,
+        null,
+      ]);
+      expect(ctx.refileThroughBff).toHaveBeenCalledTimes(1); // the retry resets the status only
+      await waitFor(() => expect(screen.queryByTestId('association-status-reset-retry')).not.toBeInTheDocument());
+      expect(screen.queryByText(/was not reset/)).not.toBeInTheDocument();
+    });
   });
 
   it('the default variant does NOT render the filed banner (email-form layout unchanged)', async () => {

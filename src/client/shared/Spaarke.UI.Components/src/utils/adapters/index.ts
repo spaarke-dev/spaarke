@@ -66,6 +66,8 @@ export {
   createRecordViaBffWithWarnings,
   updateChildRecordViaBff,
   changeCommunicationStatusViaBff,
+  isRefileUnfinished,
+  REFILE_UNFINISHED_CODE,
   fileProjectUnderMatter,
   PROJECT_ALREADY_FILED_CODE,
   isBffChildCreateTable,

@@ -19,14 +19,17 @@ import {
   type IAssociationStatusChange,
 } from '@spaarke/communication-components/logic/connections';
 
-/** Re-files the host communication through the BFF. Rejects with the server's message (nothing written). */
+/**
+ * Re-files the host communication through the BFF. Rejects with the server's message (nothing written). Task 158 fix
+ * round 1 (finding 4e): resolves with the count of the email's documents the change left behind, when the BFF gave one.
+ */
 export async function refileThroughBff(
   hostEntity: string,
   hostRecordId: string,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<IAssociationStatusChange> {
   const bffBaseUrl = await ensureAuthFromRuntimeConfig();
-  await bffRefile(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, payload);
+  return bffRefile(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, payload);
 }
 
 /**

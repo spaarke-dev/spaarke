@@ -32,6 +32,7 @@ import {
   findRegardingCatalogEntry,
   updateChildRecordViaBff,
   changeCommunicationStatusViaBff,
+  isRefileUnfinished,
   nullRecordNumberWhenTargetHasNone,
   TODO_REGARDING_CATALOG,
   _resetNavPropCacheForTests as _resetSharedNavPropCacheForTests,
@@ -81,7 +82,11 @@ export interface IResolverWriteContext {
    * owner wrong). Build it with {@link bffRefile}. The override reason stays on `webApi.updateRecord`; the association
    * status goes through {@link associationStatusThroughBff}.
    */
-  refileThroughBff?: (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<void>;
+  refileThroughBff?: (
+    hostEntity: string,
+    hostRecordId: string,
+    payload: Record<string, unknown>
+  ) => Promise<IAssociationStatusChange | void>;
   /**
    * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): the review panel's Confirm (Resolved) and Undo (the prior
    * status) — `PATCH /api/communications/{id}/filing` with a body whose only key is `sprk_associationstatus`, the caller's
@@ -100,7 +105,28 @@ export interface IResolverWriteContext {
 export interface IAssociationStatusChange {
   /** The email's documents the caller could not change, which stayed where they were; `null` when the answer did not say. */
   documentsLeftBehind: number | null;
+  /**
+   * Task 158 fix round 1 (finding 2): the change was SAVED, but some of the email's documents are not filed with it yet (the
+   * BFF's 409 `refile_unfinished`, which is no refusal); the server's alignment pass finishes them.
+   */
+  documentsStillFiling?: true;
 }
+
+/**
+ * Task 158 part 3c: the note shown when some of the email's documents stayed where they were (the caller cannot change
+ * them). One copy for every host of the Confirm and Undo (the review panel, the CommunicationConnections PCF).
+ */
+export function leftBehindNotice(count: number, done: 'Confirmed' | 'Undone' = 'Confirmed'): string {
+  return count === 1
+    ? `${done}. 1 document from this email stayed where it was, because you cannot change it.`
+    : `${done}. ${count} documents from this email stayed where they were, because you cannot change them.`;
+}
+
+/**
+ * Task 158 fix round 1 (finding 2): the warning shown when the BFF saved the change but some of the email's documents are
+ * not filed with it yet (its 409 `refile_unfinished`, which is no refusal). The server's alignment pass finishes them.
+ */
+export const STILL_FILING_WARNING = 'Some documents from this email are still being filed.';
 
 /**
  * Task 147 r1: the {@link IResolverWriteContext.refileThroughBff} for a host holding a BFF-authenticated fetch (`bffBaseUrl`
@@ -113,7 +139,7 @@ export interface IAssociationStatusChange {
 export function bffRefile(
   authenticatedFetch: AuthenticatedFetchFn,
   bffBaseUrl: string | (() => string)
-): (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<void> {
+): (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<IAssociationStatusChange> {
   return (hostEntity, hostRecordId, payload) =>
     updateChildRecordViaBff(
       authenticatedFetch,
@@ -160,18 +186,21 @@ async function writeAssociationStatus(
   return ctx.associationStatusThroughBff(ctx.hostEntity, hostId, status);
 }
 
-/** Task 147 r1: a regarding write of the host — through the BFF re-file (fail closed when it is not wired). */
+/**
+ * Task 147 r1: a regarding write of the host — through the BFF re-file (fail closed when it is not wired). Task 158 fix
+ * round 1 (finding 4e): what the BFF said about the email's documents (`documentsLeftBehind` null when it said nothing).
+ */
 async function writeRegarding(
   ctx: IResolverWriteContext,
   hostId: string,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<IAssociationStatusChange> {
   if (!ctx.refileThroughBff) {
     throw new Error(
       'The association was not saved: this view is not connected to the Spaarke service, which must save it.'
     );
   }
-  await ctx.refileThroughBff(ctx.hostEntity, hostId, payload);
+  return (await ctx.refileThroughBff(ctx.hostEntity, hostId, payload)) ?? { documentsLeftBehind: null };
 }
 
 export interface IResolverWriteResult {
@@ -182,9 +211,20 @@ export interface IResolverWriteResult {
   error?: string;
   /**
    * Task 158 part 3c: after a status change, the email's documents the caller could not change (they stayed where they
-   * were); `null` when the BFF did not say. Absent for every other write.
+   * were); `null` when the BFF did not say. Absent for every other write. Fix round 1 (finding 4e): after an Undo, those
+   * its clear of the filing left behind.
    */
   documentsLeftBehind?: number | null;
+  /**
+   * Task 158 fix round 1 (finding 2): the change was saved, but some of the email's documents are still being filed (the
+   * BFF's 409 `refile_unfinished`). `success` is true: it is no refusal.
+   */
+  documentsStillFiling?: boolean;
+  /**
+   * Task 158 fix round 1 (finding 4c): the Undo cleared the filing, but the review status was NOT reset. `success` is false;
+   * the caller offers a retry of the status reset ({@link resetAssociationStatus}).
+   */
+  filingClearedStatusNotReset?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,8 +409,19 @@ export async function unlinkRegarding(
  *     reviewer re-pick. Task 158 part 3c (uac-r2 condition b): to `priorStatus`, the
  *     status the caller knew before the Confirm (Suggested, Pending Review), or null
  *     only when the caller does not know it — through the BFF's filing route
- *     ({@link IResolverWriteContext.associationStatusThroughBff}). An unconfirmed status
- *     moves no document: the email's documents are not moved back.
+ *     ({@link IResolverWriteContext.associationStatusThroughBff}).
+ * The order is uac-r2's (Undo ruling Q1): the filing is cleared FIRST, while the email is still
+ * confirmed, so the email's documents that follow it (its archive, its attachments and the
+ * documents saved under the archive) are un-filed with it, as the person; documents linked to
+ * it by hand are not moved, and a document the person cannot change stays where it is and is
+ * counted (`documentsLeftBehind`). Then the status is reset. Task 158 fix round 1:
+ *   - (a) a host without the status function is refused before ANY write (never a cleared,
+ *     still-Resolved email);
+ *   - (c) a status reset that fails after the clear is `success: false` with
+ *     `filingClearedStatusNotReset` — "the filing was cleared, but the status was not reset" —
+ *     and the caller offers {@link resetAssociationStatus} as the retry; never a success;
+ *   - a 409 `refile_unfinished` on either step is no refusal: the change was saved
+ *     (`documentsStillFiling`).
  * No-op success in CREATE mode (no host GUID).
  */
 export async function clearPrimaryRegarding(
@@ -382,6 +433,15 @@ export async function clearPrimaryRegarding(
   const cleanId = ctx.hostRecordId ? cleanGuid(ctx.hostRecordId) : undefined;
   if (!cleanId || cleanId.length !== 36) {
     return { success: true }; // Nothing to clear without a persisted record.
+  }
+
+  // Task 158 fix round 1 (finding 4a; uac-r2 Undo ruling Q1 condition 1): both steps go through the BFF, so a host that
+  // cannot reset the status is refused BEFORE the filing is cleared — never a cleared filing on a still-Resolved email.
+  if (!ctx.associationStatusThroughBff || !ctx.refileThroughBff) {
+    return {
+      success: false,
+      error: 'The association was not removed: this view is not connected to the Spaarke service, which must save it.',
+    };
   }
 
   // The filing (through the BFF re-file) — the communications family's route takes ONLY the regarding lookups and the
@@ -406,21 +466,53 @@ export async function clearPrimaryRegarding(
     }
   }
 
+  let cleared: IAssociationStatusChange;
   try {
     // UAC-r2 task 147 r1: clearing the primary is a re-file OUT of it — through the BFF. A refusal writes nothing.
-    await writeRegarding(ctx, cleanId, payload);
+    cleared = await writeRegarding(ctx, cleanId, payload);
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'clear primary failed' };
+    // A 409 refile_unfinished is no refusal: the filing WAS cleared; the documents still moving are the server's to finish.
+    if (!isRefileUnfinished(err)) {
+      return { success: false, error: err instanceof Error ? err.message : 'clear primary failed' };
+    }
+    cleared = { documentsLeftBehind: null, documentsStillFiling: true };
   }
 
+  const reset = await resetAssociationStatus(ctx, priorStatus);
+  if (!reset.success) {
+    return reset;
+  }
+  return {
+    success: true,
+    documentsLeftBehind: cleared.documentsLeftBehind,
+    ...(cleared.documentsStillFiling === true || reset.documentsStillFiling === true
+      ? { documentsStillFiling: true }
+      : {}),
+  };
+}
+
+/**
+ * Task 158 fix round 1 (finding 4c): the Undo's second step, and its retry — the review status back to `priorStatus`
+ * (or null), through the BFF's filing route. A failure is `success: false` with `filingClearedStatusNotReset`: the filing
+ * was cleared, but the status was not reset. A 409 `refile_unfinished` is no refusal (`documentsStillFiling`).
+ */
+export async function resetAssociationStatus(
+  ctx: IResolverWriteContext,
+  priorStatus: number | null
+): Promise<IResolverWriteResult> {
+  const cleanId = ctx.hostRecordId ? cleanGuid(ctx.hostRecordId) : undefined;
+  if (!cleanId || cleanId.length !== 36) {
+    return { success: true };
+  }
   try {
     const change = await writeAssociationStatus(ctx, cleanId, priorStatus);
-    return { success: true, documentsLeftBehind: change.documentsLeftBehind };
+    return { success: true, ...(change.documentsStillFiling === true ? { documentsStillFiling: true } : {}) };
   } catch (err) {
     return {
       success: false,
+      filingClearedStatusNotReset: true,
       error:
-        'The primary association was removed, but the review status could not be reset: ' +
+        'The filing was cleared, but the review status was not reset: ' +
         (err instanceof Error ? err.message : 'status update failed'),
     };
   }
@@ -437,10 +529,12 @@ export async function clearPrimaryRegarding(
  *
  * Task 158 part 3c (owner ruling 2): through the BFF's filing route with a status-only
  * body — the caller's own update; Resolved files the email's documents with the
- * communication. A refusal (403, 404, 409) is `success: false` with the server's words,
- * nothing written; a host without {@link IResolverWriteContext.associationStatusThroughBff}
- * is refused, never written from the client. `documentsLeftBehind` counts the documents
- * the caller could not change.
+ * communication. A refusal (400, 403, 404, or a 409 other than `refile_unfinished`) is
+ * `success: false` with the server's words, nothing written; a host without
+ * {@link IResolverWriteContext.associationStatusThroughBff} is refused, never written from the
+ * client. `documentsLeftBehind` counts the documents the caller could not change. Task 158 fix
+ * round 1 (finding 2): a 409 `refile_unfinished` is no refusal — the status was saved and some
+ * documents are still being filed — so it is `success: true` with `documentsStillFiling`.
  */
 export async function advanceAssociationStatus(ctx: IResolverWriteContext): Promise<IResolverWriteResult> {
   const cleanId = ctx.hostRecordId ? cleanGuid(ctx.hostRecordId) : undefined;
@@ -449,7 +543,11 @@ export async function advanceAssociationStatus(ctx: IResolverWriteContext): Prom
   }
   try {
     const change = await writeAssociationStatus(ctx, cleanId, ASSOCIATION_STATUS_RESOLVED);
-    return { success: true, documentsLeftBehind: change.documentsLeftBehind };
+    return {
+      success: true,
+      documentsLeftBehind: change.documentsLeftBehind,
+      ...(change.documentsStillFiling === true ? { documentsStillFiling: true } : {}),
+    };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : 'status update failed' };
   }
