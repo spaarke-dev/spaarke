@@ -21,7 +21,8 @@
 // present; configJson._version 1.0; compact configJson fits sprk_configjson (20000 characters); source.type inline;
 // source.fetchXml present, well-formed, on sprk_event, selecting only members this list reads and no condition or order (any
 // depth) using any other member; source.layoutXml present and well-formed; the layout cells are exactly
-// sprk_name, eventTypeName, sprk_status, sprk_priority, sprk_duedate, assignedToName, sprk_description, createdon in that order; columns.<cell>.label is Event, Type, Status, Priority, Due, Assigned to, Description, Added; every layout cell is selected
+// sprk_name, sprk_status, sprk_duedate in that order (owner decision 2026-12-06: the list sits in the record's narrow right column and
+// must not scroll sideways; the SPA adds the Delete column); columns.<cell>.label is Event, Status, Due; every layout cell is selected
 // in the FetchXML; display.truncateWithTooltip is boolean true. Never throws for bad content: an unparseable file is one lint
 // problem.
 //
@@ -61,13 +62,8 @@ internal sealed class ExternalRecordEventsGridConfiguration : FixedGridConfigura
     internal static readonly IReadOnlyList<(string Cell, string Label)> ExpectedColumns =
     [
         ("sprk_name", "Event"),
-        ("eventTypeName", "Type"),
         ("sprk_status", "Status"),
-        ("sprk_priority", "Priority"),
         ("sprk_duedate", "Due"),
-        ("assignedToName", "Assigned to"),
-        ("sprk_description", "Description"),
-        ("createdon", "Added"),
     ];
 
     private static readonly Lazy<ExternalRecordEventsGridConfiguration> EmbeddedDefinition = new(() => FromJson(ReadEmbedded()));

@@ -4,13 +4,13 @@
   "id": "2783b41c-d54c-43e2-82f4-52d2d18ca5fa",
   "name": "External record events",
   "entity": "sprk_event",
-  "description": "The Events list on a Project, Matter or Work Assignment in the external SPA record template (spaarke-SPA-external-access-platform-r4 D-25, #2960). sprk_configjson is the configJson member below, exactly as the shared DataGrid reads it. The rows are the events route DTOs (GET /api/v1/external/{root}/{id}/events, ExternalEventDto: sprk_name, eventTypeName, sprk_status, sprk_priority, sprk_duedate, assignedToName, sprk_description, createdon), handed to the grid by the SPA through its rowSource; sprk_event has no external module, so the SPA also answers the grid column metadata from its own typed description of that DTO (api/hostGridMetadata.ts). The FetchXML here is never executed (no module serves it) and names the DTO members, kept valid for the lint only. The first layout cell is the grid's primary-name link, which opens the event record. Type, Status, Priority and Due are drawn by the SPA (host renderers). Delete is a row action the SPA adds (explicit canDelete on the row, and an event the caller created). Export to Excel is off.",
+  "description": "The Events list on a Project, Matter or Work Assignment in the external SPA record template (spaarke-SPA-external-access-platform-r4 D-25, #2960). sprk_configjson is the configJson member below, exactly as the shared DataGrid reads it. The rows are the events route DTOs (GET /api/v1/external/{root}/{id}/events, ExternalEventDto: sprk_name, eventTypeName, sprk_status, sprk_priority, sprk_duedate, assignedToName, sprk_description, createdon), handed to the grid by the SPA through its rowSource; sprk_event has no external module, so the SPA also answers the grid column metadata from its own typed description of that DTO (api/hostGridMetadata.ts). The FetchXML here is never executed (no module serves it) and names the DTO members, kept valid for the lint only. DEFAULT LAYOUT (owner decision 2026-12-06): three columns, Event, Status and Due, plus the Delete action column the SPA adds, so the list fits the record's narrow right column with no horizontal scrolling at 1280x720 or 1440x900 (minimum widths 96 + 104 + 80 + 56 = 336 px). Type, Priority, Assigned to, Description and Added are NOT in the layout: the shared DataGrid has no column chooser to show them again, so nothing here keeps them hidden-but-choosable. The opened event shows all of them (its Type is a header fact and an Information field), and the SPA still draws and describes those members if a configuration adds them back. The Event column is the primary-name link that opens the event record. Status and Due are drawn by the SPA (host renderers). Delete is a row action the SPA adds (explicit canDelete on the row, and an event the caller created). Export to Excel is off.",
   "configJson": {
     "_version": "1.0",
     "source": {
       "type": "inline",
       "fetchXml": "<fetch><entity name='sprk_event'><attribute name='sprk_eventid' /><attribute name='sprk_name' /><attribute name='eventTypeName' /><attribute name='sprk_status' /><attribute name='sprk_priority' /><attribute name='sprk_duedate' /><attribute name='assignedToName' /><attribute name='sprk_description' /><attribute name='createdon' /><order attribute='sprk_duedate' descending='false' /></entity></fetch>",
-      "layoutXml": "<grid name=\"result\" object=\"1\" jump=\"sprk_name\" select=\"1\" icon=\"1\" preview=\"1\"><row name=\"result\" id=\"sprk_eventid\"><cell name=\"sprk_name\" width=\"240\" /><cell name=\"eventTypeName\" width=\"140\" /><cell name=\"sprk_status\" width=\"120\" /><cell name=\"sprk_priority\" width=\"100\" /><cell name=\"sprk_duedate\" width=\"120\" /><cell name=\"assignedToName\" width=\"160\" /><cell name=\"sprk_description\" width=\"260\" /><cell name=\"createdon\" width=\"120\" /></row></grid>"
+      "layoutXml": "<grid name=\"result\" object=\"1\" jump=\"sprk_name\" select=\"1\" icon=\"1\" preview=\"1\"><row name=\"result\" id=\"sprk_eventid\"><cell name=\"sprk_name\" width=\"300\" /><cell name=\"sprk_status\" width=\"104\" /><cell name=\"sprk_duedate\" width=\"80\" /></row></grid>"
     },
     "display": {
       "title": "Events",
@@ -33,35 +33,15 @@
     "columns": {
       "sprk_name": {
         "label": "Event",
-        "width": 240
-      },
-      "eventTypeName": {
-        "label": "Type",
-        "width": 140
+        "width": 300
       },
       "sprk_status": {
         "label": "Status",
-        "width": 120
-      },
-      "sprk_priority": {
-        "label": "Priority",
-        "width": 100
+        "width": 104
       },
       "sprk_duedate": {
         "label": "Due",
-        "width": 120
-      },
-      "assignedToName": {
-        "label": "Assigned to",
-        "width": 160
-      },
-      "sprk_description": {
-        "label": "Description",
-        "width": 260
-      },
-      "createdon": {
-        "label": "Added",
-        "width": 120
+        "width": 80
       }
     },
     "behavior": {

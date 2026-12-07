@@ -53,6 +53,42 @@ export const FILES_GRID_FILE = JSON.parse(
   readFileSync(path.resolve(__dirname, '../../../../config/external-invoice-files.gridconfiguration.json'), 'utf8')
 ) as { id: string; entity: string; configJson: Record<string, unknown> };
 
+/**
+ * The record Events list's WIDE layout: all eight members of the events DTO as columns (Event, Type, Status, Priority, Due,
+ * Assigned to, Description, Added), as the list's configuration was before the owner decision of 2026-12-06 cut the default to
+ * Event, Status and Due. A test of the SPA's own cell drawing (type badge, priority, added date, truncation of those cells) serves
+ * this with `serveEventsConfig`, because the shared grid has no column chooser to bring those columns back and the committed
+ * default does not carry them. It is test data, never a deployed configuration.
+ */
+const WIDE_EVENT_COLUMNS: ReadonlyArray<readonly [string, string, number]> = [
+  ['sprk_name', 'Event', 240],
+  ['eventTypeName', 'Type', 140],
+  ['sprk_status', 'Status', 120],
+  ['sprk_priority', 'Priority', 100],
+  ['sprk_duedate', 'Due', 120],
+  ['assignedToName', 'Assigned to', 160],
+  ['sprk_description', 'Description', 260],
+  ['createdon', 'Added', 120],
+];
+export const WIDE_EVENTS_CONFIG: Record<string, unknown> = (() => {
+  const base = EVENTS_GRID_FILE.configJson as { source: Record<string, unknown>; columns: Record<string, unknown> };
+  const cells = WIDE_EVENT_COLUMNS.map(([name, , width]) => `<cell name="${name}" width="${width}" />`).join('');
+  return {
+    ...base,
+    source: {
+      ...base.source,
+      layoutXml: `<grid name="result" object="1" jump="sprk_name" select="1" icon="1" preview="1"><row name="result" id="sprk_eventid">${cells}</row></grid>`,
+    },
+    columns: Object.fromEntries(WIDE_EVENT_COLUMNS.map(([name, label, width]) => [name, { label, width }])),
+  };
+})();
+
+/** The configuration the harness serves for the Events grid id: the committed file's, or a test's own (null = the committed one). */
+let eventsConfigOverride: Record<string, unknown> | null = null;
+export function serveEventsConfig(config: Record<string, unknown> | null): void {
+  eventsConfigOverride = config;
+}
+
 /** FetchXML queries the grid ran: none on a host-row-source grid. */
 export const gridQueries: string[] = [];
 
@@ -63,7 +99,12 @@ const GRID_FILES = [DOCUMENTS_GRID_FILE, INVOICES_GRID_FILE, EVENTS_GRID_FILE, F
 export const documentsGridClient = {
   async retrieveRecord(entity: string, id: string): Promise<Record<string, unknown>> {
     const file = entity === 'sprk_gridconfiguration' ? GRID_FILES.find(f => f.id === id) : undefined;
-    if (file) return { sprk_configjson: JSON.stringify(file.configJson) };
+    if (file)
+      return {
+        sprk_configjson: JSON.stringify(
+          file.id === EVENTS_GRID_ID && eventsConfigOverride ? eventsConfigOverride : file.configJson
+        ),
+      };
     throw new Error(`unexpected retrieveRecord ${entity} ${id}`);
   },
   async retrieveSavedQuery(): Promise<never> {

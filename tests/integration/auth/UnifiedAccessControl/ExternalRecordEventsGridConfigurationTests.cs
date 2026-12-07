@@ -181,15 +181,13 @@ public sealed class ExternalRecordEventsGridConfigurationTests : IClassFixture<E
 
         var layout = XDocument.Parse(config["source"]!["layoutXml"]!.GetValue<string>());
         layout.Descendants("cell").Select(c => (string)c.Attribute("name")!)
-            .Should().Equal("sprk_name", "eventTypeName", "sprk_status", "sprk_priority", "sprk_duedate", "assignedToName", "sprk_description", "createdon");
+            .Should().Equal("sprk_name", "sprk_status", "sprk_duedate");
         config["columns"]!["sprk_name"]!["label"]!.GetValue<string>().Should().Be("Event");
-        config["columns"]!["eventTypeName"]!["label"]!.GetValue<string>().Should().Be("Type");
         config["columns"]!["sprk_status"]!["label"]!.GetValue<string>().Should().Be("Status");
-        config["columns"]!["sprk_priority"]!["label"]!.GetValue<string>().Should().Be("Priority");
         config["columns"]!["sprk_duedate"]!["label"]!.GetValue<string>().Should().Be("Due");
-        config["columns"]!["assignedToName"]!["label"]!.GetValue<string>().Should().Be("Assigned to");
-        config["columns"]!["sprk_description"]!["label"]!.GetValue<string>().Should().Be("Description");
-        config["columns"]!["createdon"]!["label"]!.GetValue<string>().Should().Be("Added");
+        // The default layout is three columns (owner decision 2026-12-06): the record's narrow right column must not scroll sideways.
+        // Type, Priority, Assigned to, Description and Added are not in it (the shared grid has no column chooser); the opened event shows them.
+        config["columns"]!.AsObject().Select(c => c.Key).Should().Equal("sprk_name", "sprk_status", "sprk_duedate");
     }
 
     [Fact]

@@ -1,7 +1,8 @@
 /**
  * R4 D-25 (#2960): the record Events list is the shared grid. The hand-rolled `event-row` list is gone, so the contract is now
- * the grid's own over the SAME events route: the configured columns (Event, Type, Status, Priority, Due, Assigned to,
- * Description, Added) at fixed widths, ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
+ * the grid's own over the SAME events route: the default layout of three columns (Event, Status, Due) plus the Delete action
+ * column, which fits the record's narrow right column without horizontal scrolling (owner decision 2026-12-06; the SPA still draws
+ * Type, Priority, Assigned to, Description and Added when a wider layout is served), ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
  * SPA's failure states, the title link that opens the event over the record, focus returning to its row, Delete as a gated row
  * action, and the Add event create path.
  *
@@ -14,7 +15,15 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { EVENTS_GRID_FILE, EVENTS_GRID_ID, documentRow, gridQueries, reportCutOff } from './documentsGridHarness';
+import {
+  EVENTS_GRID_FILE,
+  EVENTS_GRID_ID,
+  WIDE_EVENTS_CONFIG,
+  documentRow,
+  gridQueries,
+  reportCutOff,
+  serveEventsConfig,
+} from './documentsGridHarness';
 import { EVENT_TYPES, eventGuid, eventRow } from './eventFixtures';
 
 const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
@@ -33,6 +42,8 @@ import type { ODataEvent } from '../src/api/web-api-client';
 import { EventsCalendar, RECORD_EVENTS_GRID } from '../src/components/EventsCalendar';
 import { ChildRecordContext, type OpenChildRecord } from '../src/components/record/childRecord';
 import { eventRowDeleteVisible } from '../src/components/events/eventGridRows';
+import { RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
+import { formatDetailValue, getRecordDetailEntity } from '../src/components/detail/RecordDetailFields';
 import { ApiError } from '../src/types';
 
 const SLOW = { timeout: 60000 };
@@ -41,9 +52,16 @@ const PROJECT = '00000000-0000-4000-8000-000000000101';
 const ME = '00000000-0000-4000-8000-000000000007';
 const OTHER = '00000000-0000-4000-8000-000000000008';
 const caller: CallerIdentity = { contactId: ME, systemUserId: null };
-const COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
+// The default layout (owner decision 2026-12-06): the three columns that fit the record's right column.
+const COLUMN_NAMES = ['Event', 'Status', 'Due'];
 // The grid draws its own trailing row-actions column whenever the host passes rowActions (Delete).
 const DRAWN_HEADERS = [...COLUMN_NAMES, 'Actions'];
+// A wider layout (test data, `WIDE_EVENTS_CONFIG`): every member of the DTO as a column.
+const WIDE_COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
+const WIDE_DRAWN_HEADERS = [...WIDE_COLUMN_NAMES, 'Actions'];
+// The narrowest the record's right column gets (1280x720, derived: modal 94vw, 34% column, section padding) and the one at 1440x900.
+const RIGHT_COLUMN_1280 = 359;
+const RIGHT_COLUMN_1440 = 385;
 
 interface ListAnswer {
   value?: ODataEvent[];
@@ -127,6 +145,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  serveEventsConfig(null);
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollWidth;
   vi.restoreAllMocks();
@@ -145,25 +164,21 @@ describe('the Events list is the shared grid on the committed configuration', ()
     expect(EVENTS_GRID_FILE.entity).toBe('sprk_event');
   });
 
-  it('the configuration carries the inventoried columns at fixed widths, truncation, sorting and no default command', () => {
+  it('the configuration carries the three default columns at their widths, truncation, sorting and no default command', () => {
     const config = EVENTS_GRID_FILE.configJson as {
+      source: { layoutXml: string };
       columns: Record<string, { label?: string; width?: number }>;
       display: { truncateWithTooltip?: boolean; emptyStateMessage?: string };
       behavior: { enableSorting?: boolean; enableColumnResize?: boolean; selectionMode?: string };
       commandBar: { showDefaultCommands: Record<string, boolean> };
     };
-    const cells = [
-      'sprk_name',
-      'eventTypeName',
-      'sprk_status',
-      'sprk_priority',
-      'sprk_duedate',
-      'assignedToName',
-      'sprk_description',
-      'createdon',
-    ];
+    const cells = ['sprk_name', 'sprk_status', 'sprk_duedate'];
+    // Exactly three columns: the layout's cells and the per-column settings name no other (the hidden five are NOT carried).
+    expect(Array.from(config.source.layoutXml.matchAll(/<cell name="([^"]+)"/g), m => m[1])).toEqual(cells);
+    expect(Object.keys(config.columns)).toEqual(cells);
     expect(cells.map(c => config.columns[c].label)).toEqual(COLUMN_NAMES);
-    expect(cells.map(c => config.columns[c].width)).toEqual([240, 140, 120, 100, 120, 160, 260, 120]);
+    // Status and Due are at their minimum widths (104 and 80); Event is the wide one that takes what is left.
+    expect(cells.map(c => config.columns[c].width)).toEqual([300, 104, 80]);
     expect(config.display.truncateWithTooltip).toBe(true);
     expect(config.behavior.enableSorting).toBe(true);
     expect(config.behavior.enableColumnResize).toBe(true);
@@ -171,9 +186,16 @@ describe('the Events list is the shared grid on the committed configuration', ()
     expect(Object.values(config.commandBar.showDefaultCommands).every(on => on === false)).toBe(true);
   });
 
+  it('the wide test layout is NOT the committed one (the default does not carry the hidden five)', () => {
+    const wide = WIDE_EVENTS_CONFIG as { columns: Record<string, unknown> };
+    expect(Object.keys(wide.columns)).toHaveLength(8);
+    expect(Object.keys((EVENTS_GRID_FILE.configJson as { columns: Record<string, unknown> }).columns)).toHaveLength(3);
+  });
+
   it(
-    'draws the configured columns with the route values, and reads once per load with no FetchXML of its own',
+    'a wider layout draws every column of the DTO with the route values, and reads once per load with no FetchXML of its own',
     async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [
@@ -197,7 +219,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
         within(grid)
           .getAllByRole('columnheader')
           .map(h => h.textContent)
-      ).toEqual(DRAWN_HEADERS);
+      ).toEqual(WIDE_DRAWN_HEADERS);
       expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
       expect(within(body).getByTestId('event-status').textContent).toBe('Open');
       expect(within(body).getByTestId('event-priority').textContent).toBe('High');
@@ -218,6 +240,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
   it(
     'must-not-fire pair: a row with no type, no priority and no due date draws no badge for them and says "No date"',
     async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [
@@ -249,6 +272,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
   it(
     'the Task type is a type badge like any other (the old list drew no separate Task badge from isTask), and isTask draws nothing extra',
     async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: { value: [eventRow(3, 'Task one', { isTask: true }), eventRow(4, 'Plain', { isTask: false })] },
       });
@@ -269,6 +293,8 @@ describe('the Events list is the shared grid on the committed configuration', ()
 describe("the host-drawn cells are the grid's own truncated cell: an ellipsis, and the full text in the themed tooltip only when cut off (D-25 review F1)", () => {
   const LONG_TYPE = 'A very long event type name that cannot fit in a one hundred and forty pixel column';
   const LONG_DESCRIPTION = 'x'.repeat(400);
+  // The Type, Priority and Added cells are not in the default layout: these tests draw them in a wide one.
+  beforeEach(() => serveEventsConfig(WIDE_EVENTS_CONFIG));
 
   async function longTypeCell(): Promise<{ body: HTMLElement; cell: HTMLElement }> {
     install({ list: { value: [eventRow(5, 'Long type', { eventTypeName: LONG_TYPE })] } });
@@ -349,8 +375,9 @@ describe('column sizing and resize', () => {
   const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
 
   it(
-    'at 1400px the eight columns are sized, header and body cells of a column agree, and every column but the last resizes',
+    'a wide layout at 1400px: the eight columns are sized, header and body cells of a column agree, and every column but the last resizes',
     async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
       Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1400 });
       install({ list: { value: [eventRow(1, 'Signing call')] } });
       renderList();
@@ -362,12 +389,12 @@ describe('column sizing and resize', () => {
           .filter(c => c.style.width !== '') as HTMLElement[];
       const headers = sized('columnheader');
       const cells = sized('gridcell');
-      expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
+      expect(headers.map(h => h.textContent)).toEqual(WIDE_DRAWN_HEADERS);
       expect(cells).toHaveLength(headers.length);
       headers.forEach((h, i) => {
         expect(widthOf(cells[i])).toBe(widthOf(h));
         // The eight configured columns keep at least 80px; the grid's own trailing Actions column is narrower by design.
-        if (i < COLUMN_NAMES.length) expect(widthOf(h)).toBeGreaterThanOrEqual(80);
+        if (i < WIDE_COLUMN_NAMES.length) expect(widthOf(h)).toBeGreaterThanOrEqual(80);
       });
       expect(headers.reduce((sum, h) => sum + widthOf(h), 0)).toBeLessThanOrEqual(1400);
       const handles = within(grid)
@@ -375,6 +402,150 @@ describe('column sizing and resize', () => {
         .map(h => h.querySelectorAll('.fui-TableResizeHandle').length);
       // Every configured column resizes; the trailing Actions column (the last) does not.
       expect(handles).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 0]);
+    },
+    SLOW
+  );
+});
+
+describe('the default layout fits the record right column with no horizontal scrolling (owner decision 2026-12-06)', () => {
+  const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
+  const WIDE_ROW = {
+    eventTypeName: 'Meeting',
+    sprk_priority: 100000002,
+    sprk_duedate: '2026-03-05',
+    assignedToName: 'Pat Doe',
+    sprk_description: 'Sign the engagement letter',
+    createdon: '2026-02-01T12:00:00Z',
+  };
+
+  async function drawnAt(containerWidth: number): Promise<{ body: HTMLElement; headers: HTMLElement[] }> {
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => containerWidth });
+    install({ list: { value: [eventRow(1, 'Signing call', WIDE_ROW)] } });
+    renderList();
+    const body = await documentRow('Signing call');
+    const grid = body.closest('[role="grid"]') as HTMLElement;
+    return { body, headers: within(grid).getAllByRole('columnheader') };
+  }
+
+  it(
+    'must-fire: the grid draws exactly Event, Status, Due and the trailing Actions column, and no cell of the five left out',
+    async () => {
+      const { body, headers } = await drawnAt(RIGHT_COLUMN_1280);
+
+      expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
+      expect(within(body).getAllByRole('gridcell')).toHaveLength(DRAWN_HEADERS.length);
+      expect(within(body).getByTestId('event-status').textContent).toBe('Open');
+      expect(within(body).getByTestId('event-due').textContent).toBe('Mar 5, 2026');
+      // Must-not-fire: nothing of Type, Priority, Assigned to, Description or Added is drawn, though the row carries them all.
+      for (const id of ['event-type-badge', 'event-priority', 'event-added']) {
+        expect(within(body).queryByTestId(id), id).toBeNull();
+      }
+      expect(within(body).queryByText('Pat Doe')).toBeNull();
+      expect(within(body).queryByText('Sign the engagement letter')).toBeNull();
+      for (const name of ['Type', 'Priority', 'Assigned to', 'Description', 'Added']) {
+        expect(
+          headers.some(h => h.textContent === name),
+          name
+        ).toBe(false);
+      }
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire: at the narrowest the record column gets (1280x720) the four columns sum to at most 359px, so the Delete column is in view',
+    async () => {
+      const { headers } = await drawnAt(RIGHT_COLUMN_1280);
+
+      const widths = headers.map(widthOf);
+      // The grid's own minimums for these labels and configured widths: Event max(80, 0.35 x 300, 8 x 5 + 56) = 105, Status
+      // 8 x 6 + 56 = 104, Due 8 x 3 + 56 = 80, and the fixed 56px row-actions column.
+      expect(widths).toEqual([105, 104, 80, 56]);
+      // The trailing Actions column carries the Delete button; all four are inside the column, so nothing scrolls sideways.
+      expect(widths.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(RIGHT_COLUMN_1280);
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire: at 1440x900 (385px) the four columns still fit, and Event is the widest column',
+    async () => {
+      const { headers } = await drawnAt(RIGHT_COLUMN_1440);
+
+      const widths = headers.map(widthOf);
+      expect(widths.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(RIGHT_COLUMN_1440);
+      expect(widths[0]).toBeGreaterThanOrEqual(widths[1]);
+      expect(widths[0]).toBeGreaterThanOrEqual(widths[2]);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire pair: with the wide test layout the same row draws all eight columns, which would NOT fit the narrow column',
+    async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
+      const { body, headers } = await drawnAt(RIGHT_COLUMN_1280);
+
+      expect(headers.map(h => h.textContent)).toEqual(WIDE_DRAWN_HEADERS);
+      expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
+      expect(headers.map(widthOf).reduce((sum, w) => sum + w, 0)).toBeGreaterThan(RIGHT_COLUMN_1280);
+    },
+    SLOW
+  );
+});
+
+describe('the Type stays reachable: the opened event shows it (owner decision 2026-12-06, the Type column is not in the default list)', () => {
+  it(
+    "a click on the title opens the event with its Type, Priority, assignee, description and date, and the event record's header and fields name them",
+    async () => {
+      const opener = vi.fn<OpenChildRecord>();
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Signing call', {
+              eventTypeName: 'Meeting',
+              sprk_priority: 100000002,
+              assignedToName: 'Pat Doe',
+              sprk_description: 'Sign the engagement letter',
+              createdon: '2026-02-01T12:00:00Z',
+            }),
+          ],
+        },
+      });
+      renderList({ opener });
+      fireEvent.click(within(await documentRow('Signing call')).getByRole('button', { name: 'Signing call' }));
+
+      const seed = opener.mock.calls[0][4]!.seed!;
+      const entity = getRecordDetailEntity('sprk_event')!;
+      const shown = (attribute: string, kind?: 'lookup' | 'date'): string =>
+        formatDetailValue(seed, { attribute, kind });
+      expect(shown('sprk_eventtype', 'lookup')).toBe('Meeting');
+      expect(shown('sprk_priority')).toBe('High');
+      expect(shown('sprk_assignedto', 'lookup')).toBe('Pat Doe');
+      expect(shown('sprk_description')).toBe('Sign the engagement letter');
+      // The event's own template names the Type as a header fact and the detail names every field that was a column.
+      expect(RECORD_TEMPLATES.sprk_event.headerFacts).toContainEqual({ attribute: 'sprk_eventtype', label: 'Type' });
+      for (const attribute of ['sprk_eventtype', 'sprk_priority', 'sprk_assignedto', 'sprk_description', 'createdon']) {
+        expect(
+          entity.fields.some(f => f.attribute === attribute),
+          attribute
+        ).toBe(true);
+      }
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire pair: an event with no type opens with no Type shown (an empty value, never a guess)',
+    async () => {
+      const opener = vi.fn<OpenChildRecord>();
+      install({ list: { value: [eventRow(2, 'Untyped', { eventTypeName: null })] } });
+      renderList({ opener });
+      fireEvent.click(within(await documentRow('Untyped')).getByRole('button', { name: 'Untyped' }));
+
+      const seed = opener.mock.calls[0][4]!.seed!;
+      expect(formatDetailValue(seed, { attribute: 'sprk_eventtype', kind: 'lookup' })).not.toBe('Meeting');
+      expect((seed['@formattedValues'] as Record<string, string> | undefined)?.sprk_eventtype).toBeUndefined();
     },
     SLOW
   );
@@ -410,7 +581,7 @@ describe('sorting', () => {
   );
 });
 
-describe('the Status and Priority columns sort by the label they show, not by the option code (D-25 review item 10)', () => {
+describe('the Status column (and Priority, in a wide layout) sorts by the label it shows, not by the option code (D-25 review item 10)', () => {
   const namesInOrder = (): string[] =>
     screen
       .getAllByRole('row')
@@ -445,6 +616,7 @@ describe('the Status and Priority columns sort by the label they show, not by th
   it(
     'must-fire: a click on Priority orders by label (High, Low, Normal), where the codes would give Low, Normal, High',
     async () => {
+      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [

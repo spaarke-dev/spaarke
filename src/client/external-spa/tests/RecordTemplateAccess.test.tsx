@@ -1303,7 +1303,7 @@ const typed = (
   stamps: Record<string, unknown> = {}
 ): Record<string, unknown> => event(n, name, { eventTypeId: `type-${typeName}`, eventTypeName: typeName, ...stamps });
 
-/** The grid row of the list row named `name` (its title link, type badge, status, priority and the rest are its cells; D-25). */
+/** The grid row of the list row named `name` (its title link, status and due date are its cells; D-25, default layout 2026-12-06). */
 const titleRowOf = (list: HTMLElement, name: string): HTMLElement =>
   within(list).getByRole('button', { name }).closest('[role="row"]') as HTMLElement;
 const typeBadgeOf = (list: HTMLElement, name: string): string | null =>
@@ -1328,7 +1328,7 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
       : meOf({ writeAccessPerRecord: true });
 
   it(
-    'a list is ONE Events list in the order the BFF sent; each row shows its type, status, priority, assignee and a short description',
+    'a list is ONE Events list in the order the BFF sent; each row shows its title, status and due date, and nothing of the columns left out of the default layout',
     async () => {
       installNet(key, {
         ...all(may()),
@@ -1360,20 +1360,18 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
           .map(e => e.textContent)
       ).toEqual(['Hearing', 'Draft memo', 'Older untyped event']);
 
-      // The type badge (every typed event), the status and the priority.
-      expect(typeBadgeOf(list, 'Hearing')).toBe('Meeting');
-      expect(typeBadgeOf(list, 'Draft memo')).toBe('Task');
+      // The default layout (owner decision 2026-12-06): the title, the status and the due date.
       expect(within(titleRowOf(list, 'Draft memo')).getByText('Open')).toBeTruthy();
-      expect(within(titleRowOf(list, 'Draft memo')).getByTestId('event-priority').textContent).toBe('High');
-      expect(within(titleRowOf(list, 'Hearing')).getByTestId('event-priority').textContent).toBe('Low');
-      // Assignee and description are on the typed row; the row that has none shows none (must-not-fire).
-      expect(within(titleRowOf(list, 'Draft memo')).getByText('Sam Other')).toBeTruthy();
-      expect(within(titleRowOf(list, 'Draft memo')).getByText('Draft the memo for the partners')).toBeTruthy();
-      expect(within(titleRowOf(list, 'Hearing')).queryByText('Sam Other')).toBeNull();
-      expect(within(titleRowOf(list, 'Hearing')).queryByText('Draft the memo for the partners')).toBeNull();
-      expect(within(list).getAllByText('Draft the memo for the partners')).toHaveLength(1);
-      // The untyped older event has no type badge, and no row has the old Task badge.
-      expect(typeBadgeOf(list, 'Older untyped event')).toBeNull();
+      expect(within(titleRowOf(list, 'Draft memo')).getByTestId('event-due').textContent).toBe('Mar 2, 2026');
+      expect(within(titleRowOf(list, 'Hearing')).getByTestId('event-due').textContent).toBe('Mar 1, 2026');
+      // Must-not-fire: the type, priority, assignee and description (the row carries them) are not drawn in the list; the opened
+      // event shows them.
+      for (const name of ['Hearing', 'Draft memo', 'Older untyped event']) {
+        expect(typeBadgeOf(list, name), name).toBeNull();
+        expect(within(titleRowOf(list, name)).queryByTestId('event-priority'), name).toBeNull();
+      }
+      expect(within(list).queryByText('Sam Other')).toBeNull();
+      expect(within(list).queryByText('Draft the memo for the partners')).toBeNull();
       expect(within(list).queryByTestId('event-task-badge')).toBeNull();
     },
     SLOW
@@ -1675,7 +1673,7 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
   );
 
   it(
-    'a read-only caller sees the one list with its type badges and no create control; the Events section says so plainly',
+    'a read-only caller sees the one list and no create control; the Events section says so plainly',
     async () => {
       installNet(key, {
         ...all(mayNot()),
@@ -1685,8 +1683,10 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
       const dialog = await openRecord(key);
 
       await within(dialog).findByText('Draft memo');
-      expect(typeBadgeOf(listOf(dialog), 'Draft memo')).toBe('Task');
-      expect(typeBadgeOf(listOf(dialog), 'Hearing')).toBe('Meeting');
+      expect(within(titleRowOf(listOf(dialog), 'Hearing'))).toBeTruthy();
+      // The Type column is not in the default layout.
+      expect(typeBadgeOf(listOf(dialog), 'Draft memo')).toBeNull();
+      expect(typeBadgeOf(listOf(dialog), 'Hearing')).toBeNull();
       await waitFor(() => expect(noteOf(dialog, 'tasksEvents')).toBe('You can view these events, but not add one.'));
       expectNoDisabledCreateControl(dialog);
     },
@@ -2039,7 +2039,7 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
   );
 
   it(
-    'rows and truncated: the rows, their type badges and Create Event all show',
+    'rows and truncated: the rows and Create Event all show',
     async () => {
       renderList({
         value: [event(1, 'Plain event'), typed(2, 'A task', 'Task')],
@@ -2049,7 +2049,10 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
       });
       expect(await screen.findByRole('button', { name: 'Create Event' })).toBeTruthy();
       const list = screen.getByTestId('events-list');
-      expect(typeBadgeOf(list, 'A task')).toBe('Task');
+      expect(within(titleRowOf(list, 'A task'))).toBeTruthy();
+      expect(within(titleRowOf(list, 'Plain event'))).toBeTruthy();
+      // The Type column is not in the default layout, so no row carries a type badge.
+      expect(typeBadgeOf(list, 'A task')).toBeNull();
       expect(typeBadgeOf(list, 'Plain event')).toBeNull();
       expect(await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 })).toBeTruthy();
     },

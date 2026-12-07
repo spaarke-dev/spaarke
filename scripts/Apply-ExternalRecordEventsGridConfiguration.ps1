@@ -24,7 +24,7 @@
 
     Before anything else (also in -WhatIf, -Verify and -LintOnly) the definition is linted: it must parse, carry the fixed
     id / name / entity, fit sprk_configjson (20000 characters), hold a well-formed inline FetchXML on sprk_event that
-    selects only the DTO members this list reads, and show exactly Event, Type, Status, Priority, Due, Assigned to, Description, Added in that order with
+    selects only the DTO members this list reads, and show exactly Event, Status, Due in that order (owner decision 2026-12-06: the narrow record column, no horizontal scroll; the SPA adds the Delete column) with
     truncateWithTooltip on.
 
     PROVISIONING AND RELEASE: the L2 control plane seeds this same row on a new stamp (H12b, scope
@@ -86,7 +86,7 @@ $ExpectedEntity = 'sprk_event'
 $MaxConfigJson = 20000   # sprk_gridconfiguration.sprk_configjson MaxLength on spaarkedev1
 # The only members the FetchXML may select or use: the DTO members this list reads (never executed; no module allow-list applies).
 $AllowedFetchAttributes = @('sprk_eventid', 'sprk_name', 'eventTypeName', 'sprk_status', 'sprk_priority', 'sprk_duedate', 'assignedToName', 'sprk_description', 'createdon')
-$ExpectedColumns = [ordered]@{ sprk_name = 'Event'; eventTypeName = 'Type'; sprk_status = 'Status'; sprk_priority = 'Priority'; sprk_duedate = 'Due'; assignedToName = 'Assigned to'; sprk_description = 'Description'; createdon = 'Added' }
+$ExpectedColumns = [ordered]@{ sprk_name = 'Event'; sprk_status = 'Status'; sprk_duedate = 'Due' }
 
 if (-not $DefinitionPath) { $DefinitionPath = Join-Path $PSScriptRoot '..\config\external-record-events.gridconfiguration.json' }
 if (-not (Test-Path -LiteralPath $DefinitionPath)) { throw "Definition not found: $DefinitionPath" }
