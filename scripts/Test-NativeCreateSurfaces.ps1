@@ -28,10 +28,10 @@
                      Mscrm.HomepageGrid.<t>.NewRecord must be ABSENT.
                      LABEL AND POSITION of the buttons the merge script owns (sprk.NativeCreate.<t>.Form.New and, where gridButton = add,
                      sprk.NativeCreate.<t>.Grid.New; #3643): Alt and LabelText must read "New <label>" with no text "+" (the + icon is the
-                     plus), the form button must sit in group Mscrm.Form.<t>.MainTab.Save at Sequence 11-29 (directly after Save at 10; the
-                     next platform control is at 15 or more, SaveAndClose at 30), and the home-grid button in group
+                     plus), the form button must sit in group Mscrm.Form.<t>.MainTab.ModernClient at Sequence 18-99 (directly after Refresh at 17,
+                     RefreshModernButton, the only platform control in that group; owner decision 2026-12-06), and the home-grid button in group
                      Mscrm.HomepageGrid.<t>.MainTab.Management at Sequence 0-9 (first: the platform New is at 10). A "+New <label>" label, a
-                     form New in any other group (the old MainTab.Actions group is the LAST form group) or outside 11-29, a grid New outside
+                     form New in any other group (MainTab.Save, the previous placement, and MainTab.Actions, the placement before it, fail) or outside 18-99, a grid New outside
                      the Management group or at 10 or more, or a placement that could not be read, FAILS and is named. The wizard grid
                      buttons the merge does not own (gridButton = existing) are not judged here.
                      The effective ribbon keeps a label as a $LocLabels:<id> reference and carries no LocLabels, so the label text is
@@ -132,14 +132,15 @@ function Get-CheckedIds {
 
 function Get-OwnedButtonExpectation {
     # The label and position the merge script (Merge-NativeCreateRibbon.ps1) gives the New buttons it owns on a redirected table
-    # (#3643): form New first after Save (group MainTab.Save, Sequence 11 - Save is at 10, the next platform control at 15 or more,
-    # SaveAndClose at 30), home-grid New first (group MainTab.Management, Sequence 5 - the platform New is at 10).
-    # Evidence: theme r3 ribbon feed read 2026-12-04 (projects/spaarke-mda-darkmode-theme-r3/notes/task-044-notes.md).
+    # (#3643): form New directly after Refresh (group MainTab.ModernClient, Sequence 18-99 - Refresh is RefreshModernButton at 17,
+    # the only control in that group; owner decision 2026-12-06 after a live walk-through), home-grid New first (group MainTab.Management, Sequence 5 - the platform New is at 10).
+    # Evidence: RetrieveEntityRibbon read live on dev 2026-12-06, all 23 tables (the Save group ends with Delete, then ModernClient: Refresh 17);
+    # the grid evidence is the theme r3 ribbon feed read 2026-12-04 (projects/spaarke-mda-darkmode-theme-r3/notes/task-044-notes.md).
     param([Parameter(Mandatory)] $Entry)
     $t = $Entry.table
     if ($Entry.nativeNew -ne 'redirected') { return @() }
     $label = "New $($Entry.label)"
-    $owned = @([pscustomobject]@{ Id = "sprk.NativeCreate.$t.Form.New"; Group = "Mscrm.Form.$t.MainTab.Save"; MinSequence = 11; MaxSequence = 29; Label = $label })
+    $owned = @([pscustomobject]@{ Id = "sprk.NativeCreate.$t.Form.New"; Group = "Mscrm.Form.$t.MainTab.ModernClient"; MinSequence = 18; MaxSequence = 99; Label = $label })
     if ($Entry.gridButton -eq 'add') {
         $owned += [pscustomobject]@{ Id = "sprk.NativeCreate.$t.Grid.New"; Group = "Mscrm.HomepageGrid.$t.MainTab.Management"; MinSequence = 0; MaxSequence = 9; Label = $label }
     }
@@ -250,10 +251,10 @@ function Get-TableVerdict {
         $seq = 0
         $seqOk = [int]::TryParse([string]$p.sequence, [ref] $seq)
         if ([string]$p.group -ne $owned.Group) {
-            $problems += "$($owned.Id) is in group '$($p.group)' (expected $($owned.Group): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Save' } else { 'first in the list view' }) + ')'
+            $problems += "$($owned.Id) is in group '$($p.group)' (expected $($owned.Group): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Refresh' } else { 'first in the list view' }) + ')'
         }
         elseif (-not $seqOk -or $seq -lt $owned.MinSequence -or $seq -gt $owned.MaxSequence) {
-            $problems += "$($owned.Id) is at Sequence '$($p.sequence)' (expected $($owned.MinSequence)-$($owned.MaxSequence): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Save at 10' } else { 'before the platform New at 10' }) + ')'
+            $problems += "$($owned.Id) is at Sequence '$($p.sequence)' (expected $($owned.MinSequence)-$($owned.MaxSequence): " + $(if ($owned.Id -like '*.Form.New') { 'directly after Refresh at 17' } else { 'before the platform New at 10' }) + ')'
         }
     }
     if ($Entry.subgridRule -eq $true) {
