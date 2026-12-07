@@ -17,7 +17,8 @@ public sealed partial class EmailDocumentFilingMirror
     internal enum CreateFilingOutcome
     {
         /// <summary>C is no confirmed (Resolved) email, or the document is no email document of it: nothing of C's filing was
-        /// written (owner Q1, unchanged).</summary>
+        /// written (owner Q1, unchanged). Round 5d item 1: when C was confirmed during the create, the document may
+        /// have got an "unfiled at create" entry for the retry.</summary>
         NotConfirmed,
 
         /// <summary>The document was created filed like C: C's filing columns, its owner and its Access Permission in the create
@@ -116,10 +117,16 @@ public sealed partial class EmailDocumentFilingMirror
         }
 
         /// <summary>The plan for one document (<see cref="PlanAsync"/>).</summary>
+        /// <param name="AwaitsConfirm">Round 5d item 1: <see cref="CreateFilingOutcome.NotConfirmed"/> because C (an email) is not
+        /// Resolved — a confirm may land before the document exists, so the create looks at C once more after it.</param>
         internal sealed record Plan(
-            CreateFilingOutcome Outcome, string? ReasonCode, IReadOnlyDictionary<string, object> Columns, RecordOwnerResolution? Owner)
+            CreateFilingOutcome Outcome, string? ReasonCode, IReadOnlyDictionary<string, object> Columns, RecordOwnerResolution? Owner,
+            bool AwaitsConfirm = false)
         {
             internal static Plan NotConfirmed { get; } = new(CreateFilingOutcome.NotConfirmed, null, new Dictionary<string, object>(), null);
+
+            internal static Plan NotYetConfirmed { get; } =
+                new(CreateFilingOutcome.NotConfirmed, null, new Dictionary<string, object>(), null, AwaitsConfirm: true);
 
             internal static Plan LeftAsBuilt { get; } = new(CreateFilingOutcome.LeftAsBuilt, null, new Dictionary<string, object>(), null);
 
@@ -182,6 +189,21 @@ public sealed partial class EmailDocumentFilingMirror
                     await MirrorSecureShareesAsync(documentId, communicationId).ConfigureAwait(false);
             }
 
+            if (plan.AwaitsConfirm)
+            {
+                // Round 5d item 1 (uac-r2, option A): C was not Resolved for the plan, so the document was created unfiled. A confirm
+                // whose own mirror pass listed C's documents before this one existed would miss it: the helper looks at C ONCE
+                // after the create, and puts an "unfiled at create" entry in C's marker only when C is Resolved with a pair then
+                // and the document is still an unfiled follower (bound to C as read then), so the next retry files it.
+                if (await AddCreateEntryAsync(communicationId, documentId, raceCheck: true).ConfigureAwait(false)
+                    == CreateEntryOutcome.Marked)
+                {
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was confirmed while document {DocumentId} was "
+                        + "created unfiled; the document is marked for the alignment pass.", communicationId, documentId);
+                }
+            }
+
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
 
@@ -241,8 +263,10 @@ public sealed partial class EmailDocumentFilingMirror
         private async Task<Plan> DecideAsync(
             Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
         {
-            if (!IsEmail(communication) || TargetsOf(communication) is not { } targets || IsSubmissionDocument(document))
+            if (!IsEmail(communication) || IsSubmissionDocument(document))
                 return Plan.NotConfirmed;
+            if (TargetsOf(communication) is not { } targets)
+                return Plan.NotYetConfirmed; // round 5d item 1: not Resolved (yet)
 
             // Hand-linked documents never follow (owner 2026-12-06): THE classifier decides, as for the mirror and the backfill.
             if (EmailDocumentClassifier.Classify([document], communicationId)[document.Id] == EmailDocumentClass.LinkedOnly)

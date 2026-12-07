@@ -723,6 +723,90 @@ public sealed class EmailDocumentFilingCreatePathTests
             .Should().Contain("left unfiled").And.Contain("document already filed").And.Contain(NewAttachment.ToString());
     }
 
+    // ── round 5d item 1 (uac-r2, option A): a confirm that lands between the plan and the create ─────────────────────────
+
+    [Fact]
+    public async Task Item1_MustFire_AConfirmBetweenThePlanAndTheCreate_TheNextRetryFilesTheDocument()
+    {
+        var world = World(AssociationStatusCodes.Suggested);
+        var log = world.MirrorLog;
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        OnTheReadAfterTheCreate(world, () => SetStatus(world, AssociationStatusCodes.Resolved));
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed, "C was not Resolved for the plan");
+        creates.Single().Attributes.Keys.Should().BeEquivalentTo(NewAttachmentRow().Attributes.Keys, "created unfiled");
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment)
+            .WhoseValue.Should().Be(EmailDocumentFilingMirror.CreateFiling.BindingOf(world.CommunicationRow), "bound to C as confirmed");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(NewAttachment.ToString()));
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the next */2 run files it");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Item1_MustNotFire_CStillNotConfirmedAtTheLookAfterTheCreate_NoEntry()
+    {
+        var world = World(AssociationStatusCodes.Suggested);
+        CreateIn(world, NewAttachment, []);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed);
+        world.MarkerWrites.Should().BeEmpty("no entry");
+        world.MirrorLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task Item1_MustNotFire_CConfirmedButAPersonFiledTheDocumentFirst_ItIsUntouched_NoEntry()
+    {
+        var world = World(AssociationStatusCodes.Suggested);
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () =>
+        {
+            SetStatus(world, AssociationStatusCodes.Resolved);
+            APersonFilesIt(world);
+        });
+
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        world.MarkerWrites.Should().BeEmpty("no entry");
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "untouched");
+        Held(world.Row(NewAttachment), "sprk_project").Should().Be(OtherProject);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Item1_CConfirmedThenReFiledBeforeTheRetry_TheEntryIsVoid_AndTheDocumentIsNotMovedByIt()
+    {
+        var world = World(AssociationStatusCodes.Suggested);
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => SetStatus(world, AssociationStatusCodes.Resolved));
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment);
+        // C is re-filed afterwards (another writer): the entry is bound to the binding the look after the create read.
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingmatter"] = MatterRef(NewMatter),
+            ["sprk_regardingrecordid"] = NewMatter.ToString(),
+        });
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "a void entry moves nothing");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
+        StoredMarker(world).Created.Should().BeEmpty("consumed");
+    }
+
     [Fact]
     public async Task Q1_MustFire_UnfiledAtCreate_ThenFiledByTheNextRetry_AndTheEntryIsConsumed()
     {
