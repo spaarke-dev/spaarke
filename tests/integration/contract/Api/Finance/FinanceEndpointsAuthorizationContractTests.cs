@@ -388,6 +388,25 @@ public class FinanceEndpointsAuthorizationContractTests
         host.Access.Calls.Should().NotContain(c => c.Set == Documents, "a matter id is never a document id");
     }
 
+    // Task 198 (ADR-015, NFR-05): the summary now carries counted spend, so the route's success line logs ids and counts only.
+    [Fact]
+    public async Task Summary_Reader_Gets200_AndNoLogLineCarriesTheSpend()
+    {
+        await using var host = await FinanceAuthHost.StartAsync();
+        var matterId = Guid.NewGuid();
+        host.Access.Grant(Matters, matterId, AccessRights.Read);
+        host.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FinanceSummaryDto { MatterId = matterId, CurrentSpend = 12345.67m });
+
+        var response = await host.SendAsync(BuildRequest("summary", matterId));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        host.Logs.Entries.Should().Contain(e => e.Message.Contains("Finance summary retrieved") && e.Message.Contains(matterId.ToString()),
+            "the route logs its outcome with the matter id");
+        host.Logs.Entries.Should().NotContain(e => e.Message.Contains("12345") || e.Message.Contains("12,345") || e.Message.Contains("CurrentSpend"),
+            "no line carries the spend amount");
+    }
+
     [Fact]
     public async Task Summary_ReaderWithNoFinancialData_GetsTheDocumented404()
     {
@@ -1515,6 +1534,9 @@ public class FinanceEndpointsAuthorizationContractTests
         public RecordingAccessDataSource Access { get; } = new();
         public RecordingPrivilegeProbe Probe { get; } = new();
 
+        /// <summary>Task 198: every line the routes log, so a test can check that no line carries a spend amount (ADR-015).</summary>
+        public MalformedMultipartBodies.LogCapture Logs { get; } = new();
+
         /// <summary>Task 188 round 4b: what the BFF's app-only identity reads (the REAL predicate behind the real seam).</summary>
         internal AppOnlyDocumentWorld World { get; } = new();
         public Mock<IInvoiceReviewService> Review { get; } = new(MockBehavior.Strict);
@@ -1554,6 +1576,7 @@ public class FinanceEndpointsAuthorizationContractTests
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(Logs);
 
             builder.Services
                 .AddAuthentication(o =>

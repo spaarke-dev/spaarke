@@ -625,10 +625,11 @@ public static class FinanceEndpoints
                     });
             }
 
+            // ADR-015 / NFR-05: ids and counts only, never a spend amount (task 198: the summary now carries counted spend).
             logger.LogInformation(
-                "Finance summary retrieved. MatterId={MatterId}, CurrentSpend={CurrentSpend:C}, " +
+                "Finance summary retrieved. MatterId={MatterId}, " +
                 "ActiveSignals={SignalCount}, RecentInvoices={InvoiceCount}, CorrelationId={CorrelationId}",
-                matterId, summary.CurrentSpend, summary.ActiveSignals.Count,
+                matterId, summary.ActiveSignals.Count,
                 summary.RecentInvoices.Count, correlationId);
 
             return Results.Ok(summary);
