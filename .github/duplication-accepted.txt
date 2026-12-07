@@ -45,8 +45,9 @@ src/solutions/sprk_invoicespage/src/main.tsx | src/solutions/sprk_kpiassessments
 
 # --- Tracked: PCF host boilerplate (#3095) ---
 src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx | src/client/pcf/RecordHeader/control/RecordHeaderHost.tsx | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
-src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
-src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/services/ThemeService.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/ThemeService.ts | #3095 | Copied PCF host boilerplate; ThemeService wrappers to go, host shell to be shared.
+
+# --- Deliberate: PCF ReactControl lifecycle skeleton (#3095, closed as a record) ---
+src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/index.ts | #3095 | Theme wiring is shared (ui-components PcfThemeHost); what remains is the ReactControl class skeleton (fields, constructor, init/updateView signatures) of two unrelated controls. A shared base control would add ComponentFramework types to ui-components for no behaviour.
 
 # --- Tracked: Reconciliation host wiring (#3099) ---
 src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx | src/solutions/CommunicationReconciliation/src/main.tsx | #3099 | Reconciliation widget and page build the same host wiring; one host-props hook planned.
