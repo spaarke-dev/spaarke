@@ -94,6 +94,61 @@ describe("useAISummary", () => {
     expect(result.current.error).toBe("The AI service is unavailable. Please try again.");
   });
 
+  it("treats a 200 flagged isFallback as an error and never exposes the canned text", async () => {
+    mockAuthenticatedFetch.mockResolvedValue(
+      okResponse({ ...BODY, analysis: "CANNED TEMPLATE TEXT", confidence: 0.5, isFallback: true })
+    );
+    const { result } = renderHook(() => useAISummary("evt-1"));
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.result).toBeNull();
+    expect(result.current.error).toBe("The AI summary could not be generated. Please try again.");
+    expect(result.current.error).not.toContain("CANNED");
+  });
+
+  it("accepts isFallback: false and a response without the flag as real summaries", async () => {
+    mockAuthenticatedFetch.mockResolvedValueOnce(okResponse({ ...BODY, isFallback: false }));
+    const first = renderHook(() => useAISummary("evt-1"));
+    await waitFor(() => expect(first.result.current.result?.summary).toBe(BODY.analysis));
+
+    mockAuthenticatedFetch.mockResolvedValueOnce(okResponse(BODY));
+    const second = renderHook(() => useAISummary("evt-2"));
+    await waitFor(() => expect(second.result.current.result?.summary).toBe(BODY.analysis));
+  });
+
+  it.each([[""], ["   \n\t "], [undefined], [null]])(
+    "treats a missing or blank analysis (%j) as an error",
+    async (analysis) => {
+      mockAuthenticatedFetch.mockResolvedValue(okResponse({ ...BODY, analysis }));
+      const { result } = renderHook(() => useAISummary("evt-1"));
+
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(result.current.result).toBeNull();
+      expect(result.current.error).toBe("The AI summary could not be generated. Please try again.");
+    }
+  );
+
+  it.each([[undefined], [null], ["0.9"], [Number.NaN], [Infinity]])(
+    "drops a confidence that is not a finite number (%s) instead of showing 0%%",
+    async (confidence) => {
+      mockAuthenticatedFetch.mockResolvedValue(okResponse({ ...BODY, confidence }));
+      const { result } = renderHook(() => useAISummary("evt-1"));
+
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(result.current.error).toBeNull();
+      expect(result.current.result?.summary).toBe(BODY.analysis);
+      expect(result.current.result?.confidence).toBeNull();
+    }
+  );
+
+  it("clamps an out-of-range confidence to 0..1", async () => {
+    mockAuthenticatedFetch.mockResolvedValue(okResponse({ ...BODY, confidence: 7 }));
+    const { result } = renderHook(() => useAISummary("evt-1"));
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.result?.confidence).toBe(1);
+  });
+
   it("reports an unusable 200 body as an error, not an empty result", async () => {
     mockAuthenticatedFetch.mockResolvedValue(okResponse({ nope: true }));
     const { result } = renderHook(() => useAISummary("evt-1"));

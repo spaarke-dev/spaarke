@@ -30,8 +30,8 @@ export interface IAISummaryResult {
   summary: string;
   /** Suggested next steps, as plain text. */
   suggestedActions: string[];
-  /** Confidence score (0-1) from the AI model. */
-  confidence: number;
+  /** Confidence score (0-1) from the AI model; null when the response carried none that can be shown. */
+  confidence: number | null;
 }
 
 export interface IUseAISummaryResult {
@@ -72,17 +72,24 @@ function toFriendlyError(err: unknown): string {
   return MSG_GENERIC;
 }
 
-/** Narrow the 200 body to the dialog's shape; null when it is not the contract. */
+/**
+ * Narrow the 200 body to the dialog's shape; null (shown as an error) when it is not a real summary:
+ *   - `isFallback === true`: the BFF answers 200 with canned template text when the playbook cannot
+ *     produce an analysis. That text says nothing about this record and is never shown;
+ *   - `analysis` missing or blank.
+ * A confidence that is not a finite number is dropped (no pill), not shown as 0%.
+ */
 function toResult(body: unknown): IAISummaryResult | null {
   if (typeof body !== "object" || body === null) return null;
-  const { analysis, suggestedActions, confidence } = body as Record<string, unknown>;
-  if (typeof analysis !== "string") return null;
+  const { analysis, suggestedActions, confidence, isFallback } = body as Record<string, unknown>;
+  if (isFallback === true) return null;
+  if (typeof analysis !== "string" || analysis.trim().length === 0) return null;
   return {
     summary: analysis,
     suggestedActions: Array.isArray(suggestedActions)
       ? suggestedActions.filter((a): a is string => typeof a === "string" && a.length > 0)
       : [],
-    confidence: typeof confidence === "number" ? confidence : 0,
+    confidence: typeof confidence === "number" && Number.isFinite(confidence) ? Math.min(Math.max(confidence, 0), 1) : null,
   };
 }
 

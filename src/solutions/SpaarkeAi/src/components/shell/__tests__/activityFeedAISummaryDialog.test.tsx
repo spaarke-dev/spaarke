@@ -89,6 +89,12 @@ describe("AISummaryDialog (activity feed)", () => {
     expect(within(dialog()).queryByRole("button", { name: /reply to vendor|create a task/i })).toBeNull();
   });
 
+  it("omits the confidence pill when there is no confidence to show", () => {
+    renderDialog({ result: { ...RESULT, confidence: null } });
+    expect(dialog()).toHaveTextContent(RESULT.summary);
+    expect(dialog()).not.toHaveTextContent("confidence");
+  });
+
   it("never shows the preview-data notice (the result always comes from the live BFF)", () => {
     renderDialog();
     expect(dialog()).not.toHaveTextContent("Preview data");

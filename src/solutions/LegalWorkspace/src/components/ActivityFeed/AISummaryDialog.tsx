@@ -130,7 +130,7 @@ const ResultBody: React.FC<IResultBodyProps> = ({ result }) => {
       {/* Analysis card */}
       <AISummaryAnalysisCard text={result.summary} isMockData={false}>
         <div>
-          <ConfidencePill confidence={result.confidence} />
+          {result.confidence !== null && <ConfidencePill confidence={result.confidence} />}
         </div>
       </AISummaryAnalysisCard>
 

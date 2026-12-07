@@ -55,25 +55,6 @@ import type { IWebApi } from "../../types/xrm";
 
 const LazyAISummaryDialog = React.lazy(() => import("./AISummaryDialog"));
 
-/** Suspense fallback shown while the AISummaryDialog chunk loads. */
-const AISummaryFallback: React.FC = () => (
-  <div
-    style={{
-      position: "fixed",
-      inset: 0,
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: tokens.colorNeutralStroke1,
-      zIndex: 1000,
-    }}
-    aria-live="polite"
-    aria-label="Loading AI summary"
-  >
-    <Spinner size="medium" label="Loading AI summary..." labelPosition="below" />
-  </div>
-);
-
 // ---------------------------------------------------------------------------
 // Client-side filter predicates
 // Offline filtering against the locally cached All-filter event list. Most
@@ -338,12 +319,14 @@ export const ActivityFeed: React.FC<IActivityFeedProps> = ({
   const [summaryEvent, setSummaryEvent] = React.useState<IEvent | null>(null);
   const aiSummary = useAISummary(summaryEvent?.sprk_eventid ?? null);
 
-  const handleAISummary = React.useCallback(
-    (eventId: string) => {
-      setSummaryEvent(allEvents.find((e) => e.sprk_eventid === eventId) ?? null);
-    },
-    [allEvents]
-  );
+  // Read the events through a ref so this callback keeps one identity across refetches
+  // (a new one would defeat the FeedItemCard memo for every card).
+  const allEventsRef = React.useRef(allEvents);
+  allEventsRef.current = allEvents;
+
+  const handleAISummary = React.useCallback((eventId: string) => {
+    setSummaryEvent(allEventsRef.current.find((e) => e.sprk_eventid === eventId) ?? null);
+  }, []);
 
   const handleCloseAISummary = React.useCallback(() => setSummaryEvent(null), []);
 
@@ -466,7 +449,8 @@ export const ActivityFeed: React.FC<IActivityFeedProps> = ({
 
       {/* AI Summary dialog — mounted only while an item is chosen */}
       {summaryEvent && (
-        <React.Suspense fallback={<AISummaryFallback />}>
+        // No fallback: the chunk loads in a moment, and a blocking overlay would be worse than a brief wait.
+        <React.Suspense fallback={null}>
           <LazyAISummaryDialog
             isOpen
             eventType={summaryEvent.eventTypeName}

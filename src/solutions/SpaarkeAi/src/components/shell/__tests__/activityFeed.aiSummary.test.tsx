@@ -142,6 +142,55 @@ describe("ActivityFeed AI Summary", () => {
     expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the error state with Retry, not the canned text, when the BFF answers 200 with isFallback", async () => {
+    mockAuthenticatedFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        analysis: "CANNED TEMPLATE TEXT about a high-priority deadline",
+        suggestedActions: ["Canned action"],
+        confidence: 0.5,
+        generatedAt: "2026-12-06T10:00:00Z",
+        isFallback: true,
+      }),
+    });
+    mockAuthenticatedFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => BODY });
+    renderFeed();
+
+    await chooseAISummary("Invoice 1042 overdue");
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent("The AI summary could not be generated. Please try again."));
+    expect(dialog).not.toHaveTextContent("CANNED");
+    expect(dialog).not.toHaveTextContent("50% confidence");
+    expect(dialog).not.toHaveTextContent("Analysis");
+
+    fireEvent.click(within(dialog).getByText("Retry"));
+    await waitFor(() => expect(dialog).toHaveTextContent(BODY.analysis));
+  });
+
+  it("shows no confidence pill when the response carries no usable confidence", async () => {
+    mockAuthenticatedFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ...BODY, confidence: undefined }),
+    });
+    renderFeed();
+
+    await chooseAISummary("Invoice 1042 overdue");
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent(BODY.analysis));
+    expect(dialog).not.toHaveTextContent("% confidence");
+  });
+
+  it("shows no full-screen loading overlay while the dialog chunk loads or the request runs", async () => {
+    mockAuthenticatedFetch.mockImplementation(() => new Promise(() => undefined));
+    renderFeed();
+
+    await chooseAISummary("Invoice 1042 overdue");
+    await screen.findByRole("dialog");
+    expect(screen.queryByLabelText("Loading AI summary")).toBeNull();
+  });
+
   it("closing the dialog removes it and aborts the request", async () => {
     mockAuthenticatedFetch.mockImplementation(() => new Promise(() => undefined));
     renderFeed();
