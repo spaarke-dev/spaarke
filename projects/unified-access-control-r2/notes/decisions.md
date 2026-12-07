@@ -656,3 +656,11 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **Predicate:** a record counts as Restricted when `RanksAsRestricted(own value)` OR `IsRestrictedThroughFilingAsync`, with null meaning Restricted (as in `ProvisionProjectEndpoint`). If the code is extracted, it goes into one shared helper, never a copy.
   - **Scope, option (b):** every no-person retry move that leaves an effectively Restricted record waits for a person, as secure exits do. It is counted (`pendingOnRestricted`), logged at Warning, and needs no marker-format change.
   - **Item 1:** the Undo un-file's secure-exit hold is accepted as K.
+- **#3912 gate (field-mapping-r1 create latency, access half), 2026-12-07:** my Opus pass plus their two found no F1 or F2.
+  - **Rulings:**
+    - F4: on a secure create, the creator share holding the mask satisfies condition 4, so the skip is fine. A failed queued submit must still grant inline (test).
+    - 4e: option (a). A skip never grants and eligibility still decides; the must-not-fire tests are renamed to assert what they prove.
+  - **Fixes before PASS:**
+    - the single-flight "not kept" test gets distinct pending answers;
+    - the window re-checks the generation after storing and removes the entry if it moved;
+    - the 049b skip-path assertion is derived from harness state.
