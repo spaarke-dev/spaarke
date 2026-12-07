@@ -544,3 +544,14 @@ Conditions:
 - **Undo:** moves nothing back.
 
 uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fire and must-not-fire tests, and uac-r2 reviews 3b's PR as the access gate.
+
+## 2026-12-07: task 158 part 3f, the pair decides an email's owner (word-add-in-r1)
+
+- **Inquiry replies (ontology D-216 R3-1).** Ruling: **Option A**. The pair (`sprk_regardingrecordid`) decides the owner of every communication, an inquiry reply included. When the service request and the matter are in different units, the request's team owns the reply, together with its documents, which already follow the pair.
+  - B (a display-only primary) breaks condition 1: one rule.
+  - C (dropping the request from the pair) breaks D-216's footer.
+  - **Proviso:** if ontology-r1 confirms that R3-1 was the owner's own ruling, two owner rulings conflict, and the owner decides in uac-r2. Until then the R3-1 test is not edited.
+- **Defect a** (a pair-only change never re-decides the owner): fix in 158, through one owner path (`ReparentAsync`). The 158 gate needs a must-fire test on at least `OwnedChildWrite.PlainUpdateAsync` and the inbound engine's plain write, plus must-not-fire: a pair-only change that keeps the first parent in primary order leaves the owner unchanged.
+- **Defect b** (a failed owner write leaves the pair half-restored): fix in 158; the pair columns go into `restore`, with a test.
+- **Defect c** (the family view places an email by lineage, not by its pair): a display mismatch, not an access change, because every family row is still read-checked. `RecordFamilyReader` is field-mapping-r1's (W7; #3862 is open on it). Fix it there or in 158 only with field-mapping-r1's agreement, so the two sessions don't edit the same file.
+- **Condition 5 is still open:** the count of mis-owned dev emails. `OrdinaryMovesWritesEnabled` is not to be turned on for them without the owner's go in uac-r2.
