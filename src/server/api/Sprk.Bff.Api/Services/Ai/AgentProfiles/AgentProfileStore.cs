@@ -35,7 +35,7 @@ public sealed record StoredProfileLayer(ProfileLayerKind Kind, Guid ProfileId, G
 /// row that is not the caller's, an inactive or missing version, a version that belongs to another profile); the caller must then
 /// refuse rather than compile what is left. Ids only, never layer content.
 /// </summary>
-/// <param name="Layers">The usable layers in compile order (firm, person, matter); at most what the rows hold, never padded.</param>
+/// <param name="Layers">The usable layers in compile order (firm, role, person, matter); at most what the rows hold, never padded.</param>
 /// <param name="Faults">Identifier-only descriptions of every unusable row.</param>
 public sealed record StoredProfileLayers(IReadOnlyList<StoredProfileLayer> Layers, IReadOnlyList<string> Faults);
 
@@ -45,13 +45,16 @@ public sealed record StoredProfileLayers(IReadOnlyList<StoredProfileLayer> Layer
 /// job.
 /// </summary>
 /// <remarks>
-/// <para><b>Which rows.</b> Active profile rows only: every Firm row; the Person row whose <c>sprk_owneruser</c> is the caller; and,
-/// when a matter is given, the Matter row for that matter. Each row's version is its <c>sprk_activeversion</c>; a row with none has
-/// never been activated and contributes nothing. <c>sprk_practicekey</c> is not a selector here: a second active row for a layer
-/// reaches the compiler, which refuses a repeated layer, so the resolver refuses rather than choosing one.</para>
-/// <para><b>Role layer: not read.</b> The 002 schema has no link from a user to a Role row (<c>sprk_owneruser</c> is the Person
-/// layer's), so there is no caller-scoped way to choose a role. Reading Role rows without one would apply one caller's role to
-/// another, so none is read until the schema names the link.</para>
+/// <para><b>Which rows.</b> Active profile rows only: every Firm row; the Person row whose <c>sprk_owneruser</c> is the caller; the
+/// Role row that Person row names in <c>sprk_roleprofile</c>; and, when a matter is given, the Matter row for that matter. Each row's
+/// version is its <c>sprk_activeversion</c>; a row with none has never been activated and contributes nothing. <c>sprk_practicekey</c>
+/// is not a selector here: a second active row for a layer reaches the compiler, which refuses a repeated layer, so the resolver
+/// refuses rather than choosing one.</para>
+/// <para><b>Role layer: only through the caller's own Person row</b> (owner decision 2026-12-07). The link is profile data, so no
+/// Dataverse security role is read, and a Role row no Person row of the caller names is never applied. A link that cannot be followed
+/// (the row is missing, inactive or not a Role row) is a fault: skipping it could drop the role's locked positions or its gate floor, so
+/// the profile is refused rather than compiled without it. A link on a Firm or Matter row is ignored (the profile write path, task 030,
+/// rejects it).</para>
 /// <para><b>The caller's rows only, twice.</b> The query is filtered to the caller's user and matter, and every returned row is
 /// checked against them again in code (layer, owner, matter, state). The BFF reads with its application identity, so Dataverse row
 /// security does not protect a Person layer: these two checks are what keeps one attorney's positions from another. A row that
@@ -69,6 +72,8 @@ public sealed class AgentProfileStore
     internal const string OwnerUserColumn = "sprk_owneruser";
     internal const string MatterColumn = "sprk_matter";
     internal const string ActiveVersionColumn = "sprk_activeversion";
+    internal const string RoleProfileColumn = "sprk_roleprofile";
+    internal const string ProfileIdColumn = "sprk_agentprofileid";
     internal const string StateColumn = "statecode";
 
     internal const string VersionIdColumn = "sprk_agentprofileversionid";
@@ -78,6 +83,7 @@ public sealed class AgentProfileStore
 
     /// <summary>The <c>sprk_layer</c> choice values (docs/data-model/sprk_agentprofile.md).</summary>
     internal const int FirmLayerValue = 100000000;
+    internal const int RoleLayerValue = 100000001;
     internal const int PersonLayerValue = 100000002;
     internal const int MatterLayerValue = 100000003;
 
@@ -115,6 +121,7 @@ public sealed class AgentProfileStore
         // ---- 1. The profile rows: firm, the caller's person row, and the matter's row. ------------------------------------
         var profileRows = await _dataverse.RetrieveMultipleAsync(BuildProfileQuery(systemUserId, matterId), ct).ConfigureAwait(false);
         var selected = new List<SelectedProfile>();
+        var roleIds = new HashSet<Guid>();
         foreach (var row in (IEnumerable<Entity>?)profileRows?.Entities ?? Array.Empty<Entity>())
         {
             if (!TrySelect(row, systemUserId, matterId, out var profile, out var fault))
@@ -123,13 +130,49 @@ public sealed class AgentProfileStore
                 continue;
             }
 
-            if (profile.VersionId is null)
+            // The role link is read from the caller's own Person row only (it passed the owner check above), and whether or not
+            // that row has an active version of its own: the link is the row's data, not its version's.
+            if (profile.Kind == ProfileLayerKind.Person
+                && row.GetAttributeValue<EntityReference>(RoleProfileColumn)?.Id is { } roleId
+                && roleId != Guid.Empty)
             {
-                _logger.LogDebug("AgentProfileStore: {Layer} profile {ProfileId} has no current version; it contributes nothing.", profile.Kind, profile.ProfileId);
-                continue;
+                roleIds.Add(roleId);
             }
 
-            selected.Add(profile);
+            AddIfActivated(selected, profile);
+        }
+
+        // ---- 1b. The Role row(s) the caller's Person row names, and only those. ------------------------------------------
+        if (roleIds.Count > 0)
+        {
+            var roleRows = await _dataverse.RetrieveMultipleAsync(BuildRoleQuery(roleIds), ct).ConfigureAwait(false);
+            var returned = new Dictionary<Guid, Entity>();
+            foreach (var row in (IEnumerable<Entity>?)roleRows?.Entities ?? Array.Empty<Entity>())
+            {
+                if (!roleIds.Contains(row.Id))
+                {
+                    faults.Add($"role-row-not-requested:{row.Id}");
+                    continue;
+                }
+
+                returned[row.Id] = row;
+            }
+
+            foreach (var roleId in roleIds)
+            {
+                var fault = !returned.TryGetValue(roleId, out var roleRow) ? $"role-missing:{roleId}"
+                    : roleRow.GetAttributeValue<OptionSetValue>(StateColumn)?.Value != ActiveState ? $"role-not-active:{roleId}"
+                    : roleRow.GetAttributeValue<OptionSetValue>(LayerColumn)?.Value != RoleLayerValue ? $"role-row-not-role-layer:{roleId}"
+                    : null;
+                if (fault is not null)
+                {
+                    faults.Add(fault);
+                    continue;
+                }
+
+                AddIfActivated(selected, new SelectedProfile(
+                    ProfileLayerKind.Role, roleId, roleRow!.GetAttributeValue<EntityReference>(ActiveVersionColumn)?.Id));
+            }
         }
 
         if (selected.Count == 0)
@@ -184,11 +227,34 @@ public sealed class AgentProfileStore
         return new StoredProfileLayers(ordered, faults);
     }
 
+    private void AddIfActivated(List<SelectedProfile> selected, SelectedProfile profile)
+    {
+        if (profile.VersionId is null)
+        {
+            _logger.LogDebug("AgentProfileStore: {Layer} profile {ProfileId} has no current version; it contributes nothing.", profile.Kind, profile.ProfileId);
+            return;
+        }
+
+        selected.Add(profile);
+    }
+
+    /// <summary>The Role rows named by the caller's Person row, by id. No state or layer filter, so a bad link is a named fault.</summary>
+    private static QueryExpression BuildRoleQuery(IEnumerable<Guid> roleIds)
+    {
+        var query = new QueryExpression(ProfileEntity)
+        {
+            ColumnSet = new ColumnSet(LayerColumn, ActiveVersionColumn, StateColumn),
+            NoLock = true,
+        };
+        query.Criteria.AddCondition(ProfileIdColumn, ConditionOperator.In, roleIds.Cast<object>().ToArray());
+        return query;
+    }
+
     private static QueryExpression BuildProfileQuery(Guid systemUserId, Guid? matterId)
     {
         var query = new QueryExpression(ProfileEntity)
         {
-            ColumnSet = new ColumnSet(LayerColumn, OwnerUserColumn, MatterColumn, ActiveVersionColumn, StateColumn),
+            ColumnSet = new ColumnSet(LayerColumn, OwnerUserColumn, MatterColumn, ActiveVersionColumn, RoleProfileColumn, StateColumn),
             NoLock = true,
         };
         query.Criteria.AddCondition(StateColumn, ConditionOperator.Equal, ActiveState);
@@ -265,7 +331,8 @@ public sealed class AgentProfileStore
                 break;
 
             default:
-                // The Role layer is never queried (see the class remarks); any other value is not one the query asked for.
+                // A Role row is read only through the Person row's link (step 1b), never by this query; any other value is not one
+                // the query asked for.
                 fault = $"layer-not-requested:{row.Id}";
                 return false;
         }

@@ -92,8 +92,12 @@ internal sealed class AgentProfileTestRig
     public SeededProfile AddFirm(bool activated = true, int state = 0, ProfileLayer? body = null) =>
         Add(AgentProfileStore.FirmLayerValue, JsonSerializer.Serialize(body ?? AgentProfileTestData.FirmBody()), owner: null, matter: null, activated, state);
 
-    public SeededProfile AddPerson(Guid owner, ProfileLayer body) =>
-        Add(AgentProfileStore.PersonLayerValue, JsonSerializer.Serialize(body), owner, matter: null);
+    public SeededProfile AddPerson(Guid owner, ProfileLayer body, Guid? roleProfile = null, bool activated = true) =>
+        Add(AgentProfileStore.PersonLayerValue, JsonSerializer.Serialize(body), owner, matter: null, activated, roleProfile: roleProfile);
+
+    /// <summary>Adds a Role-layer row; a Person row names it through <c>sprk_roleprofile</c> (owner decision 2026-12-07).</summary>
+    public SeededProfile AddRole(ProfileLayer body, bool activated = true, int state = 0) =>
+        Add(AgentProfileStore.RoleLayerValue, JsonSerializer.Serialize(body), owner: null, matter: null, activated, state);
 
     public SeededProfile AddMatter(Guid matter, ProfileLayer body) =>
         Add(AgentProfileStore.MatterLayerValue, JsonSerializer.Serialize(body), owner: null, matter);
@@ -103,12 +107,12 @@ internal sealed class AgentProfileTestRig
         Add(kind switch
         {
             ProfileLayerKind.Firm => AgentProfileStore.FirmLayerValue,
-            ProfileLayerKind.Role => 100000001,
+            ProfileLayerKind.Role => AgentProfileStore.RoleLayerValue,
             ProfileLayerKind.Person => AgentProfileStore.PersonLayerValue,
             _ => AgentProfileStore.MatterLayerValue,
         }, json, owner, matter: null);
 
-    private SeededProfile Add(int layer, string json, Guid? owner, Guid? matter, bool activated = true, int state = 0)
+    private SeededProfile Add(int layer, string json, Guid? owner, Guid? matter, bool activated = true, int state = 0, Guid? roleProfile = null)
     {
         var profileId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
@@ -125,6 +129,11 @@ internal sealed class AgentProfileTestRig
         if (matter is { } m)
         {
             profile["sprk_matter"] = new EntityReference("sprk_matter", m);
+        }
+
+        if (roleProfile is { } role)
+        {
+            profile["sprk_roleprofile"] = new EntityReference(AgentProfileStore.ProfileEntity, role);
         }
 
         if (activated)

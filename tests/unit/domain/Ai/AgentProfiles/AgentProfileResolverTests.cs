@@ -3,6 +3,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ai.AgentProfiles;
+using Sprk.Bff.Api.Services.Ai.Chat.Gate;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Domain.Ai.AgentProfiles.AgentProfileTestData;
@@ -22,7 +23,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Ai.AgentProfiles;
 /// NO_PROFILE and never a default; unusable data (a row that is not the caller's even when the data layer hands it back, an unparsable
 /// body, a body that claims another layer, a repeated or incomplete firm layer, a version that is missing or another profile's) is
 /// PROFILE_INVALID; a failed read is PROFILE_UNAVAILABLE and never NO_PROFILE; the caller's own cancellation propagates; the matter
-/// layer applies only for the matter asked for; the Role layer is never applied; the tool list a person layer states can narrow the
+/// layer applies only for the matter asked for; a Role layer applies only through the caller's own Person row's link, and a link that
+/// cannot be followed refuses (owner decision 2026-12-07); the tool list a person layer states can narrow the
 /// firm's and never add to it.
 /// </summary>
 public class AgentProfileResolverTests
@@ -336,7 +338,7 @@ public class AgentProfileResolverTests
     }
 
     // =========================================================================================
-    // The matter layer, and the Role layer that is never applied
+    // The matter layer, and the Role layer through the Person row's link
     // =========================================================================================
 
     [Fact]
@@ -355,26 +357,186 @@ public class AgentProfileResolverTests
         forNone.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm);
     }
 
+    // Role layer (owner decision 2026-12-07): a Person row names its Role row in sprk_roleprofile; nothing else selects a role.
+
+    private static ProfileLayer RoleBody() => new()
+    {
+        Kind = ProfileLayerKind.Role,
+        GateFloor = GateRiskTier.Tier3,
+        AllowedTools = ["review_nda"],
+        Positions = [Position("nda.residuals", "Role position.", "role")],
+    };
+
     [Fact]
-    public async Task ResolveAsync_AnActiveRoleLayerRow_IsNeverAppliedBecauseNothingLinksItToACaller()
+    public async Task ResolveAsync_PersonRowNamingARole_AppliesThatRoleBetweenFirmAndPerson()
     {
         var rig = new AgentProfileTestRig();
         rig.AddFirm();
-        rig.AddRaw(
-            ProfileLayerKind.Role,
-            owner: null,
-            json: JsonSerializer.Serialize(new ProfileLayer
-            {
-                Kind = ProfileLayerKind.Role,
-                AllowedTools = ["review_nda"],
-                Positions = [Position("nda.residuals", "Role position.", "role")],
-            }));
+        var role = rig.AddRole(RoleBody());
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person, Position("nda.term", "Person term.", "person")), roleProfile: role.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.IsResolved.Should().BeTrue();
+        result.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm, ProfileLayerKind.Role, ProfileLayerKind.Person);
+        result.Profile.Positions.Select(p => p.Text).Should().Contain("Role position.");
+        result.Profile.GateFloor.Should().Be(GateRiskTier.Tier3, "the role's floor raises the firm's Tier2a");
+        result.Profile.AllowedTools.Should().Equal("review_nda");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_PersonRowWithNoActiveVersionOfItsOwn_StillAppliesItsRole()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody());
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId, activated: false);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm, ProfileLayerKind.Role);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ARoleRowNoPersonRowOfTheCallerNames_IsNeverApplied()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody());
+        rig.AddPerson(CallerBUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId);
+        rig.AddPerson(CallerCUser, Layer(ProfileLayerKind.Person));
+
+        var forA = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+        var forC = await rig.Resolver.ResolveAsync(Principal(CallerCOid), null, CancellationToken.None);
+        var forB = await rig.Resolver.ResolveAsync(Principal(CallerBOid), null, CancellationToken.None);
+
+        forA.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm);
+        forA.Profile.Positions.Select(p => p.Text).Should().NotContain("Role position.");
+        forA.Profile.AllowedTools.Should().HaveCount(3, "B's role is not applied to A, who has no Person row");
+        forC.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm, ProfileLayerKind.Person);
+        forC.Profile.AllowedTools.Should().HaveCount(3, "B's role is not applied to C, whose Person row names none");
+        forB.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm, ProfileLayerKind.Role, ProfileLayerKind.Person);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RoleLinkToAMissingRow_RefusesAsInvalid()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: Guid.NewGuid());
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.IsResolved.Should().BeFalse("skipping a linked role could drop its locks or its floor");
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RoleLinkToAnInactiveRole_RefusesAsInvalid()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody(), state: 1);
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RoleLinkToAnotherAttorneysPersonRow_RefusesAndNeverAppliesTheirPositions()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var bPerson = rig.AddPerson(CallerBUser, Layer(ProfileLayerKind.Person, Position("nda.residuals", "Bravo private position.", "person")));
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: bPerson.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.IsResolved.Should().BeFalse();
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+        result.Profile.Should().BeNull("a link to a row that is not a Role row never pulls that row's positions in");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RoleLinkToAFirmRow_RefusesAsInvalid()
+    {
+        var rig = new AgentProfileTestRig();
+        var firm = rig.AddFirm();
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: firm.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_LinkedRoleNeverActivated_ContributesNothing()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody(), activated: false);
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm, ProfileLayerKind.Person);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_RoleLinkOnAFirmRow_IsIgnored()
+    {
+        var rig = new AgentProfileTestRig();
+        var firm = rig.AddFirm();
+        var role = rig.AddRole(RoleBody());
+        rig.Data.Replace(firm.ProfileId, row => row["sprk_roleprofile"] = new EntityReference(AgentProfileStore.ProfileEntity, role.ProfileId));
 
         var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
 
         result.Profile!.Layers.Should().Equal(ProfileLayerKind.Firm);
-        result.Profile.Positions.Select(p => p.Text).Should().NotContain("Role position.");
-        result.Profile.AllowedTools.Should().HaveCount(3, "one role's tool list is not applied to a caller it was never linked to");
+        result.Profile.AllowedTools.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_DataLayerIgnoresFilters_WithARoleLink_StillRefuses()
+    {
+        var rig = new AgentProfileTestRig { IgnoreCriteria = true };
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody());
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId);
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_LinkedRoleWhoseActiveVersionIsAnotherProfiles_RefusesAsInvalid()
+    {
+        // The version checks reach the Role layer too (review 2026-12-07): a role row pointing at the caller's own Person version
+        // must not borrow it.
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var role = rig.AddRole(RoleBody());
+        var person = rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person), roleProfile: role.ProfileId);
+        rig.Data.Replace(role.ProfileId, row => row["sprk_activeversion"] = new EntityReference(AgentProfileStore.VersionEntity, person.VersionId));
+
+        var result = await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+    }
+    [Fact]
+    public async Task ResolveAsync_NoRoleLink_RunsNoRoleQuery()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.AddRole(RoleBody());
+        rig.AddPerson(CallerAUser, Layer(ProfileLayerKind.Person));
+
+        await rig.Resolver.ResolveAsync(Principal(CallerAOid), null, CancellationToken.None);
+
+        rig.Data.Queries.Should().Be(2, "profile rows and versions only; the role read runs only when a Person row names a role");
     }
 
     // =========================================================================================

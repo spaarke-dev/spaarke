@@ -45,6 +45,7 @@
     <constraint source="ADR-008">Authorization (scope: every new endpoint): endpoint filters; no anonymous access.</constraint>
     <constraint source="ADR-019">Errors (scope: endpoints): ProblemDetails with the refusal code.</constraint>
     <constraint source="ADR-002">Write path (scope: profile tables): the BFF is the only writer; invariants enforced here.</constraint>
+    <constraint source="owner 2026-12-07">Role link (scope: writes to sprk_agentprofile.sprk_roleprofile): only a Person-layer row may carry it, and it must name an active Role-layer row; reject any other write with a refusal code. Refuse to deactivate a Person row that still names a role (clear the link first, as its own audited change), so a role and its locks or floor are never dropped as a side effect.</constraint>
   </constraints>
 
   <knowledge>
