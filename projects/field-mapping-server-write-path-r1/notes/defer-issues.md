@@ -604,7 +604,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Evidence** | PAT-942404 (56 members) 9.7–13.3 s per call; LITG-153116 (500, truncated) 11.5–25.8 s. Each request makes 122–145 Dataverse calls whose summed time equals the request time. November p95 was 8 s. No 5xx in 45 days. |
 | **Cause** | `RecordFamilyReader.ExpandAsync` awaits one query per (listed edge, parent-id chunk) in turn; `PrimaryOfAsync` per child adds more. |
 | **Need** | Run one level's edge queries concurrently (bounded), keeping `Sequence` order deterministic, the `Wanted` budget and read-as-caller unchanged. Target: a 56-member family under 3 s. |
-| **Status** | Fix in PR #3869 (branch `fix/3862-family-read-concurrency`, cbd4a81dd6): per-level first pages fetched concurrently (at most 8 per read), consumed in order. Reaches dev with the next uac-r2 candidate after merge. |
+| **Status** | Fixed: PR #3869 merged 2026-12-07 as 8ffab01acc (per-level first pages fetched concurrently, at most 8 per read, consumed in order). Reaches dev with the next uac-r2 candidate; re-time PAT-942404 and LITG-153116 there. |
 
 ## DI-062 — Office save files an email's documents only to the pane's record
 
