@@ -88,7 +88,10 @@ public sealed partial class AssignedAccessWriterTriggerTests
         _inlinePasses.Should().Be(0, "the maker already holds the share's rights and the full pass is queued");
         makerWrites.Should().Be(0);
         _h.Store.RowsOf(createdId, makersContact).Should().BeEmpty("the queued pass writes the maker's ledger row");
-        RightsAtReturn(held, "sprk_matter", createdId, makerUser).Should().HaveFlag(AccessRights.Read, "049b: the maker can open the row");
+        // 049b, not circular: a skip requires every right of the exact share mask, and Read is one of them; the rights Dataverse
+        // answered (nothing was added here) carry it.
+        RecordShareLevels.CanRead(AssignedAccessMaterializer.CollaborateMask).Should().BeTrue("the share mask a skip requires includes Read");
+        held.Should().HaveFlag(AccessRights.Read, "the maker can open the row on the rights Dataverse answered");
 
         var skip = logs.Lines.Where(l => l.Message.Contains("MakerGrantSkipped", StringComparison.Ordinal)).Should().ContainSingle().Subject;
         skip.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
@@ -116,8 +119,8 @@ public sealed partial class AssignedAccessWriterTriggerTests
 
         _inlinePasses.Should().Be(1, "the maker's own subject is granted in the request");
         makerWrites.Should().BeGreaterThan(0);
-        _h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser)).Should().NotBeNull();
-        RightsAtReturn(held, "sprk_matter", createdId, makerUser).Should().HaveFlag(AccessRights.Read, "049b: the maker can open the row");
+        RecordShareLevels.CanRead(_h.Shares.MaskOf("sprk_matter", createdId, DataversePrincipalRef.User(makerUser))!.Value).Should().BeTrue(
+            "049b: the share written in the request carries Read, whatever the role rights were");
         _queued.Should().ContainSingle("the full pass is still queued");
     }
 
@@ -132,27 +135,22 @@ public sealed partial class AssignedAccessWriterTriggerTests
 
         /// <summary>No rights: a 403 0x80048306 (the service answers <see cref="AccessRights.None"/>), or a 404.</summary>
         Refused,
-
-        /// <summary>A secure record owned by the Secure Record Owners team: a maker who is not a member holds nothing on it.</summary>
-        SecureOwnerTeamNonMember,
     }
 
+    /// <remarks>A secure record owned by the Secure Record Owners team, with a maker who is not a member, is driven through the real
+    /// isolated-create path in <c>SecureRootInheritanceWriterTests.MakerRightsFirst</c>.</remarks>
     [Theory]
     [InlineData(UnprovenRights.Unknown)]
     [InlineData(UnprovenRights.Faulted)]
     [InlineData(UnprovenRights.Refused)]
-    [InlineData(UnprovenRights.SecureOwnerTeamNonMember)]
     public async Task MakerGrant_Runs_WhenTheRightsAreNotProven(UnprovenRights answer)
     {
         var (makersContact, makerUser) = _h.LinkedContact();
-        var secureOwnerTeamMembers = new HashSet<Guid>(); // the maker is not a member
         Func<Guid, string, Guid, Task<AccessRights?>> rights = answer switch
         {
             UnprovenRights.Unknown => Answers(null),
             UnprovenRights.Faulted => (_, _, _) => Task.FromException<AccessRights?>(new HttpRequestException("Simulated fault.")),
-            UnprovenRights.Refused => Answers(AccessRights.None),
-            _ => (principal, _, _) => Task.FromResult<AccessRights?>(
-                secureOwnerTeamMembers.Contains(principal) ? ShareRights | AccessRights.Delete : AccessRights.None),
+            _ => Answers(AccessRights.None),
         };
 
         var (createdId, _) = await CreateMatterForItsMakerAsync(makersContact, makerUser, rights);
