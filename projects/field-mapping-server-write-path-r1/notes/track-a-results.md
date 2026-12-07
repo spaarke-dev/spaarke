@@ -55,3 +55,10 @@ Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): ev
 | 3b | **Held, not run.** The pass is forward-only: a row created before `RecordRepair:Pass:GoLive` is never written. Rows created now would be pre-go-live for good and could never show a repair. They are created only after the owner chooses B1 (go-live set first). |
 | 3c | **Baseline recorded (read-only).** `sprk_event` `7300ed8f-8fbf-f111-aaaf-0022482913fc`, created 2026-10-03 21:04:38Z, modified 2026-10-13 16:18:10Z, `versionnumber` 29353138, owned by the BFF application user (type user). A pass must leave it unchanged. |
 | 3d–3g | Blocked on B1 (go-live unset; the on-demand route answers 409 `not_configured`). |
+
+### 053 pre-enable conditions (2026-12-07, after the owner's "take the most efficient technical approach … get this done correctly")
+
+- **8a — pass.** No `SecureRecord__BusinessUnitName` app setting on spaarke-bff-dev, so the default "Secure Record" applies. It resolves to exactly one unit (`d9ec0b6f-80a0-f111-aaac-000d3a99d1d7`, active, parent "Spaarke").
+- **Auditing:** organization `isauditenabled` = true. The 052d audit read itself runs only inside a pass run, windowed from go-live. The first run after go-live has nothing to repair (no row is newer than go-live yet), so it exercises the audit read without writing; its report fields (`reportFailures`, audit faults) are read before the 5 rows are created.
+- **8b — pass (uac-r2, report-only `Invoke-SecureChildBackfill.ps1 -Verify`).** 1 run, passComplete. 9 secure records and 36 children examined: 36 already correct, 0 would change, 0 refused, 0 failed; needsF3 0; no `owner_left_to_secure_pass` row.
+- **Go-live:** uac-r2 sets `RecordRepair__Pass__GoLive` only on the owner's go in its own session, after candidate 65 passes its gate (two restarts). Pending.
