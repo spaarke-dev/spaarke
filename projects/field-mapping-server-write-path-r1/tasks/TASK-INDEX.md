@@ -103,7 +103,7 @@
 | ID | Task | FRs | Tier / effort | Rigor | Group | Deps | Status |
 |---|---|---|---|---|---|---|---|
 | 060 | [Ownership matrix + exception assessment](060-ownership-matrix-and-exception-assessment.poml) | FR-26 | opus / high | STANDARD | W6 | 033, 034 | ✅ 2026-11-08 on the work branch (merge 99e3e4a260; `task/fm-060` bc4e904f28): §5.2 matrix with 25 rows; outbox and gate record kept; DI-023 #2636 filed. A role-depth observation went to UAC-r2 privately |
-| 061 | [Census and client guards](061-census-and-client-guards.poml) | FR-27 | sonnet / high | FULL | W6 | 035, 036 | 🔲 |
+| 061 | [Census and client guards](061-census-and-client-guards.poml) | FR-27 | sonnet / high | FULL | W6 | 035, 036 | 🔲 Guards merged in #3802 (2026-12-06, e3041fde1f); re-run the census after 036, then complete |
 | 062 | [Docs rewrite + root CLAUDE.md + CHANGELOG (main session)](062-docs-rewrite-and-root-claude-md.poml) | FR-28 | sonnet / high | MINIMAL | none | 040, 053, 060 | 🔲 |
 | 063 | [Dead code + issue hygiene](063-dead-code-and-issue-hygiene.poml) | FR-28 | sonnet / medium | STANDARD | W6 | 035 | ✅ 2026-11-26: adapter + dead event builder deleted; issues updated (#1318 closed, #3245 filed); DI-045..047 |
 | 064 | [Copy ordinary mapped values regardless of caller rights (owner 4b/4c)](064-copy-mapped-values-regardless-of-caller-rights.poml) | FR-08 amendment (owner 2026-10-27, reconfirmed 2026-11-26) | opus / high | FULL | W6 | none (UAC-r2 diff review) | ✅ |
@@ -116,7 +116,7 @@
 | 078 | [External to-do and event creates refuse on a failed root-name read (#1409)](078-external-create-root-name-read-fails-loud.poml) | #1409 (owner 2026-12-03) | sonnet / high | FULL | W6 | 077; UAC-r2 access review before merge | ✅ |
 | 079 | [Push names the Copy rules it skips for Sync Mode One-time; admin guide sets Sync Mode (#2181)](079-push-names-one-time-copy-rules.poml) | #2181 (owner 2026-12-04, "Preview + guide") | sonnet / high | FULL | W6 | 040 | ✅ #3648 merged 2026-12-04 (24dfe2cb9b); not deployed |
 | 080 | [Email-document lookups, sprk_relatedcommunication and sprk_parentdocument refused as mapping targets](080-email-document-lookups-refused-as-mapping-targets.poml) | word-add-in-r1 144 option A (owner go 2026-12-04 "Yes, start 080") | opus / high | FULL | W6 | 067, 068, 079; word-add-in-r1 154/155 wait for it before dev | ✅ #3685 merged 2026-12-04 (f2f8a4ec7a; UAC-r2 ACCESS PASS); LIVE on dev in BFF 4890f7f3fb since 2026-12-05T22:01:39Z (uac-r2, owner go; ancestry checked); GATE PASS (uac-r2, 30 min: 0 5xx, 0 exceptions) |
-| 081 | [Native-create New buttons: label "New X", + icon, first after Save / first in grid (#3643)](081-native-create-new-button-label-icon-position.poml) | #3643 (owner 2026-12-04 "yes proceed with the fix") | sonnet / high | STANDARD | W6 | 051 | ✅ #3704 + #3736 merged; imported on dev (label "New X", Add icon). Follow-up: placement per table from an owner walk-through of the live screens (status report 2026-12-06) |
+| 081 | [Native-create New buttons: label "New X", + icon, first after Save / first in grid (#3643)](081-native-create-new-button-label-icon-position.poml) | #3643 (owner 2026-12-04 "yes proceed with the fix") | sonnet / high | STANDARD | W6 | 051 | ✅ #3704 + #3736 merged; imported on dev (label "New X", Add icon). Follow-up done: form New after Refresh (owner 2026-12-06), #3820 merged (1b1a336c01), imported on dev 22:04–22:09Z; Regenerate 2026-12-07 02:58Z |
 
 ## Phase 7 — W7 Record family service and Family tool (spec amendment 2026-10-27; design.md §12)
 

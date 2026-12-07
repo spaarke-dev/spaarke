@@ -1,6 +1,6 @@
 # Project status report — field-mapping-server-write-path-r1
 
-> **Date**: 2026-12-06 · **Portfolio**: [#1164](https://github.com/spaarke-dev/spaarke/issues/1164) · **Branch**: `work/field-mapping-server-write-path-r1`
+> **Date**: 2026-12-06 (Track B and the 081 follow-up updated 2026-12-07) · **Portfolio**: [#1164](https://github.com/spaarke-dev/spaarke/issues/1164) · **Branch**: `work/field-mapping-server-write-path-r1`
 > The reference for finishing R1 and for setting up the next project(s). Task state: [TASK-INDEX.md](../tasks/TASK-INDEX.md); defects: [defer-issues.md](defer-issues.md); decisions: [decisions.md](decisions.md).
 
 ## 1. Summary
@@ -56,10 +56,10 @@ Two server create cores and eight bespoke paths applied ownership differently.
 | 036 | Live check of the W3 server paths (Office, typed routes, ingestion) | Owner go (dev writes) |
 | 053 | W5 live check: 5-row import outside the product, then the repair pass | Owner go (dev writes) |
 | 076(c) | Re-run the Family check; its fix (076c) is on dev | Owner go |
-| 061 | Census and client guards | None (repo only) |
+| 061 | Guards merged (#3802, 2026-12-06). Left: re-run the census after 036, then close | After 036 |
 | 062 | Docs rewrite, root CLAUDE.md, CHANGELOG (main session; `.claude/` writes) | After 053 and 061 |
 | 090 | Wrap-up: test diet, defer-issues tidy, lessons, portfolio sync, archive, worktree cleanup | Last |
-| 081 follow-up | Agree where New sits on each of the 8 NativeCreate tables from the live screens, after theme r3's import and one Regenerate | Owner walk-through, then a ribbon import go |
+| 081 follow-up | Done 2026-12-06: form New after Refresh on the 8 tables (owner), #3820 merged, imported on dev; Regenerate 2026-12-07 02:58Z, bars to re-read. Command-bar layout now belongs to theme r3 (`decisions.md`) | Re-read after the Regenerate |
 
 Also open, not this project's to finish:
 
@@ -71,13 +71,13 @@ Also open, not this project's to finish:
 
 | ID | Defect | Plan |
 |---|---|---|
-| DI-038 | A private-message refusal carries the title "Record owner unresolved" | Fix (Track B) |
-| DI-058 | External to-do and event creates do not write `sprk_regardingrecordnumber` | Fix (Track B) |
-| DI-060 | The Family push panel does not show per-child email-document link skips | Fix (Track B) |
-| DI-024 | A default displaced by a mapped value is not re-applied when the mapping-source rule removes that value | Fix (Track B) |
+| DI-038 | A private-message refusal carries the title "Record owner unresolved" | **Fixed**: #3795 (2026-12-06) |
+| DI-058 | External to-do and event creates do not write `sprk_regardingrecordnumber` | **Fixed**: #3804 (2026-12-06) |
+| DI-060 | The Family push panel does not show per-child email-document link skips | **Fixed**: #3799 (2026-12-06) |
+| DI-024 | A default displaced by a mapped value is not re-applied when the mapping-source rule removes that value | **Fixed**: #3803 (2026-12-06) |
 | DI-023, DI-031 | A stale line in the write-path doc; comments and the framework doc still describe client mapping | Fix in 062 |
 | DI-028 | `ExternalAccess:CustomerBusinessUnitId` is required and undocumented | Document in 062 |
-| DI-025 | Merge the Direct recipient stamp's participant read into the shared Direct-thread reader | Fix in Track B if small; otherwise next release |
+| DI-025 | Merge the Direct recipient stamp's participant read into the shared Direct-thread reader | Not done in Track B; next release unless picked up in 090 |
 | DI-026 | The Direct-pair thread check passed on dev; it is still to run in each other environment | Provisioning checklist |
 | DI-020 | Inbound mail dedupe can create a duplicate communication | Next release (filed) |
 | DI-021 | Rate card and rule set imports write the SPE pointer in a follow-up update | Next release (filed) |

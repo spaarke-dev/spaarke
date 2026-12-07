@@ -246,7 +246,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2648 |
 | **Class** | K, known limit; accepted by UAC-r2 2026-11-09 |
 | **Failure** | Step 3½ fills an adapter default only where the column is still empty (`RecordCreationService.cs` ~:587). When the mapping-source strip later removes the mapped value, the rebuild keeps only the surviving mapped values (`RecordCreationService.Mapping.cs` ~:513-517), so the displaced default is lost. Concrete case: the Office To Do's Assigned To (the caller's own contact, `OfficeService.cs` ~:2969-2987) ends up empty. Fix: re-run the defaults fill over the stripped columns AND re-run the caller's write checks (AppendTo on a lookup) on what it fills. The seam test `..._IsNotReapplied_KnownLimitK4` pins today's behaviour; flip it when fixed |
-| **Status** | Open |
+| **Status** | Fixed: #3803 (merged 2026-12-06, 883097ea92); issue closed. |
 
 ## DI-025 — Converge the Direct recipient stamp's participant read onto the shared Direct-thread reader
 
@@ -372,7 +372,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3023 |
 | **Class** | Cosmetic (ProblemDetails title). The status, `reasonCode` and detail are correct, and clients branch on `reasonCode`. |
 | **Need** | `ProblemDetailsHelper.RecordOwnerRefused` picks its title from the code: `not_fileable` and `check_unavailable` get their own titles. Add a contract test for each. |
-| **Status** | Filed. Fix with the next BFF change in this area. |
+| **Status** | Fixed: #3795 (merged 2026-12-06, 4fad3de935); issue closed. |
 
 ## DI-039 — The Create Event wizard binds Assigned To by a column-name fragment (found in the 024 live check)
 
@@ -572,7 +572,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3600 |
 | **Class** | Pre-existing, user-visible. ADR-024 asks for five resolver fields; `WriteRegardingResolverFields`, shared by both external creates, writes four. The internal event create writes the number. |
 | **Need** | Read the root's number column with its name, write it in the same POST, add a contract test per root; any backfill needs the owner's go. |
-| **Status** | Filed. Not caused by task 077; out of its scope (the POML names four fields). |
+| **Status** | Fixed: #3804 (merged 2026-12-06, 96b370e6e3); issue closed. |
 
 ## DI-059 — External event create writes an empty regarding name on a failed root read
 
@@ -592,4 +592,4 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3684 |
 | **Class** | Known limit, user-visible. The server returns each per-child skip (`fieldResults[].recordId`, code `field_mapping.email_document_link_not_mapped`) and names the column in `warnings`; the panel reads neither. |
 | **Need** | The panel renders the skips from structured fields with its own fixed text (as `oneTimeRuleColumns`, #2181); optionally an additive structured list on the response. |
-| **Status** | Filed. Server side ships in task 080. |
+| **Status** | Fixed: #3799 (merged 2026-12-06, 6f3aa9d1c7); issue closed. |
