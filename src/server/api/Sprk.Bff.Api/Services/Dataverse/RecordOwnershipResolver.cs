@@ -1380,6 +1380,30 @@ public sealed record RecordReparent
     }
 
     /// <summary>
+    /// Task 158 part 3e: the association status (<c>sprk_associationstatus</c>) <paramref name="fields"/> writes onto a communication,
+    /// as an option value (an <see cref="OptionSetValue"/>, a number, a JSON number or a numeric string); <see langword="null"/>
+    /// when it writes none, clears it, or names no whole number, and for any other table. The reader a generic writer's payload
+    /// passes to <see cref="AssociationStatusSet"/>.
+    /// </summary>
+    public static int? AssociationStatusSetIn<TValue>(string entityLogicalName, IEnumerable<KeyValuePair<string, TValue>> fields)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(entityLogicalName))
+            return null;
+
+        foreach (var (key, value) in fields)
+        {
+            if (string.Equals(key?.Trim(), AssociationStatusColumn, StringComparison.OrdinalIgnoreCase))
+                return OptionValueOf(value);
+        }
+
+        return null;
+    }
+
+    private const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>
     /// Task 158 part 3d: whether the change moves the regarding pair <paramref name="current"/> (the row as read before the change)
     /// holds — writes an id that names another record (or clears a held one), or a type that names another catalog row (or clears
     /// a held one). A pair written as the row holds it moves nothing.

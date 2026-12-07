@@ -1,0 +1,538 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 158 part 3e (owner 2026-12-06, option A) — the three generic writers whose
+//     plain write (no ownership parent moves) used to skip the email-document mirror: the playbook output mapping
+//     (DataverseUpdateHandler), the Update Record node (UpdateRecordActionCore) and the field-mapping push
+//     (FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync). A plain write of an email communication's non-parent regarding
+//     lookup or its association status now runs the mirror's session around it, so the email documents that follow the
+//     communication take its filing; any other write, and any other table, is as before. A switch of the primary through these
+//     writers reaches the re-file (the pair planner adds the lookup C holds), so it is a control here (part 3d's session).
+//
+// The REAL writers, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse, the index queue and the
+// caller's rights are the only doubles, ADR-038 §4).
+
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.FieldMappings;
+using Sprk.Bff.Api.Models.FieldMapping;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.DataMutation.Communication;
+using Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+public sealed class EmailDocumentFilingMirrorGenericWritersTests
+{
+    private static readonly Guid Organization = Guid.Parse("15415415-0000-4000-8000-000000000801");
+    private static readonly Guid MatterType = Guid.Parse("15415415-0000-4000-8000-000000000802");
+    private static readonly Guid ProjectType = Guid.Parse("15415415-0000-4000-8000-000000000803");
+
+    /// <summary>A to-do: a table other than the communication, written the same way.</summary>
+    private static readonly Guid Event = Guid.Parse("15415415-0000-4000-8000-000000000804");
+
+    private static readonly Guid Person = OwnershipDirectory.CallerUserId;
+    private const AccessRights ReadAndAppendTo = AccessRights.Read | AccessRights.AppendTo;
+
+    private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
+
+    /// <summary>The person's own read (MSCRMCallerID) of a moved pair's display: it finds nothing, so the display is cleared.</summary>
+    private static IImpersonatedCommunicationQuery PersonsRead()
+    {
+        var query = new Mock<IImpersonatedCommunicationQuery>();
+        query.Setup(q => q.QueryAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<Dictionary<string, System.Text.Json.JsonElement>>());
+        return query.Object;
+    }
+
+    private readonly EmailFilingMirrorWorld _world = new();
+
+    /// <summary>Every write a path sent through the field-mapping service (table, id, payload).</summary>
+    private readonly List<(string Table, Guid Id, Dictionary<string, object?> Fields)> _writes = new();
+
+    public EmailDocumentFilingMirrorGenericWritersTests()
+    {
+        // The private-message write guard's read (fm task 056) answered from the world: C is an ordinary message.
+        _world.AppOnly.AnsweringTheGuardFrom(q => _world.Directory.Answer(q));
+        _world.AppOnly
+            .Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, CancellationToken _) => Task.FromResult(table switch
+            {
+                "sprk_organization" => "sprk_organizations",
+                "sprk_recordtype_ref" => "sprk_recordtype_refs",
+                _ => table + "s",
+            }));
+        _world.Directory
+            .WithRecord("sprk_organization", Organization, OwnershipDirectory.ChildBu)
+            .WithRecord("sprk_recordtype_ref", MatterType, null,
+                extra: new Dictionary<string, object> { ["sprk_recordlogicalname"] = "sprk_matter" })
+            .WithRecord("sprk_recordtype_ref", ProjectType, null,
+                extra: new Dictionary<string, object> { ["sprk_recordlogicalname"] = "sprk_project" })
+            .WithRecord("sprk_event", Event, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // The communication, its documents, and the three changes of its filing
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    public enum Change
+    {
+        /// <summary>An organization linked (a regarding lookup that is no ownership parent).</summary>
+        Organization,
+
+        /// <summary>The project C already holds made its primary record (the regarding pair alone).</summary>
+        PrimarySwitch,
+
+        /// <summary>A Suggested filing confirmed (the association status set to Resolved).</summary>
+        Resolved,
+    }
+
+    /// <summary>C as each change starts from, and its email documents (each holding what C's filing gave it, or nothing).</summary>
+    private void Given(Change change)
+    {
+        if (change == Change.Resolved)
+        {
+            // C suggested on the old matter alone; a Suggested filing writes no document, so they are filed to nothing.
+            _world.EmailCommunication(
+                ("sprk_regardingmatter", MatterRef(OldMatter)),
+                ("sprk_regardingrecordid", OldMatter.ToString("D")),
+                ("sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", MatterType)),
+                ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+            _world.EmlArchive();
+            _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
+            _world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)));
+            return;
+        }
+
+        // C filed to the old matter (its primary) and the project, confirmed; its documents hold that filing.
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingrecordid", OldMatter.ToString("D")),
+            ("sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", MatterType)));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)), ("sprk_relatedproject", ProjectRef(Project)));
+        _world.Document(Attachment,
+            ("sprk_relatedcommunication", CommunicationRef), EmailAttachmentSource,
+            ("sprk_matter", MatterRef(OldMatter)), ("sprk_relatedproject", ProjectRef(Project)));
+        _world.Document(SavedAttachment,
+            ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
+            ("sprk_matter", MatterRef(OldMatter)), ("sprk_relatedproject", ProjectRef(Project)));
+    }
+
+    /// <summary>What each change leaves on every email document: C's filing as THE shared mapping gives it, and the change's mark.</summary>
+    private void TheDocumentsFollow(Change change)
+    {
+        var targets = EmailDocumentFilingMirror.TargetsOf(_world.CommunicationRow);
+        targets.Should().NotBeNull("C's filing is confirmed after the change");
+        foreach (var document in EmailDocuments)
+        {
+            foreach (var (column, target) in targets!)
+                Held(_world.Row(document), column).Should().Be(target?.Id, $"{column} of {document} holds C's filing");
+
+            switch (change)
+            {
+                case Change.Organization:
+                    Held(_world.Row(document), "sprk_relatedorganization").Should().Be(Organization);
+                    Held(_world.Row(document), "sprk_matter").Should().Be(OldMatter);
+                    break;
+                case Change.PrimarySwitch:
+                    Held(_world.Row(document), "sprk_project").Should().Be(Project, "the direct column follows the new primary");
+                    Held(_world.Row(document), "sprk_matter").Should().BeNull();
+                    Held(_world.Row(document), "sprk_relatedmatter").Should().Be(OldMatter, "the old primary stays related");
+                    break;
+                default:
+                    Held(_world.Row(document), "sprk_matter").Should().Be(OldMatter, "a confirmed filing files the documents");
+                    break;
+            }
+        }
+
+        _world.MarkerWrites.Should().BeEmpty("a finished alignment marks nothing");
+    }
+
+    /// <summary>The change as a generic payload (what a playbook output mapping hands the update handler).</summary>
+    private static Dictionary<string, object?> PayloadOf(Change change) => change switch
+    {
+        Change.Organization => new() { ["sprk_RegardingOrganization@odata.bind"] = $"/sprk_organizations({Organization:D})" },
+        Change.PrimarySwitch => new()
+        {
+            ["sprk_regardingrecordid"] = Project.ToString("D"),
+            ["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({ProjectType:D})",
+        },
+        _ => new() { ["sprk_associationstatus"] = AssociationStatusCodes.Resolved },
+    };
+
+    /// <summary>The field-mapping service every path writes through: the write lands on the world's row (the pair's text id too).</summary>
+    private IFieldMappingDataverseService FieldWrites()
+    {
+        var fields = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
+        fields
+            .Setup(f => f.UpdateExistingRecordFieldsAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object?>, Guid?, CancellationToken>((table, id, payload, _, _) =>
+            {
+                _writes.Add((table, id, new Dictionary<string, object?>(payload)));
+                _world.Directory.ApplyPatch(table, id, payload);
+                var plain = payload
+                    .Where(p => p.Key is "sprk_regardingrecordid" or "sprk_subject")
+                    .ToDictionary(p => p.Key, p => p.Value);
+                if (plain.Count > 0)
+                    _world.Directory.Write(table, id, plain);
+            })
+            .Returns(Task.CompletedTask);
+        return fields.Object;
+    }
+
+    /// <summary>Whether the mirror read C for a session (its read is the only one that asks for the retry marker).</summary>
+    private void NoSessionReadTheCommunication() =>
+        _world.AppOnly.Verify(
+            e => e.RetrieveAsync(
+                "sprk_communication", CommunicationId,
+                It.Is<string[]>(columns => columns.Contains(EmailDocumentFilingMirror.PendingMarkerColumn)),
+                It.IsAny<CancellationToken>()),
+            Times.Never, "no session ran");
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Path 1: the playbook output mapping (DataverseUpdateHandler), as the person the run acts for
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private DataverseUpdateHandler Handler() => new(
+        FieldWrites(), _world.AppOnly.Object, _world.Restamper, _world.Resolver, SecureRootFilingGateFixtures.NothingSecure(),
+        NullLogger<DataverseUpdateHandler>.Instance, _world.Children, shares: _world.RightsOf(ReadAndAppendTo),
+        readAsPerson: PersonsRead(), mirror: _world.NewMirror());
+
+    [Theory]
+    [InlineData(Change.Organization)]
+    [InlineData(Change.Resolved)]
+    public async Task TheUpdateHandler_APlainChangeOfAnEmailsFiling_MovesTheDocumentsThatFollowIt(Change change)
+    {
+        // Must fire: no ownership parent moves, so the write took the plain branch and ran no session before part 3e.
+        Given(change);
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, PayloadOf(change), ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication", "one write of C");
+        TheDocumentsFollow(change);
+        _world.RightsAsked.Should().NotBeEmpty("the person's Read and AppendTo were asked before the write (M5)");
+    }
+
+    [Fact]
+    public async Task Control_TheUpdateHandler_SwitchingThePrimary_ReachesTheReFile_AndMovesTheDocuments()
+    {
+        // Control (passes before and after part 3e): the pair planner (task 045b) adds the lookup C already holds for the record
+        // the pair names, so the switch is a re-bind through ReparentAsync, whose session part 3d runs; never also a plain one.
+        Given(Change.PrimarySwitch);
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, PayloadOf(Change.PrimarySwitch), ConcurrencyMode.None,
+            maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication", "one write of C");
+        TheDocumentsFollow(Change.PrimarySwitch);
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_APlainChangeOfAnEmailsFiling_ByAPersonWithoutAppendTo_IsNotFound_AndWritesNothing()
+    {
+        // Must fire (M5): the person may not file under the organization, so nothing is written, C included.
+        Given(Change.Organization);
+        var handler = new DataverseUpdateHandler(
+            FieldWrites(), _world.AppOnly.Object, _world.Restamper, _world.Resolver, SecureRootFilingGateFixtures.NothingSecure(),
+            NullLogger<DataverseUpdateHandler>.Instance, _world.Children, shares: _world.RightsOf(ReadAndAppendTo, Organization),
+            readAsPerson: PersonsRead(), mirror: _world.NewMirror());
+
+        var act = () => handler.UpdateAsync("sprk_communication", CommunicationId, PayloadOf(Change.Organization), ConcurrencyMode.None,
+            maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        _writes.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_WithNoPerson_FollowsTheNoPersonRule_AndMovesTheDocumentsFiledExactlyToC()
+    {
+        // A system run (app identity): the mirror's no-person rule (NoPersonScope) vouches for the documents filed to exactly C's
+        // records before the write, so they follow the organization; no right is asked of anyone.
+        Given(Change.Organization);
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, PayloadOf(Change.Organization), ConcurrencyMode.None,
+            maxRetries: 1, CancellationToken.None);
+
+        TheDocumentsFollow(Change.Organization);
+        _world.RightsAsked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_AWriteOfAnUnrelatedColumn_RunsNoSession()
+    {
+        Given(Change.Organization);
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, new() { ["sprk_subject"] = "Renamed" }, ConcurrencyMode.None,
+            maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle();
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_AnotherTable_IsUnchanged()
+    {
+        Given(Change.Organization);
+
+        await Handler().UpdateAsync("sprk_event", Event,
+            new() { ["sprk_associationstatus"] = AssociationStatusCodes.Resolved, ["sprk_regardingrecordid"] = Project.ToString("D") },
+            ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_event");
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Path 2: the Update Record node (UpdateRecordActionCore), as the person the run acts for
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private UpdateRecordActionCore UpdateRecordCore(Guid[]? denied = null) => new(
+        FieldWrites(),
+        new ServiceCollection()
+            .AddSingleton(_world.Restamper)
+            .AddSingleton<IRecordOwnershipResolver>(_world.Resolver)
+            .AddSingleton(_world.AppOnly.Object)
+            .AddSingleton(_world.RightsOf(ReadAndAppendTo, denied ?? []))
+            .AddSingleton(PersonsRead())
+            .AddScoped(_ => _world.NewMirror())
+            .BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>(),
+        NullLogger.Instance);
+
+    private static UpdateRecordActionInput InputOf(Change change, Guid? person = null) => change switch
+    {
+        Change.Organization => new("sprk_communication", CommunicationId, FieldMappings: null, LegacyFields: null,
+            Lookups: [new RenderedLookup("sprk_RegardingOrganization", "sprk_organization", Organization.ToString("D"))],
+            ImpersonateSystemUserId: person),
+        Change.PrimarySwitch => new("sprk_communication", CommunicationId, FieldMappings: null,
+            LegacyFields: new Dictionary<string, string?> { ["sprk_regardingrecordid"] = Project.ToString("D") },
+            Lookups: [new RenderedLookup("sprk_RegardingRecordType", "sprk_recordtype_ref", ProjectType.ToString("D"))],
+            ImpersonateSystemUserId: person),
+        _ => new("sprk_communication", CommunicationId, FieldMappings: null,
+            LegacyFields: new Dictionary<string, string?>
+            {
+                ["sprk_associationstatus"] = AssociationStatusCodes.Resolved.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            },
+            Lookups: null, ImpersonateSystemUserId: person),
+    };
+
+    [Theory]
+    [InlineData(Change.Organization)]
+    [InlineData(Change.Resolved)]
+    public async Task TheUpdateRecordNode_APlainChangeOfAnEmailsFiling_MovesTheDocumentsThatFollowIt(Change change)
+    {
+        // Must fire: no ownership parent moves, so the PATCH took the plain branch and ran no session before part 3e.
+        Given(change);
+
+        await UpdateRecordCore().UpdateAsync(InputOf(change, Person), CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(change);
+        _world.RightsAsked.Should().NotBeEmpty("the person's Read and AppendTo were asked before the write (M5)");
+    }
+
+    [Fact]
+    public async Task Control_TheUpdateRecordNode_SwitchingThePrimary_ReachesTheReFile_AndMovesTheDocuments()
+    {
+        // Control (passes before and after part 3e): as the update handler's, the pair planner makes the switch a re-bind.
+        Given(Change.PrimarySwitch);
+
+        await UpdateRecordCore().UpdateAsync(InputOf(Change.PrimarySwitch, Person), CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheDocumentsFollow(Change.PrimarySwitch);
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_APlainChangeOfAnEmailsFiling_ByAPersonWithoutAppendTo_IsNotFound_AndWritesNothing()
+    {
+        Given(Change.Organization);
+
+        var act = () => UpdateRecordCore(denied: [Organization]).UpdateAsync(InputOf(Change.Organization, Person), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        _writes.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_WithNoPerson_FollowsTheNoPersonRule_AndMovesTheDocumentsFiledExactlyToC()
+    {
+        Given(Change.Organization);
+
+        await UpdateRecordCore().UpdateAsync(InputOf(Change.Organization), CancellationToken.None);
+
+        TheDocumentsFollow(Change.Organization);
+        _world.RightsAsked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_AWriteOfAnUnrelatedColumn_RunsNoSession()
+    {
+        Given(Change.Organization);
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_subject"] = "Renamed" }, Lookups: null,
+                ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle();
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_AnotherTable_IsUnchanged()
+    {
+        Given(Change.Organization);
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_event", Event, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?>
+                {
+                    ["sprk_associationstatus"] = AssociationStatusCodes.Resolved.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["sprk_regardingrecordid"] = Project.ToString("D"),
+                },
+                Lookups: null, ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_event");
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Path 3: the field-mapping push (FieldMappingEndpoints), as its caller
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>One push of <paramref name="rule"/> from <paramref name="sourceValue"/> onto <paramref name="table"/>'s row
+    /// <paramref name="childId"/>, as the world's caller; the share service answers Read and AppendTo but none on
+    /// <paramref name="denied"/>.</summary>
+    private Task<(int Updated, int Failed, int Skipped, Sprk.Bff.Api.Api.FieldMappings.Dtos.PushFieldMappingsError[] Errors,
+        Sprk.Bff.Api.Api.FieldMappings.Dtos.FieldMappingResultDto[] FieldResults)> PushAsync(
+        FieldMappingRuleDto rule, object sourceValue, LookupBindPlan? plan = null, string table = "sprk_communication",
+        Guid? childId = null, params Guid[] denied)
+    {
+        var plans = new Dictionary<FieldMappingRuleDto, LookupBindPlan>(ReferenceEqualityComparer.Instance);
+        if (plan is not null)
+            plans[rule] = plan;
+        var scopes = new ServiceCollection()
+            .AddSingleton<IRecordOwnershipResolver>(_world.Resolver)
+            .AddSingleton(_world.Children)
+            .AddSingleton(_world.RightsOf(ReadAndAppendTo, denied))
+            .AddScoped(_ => _world.NewMirror())
+            .BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>();
+
+        return FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
+            PermissivePushSourceGate.AllowingEveryChild(), FieldWrites(), _world.Restamper,
+            [rule], new Dictionary<string, object?> { [rule.SourceField] = sourceValue },
+            table, [childId ?? CommunicationId], Person, NullLogger.Instance, CancellationToken.None,
+            scopes, rootFiling: null, lookupBinds: plans, appOnlyEntities: _world.AppOnly.Object, callerQuery: PersonsRead());
+    }
+
+    private static FieldMappingRuleDto Rule(string source, string target, string type) => new()
+    {
+        SourceField = source,
+        TargetField = target,
+        SourceFieldType = type,
+        TargetFieldType = type,
+        Priority = 1,
+    };
+
+    private Task<(int Updated, int Failed, int Skipped, Sprk.Bff.Api.Api.FieldMappings.Dtos.PushFieldMappingsError[] Errors,
+        Sprk.Bff.Api.Api.FieldMappings.Dtos.FieldMappingResultDto[] FieldResults)> PushAsync(Change change, params Guid[] denied) =>
+        change switch
+        {
+            Change.Organization => PushAsync(
+                Rule("sprk_organizationsource", "sprk_regardingorganization", "Lookup"), Organization,
+                new LookupBindPlan("sprk_RegardingOrganization@odata.bind", $"/sprk_organizations({Organization:D})", null),
+                denied: denied),
+            _ => PushAsync(Rule("sprk_statussource", "sprk_associationstatus", "OptionSet"), AssociationStatusCodes.Resolved,
+                denied: denied),
+        };
+
+    // The regarding pair is never a push's target (a rule aimed at it is skipped: "set by the caller, never by a field-mapping
+    // rule"), so a push switches no primary; its plain changes of C's filing are a non-parent lookup and the status.
+    [Theory]
+    [InlineData(Change.Organization)]
+    [InlineData(Change.Resolved)]
+    public async Task TheFieldMappingPush_APlainChangeOfAnEmailsFiling_MovesTheDocumentsThatFollowIt(Change change)
+    {
+        Given(change);
+
+        var push = await PushAsync(change);
+
+        push.Failed.Should().Be(0, string.Join("; ", push.Errors.Select(e => e.Error)));
+        push.Updated.Should().Be(1);
+        TheDocumentsFollow(change);
+        _world.RightsAsked.Should().NotBeEmpty("the caller's Read and AppendTo were asked before the write (M5)");
+    }
+
+    [Fact]
+    public async Task TheFieldMappingPush_APlainChangeOfAnEmailsFiling_ByACallerWithoutAppendTo_FailsThatChildAsNotFound_AndWritesNothing()
+    {
+        Given(Change.Organization);
+
+        var push = await PushAsync(Change.Organization, Organization);
+
+        push.Updated.Should().Be(0);
+        push.Failed.Should().Be(1);
+        push.Errors.Should().ContainSingle().Which.Error.Should().Contain(RecordOwnerRefusal.RecordMissing.ToString())
+            .And.NotContain(Organization.ToString());
+        _writes.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheFieldMappingPush_AWriteOfAnUnrelatedColumn_RunsNoSession()
+    {
+        Given(Change.Organization);
+
+        var push = await PushAsync(Rule("sprk_subjectsource", "sprk_subject", "Text"), "Renamed");
+
+        push.Updated.Should().Be(1, string.Join("; ", push.Errors.Select(e => e.Error)));
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheFieldMappingPush_AnotherTable_IsUnchanged()
+    {
+        Given(Change.Organization);
+
+        var push = await PushAsync(
+            Rule("sprk_statussource", "sprk_associationstatus", "OptionSet"), AssociationStatusCodes.Resolved,
+            table: "sprk_event", childId: Event);
+
+        push.Updated.Should().Be(1, string.Join("; ", push.Errors.Select(e => e.Error)));
+        _writes.Should().ContainSingle(w => w.Table == "sprk_event");
+        NoSessionReadTheCommunication();
+        _world.RightsAsked.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+}

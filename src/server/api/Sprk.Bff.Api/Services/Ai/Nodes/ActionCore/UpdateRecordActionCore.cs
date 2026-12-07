@@ -419,9 +419,57 @@ internal sealed class UpdateRecordActionCore
         var refiled = false;
         RecordOwnerResolution? refiledBy = null;
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller = null;
+        RecordOwnerResolution? plainFiling = null;
         if (parentChanges.Count == 0)
         {
-            await Patch(cancellationToken);
+            // Task 158 part 3e (owner 2026-12-06, option A): a write of a communication's filing that moves no parent — a regarding
+            // lookup that is no ownership parent, the regarding pair, or the association status — runs the email-document mirror's
+            // session around it, with the person this update runs AS (none for a system run: the mirror's no-person rule). The
+            // mirror is Scoped and this core's constructor is frozen (task 031), so it comes from a scope; a host without it
+            // writes alone, as every plain writer does.
+            var regardingLinks = RecordReparent.RegardingLinksSetIn(input.EntityLogicalName, updatePayload);
+            var status = RecordReparent.AssociationStatusSetIn(input.EntityLogicalName, updatePayload);
+            var pair = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload);
+            using var mirrorScope = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(input.EntityLogicalName)
+                                    && (regardingLinks.Count > 0 || status is not null || pair.SetsEither)
+                ? _scopeFactory.CreateScope()
+                : null;
+            if (mirrorScope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is { } mirror)
+            {
+                plainFiling = await mirror.AroundPlainWriteAsync(
+                    new RecordReparent
+                    {
+                        EntityLogicalName = input.EntityLogicalName,
+                        RecordId = input.RecordId,
+                        ParentChanges = parentChanges,
+                        RegardingLinksSet = regardingLinks,
+                        AssociationStatusSet = status,
+                        RegardingPairWritten = pair,
+                        SecureExitCaller = input.ImpersonateSystemUserId is { } person
+                            ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
+                                person, mirrorScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>())
+                            : null,
+                    },
+                    current: null,
+                    async token =>
+                    {
+                        await Patch(token).ConfigureAwait(false);
+                        return true;
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (plainFiling.IsRefused)
+                {
+                    // As the re-file below answers the mirror's refusal: nothing was written.
+                    throw plainFiling.MirrorTargetUnavailable
+                        ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                            input.EntityLogicalName, input.ImpersonateSystemUserId, refersToOtherRecord: true)
+                        : new RecordOwnerUnresolvedException(input.EntityLogicalName, plainFiling);
+                }
+            }
+            else
+            {
+                await Patch(cancellationToken);
+            }
         }
         else
         {
@@ -509,7 +557,7 @@ internal sealed class UpdateRecordActionCore
         // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
         // re-filed with it fails the node AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
         // refusal contract its callers already report (a stable code and a fixed sentence that names no record).
-        if (refiledBy?.DocumentFilingUnfinished == true)
+        if (refiledBy?.DocumentFilingUnfinished == true || plainFiling?.DocumentFilingUnfinished == true)
         {
             throw new RecordOwnerUnresolvedException(
                 input.EntityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
