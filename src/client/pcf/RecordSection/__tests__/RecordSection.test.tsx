@@ -648,25 +648,43 @@ describe('refresh', () => {
     expect(grid.removeOnLoad).toHaveBeenCalledWith(grid.handlers[0]);
   });
 
-  it('a lazily loaded subgrid: its first load is the baseline, not a change', async () => {
+  it('the first row added to an empty subgrid refreshes the figures', async () => {
     jest.useFakeTimers();
     mockAuthenticatedFetch.mockResolvedValue({ ok: true, status: 204 });
-    subgrids.subgrid_lines = { count: 0, handlers: [], removeOnLoad: jest.fn() }; // not loaded yet
+    subgrids.subgrid_lines = { count: 0, handlers: [], removeOnLoad: jest.fn() }; // empty matter
     renderHost({ ...REFRESH, refreshOnSubgrids: 'subgrid_lines' });
     await act(async () => {
       await Promise.resolve();
     });
     const grid = subgrids.subgrid_lines;
 
-    grid.count = 5; // first load on form open
+    grid.count = 1; // the first invoice is added
     act(() => grid.handlers[0]());
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockAuthenticatedFetch).toHaveBeenCalledTimes(1));
+  });
+
+  it('an already loaded subgrid: the first user change refreshes, a reload with the same count does not', async () => {
+    jest.useFakeTimers();
+    mockAuthenticatedFetch.mockResolvedValue({ ok: true, status: 204 });
+    subgrids.subgrid_lines = { count: 5, handlers: [], removeOnLoad: jest.fn() }; // loaded before the watch attached
+    renderHost({ ...REFRESH, refreshOnSubgrids: 'subgrid_lines' });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const grid = subgrids.subgrid_lines;
+
+    act(() => grid.handlers[0]()); // a reload with the same count
     await act(async () => {
       jest.advanceTimersByTime(2500);
       await flushMicrotasks();
     });
     expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
 
-    grid.count = 6; // a real change
+    grid.count = 6; // the user adds a row
     act(() => grid.handlers[0]());
     await act(async () => {
       jest.advanceTimersByTime(2000);

@@ -330,10 +330,14 @@ export function useSectionRefresh(options: IUseSectionRefreshOptions): ISectionR
         }
         return;
       }
-      // The baseline is the FIRST count seen in a load event, not the count at
-      // attach time: a lazily loaded subgrid reports 0 until it loads, and its
-      // first load is not a change.
-      let lastCount: number | undefined;
+      // The baseline is the count at attach time, as the replaced form script
+      // did. Known limit: a lazily loaded subgrid reads 0 until it loads, so its
+      // first load with rows triggers one recalculation (harmless: it writes
+      // the same figures). Taking the baseline from the first load event
+      // instead would swallow a real change, such as the first invoice added to
+      // an empty matter. Only an unreadable count (-1) defers the baseline.
+      const initial = readRowCount(subgrid);
+      let lastCount: number | undefined = initial < 0 ? undefined : initial;
       const onLoad = (): void => {
         const count = readRowCount(subgrid);
         if (count < 0) return;
