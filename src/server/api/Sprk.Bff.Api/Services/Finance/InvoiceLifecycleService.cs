@@ -590,7 +590,15 @@ public sealed class InvoiceLifecycleService : IInvoiceLifecycleService
             // today; a future one calls this while it holds its own locks, so it may prefer to refresh after releasing them, as approve does.
             if (current == InvoiceLifecycleStatus.Approved && target == InvoiceLifecycleStatus.Cancelled && RefreshInvoiceParents is { } refresh)
             {
-                await refresh(invoiceId, CancellationToken.None).ConfigureAwait(false);
+                // Guarded here too (ontology-r1 N1): best effort holds at this boundary whatever the delegate does.
+                try
+                {
+                    await refresh(invoiceId, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning("Invoice {InvoiceId}: its parents' finance rollup was not refreshed after the cancel ({ExceptionType})", invoiceId, ex.GetType().Name);
+                }
             }
 
             return InvoiceTransitionResult.Moved(current, target);

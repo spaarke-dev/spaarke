@@ -657,7 +657,15 @@ public sealed class InvoiceApprovalService
         // still act on) the answer above, e.g. its adjustment notice; the Dataverse client's own timeouts bound the call.
         if (result.Outcome is ApprovalOutcome.Approved or ApprovalOutcome.Incomplete)
         {
-            await _refreshParents(invoiceId, CancellationToken.None).ConfigureAwait(false);
+            // Guarded here too (ontology-r1 N1): the refresh is a delegate, so best effort must hold at this boundary whatever it does.
+            try
+            {
+                await _refreshParents(invoiceId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Approve of invoice {InvoiceId}: its parents' finance rollup was not refreshed ({ExceptionType})", invoiceId, ex.GetType().Name);
+            }
         }
 
         return result;

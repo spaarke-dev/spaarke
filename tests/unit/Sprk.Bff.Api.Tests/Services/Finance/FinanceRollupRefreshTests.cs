@@ -61,6 +61,20 @@ public sealed class FinanceRollupRefreshTests
         tokenAtRefresh.CanBeCanceled.Should().BeFalse("the verb has committed: a client leaving now must not turn the Approved answer into an exception");
     }
 
+    [Fact(DisplayName = "199 (ontology-r1 N1): a refresh delegate that throws still leaves the committed approve Approved, with a Warning carrying ids and the type only")]
+    public async Task Approve_RefreshDelegateThrows_StillApproved()
+    {
+        var w = new ApprovalWorld();
+        w.AddLine(InvoiceLineStatus.Accepted, approved: 100m);
+        w.RefreshParents = (_, _) => throw new InvalidOperationException("spend 1234.56");
+
+        var result = await w.ApproveAs(AliceUser);
+
+        result.Outcome.Should().Be(ApprovalOutcome.Approved);
+        w.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(w.InvoiceId.ToString()) && e.Message.Contains(nameof(InvalidOperationException)));
+        w.Log.Entries.Should().NotContain(e => e.Message.Contains("1234.56"));
+    }
+
     [Fact(DisplayName = "199: a repeat approve of an approved invoice (AlreadyApproved) refreshes nothing more")]
     public async Task Approve_AlreadyApproved_RefreshesNothingMore()
     {
@@ -279,6 +293,25 @@ public sealed class FinanceRollupRefreshTests
         (await service.TransitionAsync(InvoiceId, to)).Outcome.Should().Be(InvoiceTransitionOutcome.Transitioned);
 
         order.Should().Equal("status write");
+    }
+
+    [Fact(DisplayName = "199 (ontology-r1 N1): a refresh delegate that throws still leaves the committed Approved to Cancelled move Transitioned, with a Warning")]
+    public async Task Lifecycle_RefreshThrows_MoveStillTransitioned()
+    {
+        var log = new ApprovalListLogger<InvoiceLifecycleService>();
+        var records = new Mock<IFieldMappingDataverseService>();
+        records.Setup(r => r.RetrieveRecordFieldsAsync("sprk_invoice", InvoiceId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Row(InvoiceLifecycleStatus.Approved));
+        var throwing = new InvoiceLifecycleService(records.Object, log)
+        {
+            ReviewDetailProbe = ReviewDetailColumnProbe.Fixed(present: true),
+            RefreshInvoiceParents = (_, _) => throw new InvalidOperationException("spend 1234.56"),
+        };
+
+        (await throwing.TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Cancelled)).Outcome.Should().Be(InvoiceTransitionOutcome.Transitioned);
+
+        var warning = log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
+        warning.Should().Contain(InvoiceId.ToString()).And.Contain(nameof(InvalidOperationException)).And.NotContain("1234.56");
     }
 
     [Fact(DisplayName = "199: a refused Approved to Cancelled (already Cancelled) writes nothing and refreshes nothing")]
