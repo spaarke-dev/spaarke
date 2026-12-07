@@ -1,6 +1,7 @@
-# Spaarke IP Module R1 — Design (v0.1, initial draft for review)
+# Spaarke IP Module R1 — Design (v0.1.1, record shape decided)
 
-> **Status**: Draft for owner review, 2026-12-07. Next: owner decides the record architecture (D-IP-01) and the other bold items in §14, then `/design-to-spec`.
+> **Status**: Draft for owner review, 2026-12-07. **D-IP-01 decided: one `sprk_ipright` table with a type** (owner, 2026-12-07). Next: owner review of the remaining bold items in §14, then `/design-to-spec`.
+> **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4).
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -104,9 +105,9 @@ Law firms often bill per application, so a right has an **optional lookup to a m
   It worked, but every cross-cutting feature was built several times, and Spaarke's typed-lookup regarding pattern (ADR-024) would make that tripling more expensive than it was with Dynamics' native regarding.
 - **Spaarke's platform multiplies the cost of B.** Each new parent type needs a lookup on every child table, a `sprk_RecordType_Ref` row, resolver wiring, a core-record entry pinned in C# and TypeScript, a Console registration and a create wizard `[Code]`. With B that is three of everything; with A it is one.
 
-### 4.4 Recommendation `[Judgment]`
+### 4.4 Decision: shape A (D-IP-01, owner, 2026-12-07)
 
-**Shape A: one `sprk_ipright` table per country, with a formal family and a typed link table. Users get "separately" through the experience, and "together" comes from the data.**
+**Shape A: one `sprk_ipright` table per country, with a formal family and a typed link table. Users get "separately" through the experience, and "together" comes from the data.** The owner chose this over the earlier lean to separate tables, on the reasons below. The reversal conditions stay recorded so Phase 0 can check them with design partners.
 
 How "managed separately" is delivered on one table:
 - **Separate app areas and navigation**: Patents, Trademarks, Designs (and an "All IP" area for portfolio managers), each with its own views, dashboards and create entry points.
@@ -119,7 +120,7 @@ What would change the recommendation (any one is enough):
 2. Type-specific columns growing beyond ~100 per type. Then shape C.
 3. A design partner whose trademark practice needs per-class records as first-class cases.
 
-**This is the most expensive decision in the module to reverse once customers have data.** It needs the owner's explicit choice, recorded with its reasons (D-IP-01).
+**This is the most expensive decision in the module to reverse once customers have data**, which is why it was taken explicitly. Phase 0 still checks the column inventory (width) and asks design partners about per-type table isolation before any schema ships.
 
 ---
 
@@ -384,7 +385,7 @@ A renewal has money, a decision with an approver, an exchange with an outside pa
 
 | Phase | Scope |
 |---|---|
-| **0 — Decide and prove** | D-IP-01 decision. Column inventory by type from Helios (`hip_patent` 319 / `hip_trademark` 203 / `hip_design` 167) mapped onto the chosen shape, to test the width estimate. A Dataverse spike: hierarchy queries, alternate keys on normalised numbers, regarding wiring for one new core type, one Console section with per-type forms. Fact contract agreed with the rules engine. Office reference data plan |
+| **0 — Prove** | Column inventory by type from Helios (`hip_patent` 319 / `hip_trademark` 203 / `hip_design` 167) mapped onto the chosen shape, to test the width estimate. A Dataverse spike: hierarchy queries, alternate keys on normalised numbers, regarding wiring for one new core type, one Console section with per-type forms. Fact contract agreed with the rules engine. Office reference data plan |
 | **1 — Patents end to end** | Family, right, links, party roles, office data; create family + first right; PCT / Paris / continuation / divisional children through the wizard; docket via the rules engine (US first, matching its Phase 1); documents and email regarding; security and ethical walls |
 | **2 — Trademarks and designs** | Trademark classes, Madrid IR and designations; design items, Hague IR and designations, EU multi-design filings |
 | **3 — Renewals** | `sprk_iprenewal`, pipeline, pay/abandon decisions, provider-managed scope |
@@ -398,7 +399,7 @@ Phases 2–4 may overlap; 1 is the gate because it fixes the shape.
 
 | ID | Decision | Recommendation |
 |---|---|---|
-| **D-IP-01** | Record shape: one IP right table, separate tables per type, or core + extension | **One `sprk_ipright` table per office with a type**, plus family, link and child tables; "separately" delivered through app areas, forms, views and access (§4.4). Reverse to separate tables only if table-privilege separation between types is a hard requirement |
+| D-IP-01 | Record shape | **Decided (owner, 2026-12-07): one `sprk_ipright` table per office with a type**, plus family, link and child tables; "separately" delivered through app areas, forms, views and access (§4.4) |
 | **D-IP-02** | IP as a matter type | **No.** Rights and families are their own core records with an optional matter link (§4.1) |
 | **D-IP-03** | Family for every type, always present | **Yes**, including one-member families (§5.2) |
 | **D-IP-04** | Annuities and renewals | **One `sprk_iprenewal` table for all types**, next 1–2 periods stored, dates also in the docket, pay/abandon as a Decision (§9) |

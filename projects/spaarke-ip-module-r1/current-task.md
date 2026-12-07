@@ -15,7 +15,7 @@ Design phase: `design.md` v0.1 under owner review. No spec, no tasks. Sibling pr
 
 ## Open owner questions (design.md §14, bold before /design-to-spec)
 
-- **D-IP-01** record shape (recommend one `sprk_ipright` table + family + link table; owner leaned to separate tables). The most expensive decision to reverse.
+- D-IP-01 **decided 2026-12-07: one `sprk_ipright` table with a type** (+ family, link, class, design item, renewal tables). Phase 0 still checks width and per-type isolation needs.
 - D-IP-02 not a matter type; D-IP-03 family always; D-IP-04 one renewal table; D-IP-05 family as access anchor; D-IP-06 IP-only vs platform party-role table.
 
 ## Key facts not to re-derive
@@ -28,4 +28,4 @@ Design phase: `design.md` v0.1 under owner review. No spec, no tasks. Sibling pr
 
 ## Next action
 
-Owner review of D-IP-01 and the bold §14 items; then Phase 0 (Helios column inventory onto the chosen shape, Dataverse spike).
+Owner review of the bold §14 items (D-IP-02..06); then `/design-to-spec` and Phase 0 (Helios column inventory onto the chosen shape, Dataverse spike).
