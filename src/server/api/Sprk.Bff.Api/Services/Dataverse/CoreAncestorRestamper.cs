@@ -186,6 +186,13 @@ public sealed class CoreAncestorRestamper
     /// that path fences off, so the resolver's document decision needs its own pass-through; Cost of doing nothing — the
     /// record-creation service holds only this restamper, so a document filed under a Restricted parent could not be
     /// Restricted in its create.</remarks>
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 4a: the resolver this restamper passes through to, for the email-document create
+    /// helper (<c>EmailDocumentFilingMirror.CreateFiling</c>), which asks the same new-document decision and column probe the
+    /// unified create asks, from the mirror (which holds only this restamper).
+    /// </summary>
+    internal CoreAncestorResolver Resolver => _coreAncestors;
+
     internal Task<CoreAncestorResolver.NewDocumentAccessPermission> DecideNewDocumentAccessPermissionAsync(
         string entityLogicalName, IReadOnlyDictionary<string, object> fields, int? own, CancellationToken ct = default) =>
         _coreAncestors.DecideNewDocumentAccessPermissionAsync(entityLogicalName, fields, own, ct);

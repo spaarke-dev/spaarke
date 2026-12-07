@@ -1,0 +1,283 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/RecordOwnership/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 158 round 4a — uac-r2's create-path conditions 1-7 and their follow-up rulings
+//     (Q1 option A, limits 1-6; Q2): THE create-time helper (EmailDocumentFilingMirror.CreateFiling) every email-document create
+//     path calls files a Resolved email's document in its create with the REAL resolver's owner for the document and the REAL
+//     new-document Access Permission decision; when it cannot decide, the document is created unfiled and an "unfiled at
+//     create" entry is put in C's marker, which ONLY the marked retry honours — once.
+//
+// The REAL resolver, mirror, restamper and reconciler over EmailFilingMirrorWorld (Dataverse, the index queue and the caller's
+// rights are the only doubles, ADR-038 §4). A test that needs an undecidable owner uses the resolver double for the create alone.
+
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.Auth.Finance;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+public sealed class EmailDocumentFilingCreatePathTests
+{
+    private static readonly Guid NewAttachment = Guid.Parse("15415415-0000-4000-8000-0000000004a1");
+    private static readonly Guid OtherAttachment = Guid.Parse("15415415-0000-4000-8000-0000000004a2");
+
+    private static EntityReference CommunicationRef => new("sprk_communication", CommunicationId);
+
+    /// <summary>C filed to <see cref="OldMatter"/> (its primary) and <see cref="Project"/>, Resolved unless <paramref name="status"/>
+    /// says otherwise; the records hold a Standard Access Permission.</summary>
+    private static EmailFilingMirrorWorld World(int status = AssociationStatusCodes.Resolved, Guid? matter = null)
+    {
+        var world = new EmailFilingMirrorWorld();
+        var primary = matter ?? OldMatter;
+        world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(primary)),
+            ("sprk_regardingproject", ProjectRef(Project)),
+            ("sprk_regardingrecordid", primary.ToString()),
+            ("sprk_associationstatus", new OptionSetValue(status)));
+        world.Stamps
+            .Add("sprk_matter", OldMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", NewMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_matter", SecureMatter, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(Standard)))
+            .Add("sprk_project", OtherProject, ("sprk_accesspermission", new OptionSetValue(Standard)));
+        return world;
+    }
+
+    /// <summary>An attachment document as a create path builds it: linked to C, Email Attachment, no filing.</summary>
+    private static Entity NewAttachmentRow() => new("sprk_document")
+    {
+        ["sprk_relatedcommunication"] = CommunicationRef,
+        ["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment),
+        ["sprk_filename"] = "exhibit.pdf",
+    };
+
+    /// <summary>The create call: the row lands in the world under <paramref name="id"/>; every create is recorded.</summary>
+    private static Func<Entity, CancellationToken, Task<Guid>> CreateIn(EmailFilingMirrorWorld world, Guid id, List<Entity> creates) =>
+        (row, _) =>
+        {
+            creates.Add(row);
+            world.Document(id, row.Attributes.Where(a => a.Value is not null && a.Key != "ownerid").Select(a => (a.Key, a.Value!)).ToArray());
+            if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner)
+                world.Directory.Update("sprk_document", id, new Dictionary<string, object> { ["ownerid"] = owner });
+            return Task.FromResult(id);
+        };
+
+    /// <summary>The helper with an owner that is never decided (a refusal): condition 5.</summary>
+    private static EmailDocumentFilingMirror.CreateFiling UndecidableOwner(EmailFilingMirrorWorld world, ILogger logger) =>
+        new(new RecordOwnershipResolverDouble { TeamId = null }, world.Restamper.Resolver, world.AppOnly.Object, logger);
+
+    private static EmailDocumentFilingPendingMarker.ParsedMarker StoredMarker(EmailFilingMirrorWorld world) =>
+        EmailDocumentFilingPendingMarker.Parse(world.CommunicationRow.GetAttributeValue<string>(Marker));
+
+    /// <summary>Creates <paramref name="id"/> unfiled under C through condition 5 (its entry written by the helper alone).</summary>
+    private static async Task CreateUnfiledAsync(EmailFilingMirrorWorld world, Guid id)
+    {
+        var result = await UndecidableOwner(world, world.MirrorLog)
+            .CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, id, []), CancellationToken.None);
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Conditions 1-4: a Resolved C's document is created filed exactly like C, in the one create
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task MustFire_AResolvedEmailsDocument_IsCreatedFiledLikeIt_OwnedInItsUnit_InOneCreate()
+    {
+        var world = World();
+        var creates = new List<Entity>();
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(
+            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        var created = creates.Should().ContainSingle("one create").Subject;
+        Held(created, "sprk_matter").Should().Be(OldMatter, "C's primary, in the direct lookup (option A)");
+        Held(created, "sprk_relatedproject").Should().Be(Project, "C's other record, in its related column");
+        var expected = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
+        expected.IsOwned.Should().BeTrue();
+        Held(created, "ownerid").Should().Be(expected.OwningTeamId, "the resolver's answer for the DOCUMENT (Q2)");
+        Held(created, "ownerid").Should().Be(Held(world.CommunicationRow, "ownerid"), "so it lands in C's unit");
+        created.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value.Should().Be(Standard, "decided in the create");
+        world.DocumentWrites.Should().BeEmpty("no write after the create");
+        world.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Idempotence_AMirrorPassAndABackfillPass_OverTheCreatedDocument_PlanNothing()
+    {
+        var world = World();
+        await world.NewMirror().AtCreate.CreateAsync(
+            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, []), CancellationToken.None);
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        EmailDocumentFilingMirror.Aligned(world.Row(NewAttachment), EmailDocumentFilingMirror.TargetsOf(world.CommunicationRow)!)
+            .Should().BeTrue("the mirror's plan for it is empty");
+        var backfill = await world.NewMirror().BackfillAsync(CommunicationId, apply: false, CancellationToken.None);
+        (backfill.WouldFill + backfill.WouldReshape + backfill.Filled + backfill.Reshaped).Should().Be(0);
+        backfill.LeftEqual.Should().Be(1, "the backfill plans 0 changes: it already holds C's filing");
+        var reparent = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
+        reparent.OwningTeamId.Should().Be(Held(world.Row(NewAttachment), "ownerid"), "a re-file asks the same question: same owner");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version);
+        world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ASecureEmail_ItsDocumentIsCreatedOwnedByTheSecureTeam()
+    {
+        var world = World(matter: SecureMatter);
+        var creates = new List<Entity>();
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(
+            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        Held(creates.Single(), "sprk_matter").Should().Be(SecureMatter);
+        var expected = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
+        expected.IsSecureOwner.Should().BeTrue("secure-if-any: the Secure Record Owners team");
+        Held(creates.Single(), "ownerid").Should().Be(expected.OwningTeamId);
+    }
+
+    [Theory]
+    [InlineData(AssociationStatusCodes.Suggested)]
+    [InlineData(AssociationStatusCodes.PendingReview)]
+    public async Task MustNotFire_AnUnresolvedEmailsDocument_IsCreatedAsToday_AndNothingIsMarked(int status)
+    {
+        var world = World(status);
+        var creates = new List<Entity>();
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(
+            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed);
+        creates.Single().Attributes.Keys.Should().BeEquivalentTo(NewAttachmentRow().Attributes.Keys, "nothing is written");
+        world.MarkerWrites.Should().BeEmpty();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Condition 5 and the Q1 amendment (limits 1-6)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Fact]
+    public async Task Condition5_AnUndecidableOwner_CreatesItUnfiled_MarksC_AndLogsAnErrorWithIdsAndAReasonCode()
+    {
+        var world = World();
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        var creates = new List<Entity>();
+
+        var result = await UndecidableOwner(world, log).CreateAsync(
+            NewAttachmentRow(), CommunicationId, null, null, CreateIn(world, NewAttachment, creates), CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        result.ReasonCode.Should().Be(EmailDocumentFilingMirror.CreateFiling.OwnerRefused);
+        creates.Single().Attributes.Keys.Should().BeEquivalentTo(NewAttachmentRow().Attributes.Keys, "created unfiled, as before");
+        var marker = StoredMarker(world);
+        marker.State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Valid);
+        marker.Created.Should().ContainKey(NewAttachment)
+            .WhoseValue.Should().Be(EmailDocumentFilingMirror.CreateFiling.BindingOf(world.CommunicationRow), "bound to C's filing");
+        marker.Pending.Should().BeEmpty("the entry, not the pending list, names it");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString())
+            && e.Message.Contains(EmailDocumentFilingMirror.CreateFiling.OwnerRefused));
+    }
+
+    [Fact]
+    public async Task Q1_MustFire_UnfiledAtCreate_ThenFiledByTheNextRetry_AndTheEntryIsConsumed()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter);
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("consumed, and nothing is pending");
+    }
+
+    [Fact]
+    public async Task Q1_MustNotFire_AHandUnfiledOrHandLinkedDocument_WithNoEntry_IsNotReFiled()
+    {
+        var world = World();
+        world.Document(OtherAttachment, ("sprk_relatedcommunication", CommunicationRef), EmailAttachmentSource); // unfiled by hand
+        world.Document(HandLinked, ("sprk_relatedcommunication", CommunicationRef)); // linked by hand, filed to nothing
+        var otherVersion = world.Directory.Version("sprk_document", OtherAttachment);
+        var handVersion = world.Directory.Version("sprk_document", HandLinked);
+        await CreateUnfiledAsync(world, NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "the entry's document is filed");
+        world.Directory.Version("sprk_document", OtherAttachment).Should().Be(otherVersion, "no entry: rule B leaves it");
+        world.Directory.Version("sprk_document", HandLinked).Should().Be(handVersion, "hand-linked documents never follow");
+        world.DocumentWrites.Should().NotContain(w => w.Id == OtherAttachment || w.Id == HandLinked);
+    }
+
+    [Fact]
+    public async Task Q1_AVoidEntry_AfterCChanged_IsNotHonoured_AndIsConsumed()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        // C is re-filed afterwards (another writer): the entry is bound to the filing it had at create time.
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingmatter"] = MatterRef(NewMatter),
+            ["sprk_regardingrecordid"] = NewMatter.ToString(),
+        });
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "a void entry falls back to rule B");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
+        StoredMarker(world).Created.Should().BeEmpty("void entries are consumed too");
+    }
+
+    [Fact]
+    public async Task Q1_ADocumentAPersonFiledInBetween_IsLeftAlone()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        // A person files it to another project (every world sees it, so its owner and Access Permission could be decided).
+        world.Directory.Write("sprk_document", NewAttachment, new Dictionary<string, object?> { ["sprk_project"] = ProjectRef(OtherProject) });
+        world.Stamps.Set("sprk_document", NewAttachment, "sprk_project", ProjectRef(OtherProject));
+        world.Shares.Set("sprk_document", NewAttachment, "sprk_project", ProjectRef(OtherProject));
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "filed by someone since: left alone (limit 4)");
+        Held(world.Row(NewAttachment), "sprk_project").Should().Be(OtherProject);
+        world.MirrorLog.Entries.Should().NotContain(e => e.Message.Contains("not filed by the retry either"),
+            "it is left by limit 4, never by an undecided retry plan");
+        StoredMarker(world).Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Q1_TheEntryIsConsumedAfterOneRun_EvenWhenThatRunCouldNotFileIt()
+    {
+        var world = World();
+        await CreateUnfiledAsync(world, NewAttachment);
+        world.BeforeDocumentWrite = id => world.Directory.Write(
+            "sprk_document", id, new Dictionary<string, object?> { ["sprk_documentdescription"] = Guid.NewGuid().ToString() });
+
+        var first = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        first.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.StillPending);
+        StoredMarker(world).Created.Should().BeEmpty("one shot: consumed whether it filed the document or not");
+        world.BeforeDocumentWrite = null;
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "no entry any more: rule B leaves it for the backfill");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull();
+    }
+}

@@ -1,0 +1,347 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Dataverse;
+
+namespace Sprk.Bff.Api.Services.Communication;
+
+public sealed partial class EmailDocumentFilingMirror
+{
+    /// <summary>The helper's create-time services, as this mirror holds them (the retry plans through the same helper).</summary>
+    internal CreateFiling AtCreate => new(_ownership, _restamper.Resolver, _appOnly, _logger);
+
+    /// <summary>How <see cref="CreateFiling.CreateAsync"/> ended.</summary>
+    internal enum CreateFilingOutcome
+    {
+        /// <summary>C is no confirmed (Resolved) email, or the document is no email document of it: nothing of C's filing was
+        /// written (owner Q1, unchanged).</summary>
+        NotConfirmed,
+
+        /// <summary>The document was created filed like C: C's filing columns, its owner and its Access Permission in the create.</summary>
+        Filed,
+
+        /// <summary>Filing could not be decided (uac-r2 condition 5): the document was created unfiled, as before, and an
+        /// "unfiled at create" entry was put in C's retry marker.</summary>
+        CreatedUnfiled,
+    }
+
+    /// <summary>What <see cref="CreateFiling.CreateAsync"/> created and how.</summary>
+    internal sealed record CreateFilingResult(Guid DocumentId, CreateFilingOutcome Outcome, string? ReasonCode);
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path conditions 1-6 and follow-up rulings Q1/Q2): THE create-time
+    /// filing of a document that follows an email communication C — its archived .eml and its attachment documents. Given C as it is
+    /// at that moment, when C is a Resolved email (<see cref="TargetsOf"/>, the one computation the mirror and the backfill use;
+    /// condition 1) the document is created with C's filing columns, the owner the resolver answers for the DOCUMENT
+    /// (<see cref="RecordOwnershipContext.ForChild"/> with C's filing staged, so a later mirror pass asks the same question; Q2,
+    /// condition 3) and the Access Permission the shared new-document decision gives it
+    /// (<see cref="CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync"/>; condition 4), all in the ONE create call
+    /// (condition 2). Not Resolved, not an email, an invoice-submission document or a document the classifier does not call an
+    /// email document of C: nothing of C's filing is written (condition 6). When filing cannot be decided (an owner refused or not
+    /// read, a secure placement refused, an Access Permission not decided, a read fault, a staged column already naming another
+    /// record): the document is created unfiled exactly as the caller built it, C's retry marker gets an "unfiled at create" entry
+    /// bound to C's filing then (<see cref="BindingOf"/>; Q1 limits 1-2, this class alone writes one), and an Error naming the
+    /// ids and a reason code is logged (condition 5). It never throws for any of that: only the caller's own create can throw.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <c>CommunicationService.StageArchiveRecordLink</c> staged
+    /// the filing columns of the send's .eml only, with its owner from C and its Access Permission patched after the create. (2)
+    /// Extension — it is that staging, moved here beside <see cref="TargetsOf"/> and extended with the owner and access decision
+    /// the unified create already makes; the send path now calls this. (3) Cost of doing nothing — a Resolved email's attachments
+    /// and on-demand archives are created filed to nothing, and the send's .eml exists for a moment without its Access
+    /// Permission (owner rule 2026-11-27: an email and its documents are always filed alike).</remarks>
+    internal sealed class CreateFiling
+    {
+        /// <summary>The reason codes of condition 5 (logged; never returned to a caller of an API).</summary>
+        internal const string CommunicationUnreadable = "communication_unreadable";
+        internal const string FilingConflict = "filing_conflict";
+        internal const string OwnerRefused = "owner_refused";
+        internal const string OwnerUnreadable = "owner_unreadable";
+        internal const string AccessUnreadable = "access_unreadable";
+        internal const string AccessUndecided = "access_undecided";
+
+        private readonly IRecordOwnershipResolver _ownership;
+        private readonly CoreAncestorResolver _coreAncestors;
+        private readonly IGenericEntityService _appOnly;
+        private readonly ILogger _logger;
+
+        /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
+        internal CreateFiling(
+            IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger)
+        {
+            _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
+            _coreAncestors = coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors));
+            _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
+            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        }
+
+        /// <summary>The plan for one document (<see cref="PlanAsync"/>).</summary>
+        internal sealed record Plan(
+            CreateFilingOutcome Outcome, string? ReasonCode, IReadOnlyDictionary<string, object> Columns, RecordOwnerResolution? Owner)
+        {
+            internal static Plan NotConfirmed { get; } = new(CreateFilingOutcome.NotConfirmed, null, new Dictionary<string, object>(), null);
+
+            internal static Plan Undecided(string reason) =>
+                new(CreateFilingOutcome.CreatedUnfiled, reason, new Dictionary<string, object>(), null);
+        }
+
+        /// <summary>
+        /// Creates <paramref name="document"/> through <paramref name="create"/>, filed like C when C is a Resolved email (see the
+        /// class remarks). <paramref name="current"/> is C as the caller holds it (its type, status, pair and regarding lookups:
+        /// <see cref="CurrentColumns"/>); <see langword="null"/>: read here, app-only.
+        /// </summary>
+        internal async Task<CreateFilingResult> CreateAsync(
+            Entity document, Guid communicationId, Entity? current, RecordRequester? requestedBy,
+            Func<Entity, CancellationToken, Task<Guid>> create, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            ArgumentNullException.ThrowIfNull(create);
+
+            Plan plan;
+            if (current is null)
+            {
+                try
+                {
+                    // A row that is not found reads as null: undecided, as a fault is.
+                    current = await _appOnly.RetrieveAsync(CommunicationTable, communicationId, CurrentColumns.ToArray(), ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex,
+                        "Email-document create: communication {CommunicationId} could not be read before its document's create.",
+                        communicationId);
+                    current = null;
+                }
+            }
+
+            plan = current is null
+                ? Plan.Undecided(CommunicationUnreadable)
+                : await PlanAsync(document, communicationId, current, requestedBy, ct).ConfigureAwait(false);
+
+            if (plan.Outcome == CreateFilingOutcome.Filed)
+                Apply(document, plan);
+
+            var documentId = await create(document, ct).ConfigureAwait(false);
+            if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
+                return new CreateFilingResult(documentId, plan.Outcome, null);
+
+            _logger.LogError(
+                "Email-document create: document {DocumentId} of communication {CommunicationId} was created unfiled because its "
+                + "filing could not be decided ({ReasonCode}); it is marked for the alignment pass.",
+                documentId, communicationId, plan.ReasonCode);
+            await AddCreateEntryAsync(communicationId, documentId, current).ConfigureAwait(false);
+            return new CreateFilingResult(documentId, CreateFilingOutcome.CreatedUnfiled, plan.ReasonCode);
+        }
+
+        /// <summary>
+        /// THE decision for one document of C (the create's and the marked retry's; Q1 limit 5): <see cref="Plan.NotConfirmed"/>
+        /// when nothing of C's filing applies, a filed plan (the columns, the owner and the Access Permission to write), or an
+        /// undecided one with its reason code. <paramref name="document"/> is not changed. Never throws (cancellation aside).
+        /// </summary>
+        internal async Task<Plan> PlanAsync(
+            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(document);
+            ArgumentNullException.ThrowIfNull(communication);
+            if (!IsEmail(communication) || TargetsOf(communication) is not { } targets || IsSubmissionDocument(document))
+                return Plan.NotConfirmed;
+
+            // Hand-linked documents never follow (owner 2026-12-06): THE classifier decides, as for the mirror and the backfill.
+            if (EmailDocumentClassifier.Classify([document], communicationId)[document.Id] == EmailDocumentClass.LinkedOnly)
+                return Plan.NotConfirmed;
+
+            var staged = new Entity(document.LogicalName, document.Id);
+            foreach (var attribute in document.Attributes)
+                staged[attribute.Key] = attribute.Value;
+
+            var columns = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (column, target) in targets)
+            {
+                if (target is null)
+                    continue; // a create writes only what the filing names
+
+                // A column the caller already set to another record (a secure copy's own record link) is never overwritten.
+                if (staged.GetAttributeValue<EntityReference>(column) is { } held
+                    && (held.Id != target.Id || !string.Equals(held.LogicalName, target.LogicalName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return Plan.Undecided(FilingConflict);
+                }
+
+                staged[column] = target;
+                columns[column] = target;
+            }
+
+            RecordOwnerResolution owner;
+            try
+            {
+                owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(staged) with { RequestedBy = requestedBy }, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Email-document create: the owner of a document of communication {CommunicationId} could not be resolved.",
+                    communicationId);
+                return Plan.Undecided(OwnerUnreadable);
+            }
+
+            if (owner.IsRefused)
+            {
+                _logger.LogWarning(
+                    "Email-document create: the owner of a document of communication {CommunicationId} was refused ({Code}).",
+                    communicationId, owner.RefusalCode);
+                return Plan.Undecided(OwnerRefused);
+            }
+
+            try
+            {
+                var probed = await _coreAncestors.ProbeColumnsAsync(DocumentTable, ct).ConfigureAwait(false);
+                if (probed.Contains(InheritedAccessPermission.Column))
+                {
+                    var own = staged.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                    var fields = staged.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
+                    var decided = await _coreAncestors.DecideNewDocumentAccessPermissionAsync(DocumentTable, fields!, own, ct)
+                        .ConfigureAwait(false);
+                    if (decided.Target is null)
+                        return Plan.Undecided(AccessUndecided);
+                    if (decided.Write is { } level)
+                        columns[InheritedAccessPermission.Column] = new OptionSetValue(level);
+                    if (decided.Record is { } record)
+                        columns[AccessInheritance.Column] = record;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Email-document create: the Access Permission of a document of communication {CommunicationId} could not be "
+                    + "decided.", communicationId);
+                return Plan.Undecided(AccessUnreadable);
+            }
+
+            return new Plan(CreateFilingOutcome.Filed, null, columns, owner);
+        }
+
+        /// <summary>A filed plan onto the create row: the owner (a team, or the caller's when the answer is unchanged), then the
+        /// columns.</summary>
+        private static void Apply(Entity document, Plan plan)
+        {
+            plan.Owner!.ApplyTo(document);
+            foreach (var (column, value) in plan.Columns)
+                document[column] = value;
+        }
+
+        /// <summary>
+        /// Q1 limit 2: what an "unfiled at create" entry is bound to — C's pair id, its association status and its filing (every
+        /// regarding lookup, as a record set), hashed (SHA-256, the first 16 hex characters). A retry finds the entry void once
+        /// any of them differs.
+        /// </summary>
+        internal static string BindingOf(Entity communication)
+        {
+            ArgumentNullException.ThrowIfNull(communication);
+            var pair = Guid.TryParse(communication.GetAttributeValue<string>(RegardingRecordIdColumn)?.Trim(), out var id)
+                ? id.ToString("D")
+                : string.Empty;
+            var status = communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value.ToString(
+                System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+            var filing = EmailDocumentFilingMap.FilingOf(communication, RegardingFieldMap.All)
+                .Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id))
+                .Distinct()
+                .Select(k => $"{k.Table}:{k.Id:D}")
+                .Order(StringComparer.Ordinal);
+            var text = $"{pair}|{status}|{string.Join(",", filing)}";
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Q1 limit 1: the ONE writer of an "unfiled at create" entry — C's marker, conditional on C's row version (the mirror's
+        /// marker write), keeping what it holds (since, prior, pending, other entries) and adding this document's entry, bound to
+        /// C's filing at create time (C as read for the create; as read here when it could not be read then). A marker this
+        /// mirror cannot read is never overwritten. Never throws: a failure is CRITICAL (nothing else would name the document).
+        /// </summary>
+        private async Task AddCreateEntryAsync(Guid communicationId, Guid documentId, Entity? atCreate)
+        {
+            for (var attempt = 1; attempt <= MaxMarkerSetAttempts; attempt++)
+            {
+                try
+                {
+                    var row = await _appOnly
+                        .RetrieveAsync(CommunicationTable, communicationId, CreateEntryColumns, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    if (row is null)
+                    {
+                        _logger.LogCritical(
+                            "Email-document create: communication {CommunicationId} was not found, so document {DocumentId}, created "
+                            + "unfiled, is not marked.", communicationId, documentId);
+                        return;
+                    }
+
+                    var held = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
+                    if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+                    {
+                        _logger.LogCritical(
+                            "Email-document create: communication {CommunicationId} carries a retry marker this mirror cannot read; it "
+                            + "is not overwritten, and document {DocumentId}, created unfiled, is not marked.", communicationId, documentId);
+                        return;
+                    }
+
+                    if (VersionOf(row) is not { } version)
+                    {
+                        _logger.LogCritical(
+                            "Email-document create: communication {CommunicationId} carries no row version, so document {DocumentId}, "
+                            + "created unfiled, is not marked.", communicationId, documentId);
+                        return;
+                    }
+
+                    var valid = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid;
+                    var created = new Dictionary<Guid, string>(valid ? held.Created : EmailDocumentFilingPendingMarker.EmptyCreated)
+                    {
+                        [documentId] = BindingOf(atCreate ?? row),
+                    };
+                    var result = EmailDocumentFilingPendingMarker.Serialize(
+                        valid ? held.Since : DateTime.UtcNow,
+                        valid ? held.Prior : [],
+                        valid && held.Overflow ? null : valid ? held.Pending : [],
+                        created);
+                    if (result.Outcome != EmailDocumentFilingPendingMarker.SerializeOutcome.Written)
+                    {
+                        _logger.LogCritical(
+                            "Email-document create: the entry for document {DocumentId}, created unfiled, does not fit the retry marker "
+                            + "of communication {CommunicationId} ({Outcome}); the marker is left as it is.",
+                            documentId, communicationId, result.Outcome);
+                        return;
+                    }
+
+                    await WriteMarkerAtVersionAsync(_appOnly, communicationId, version, result.Value).ConfigureAwait(false);
+                    return;
+                }
+                catch (System.Data.DBConcurrencyException) when (attempt < MaxMarkerSetAttempts)
+                {
+                    // C changed since it was read: read it again and add the entry to what it holds now.
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogCritical(ex,
+                        "Email-document create: document {DocumentId}, created unfiled, could not be marked on communication "
+                        + "{CommunicationId}.", documentId, communicationId);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>What <see cref="AddCreateEntryAsync"/> reads: the marker, the row version and the columns of the binding.</summary>
+        private static readonly string[] CreateEntryColumns = RegardingFieldMap.AllRegardingFields
+            .Append(RegardingRecordIdColumn).Append(AssociationStatusColumn).Append(PendingMarkerColumn).Append(VersionNumberColumn)
+            .ToArray();
+    }
+
+    /// <summary>One conditional write of C's marker (<see langword="null"/>: clear) at <paramref name="version"/>: THE marker write
+    /// (the mirror's passes and the create helper).</summary>
+    private static Task WriteMarkerAtVersionAsync(IGenericEntityService appOnly, Guid communicationId, string version, string? value) =>
+        appOnly.UpdateIfRowVersionMatchesAsync(
+            CommunicationTable, communicationId, version,
+            new Dictionary<string, object> { [PendingMarkerColumn] = value is null ? DBNull.Value : value },
+            CancellationToken.None);
+}

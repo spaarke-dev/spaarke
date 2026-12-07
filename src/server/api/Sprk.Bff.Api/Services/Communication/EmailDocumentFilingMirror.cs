@@ -78,13 +78,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// uac-r2 review R2-S8 N1). A document's own re-file never runs it again: <see cref="AppliesTo"/> is false for
 /// <c>sprk_document</c> (review N2).</para>
 /// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="SecureChildReconciler"/> re-owns and re-shares C's
-/// documents but writes no record lookup; <c>CoreAncestorResolver</c> stamps none on a document; <c>StageArchiveRecordLink</c>
-/// links an outbound archive once, at create. (2) Extension — the reconciler only re-owns and must not become a second re-file
+/// documents but writes no record lookup; <c>CoreAncestorResolver</c> stamps none on a document; <see cref="CreateFiling"/>
+/// files an email's documents once, at create. (2) Extension — the reconciler only re-owns and must not become a second re-file
 /// path; the mirror composes it, task 159's core and THE mapping instead of copying any of them. (3) Cost of doing nothing —
 /// re-filing or clearing an email moves the communication only: its .eml and attachments stay filed to the old record (owner
 /// check 2026-12-02).</para>
 /// </remarks>
-public sealed class EmailDocumentFilingMirror
+public sealed partial class EmailDocumentFilingMirror
 {
     /// <summary>
     /// THE retry marker on <c>sprk_communication</c> (uac-r2 marker review 2026-12-05): Multiline Text, nullable, a small JSON
@@ -491,7 +491,13 @@ public sealed class EmailDocumentFilingMirror
         // Task 158 fix round 3: a marked C that is not a confirmed email now is parked: no session, no write of C or its marker
         // (the confirm that brings C back reads the marker's prior and moves what it names).
         if (IsParked(current))
+        {
+            // Task 158 round 4a (uac-r2 Q1 limit 3): an "unfiled at create" entry is one shot and never lingers. C is not a
+            // confirmed email now, so each entry is void (C's status changed since the create): it is consumed here.
+            if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && held.Created.Count > 0)
+                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
             return MarkerRetryOutcome.Parked;
+        }
 
         var session = Begin(new RecordReparent
         {
@@ -513,6 +519,8 @@ public sealed class EmailDocumentFilingMirror
         // The retry's trigger is the marker, not a write of C's filing: K1 (Session.AlignAsync) aligns nothing for a row that
         // carries no marker, and nothing about C's filing as read here changes.
         session.ParentMoveWritten = true;
+        // Task 158 round 4a (uac-r2 Q1): this pass, and only this one, honours the marker's "unfiled at create" entries.
+        session.HonourCreateEntries = true;
         if (await session.AlignAsync().ConfigureAwait(false))
             return MarkerRetryOutcome.Aligned;
 
@@ -1153,8 +1161,15 @@ public sealed class EmailDocumentFilingMirror
     /// </summary>
     private async Task<bool> AlignPassesAsync(
         Guid communicationId, PriorFiling prior, NoPersonScope? scope, SecureRemovalCaller? person,
-        Dictionary<Guid, Entity> changed, PassState pass)
+        Dictionary<Guid, Entity> changed, PassState pass, bool honourCreateEntries = false)
     {
+        // Task 158 round 4a (uac-r2 Q1): the "unfiled at create" entries this pass may honour (the retry's only), as read at its
+        // start; each is checked against C as each attempt reads it (limit 2) and the document as listed then (limit 4).
+        var createEntries = honourCreateEntries && pass.MarkerRead
+                            && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Valid
+            ? pass.Marker.Created
+            : EmailDocumentFilingPendingMarker.EmptyCreated;
+        var refusedAtCreateRetry = new HashSet<Guid>();
         IReadOnlySet<Guid>? only = null;
         var narrowed = false;
         var writable = new Dictionary<Guid, bool>();
@@ -1215,10 +1230,39 @@ public sealed class EmailDocumentFilingMirror
             pass.NotWritable.Clear();
             pass.NotMovedWithoutPerson.Clear();
             var misaligned = new List<Entity>();
+            var binding = createEntries.Count > 0 ? CreateFiling.BindingOf(communication) : null;
             foreach (var document in documents)
             {
                 if (Aligned(document, targets))
                     continue;
+
+                // Uac-r2 Q1 (the narrow F1 amendment): a document created unfiled under this C follows it on the retry while its
+                // entry is bound to C's filing as read now (limit 2: re-filed, status changed or marker cleared since: void) and
+                // it is still filed to nothing (limit 4: filed by anyone since: rule B decides, the entry is ignored). The usual
+                // owner and stamp decision is asked first through the create's own helper (limit 5); an undecided one is left.
+                if (binding is not null
+                    && createEntries.TryGetValue(document.Id, out var bound) && string.Equals(bound, binding, StringComparison.Ordinal)
+                    && FiledRecordsOf(document).Count == 0)
+                {
+                    if (refusedAtCreateRetry.Contains(document.Id))
+                        continue;
+
+                    var plan = await AtCreate.PlanAsync(document, communicationId, communication, null, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    if (plan.Outcome != CreateFilingOutcome.Filed)
+                    {
+                        refusedAtCreateRetry.Add(document.Id);
+                        _logger.LogError(
+                            "Email-document mirror: document {DocumentId} of communication {CommunicationId}, created unfiled, was "
+                            + "not filed by the retry either ({ReasonCode}); its entry is consumed and it is left for the backfill.",
+                            document.Id, communicationId, plan.ReasonCode ?? plan.Outcome.ToString());
+                        continue;
+                    }
+
+                    misaligned.Add(document);
+                    continue;
+                }
+
                 if (!Follows(document, prior, written.GetValueOrDefault(document.Id)))
                 {
                     pass.FiledOnTheirOwn.Add(document.Id);
@@ -1443,7 +1487,13 @@ public sealed class EmailDocumentFilingMirror
     {
         // Task 158 fix round 3: C has nothing to mirror now (unconfirmed, or no email): finished for the writer, marker untouched.
         if (pass.Parked)
+        {
+            // Task 158 round 4a (uac-r2 Q1 limits 2-3): C's status is no longer Resolved, so its "unfiled at create" entries are
+            // void; they are consumed (the rest of the marker stays parked as it is).
+            if (pass.MarkerRead && pass.Marker.Created.Count > 0)
+                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
             return true;
+        }
 
         if (!pass.MarkerRead)
         {
@@ -1458,7 +1508,12 @@ public sealed class EmailDocumentFilingMirror
         }
 
         if (pass.LeaveMarker)
+        {
+            // Task 158 round 4a (Q1 limit 3): entries are one shot even over a marker this pass otherwise leaves as it is.
+            if (pass.MarkerRead && pass.Marker.Created.Count > 0)
+                await ConsumeCreateEntriesAsync(communicationId).ConfigureAwait(false);
             return aligned && pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
+        }
 
         if (!aligned)
             return await SetMarkerAsync(communicationId, pass).ConfigureAwait(false);
@@ -1523,9 +1578,13 @@ public sealed class EmailDocumentFilingMirror
         // a retry that fails again would otherwise change C's row version every run, and every writer whose write of C is
         // conditional on the version it read would get a needless conflict.
         var stored = pass.Marker;
+        // Task 158 round 4a (uac-r2 Q1 limit 3): every pass consumes the "unfiled at create" entries it read at its start (one
+        // shot; a pass other than the retry runs because C changed, so they are void). An entry written after that read (a create
+        // meanwhile) is kept through the merge below.
+        IReadOnlyDictionary<Guid, string> created = EmailDocumentFilingPendingMarker.EmptyCreated;
         for (var attempt = 1; ; attempt++)
         {
-            var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending);
+            var result = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending, created);
             if (result.Value is null)
             {
                 _logger.LogCritical(
@@ -1611,6 +1670,9 @@ public sealed class EmailDocumentFilingMirror
                 stored = current;
                 if (current.State == EmailDocumentFilingPendingMarker.MarkerState.Valid)
                 {
+                    created = current.Created
+                        .Where(e => !pass.Marker.Created.ContainsKey(e.Key))
+                        .ToDictionary(e => e.Key, e => e.Value);
                     prior = prior.Concat(current.Prior).ToArray();
                     pending = current.Overflow || pending is null ? null : pending.Union(current.Pending).ToArray();
                     since = since < current.Since ? since : current.Since;
@@ -1653,7 +1715,9 @@ public sealed class EmailDocumentFilingMirror
             && stored.Overflow == written.Overflow
             && stored.Prior.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)).ToHashSet()
                 .SetEquals(written.Prior.Select(r => PriorFiling.KeyOf(r.LogicalName, r.Id)))
-            && stored.Pending.ToHashSet().SetEquals(written.Pending);
+            && stored.Pending.ToHashSet().SetEquals(written.Pending)
+            && stored.Created.Count == written.Created.Count
+            && stored.Created.All(e => written.Created.TryGetValue(e.Key, out var b) && b == e.Value);
     }
 
     /// <summary>The columns the F-4 merge re-reads: the marker, the row version, and C's filing (gate K-1).</summary>
@@ -1665,10 +1729,42 @@ public sealed class EmailDocumentFilingMirror
 
     /// <summary>One conditional write of C's marker (<see langword="null"/>: clear) at <paramref name="version"/>.</summary>
     private Task WriteMarkerAsync(Guid communicationId, string version, string? value) =>
-        _appOnly.UpdateIfRowVersionMatchesAsync(
-            CommunicationTable, communicationId, version,
-            new Dictionary<string, object> { [PendingMarkerColumn] = value is null ? DBNull.Value : value },
-            CancellationToken.None);
+        WriteMarkerAtVersionAsync(_appOnly, communicationId, version, value);
+
+    /// <summary>
+    /// Task 158 round 4a (uac-r2 Q1 limit 3): a parked retry consumes C's "unfiled at create" entries — the marker without them,
+    /// or cleared when nothing else is left in it — conditional on C's row version. A conflict leaves them for the next run
+    /// (Warning); never throws.
+    /// </summary>
+    private async Task ConsumeCreateEntriesAsync(Guid communicationId)
+    {
+        try
+        {
+            var row = await _appOnly
+                .RetrieveAsync(CommunicationTable, communicationId, [PendingMarkerColumn, VersionNumberColumn], CancellationToken.None)
+                .ConfigureAwait(false);
+            var held = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
+            if (held.State != EmailDocumentFilingPendingMarker.MarkerState.Valid || held.Created.Count == 0
+                || VersionOf(row) is not { } version)
+            {
+                return;
+            }
+
+            var value = held.Pending.Count == 0 && held.Prior.Count == 0 && !held.Overflow
+                ? null
+                : EmailDocumentFilingPendingMarker.Serialize(held.Since, held.Prior, held.Overflow ? null : held.Pending).Value;
+            await WriteMarkerAsync(communicationId, version, value).ConfigureAwait(false);
+            _logger.LogInformation(
+                "Email-document mirror: communication {CommunicationId} is not a confirmed email now; its unfiled-at-create entries "
+                + "were consumed: {DocumentIds}.", communicationId, string.Join(",", held.Created.Keys));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Email-document mirror: the unfiled-at-create entries of communication {CommunicationId} were not consumed; the next "
+                + "run tries again.", communicationId);
+        }
+    }
 
     /// <summary>
     /// One alignment's state: the marker and row version read at its start, the prior filing it used, the documents still
@@ -1783,6 +1879,13 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>Set by the resolver once C's change that moves one of its own ownership-parent lookups is written (task 158:
         /// and by <see cref="AroundPlainWriteAsync"/> once a plain writer's change of C's filing is written).</summary>
         public bool ParentMoveWritten { get; internal set; }
+
+        /// <summary>
+        /// Task 158 round 4a (uac-r2 Q1 option A): set by <see cref="RetryMarkedAsync"/> only. A document the marker names as
+        /// "unfiled at create" (<see cref="CreateFiling"/>), with its entry still bound to C's filing as read now, still filed to
+        /// nothing and still an email document of C, follows C on this pass (<see cref="AlignPassesAsync"/>).
+        /// </summary>
+        internal bool HonourCreateEntries { get; set; }
 
         /// <summary>
         /// Review F2: set by the resolver just BEFORE C's change that moves one of its own ownership-parent lookups is sent. A write
@@ -2074,7 +2177,8 @@ public sealed class EmailDocumentFilingMirror
                 pass.LeaveMarker = true;
             }
 
-            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, scope, person, changed, pass).ConfigureAwait(false);
+            return await _mirror.AlignPassesAsync(communicationId, pass.Prior, scope, person, changed, pass, HonourCreateEntries)
+                .ConfigureAwait(false);
         }
 
         /// <summary>Rule C: the documents left where they are, reported (ids) and logged at Information (count and ids).</summary>

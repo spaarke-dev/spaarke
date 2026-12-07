@@ -1500,10 +1500,12 @@ public class ExternalDocumentNarrowingGuardTests
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
             "version (uac-r2 task 190)",
         // spaarkeai-word-add-in-r1 task 154 part 2 (uac-r2 gate F1 rule F, F-4): the retry marker is set and cleared conditionally.
-        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::WriteMarkerAsync"] =
+        // Task 158 round 4a: the one marker write moved from WriteMarkerAsync into this static, which the create helper's "unfiled at
+        // create" entry write and the retry's consumption share.
+        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::WriteMarkerAtVersionAsync"] =
             "Writes sprk_communication only, one literal key (PendingMarkerColumn, sprk_documentfilingpending): the marker's JSON " +
             "or DBNull, conditional on the communication's row version; never a document column. The documents themselves are " +
-            "written through DocumentRefileCore after RefuseAppOnlyWrite (WriteDocumentAsync).",
+            "written through DocumentRefileCore after RefuseAppOnlyWrite (WriteDocumentAsync), or created by their own create path.",
         // spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 condition k): the parent-only child stamp, a copy of the sweep job's LinkAsync.
         ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::StampOneAsync"] =
             "the BFF's own typed link writer (a copy of EmailArchiveCommunicationLinkSweepJob.LinkAsync): sets an EMPTY " +
