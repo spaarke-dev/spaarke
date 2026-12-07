@@ -59,6 +59,7 @@ import {
   RECONCILIATION_VIEWS,
   buildResolveReview,
   bffRefile,
+  bffAssociationStatus,
   resolveRegarding,
   type EmailWorkspaceWebApi,
   type CreatedRecordRef,
@@ -249,7 +250,14 @@ function Root() {
     // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
     // The getter is passed, not called: this memo runs on the first render, before bootstrapAuth() sets the runtime
     // config, and calling it then throws and blanks the page (owner UAT 2026-10-11).
-    () => buildResolveReview(webApi, handleAssociationsChanged, bffRefile(authenticatedFetch, getBffBaseUrl)),
+    // Task 158 part 3c: the Confirm and Undo status changes go through the same route, from the same fetch and getter.
+    () =>
+      buildResolveReview(
+        webApi,
+        handleAssociationsChanged,
+        bffRefile(authenticatedFetch, getBffBaseUrl),
+        bffAssociationStatus(authenticatedFetch, getBffBaseUrl)
+      ),
     [webApi, handleAssociationsChanged]
   );
 

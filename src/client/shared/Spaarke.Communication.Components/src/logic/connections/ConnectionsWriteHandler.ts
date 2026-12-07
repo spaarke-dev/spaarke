@@ -13,9 +13,11 @@
  * every Dataverse logical name comes from the shared `TODO_REGARDING_CATALOG`.
  *
  * Beyond the shared regarding write, this handler adds two host-record field
- * updates that are NOT regarding logic — plain column writes on the communication:
+ * updates that are NOT regarding logic:
  *   - `advanceAssociationStatus` → set `sprk_associationstatus` to Resolved once
- *     all review slots are confirmed.
+ *     all review slots are confirmed. Task 158 part 3c (owner ruling 2): through the
+ *     BFF's filing route with a status-only body ({@link bffAssociationStatus}), never
+ *     `webApi.updateRecord` — Resolved files the email's documents with it.
  *   - `persistOverrideReason` → write a reviewer's override reason back into the
  *     `sprk_associationprovenance` JSON as a feedback signal (NO learning loop).
  *
@@ -29,6 +31,7 @@ import {
   discoverNavProps,
   findRegardingCatalogEntry,
   updateChildRecordViaBff,
+  changeCommunicationStatusViaBff,
   nullRecordNumberWhenTargetHasNone,
   TODO_REGARDING_CATALOG,
   _resetNavPropCacheForTests as _resetSharedNavPropCacheForTests,
@@ -75,10 +78,28 @@ export interface IResolverWriteContext {
    * under a secure record; F3 on a move out of one). They go to the communications family's
    * `PATCH /api/communications/{id}/filing` through this function — the caller's own update, the owner re-derived and
    * assigned. Without it a regarding write is REFUSED (never sent through `webApi.updateRecord`, which would leave the
-   * owner wrong). Build it with {@link bffRefile}. The plain column writes (association status, override reason) stay
-   * on `webApi.updateRecord`.
+   * owner wrong). Build it with {@link bffRefile}. The override reason stays on `webApi.updateRecord`; the association
+   * status goes through {@link associationStatusThroughBff}.
    */
   refileThroughBff?: (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<void>;
+  /**
+   * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): the review panel's Confirm (Resolved) and Undo (the prior
+   * status) — `PATCH /api/communications/{id}/filing` with a body whose only key is `sprk_associationstatus`, the caller's
+   * own update. Resolved files the email's documents with the communication; the answer counts those the caller could
+   * not change. Without it a status change is REFUSED (never sent through `webApi.updateRecord`). Build it with
+   * {@link bffAssociationStatus}, from the same fetch as {@link refileThroughBff}.
+   */
+  associationStatusThroughBff?: (
+    hostEntity: string,
+    hostRecordId: string,
+    status: number | null
+  ) => Promise<IAssociationStatusChange>;
+}
+
+/** Task 158 part 3c: the BFF's answer to a status change — see `ICommunicationStatusChange` in `@spaarke/ui-components`. */
+export interface IAssociationStatusChange {
+  /** The email's documents the caller could not change, which stayed where they were; `null` when the answer did not say. */
+  documentsLeftBehind: number | null;
 }
 
 /**
@@ -103,6 +124,42 @@ export function bffRefile(
     );
 }
 
+/**
+ * Task 158 part 3c: the {@link IResolverWriteContext.associationStatusThroughBff} for a host holding a BFF-authenticated
+ * fetch — the same `authenticatedFetch` and `bffBaseUrl` (value or getter, read at write time) as {@link bffRefile}. Only
+ * a communication's status goes through the BFF; any other host table is refused, nothing written.
+ */
+export function bffAssociationStatus(
+  authenticatedFetch: AuthenticatedFetchFn,
+  bffBaseUrl: string | (() => string)
+): (hostEntity: string, hostRecordId: string, status: number | null) => Promise<IAssociationStatusChange> {
+  return async (hostEntity, hostRecordId, status) => {
+    if ((hostEntity ?? '').toLowerCase() !== 'sprk_communication') {
+      throw new Error(`The review status was not saved: '${hostEntity}' records have no review status.`);
+    }
+    return changeCommunicationStatusViaBff(
+      authenticatedFetch,
+      typeof bffBaseUrl === 'function' ? bffBaseUrl() : bffBaseUrl,
+      hostRecordId,
+      status
+    );
+  };
+}
+
+/** Task 158 part 3c: the host's association status — through the BFF (fail closed when it is not wired). */
+async function writeAssociationStatus(
+  ctx: IResolverWriteContext,
+  hostId: string,
+  status: number | null
+): Promise<IAssociationStatusChange> {
+  if (!ctx.associationStatusThroughBff) {
+    throw new Error(
+      'The review status was not saved: this view is not connected to the Spaarke service, which must save it.'
+    );
+  }
+  return ctx.associationStatusThroughBff(ctx.hostEntity, hostId, status);
+}
+
 /** Task 147 r1: a regarding write of the host — through the BFF re-file (fail closed when it is not wired). */
 async function writeRegarding(
   ctx: IResolverWriteContext,
@@ -123,6 +180,11 @@ export interface IResolverWriteResult {
   payload?: Record<string, unknown>;
   recordNumber?: string | null;
   error?: string;
+  /**
+   * Task 158 part 3c: after a status change, the email's documents the caller could not change (they stayed where they
+   * were); `null` when the BFF did not say. Absent for every other write.
+   */
+  documentsLeftBehind?: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -302,15 +364,20 @@ export async function unlinkRegarding(
  *     no-ops and the chip could not be deleted),
  *   - clears the 5 denormalized `sprk_regardingrecord*` fields (id / name / number /
  *     url + the `sprk_RegardingRecordType` lookup),
- *   - resets `sprk_associationstatus` to null so the section returns to the
+ *   - resets `sprk_associationstatus` so the section returns to the
  *     requires-review / needs-confirmation state derived from provenance, letting the
- *     reviewer re-pick.
+ *     reviewer re-pick. Task 158 part 3c (uac-r2 condition b): to `priorStatus`, the
+ *     status the caller knew before the Confirm (Suggested, Pending Review), or null
+ *     only when the caller does not know it — through the BFF's filing route
+ *     ({@link IResolverWriteContext.associationStatusThroughBff}). An unconfirmed status
+ *     moves no document: the email's documents are not moved back.
  * No-op success in CREATE mode (no host GUID).
  */
 export async function clearPrimaryRegarding(
   ctx: IResolverWriteContext,
   entityType: string,
-  fetchImpl: typeof fetch = globalThis.fetch
+  fetchImpl: typeof fetch = globalThis.fetch,
+  priorStatus: number | null = null
 ): Promise<IResolverWriteResult> {
   const cleanId = ctx.hostRecordId ? cleanGuid(ctx.hostRecordId) : undefined;
   if (!cleanId || cleanId.length !== 36) {
@@ -318,8 +385,8 @@ export async function clearPrimaryRegarding(
   }
 
   // The filing (through the BFF re-file) — the communications family's route takes ONLY the regarding lookups and the
-  // resolver fields (UAC-r2 task 147 r1c, owner round 36). The association status is a plain column: the caller's own
-  // update, after the filing is cleared.
+  // resolver fields (UAC-r2 task 147 r1c, owner round 36). The association status follows, ALONE, through the same route
+  // (task 158 part 3c): the caller's own update, after the filing is cleared.
   const payload: Record<string, unknown> = {
     sprk_regardingrecordid: null,
     sprk_regardingrecordname: null,
@@ -347,8 +414,8 @@ export async function clearPrimaryRegarding(
   }
 
   try {
-    await ctx.webApi.updateRecord(ctx.hostEntity, cleanId, { sprk_associationstatus: null });
-    return { success: true };
+    const change = await writeAssociationStatus(ctx, cleanId, priorStatus);
+    return { success: true, documentsLeftBehind: change.documentsLeftBehind };
   } catch (err) {
     return {
       success: false,
@@ -367,6 +434,13 @@ export async function clearPrimaryRegarding(
  * Advance `sprk_associationstatus` to Resolved on the host communication record.
  * Called once all review slots are confirmed. No-op (returns success) when there
  * is no host GUID (CREATE mode — not a review scenario).
+ *
+ * Task 158 part 3c (owner ruling 2): through the BFF's filing route with a status-only
+ * body — the caller's own update; Resolved files the email's documents with the
+ * communication. A refusal (403, 404, 409) is `success: false` with the server's words,
+ * nothing written; a host without {@link IResolverWriteContext.associationStatusThroughBff}
+ * is refused, never written from the client. `documentsLeftBehind` counts the documents
+ * the caller could not change.
  */
 export async function advanceAssociationStatus(ctx: IResolverWriteContext): Promise<IResolverWriteResult> {
   const cleanId = ctx.hostRecordId ? cleanGuid(ctx.hostRecordId) : undefined;
@@ -374,10 +448,8 @@ export async function advanceAssociationStatus(ctx: IResolverWriteContext): Prom
     return { success: true }; // Nothing to advance without a persisted record.
   }
   try {
-    await ctx.webApi.updateRecord(ctx.hostEntity, cleanId, {
-      sprk_associationstatus: ASSOCIATION_STATUS_RESOLVED,
-    });
-    return { success: true };
+    const change = await writeAssociationStatus(ctx, cleanId, ASSOCIATION_STATUS_RESOLVED);
+    return { success: true, documentsLeftBehind: change.documentsLeftBehind };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : 'status update failed' };
   }

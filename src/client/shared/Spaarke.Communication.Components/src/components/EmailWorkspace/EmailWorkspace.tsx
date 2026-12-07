@@ -49,7 +49,13 @@ import { EmailReadingHeader, EmailReadingAttachments } from '../EmailReadingHead
 import { EmailRecipients } from '../EmailRecipients';
 import { EmailConnectionsReview, ConfirmedChip, useConnectionsReviewStyles } from '../EmailAssociationsAndTracking';
 import { useEmailComposeActions } from '../EmailComposeActions';
-import { derivePrimaryReview, summarizePrimaryReview, clearPrimaryRegarding, bffRefile } from '../../logic/connections';
+import {
+  derivePrimaryReview,
+  summarizePrimaryReview,
+  clearPrimaryRegarding,
+  bffRefile,
+  bffAssociationStatus,
+} from '../../logic/connections';
 import {
   archiveFailureNotice,
   launchCreate,
@@ -423,6 +429,9 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
               hostRecordId: communicationId,
               // UAC-r2 task 147 r1: a regarding write is a re-file — through the BFF.
               refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+              // Task 158 part 3c: the status reset too, alone, through the same route. This chip does not know the status
+              // the email had before it was confirmed, so the reset is to null (the review panel's own Undo restores it).
+              associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
             },
             entity
           );
@@ -543,6 +552,8 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
                     hostRecordId: id,
                     // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
                     refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+                    // Task 158 part 3c (owner ruling 2): the Confirm and Undo status changes, through the same route.
+                    associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
                     // FR-A4 (R-1): after a human confirms, record affinity to the BFF so the AffinityRung
                     // learns this email's signals → this record. Fire-and-forget + best-effort — the .catch
                     // swallows failures so a learning signal never affects the confirmation (mirrors the

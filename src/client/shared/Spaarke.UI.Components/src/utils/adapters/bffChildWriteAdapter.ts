@@ -299,6 +299,56 @@ export async function updateChildRecordViaBff(
   id: string,
   payload: Record<string, unknown>
 ): Promise<void> {
+  await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, table, id, payload);
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c: what the BFF answers for a communication's association status change.
+ * `documentsLeftBehind` is the number of the email's documents the caller may not change, which therefore stayed where
+ * they were (0 when every one followed, or when nothing moved); `null` only when the answer did not say.
+ */
+export interface ICommunicationStatusChange {
+  documentsLeftBehind: number | null;
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): changes a communication's association status ALONE through
+ * its filing route, `PATCH /api/communications/{id}/filing` with the body `{ "sprk_associationstatus": status }` (a defined
+ * option value, or `null`). The server makes it the caller's own update; Resolved files the email's documents with the
+ * communication, and the 200 body counts those the caller could not change ({@link ICommunicationStatusChange}). Rejects
+ * with a {@link ChildRecordWriteError} carrying the server's message and `reasonCode` — nothing was written — on a refusal
+ * (400, 403, 404, 409), whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
+ */
+export async function changeCommunicationStatusViaBff(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  communicationId: string,
+  status: number | null
+): Promise<ICommunicationStatusChange> {
+  const response = await patchThroughRefileRoute(
+    authenticatedFetch,
+    bffBaseUrl,
+    'sprk_communication',
+    communicationId,
+    {
+      sprk_associationstatus: status,
+    }
+  );
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const left = body?.['documentsLeftBehind'];
+  return {
+    documentsLeftBehind: typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : null,
+  };
+}
+
+/** The one PATCH of a BFF re-file route ({@link REFILE_ROUTES}): the 2xx response, or the refusal as a {@link ChildRecordWriteError}. */
+async function patchThroughRefileRoute(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  table: string,
+  id: string,
+  payload: Record<string, unknown>
+): Promise<Response> {
   const route = REFILE_ROUTES[(table ?? '').toLowerCase()];
   if (!route) {
     throw new ChildRecordWriteError(`'${table}' records are not re-filed through the BFF.`, 0);
@@ -323,6 +373,7 @@ export async function updateChildRecordViaBff(
   if (!response.ok) {
     throw await failureOf(response, 'The record could not be updated');
   }
+  return response;
 }
 
 /**

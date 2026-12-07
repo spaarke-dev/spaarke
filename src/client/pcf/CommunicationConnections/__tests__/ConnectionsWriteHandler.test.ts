@@ -90,6 +90,8 @@ function mkCtx(overrides?: Partial<IResolverWriteContext>): IResolverWriteContex
     hostEntity: 'sprk_communication',
     hostRecordId: '22222222-2222-2222-2222-222222222222',
     refileThroughBff: jest.fn().mockResolvedValue(undefined),
+    // Task 158 part 3c: the association status goes through the BFF filing route, alone.
+    associationStatusThroughBff: jest.fn().mockResolvedValue({ documentsLeftBehind: 0 }),
     ...overrides,
   };
 }
@@ -284,13 +286,21 @@ describe('applyRegardingSelection', () => {
 });
 
 describe('advanceAssociationStatus', () => {
-  it('writes sprk_associationstatus = Resolved (100000000)', async () => {
+  // Task 158 part 3c (owner ruling 2): Resolved goes through the BFF's filing route with a status-only body (the caller's
+  // own update, which files the email's documents with it) — never through context.webAPI.
+  it('sends sprk_associationstatus = Resolved (100000000) through the BFF, never context.webAPI', async () => {
     const ctx = mkCtx();
     const res = await advanceAssociationStatus(ctx);
     expect(res.success).toBe(true);
-    expect(ctx.webApi.updateRecord).toHaveBeenCalledWith('sprk_communication', expect.any(String), {
-      sprk_associationstatus: 100000000,
-    });
+    expect(ctx.associationStatusThroughBff).toHaveBeenCalledWith('sprk_communication', expect.any(String), 100000000);
+    expect(ctx.webApi.updateRecord).not.toHaveBeenCalled();
+  });
+
+  it('a host without the BFF status change is refused and writes nothing through context.webAPI', async () => {
+    const ctx = mkCtx({ associationStatusThroughBff: undefined });
+    const res = await advanceAssociationStatus(ctx);
+    expect(res.success).toBe(false);
+    expect(ctx.webApi.updateRecord).not.toHaveBeenCalled();
   });
 
   it('is a no-op (success) without a persisted host record', async () => {

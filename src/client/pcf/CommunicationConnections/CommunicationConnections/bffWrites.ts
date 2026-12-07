@@ -3,8 +3,10 @@
  *
  * A communication's regarding writes (file under a record, unlink, clear the primary) move it into or out of a record,
  * so its owner follows: they go to the communications family's `PATCH /api/communications/{id}/filing` — the caller's
- * own update, the owner re-derived and assigned (F3 on a move out of a secure record). The association status and the
- * override reason stay on `context.webAPI` (plain columns of the communication).
+ * own update, the owner re-derived and assigned (F3 on a move out of a secure record). The override reason stays on
+ * `context.webAPI` (a plain column of the communication). v1.8.0 (spaarkeai-word-add-in-r1 task 158 part 3c, owner
+ * ruling 2): the association status goes through the same route, alone — Resolved files the email's documents with it.
+ * No status is written through `context.webAPI`.
  *
  * MSAL is bootstrapped lazily through `@spaarke/auth` (config from the Dataverse environment variables) on the first
  * re-file; `initAuth` coalesces a duplicate init for the same client id. A failed bootstrap is not cached, so the next
@@ -12,7 +14,11 @@
  */
 
 import { authenticatedFetch, initAuth, resolveRuntimeConfig } from '@spaarke/auth';
-import { bffRefile } from '@spaarke/communication-components/logic/connections';
+import {
+  bffAssociationStatus,
+  bffRefile,
+  type IAssociationStatusChange,
+} from '@spaarke/communication-components/logic/connections';
 
 let bffBaseUrlPromise: Promise<string> | null = null;
 
@@ -44,4 +50,18 @@ export async function refileThroughBff(
 ): Promise<void> {
   const bffBaseUrl = await ensureBffBaseUrl();
   await bffRefile(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, payload);
+}
+
+/**
+ * Task 158 part 3c: changes the host communication's association status ALONE through the BFF's filing route (the same
+ * fetch as {@link refileThroughBff}). Resolves with the count of the email's documents the caller could not change;
+ * rejects with the server's message (nothing written).
+ */
+export async function associationStatusThroughBff(
+  hostEntity: string,
+  hostRecordId: string,
+  status: number | null
+): Promise<IAssociationStatusChange> {
+  const bffBaseUrl = await ensureBffBaseUrl();
+  return bffAssociationStatus(authenticatedFetch, bffBaseUrl)(hostEntity, hostRecordId, status);
 }

@@ -17,20 +17,25 @@ const GUID = '11111111-1111-1111-1111-111111111111';
 
 // UAC-r2 task 147 r1: a regarding write (clearing the primary moves the communication out of a record) is a re-file
 // through the BFF; `webApi.updateRecord` must never carry it. `refile` stands in for the BFF route. r1c (owner round 36):
-// that route takes ONLY the filing, so the association status is the caller's own `webApi` update, after it.
+// that route takes ONLY the filing, so the association status follows ALONE — task 158 part 3c: through the same BFF route
+// (`statusChange` stands in for it), never `webApi.updateRecord`.
 const webApiUpdate = jest.fn().mockResolvedValue({});
+const statusChange = jest.fn();
 function ctx(refile: jest.Mock) {
   return {
     webApi: { updateRecord: webApiUpdate },
     hostEntity: 'sprk_communication',
     hostRecordId: GUID,
     refileThroughBff: refile,
+    associationStatusThroughBff: statusChange,
   };
 }
 
 beforeEach(() => {
   webApiUpdate.mockReset();
   webApiUpdate.mockResolvedValue({});
+  statusChange.mockReset();
+  statusChange.mockResolvedValue({ documentsLeftBehind: 0 });
 });
 
 describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only primary)', () => {
@@ -54,10 +59,42 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
       sprk_regardingrecordurl: null,
       'sprk_RegardingRecordType@odata.bind': null,
     });
-    // … and the status reset is the caller's own update, after it.
-    expect(webApiUpdate).toHaveBeenCalledTimes(1);
-    expect(webApiUpdate).toHaveBeenCalledWith('sprk_communication', GUID, { sprk_associationstatus: null });
-    expect(updateRecord.mock.invocationCallOrder[0]).toBeLessThan(webApiUpdate.mock.invocationCallOrder[0]);
+    // … and the status reset follows ALONE through the BFF (task 158 part 3c), after it; nothing through webApi.
+    expect(statusChange).toHaveBeenCalledTimes(1);
+    expect(statusChange).toHaveBeenCalledWith('sprk_communication', GUID, null);
+    expect(updateRecord.mock.invocationCallOrder[0]).toBeLessThan(statusChange.mock.invocationCallOrder[0]);
+    expect(webApiUpdate).not.toHaveBeenCalled();
+  });
+
+  it('task 158 part 3c: an Undo restores the prior status it is given (Suggested), not null', async () => {
+    const res = await clearPrimaryRegarding(
+      ctx(jest.fn().mockResolvedValue({})),
+      '',
+      jest.fn() as unknown as typeof fetch,
+      100000003
+    );
+
+    expect(res.success).toBe(true);
+    expect(statusChange).toHaveBeenCalledWith('sprk_communication', GUID, 100000003);
+    expect(webApiUpdate).not.toHaveBeenCalled();
+  });
+
+  it('task 158 part 3c: REFUSES the status reset when the BFF status change is not wired (no webApi write)', async () => {
+    const refile = jest.fn().mockResolvedValue({});
+    const res = await clearPrimaryRegarding(
+      {
+        webApi: { updateRecord: webApiUpdate },
+        hostEntity: 'sprk_communication',
+        hostRecordId: GUID,
+        refileThroughBff: refile,
+      },
+      '',
+      jest.fn() as unknown as typeof fetch
+    );
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('the review status could not be reset');
+    expect(webApiUpdate).not.toHaveBeenCalled();
   });
 
   it('a refused re-file writes nothing — not even the status reset', async () => {
@@ -67,10 +104,11 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     expect(res.success).toBe(false);
     expect(res.error).toBe('The communication does not exist or is not visible.');
     expect(webApiUpdate).not.toHaveBeenCalled();
+    expect(statusChange).not.toHaveBeenCalled();
   });
 
   it('reports the status reset failing after the filing was cleared', async () => {
-    webApiUpdate.mockRejectedValue(new Error('denied'));
+    statusChange.mockRejectedValue(new Error('denied'));
     const res = await clearPrimaryRegarding(
       ctx(jest.fn().mockResolvedValue({})),
       '',

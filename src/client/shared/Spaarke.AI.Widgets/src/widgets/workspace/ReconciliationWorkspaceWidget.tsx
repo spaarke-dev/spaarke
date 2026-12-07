@@ -37,6 +37,7 @@ import { makeStyles } from '@fluentui/react-components';
 import {
   ReconciliationWorkspace,
   bffRefile,
+  bffAssociationStatus,
   buildResolveReview,
   resolveRegarding,
   type EmailWorkspaceWebApi,
@@ -194,7 +195,13 @@ export const ReconciliationWorkspaceWidget: React.FC<WorkspaceWidgetProps> = () 
     () =>
       webApi
         ? // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
-          buildResolveReview(webApi, handleAssociationsChanged, bffRefile(authenticatedFetch, bffBaseUrl ?? ''))
+          buildResolveReview(
+            webApi,
+            handleAssociationsChanged,
+            bffRefile(authenticatedFetch, bffBaseUrl ?? ''),
+            // Task 158 part 3c: the Confirm and Undo status changes, through the same route and fetch.
+            bffAssociationStatus(authenticatedFetch, bffBaseUrl ?? '')
+          )
         : undefined,
     [webApi, handleAssociationsChanged, authenticatedFetch, bffBaseUrl]
   );

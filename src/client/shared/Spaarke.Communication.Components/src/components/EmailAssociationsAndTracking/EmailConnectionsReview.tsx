@@ -22,7 +22,9 @@
  * WRITE PATH (binding MUST): confirm / switch / link-another persist via the
  * task-020 ADDITIVE `applyRegardingSelection` (which writes the chosen typed
  * lookup + all five denorm `sprk_regardingrecord*` fields), then
- * `advanceAssociationStatus` marks the record Resolved (→ green). Remove calls
+ * `advanceAssociationStatus` marks the record Resolved (→ green) through the BFF
+ * (task 158 part 3c: a refusal is shown and the panel stays unconfirmed; documents
+ * the reviewer could not change are counted in the success message). Remove calls
  * `unlinkRegarding` (nulls exactly the one primary lookup). No text-search write
  * path; the connection model is the shared `derivePrimaryReview` (no client-side
  * recompute of engine decisions; ADR-045). Fluent v9 tokens only (ADR-021,
@@ -55,6 +57,16 @@ import { useCandidateDisplayValues } from './useCandidateDisplayValues';
 const candidateKey = (c: Pick<PrimaryCandidate, 'entity' | 'targetId'>): string =>
   `${c.entity}:${cleanGuid(c.targetId)}`;
 
+// `sprk_associationstatus` = Resolved (task 002 verified integer).
+const RESOLVED_STATUS = 100000000;
+
+/** Task 158 part 3c: the Confirm's note when some of the email's documents stayed where they were. */
+function leftBehindNotice(count: number): string {
+  return count === 1
+    ? 'Confirmed. 1 document from this email stayed where it was, because you cannot change it.'
+    : `Confirmed. ${count} documents from this email stayed where they were, because you cannot change them.`;
+}
+
 export function EmailConnectionsReview(props: EmailConnectionsReviewProps): React.ReactElement {
   const {
     communicationId,
@@ -79,6 +91,11 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   const [selectedKey, setSelectedKey] = React.useState<string | undefined>(undefined);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Task 158 part 3c: the Confirm's success note — set only when some of the email's documents stayed where they were.
+  const [notice, setNotice] = React.useState<string | null>(null);
+  // Task 158 part 3c (uac-r2 condition b): the status each email had before this panel confirmed it (Suggested, Pending
+  // Review, ...), so its Undo restores that value. An email confirmed elsewhere has no entry: its Undo sends null.
+  const priorStatusByEmail = React.useRef(new Map<string, number | null>());
   // Item 5 (owner UAT 2026-08-19): records the reviewer picks via "Look up another record"
   // are ADDED to the candidate list as confirmable cards (not auto-filed) — the reviewer
   // clicks Confirm to file. Per-email; reset on selection change.
@@ -91,6 +108,7 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
   React.useEffect(() => {
     setSelectedKey(undefined);
     setError(null);
+    setNotice(null);
     setAddedCandidates([]);
     setSeeAllOpen(false);
   }, [communicationId]);
@@ -177,6 +195,9 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
     async (c: PrimaryCandidate): Promise<void> => {
       setBusy(true);
       setError(null);
+      setNotice(null);
+      // The status the panel knew before this Confirm, for the Undo (only an unconfirmed one: a re-confirm keeps the first).
+      const statusBefore = associationStatus;
       try {
         const res = await applyRegardingSelection(writeContext, {
           entityType: c.entity,
@@ -188,7 +209,22 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
           setError(res.error ?? 'Could not file this association.');
           return;
         }
-        await advanceAssociationStatus(writeContext);
+        const confirmed = await advanceAssociationStatus(writeContext);
+        if (!confirmed.success) {
+          // Task 158 part 3c: the BFF refused the Confirm (403, 404, 409) — nothing was confirmed. The filing just written
+          // stands, so the host re-reads it, but the panel stays unconfirmed and shows the server's words.
+          setError(
+            `The record was filed, but the association could not be confirmed: ${confirmed.error ?? 'the status was not saved.'}`
+          );
+          onAssociationsChanged?.();
+          return;
+        }
+        if (statusBefore !== RESOLVED_STATUS && !priorStatusByEmail.current.has(communicationId)) {
+          priorStatusByEmail.current.set(communicationId, statusBefore ?? null);
+        }
+        if (typeof confirmed.documentsLeftBehind === 'number' && confirmed.documentsLeftBehind > 0) {
+          setNotice(leftBehindNotice(confirmed.documentsLeftBehind));
+        }
         // FR-A4 (R-1): fire-and-forget affinity learning — a HUMAN confirmed this email is regarding
         // c.entity:c.targetId. Host-injected (ADR-012); a no-op when unwired. Best-effort: the impl swallows
         // its own errors, so this never blocks or fails the confirmation the user just made.
@@ -201,24 +237,29 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
         setBusy(false);
       }
     },
-    [writeContext, onAssociationsChanged]
+    [writeContext, onAssociationsChanged, associationStatus, communicationId]
   );
 
   // Reconcile variant — per-line UNDO of the confirmed primary (owner UAT 2026-08-14).
   // Unfiles the association via the shipped `clearPrimaryRegarding` (nulls the typed lookup +
   // the denorm fields + resets `sprk_associationstatus`), returning the row to Needs-review.
+  // Task 158 part 3c: the status goes back to the one this panel saw before its Confirm, or null when it did not see
+  // one (confirmed elsewhere). An unconfirmed status moves no document, so none is moved back.
   // `onAssociationsChanged` re-derives the gate so Fields/Tasks re-lock. Best-effort with
   // an inline error on failure.
   const handleUndoPrimary = React.useCallback(async (): Promise<void> => {
     if (!model.primary) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      const res = await clearPrimaryRegarding(writeContext, model.primary.entity ?? '');
+      const prior = priorStatusByEmail.current.get(communicationId) ?? null;
+      const res = await clearPrimaryRegarding(writeContext, model.primary.entity ?? '', undefined, prior);
       if (!res.success) {
         setError(res.error ?? 'Could not undo this association.');
         return;
       }
+      priorStatusByEmail.current.delete(communicationId);
       setSelectedKey(undefined);
       onAssociationsChanged?.();
     } catch (err) {
@@ -226,7 +267,7 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
     } finally {
       setBusy(false);
     }
-  }, [model.primary, writeContext, onAssociationsChanged]);
+  }, [model.primary, writeContext, onAssociationsChanged, communicationId]);
 
   // "New record" (task 064, E1b) → the host opens Quick Start / a Create*Wizard and
   // resolves with the created record's ref (or null when cancelled). A created ref is
@@ -292,6 +333,11 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
       {error && (
         <MessageBar intent="error">
           <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      {notice && !error && (
+        <MessageBar intent="success" data-testid="association-confirm-notice">
+          <MessageBarBody>{notice}</MessageBarBody>
         </MessageBar>
       )}
 
