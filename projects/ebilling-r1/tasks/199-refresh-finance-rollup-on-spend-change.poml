@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="199" project="ebilling-r1">
+  <metadata>
+    <title>Matter and project finance fields refresh when counted spend or budget changes</title>
+    <phase>3 R1 fix (owner 2026-12-07 "Yes, add R1 task", EB-D-274)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api on the invoice approve path (InvoiceApprovalService) and other verb services; bff-api tag.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Touches the approve write path (one owner per invariant, ADR-002) and several verb services; must not change any verb's outcome when the refresh fails.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits Services/Finance verb services and FinanceRollupService callers (BFF hot path); runs after 198, which edits the same folder.</parallel-reason>
+    <deps>198, 165b</deps>
+    <tags>bff-api, backend, testing</tags>
+    <estimated-effort>about a day</estimated-effort>
+  </metadata>
+
+  <prompt>The stored finance fields on a matter or project (Total Spend to Date, Invoice Count, Monthly Spend Current, Month Over Month Velocity, Monthly Spend Timeline, Total Budget, Remaining Budget, Budget Utilization Percent, Average Invoice Amount) are written only by FinanceRollupService. Today it runs only from (1) the matter form script when the Invoices or Budgets subgrid row count changes, (2) SignalReevaluationJob when it raises a new finance Threshold Signal, (3) a direct POST to /api/finance/{matters|projects}/{id}/recalculate. Approving an invoice, which is when its spend starts to count (D-103 statuses plus the approve record, EB-D-208), refreshes nothing, so the fields go stale. Make every server-side change to counted spend refresh the invoice's parent roll-up, and close the form gaps for budget edits and the project form.</prompt>
+  <role>SPAARKE BFF developer. Reuse FinanceRollupService as it is; never add a second roll-up computation or a second definition of counted spend.</role>
+  <goal>After a successful approve (once its approve Decision Record exists) and after any transition that takes an invoice out of a counted status, the invoice's matter and project roll-ups equal what POST .../recalculate would write; a refresh fault never changes the verb's result; budget create, edit and delete on the matter and project forms refresh the parent; tests prove each path and the fault case.</goal>
+
+  <context>
+    <background>Owner question 2026-12-07 ("is this project working on updating the finance fields on matters and projects?") on a matter's Billing tab. Counted statuses are Approved, Sent to AP, Paid (FinanceBaseValues.CountedInvoiceStatuses) and count only with the writer-created approve record (InvoiceApproveRecord). The lifecycle matrix (InvoiceLifecycleService ~:369-386) has two transitions that move counted spend: In Review → Approved (counts only once FinishAsync, or the claimant's completion path, has written the approve record) and Approved → Cancelled. Approved → Sent to AP and Sent to AP → Paid keep the invoice counted. The roll-up writes Matter and Project only (InvoiceContextService ~:463); it skips the write when the values are unchanged. SignalReevaluationJob ~:880-905 is the existing caller-free, fault-logging use to copy.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceApprovalService.cs (FinishAsync ~:1029 and the completion path CompleteOrNoOpAsync ~:897: after the approve record is written)</file>
+      <file role="modify">every caller of IInvoiceLifecycleService.TransitionAsync that can move Approved → Cancelled (grep TransitionAsync and InvoiceLifecycleStatus.Cancelled under Services/Finance and Api/Finance)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs (RecalculateMatterAsync, RecalculateProjectAsync); src/server/api/Sprk.Bff.Api/Services/Signals/SignalReevaluationJob.cs ~:880-905 (caller-free use, fault logged, never fails the caller)</file>
+      <file role="canonical-reference">src/solutions/webresources/sprk_subgrid_parent_rollup.js and the matter main form handlers (SpaarkeMaster sprk_Matter FormXml main {4fa382f2-...}.xml ~:1481-1482: subgrid_invoice and subgrid_budgets)</file>
+      <file role="modify">tests/Spaarke.ArchTests (the RecalculateServicesCallerFree guard; add the new caller if it lists callers)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">The refresh runs after the verb has committed (for approve: after the approve record is written, never right after the status transition, because the invoice does not count until the record exists). It calls FinanceRollupService for each non-null parent of the invoice (matter, project). It is best effort: a fault is logged as a Warning with the invoice id, parent entity and parent id only, and the verb returns exactly the result it returns today.</constraint>
+    <constraint source="project">One shared call site for the refresh (a small method on an existing Finance service, or reuse of FinanceRollupService directly); no new job type, endpoint or package unless the escalation below fires. State the §11 answers in the notes if any new member is added.</constraint>
+    <constraint source="project">Sent to AP and Paid transitions do not trigger a refresh (counted before and after). In Review → Rejected, Returned to Firm, Cancelled and Superseded do not either (never counted). Note this mapping in the task notes.</constraint>
+    <constraint source="ADR-002">No Dataverse plugin. Budget edits made in the forms are covered by form scripts (reusing sprk_subgrid_parent_rollup.js / the recalculate route), not by a plugin.</constraint>
+    <constraint source="project CLAUDE.md section 3 (2026-10-15 pipeline rule)">SpaarkeMaster form XML is edited only by serial tasks. The form changes in this task (project main form: the same two subgrid handlers as the matter form; budget main form: an OnSave refresh of its parent) are made only if no other open task or PR edits SpaarkeMaster forms (check /conflict-check and open PRs); otherwise write the exact handler XML into the notes for deploy task 153 and say so.</constraint>
+    <constraint source="ADR-015">Logs carry ids and counts only, never a spend or budget amount (the task 198 log guard must stay green).</constraint>
+    <constraint source="root CLAUDE.md section 10">State the publish-size delta. Filtered tests only, -- xUnit.MaxParallelThreads=4; include FinanceBaseValuesSingleDefinition, RecalculateServicesCallerFree, InvoiceFamilyCoreLookupWriterGuard and every ArchTest class that names a changed file. No git stash, no --no-verify, no python.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/finance-intelligence-architecture.md</file>
+      <file>projects/ebilling-r1/notes/198-finance-summary.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Worktree from origin/master once 198 has merged (or from 198's branch), branch fix/ebilling-rollup-refresh; /conflict-check.</step>
+    <step order="2">Map every server path that moves an invoice into or out of counted spend (approve finish, approve completion, any Approved → Cancelled caller) and every budget write (forms; the ontology revise-budget executor, which is ontology-r1's: report it, do not edit it). Write the map in notes/199-rollup-refresh.md.</step>
+    <step order="3">Add the post-commit refresh at each mapped server path through one shared call site.</step>
+    <step order="4">Form gaps: project main form gets the matter form's two subgrid handlers; budget main form refreshes its parent on save; or hand the XML to 153 per the serial rule.</step>
+    <step order="5">Tests, build, docs (finance-intelligence-architecture.md: when the roll-up runs), one Opus adversarial pass, PR; send to ontology-r1 (roll-up feeds its Signals) for review.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the refresh adds more than about one second to an approve in the tests' timing or on dev, STOP and propose a queued refresh (ADR-004 job) to the owner instead of the inline call.</trigger>
+    <trigger>If a counted-spend change happens on a path this task cannot reach without editing ontology-r1's files (for example the revise-budget executor), STOP that part and send ontology-r1 the proposed change.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">The verb services' refresh calls and their tests; form handler XML (or the hand-off to 153)</output>
+    <output type="docs">projects/ebilling-r1/notes/199-rollup-refresh.md; finance-intelligence-architecture.md roll-up trigger rows</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">After a successful approve, the parent matter's and project's roll-up recalculation is called once each, after the approve record write, and not when the approve is refused, conflicts, or returns Incomplete (test).</criterion>
+    <criterion testable="true">After an Approved → Cancelled transition the parents are refreshed; Sent to AP, Paid, and transitions out of In Review other than approve do not refresh (test).</criterion>
+    <criterion testable="true">Negative: when the roll-up throws, the verb's result is identical to the no-refresh result and a Warning with ids only is logged; a cancelled request propagates cancellation (test).</criterion>
+    <criterion testable="true">An invoice with no matter or project calls no refresh; an invoice with both refreshes both (test).</criterion>
+    <criterion testable="true">Budget create, edit and delete on the matter and project forms call the recalculate route for the parent, or the exact handler XML is recorded for task 153 (notes).</criterion>
+    <criterion testable="true">No second roll-up computation; the 198 log guard and FinanceBaseValues guards pass; build has no new warning; publish delta stated.</criterion>
+    <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Dev reaches it through uac-r2's next BFF candidate (owner's go there); form changes through 153 or the solution import path. Master merge is the owner's go. Existing stale matters refresh the first time any trigger runs, or with POST .../recalculate.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

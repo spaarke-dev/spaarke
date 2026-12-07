@@ -278,6 +278,7 @@ To begin: `work on task 001`. Wave W0-1 (001, 002, 003) and W2-1 (040, 041) have
 | 196 | 🔲 [open] | Procedure management page (code page like Rule Review): create and edit Procedures, versions, document upload, start drafting, publish, dates, retire; then the Procedure forms go read-only (EB-D-272) | FULL | opus / high | none | 081, 085, 116, 121 |
 | 197 | 🔲 [open] | FIX-R1: retire the dormant spend snapshot job (#2641, #1923); rule set firm-visibility columns join the app-only access-column refusal set (#2274); PR also closes #1957 (already fixed by 029) | FULL | opus / high | none | 165b, 135 |
 | 198 | 🔲 [open] | ISS-063 (#3832): the matter finance summary reads counted spend, not spend snapshots nothing writes (EB-D-273) | FULL | opus / high | none | 197, 165b |
+| 199 | 🔲 [open] | Matter and project finance fields refresh when counted spend or budget changes: approve (after the approve record) and Approved to Cancelled refresh the parent roll-up; project and budget forms get the refresh handlers (EB-D-274) | FULL | opus / high | none | 198, 165b |
 
 ## Parallel Execution Plan
 
