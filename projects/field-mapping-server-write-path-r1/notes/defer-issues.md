@@ -615,3 +615,23 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | Known limit, user-visible. The Office save writes an email's new `.eml` and attachment documents under the add-in pane's target record only. The email's other filings (its `sprk_related{type}` records) are not copied to the documents, so their filing differs from the email's (owner rules 2026-11-27, 2026-12-04 Q2, 2026-12-05 option A). |
 | **Need** | Reuse the create-time helper that word-add-in-r1 task 158 adds for the inbound, send and archive paths (one computation shared with the mirror and backfill, one write on the create, owner through `RecordOwnershipResolver`, the shared stamp path). |
 | **Status** | Open. Waits on task 158's merge; word-add-in-r1 sends the helper name and merge SHA. |
+
+## DI-063 — Create wizards' notification email does not offer the wizard's files
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, owner during task 021 (MAT-000120). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3897 |
+| **Class** | Feature gap, user-visible. The "Send Notification Email" follow-on step lists none of the files added in the same wizard run, so they cannot be attached; the email goes out without them. |
+| **Need** | The step lists the wizard's files with an include/exclude choice; at Finish the chosen files' new documents are attached through the send route's document-attachment path. One shared helper for every create wizard with a files step. |
+| **Status** | In progress in this project (owner 2026-12-07: "these need to be reviewed and fixed/implemented"). |
+
+## DI-064 — Project filing banner overlaps the Create Matter "Enter Info" heading
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, during task 021 on dev (1440×900). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3898 |
+| **Class** | Defect, user-visible layout. |
+| **Need** | The banner and its keep/move options sit in normal flow without overlapping the step heading. |
+| **Status** | In progress in this project (same owner direction as DI-063). |
