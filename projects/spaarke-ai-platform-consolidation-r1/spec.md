@@ -102,6 +102,13 @@ Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they start with anot
 **Phase 6: durable workflows and the engine**
 
 24. **FR-24**: A host-neutral durable-workflow contract, taken from `IIntakeHarness`, defines a workflow's named steps, its inputs (typed arguments including an explicit "on behalf of" user), its waits (an external job, a person's decision), cancel, per-step results as references (ADR-015), and its declared host. The authoring shape stays the coded workflow (`ICodedWorkflow`). - Acceptance: NDA intake is expressed in the contract with no behaviour change; intake's ~450 tests pass unchanged as the parity suite.
+24a. **FR-24a** (run arguments, owner 2026-12-07): One argument shape for every run kind and both hosts.
+   - Each workflow and Binding **declares its arguments** (name, type, required). Starting a run validates the arguments against that declaration and refuses a mismatch before any step runs (this is the start-time validation of #3659).
+   - Arguments travel through the one run-start API, `IPlaybookRunAi.StartAsCallerAsync` (replacing its untyped string map), and are **stored on the run row** in `sprk_inputcontextjson` as a versioned document of references and small values only, never document content (ADR-015, ADR-052). Existing rows read as version 0 (document ids only).
+   - **"On behalf of" is a separate identity field, not an argument.** The server sets it from a verified source (the schedule's owner, the attorney who submitted the intake request, the caller for a person-started run); a caller can never supply it. The run row records both "started by" (`sprk_triggeredby`) and "on behalf of" (a new column, named with mcp-r2). It grants no token and no data access by itself; what an automated run may read on that person's behalf waits on intake's D5 / ADR-028 review.
+   - Intake's request record stays intake's; its front door maps the request into the standard arguments.
+   - mcp-r2 is told before the `spaarke_run_playbook` argument change and agrees the new column and the `sprk_inputcontextjson` change (it owns `sprk_playbookrun` columns). The plan fits beside specialist-legal-agents-contracts-r2's six new optional columns (`sprk_profileversion`, `sprk_gatedecision`, `sprk_routecode`, `sprk_reviewref`, `sprk_conversationhash`, `sprk_agenthash`, confirmed by mcp-r2 2026-12-07); no name overlaps. intake-r1 agrees the front-door mapping.
+   - Acceptance: a test refuses a run with a missing required argument before any step; a test proves a caller-supplied "on behalf of" is ignored; a version-0 row still reads; the same argument document starts a run in request and on the BFF runner.
 25. **FR-25**: Intake's runner core (run row and claim, stored step results, waits, re-enqueue, timeout, redrive) is extracted behind the contract, with intake-r1, after intake's Phase 1 closes. It adds arguments, cancel and the run record (FR-14), and nothing beyond the contract: no fan-out, no durable timers, no new kinds of wait. Generic runs reuse job type 7 with the existing harness-key column as discriminator, and the core does not require `sprk_servicerequest`. - Acceptance: intake's tests pass; a non-intake workflow runs end to end in a test; no new `sprk_processingjob` JobType value.
 26. **FR-26**: A written routing rule decides each workflow's host. BFF runner: steps run one after another, no fan-out, no durable timers, under a volume cap; waits of any length are allowed. Anything else: Durable Task in the rules engine project's host. The rule goes into ADR-052 as an amendment, and the cap comes from a dev measurement of Dataverse writes per run. - Acceptance: the ADR-052 amendment merged; each workflow declares its host; a test fails a BFF-hosted workflow that declares fan-out or a timer.
 27. **FR-27**: Scheduled playbook runs (`PlaybookSchedulerJob`) run on the BFF runner through the contract, writing run rows, with a parity test on recorded inputs before the switch. - Acceptance: the parity test; a scheduled run survives a restart mid-run in a test.
@@ -206,7 +213,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 | Three ArchTests (FR-07, FR-08, FR-09) | `ADR013_AiBoundaryTests` (a different boundary), the ratchet tests above | Partly: same project and pattern; a different rule each | The node engine gains callers, MCP and Assistant bypass facades, a third runner appears |
 | D7-2, D7-4 checks (FR-11, FR-13) | `Sprk.Intake.EngineJob/Dockerfile:74`, `playbook_parse.py`, `legal-playbook.schema.json` | Yes: build on the existing parser and schema | The two editions drift in redlines and review rules without any build failing |
 | Durable-workflow contract and runner core (FR-24, FR-25) | `IIntakeHarness`, `IntakeRunStore`, `IntakeRunJobHandler`; `ICodedWorkflow` | Yes: extract and reuse; no new table, store or runtime | Scheduled work and the specialist agents' automated door stay on the node engine (no waits, lost on restart, no run record), or each builds its own runner |
-| Typed run arguments (FR-24) | `IPlaybookRunAi.StartAsCallerAsync` parameters + `sprk_inputcontextjson`; intake's `initiatedBy` and seed | Yes: extend one of them (owner reuse question, Step 5) | Automated runs cannot say whose behalf they act on; Binding runs keep `"{}"` |
+| Typed run arguments and "on behalf of" (FR-24a) | `IPlaybookRunAi.StartAsCallerAsync` parameters + `sprk_inputcontextjson`; intake's `initiatedBy` and seed | Yes: extend the run-start parameters and `sprk_inputcontextjson`; intake maps into them (owner, 2026-12-07). One new column for "on behalf of", agreed with mcp-r2 | Automated runs cannot say whose behalf they act on; Binding runs keep `"{}"` |
 | Indexing retry path (FR-21) | `RagIndexingJobHandler`; `DeletedDocumentIndexSweepJob` pattern; `ScheduledRagIndexingService` (hand-rolled timer) | Yes: retries through `RagIndexingJobHandler`, catch-up as an `IScheduledJob` (owner, 2026-12-07) | A document can stay out of search indefinitely |
 
 ## ADR Tensions (per CLAUDE.md §6.5)
@@ -263,6 +270,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 | #3654 | The two unread settings? | Delete, unless a customer stamp sets either to false | FR-17 |
 | D7 | Who builds the D7 checks? | This project builds checks 1–4; content stays with its owners ("Yes, consolidation", 2026-12-04) | FR-10 to FR-13 |
 | Coordination | Fold in copilot-platform-coordination? | Yes (2026-12-04); register-only PRs merge when CI is green | FR-29 |
+| Reuse: run arguments | Which existing piece carries typed run arguments and "on behalf of"? | The run-start parameters and `sprk_inputcontextjson`, declared per workflow, versioned, references only; "on behalf of" a separate server-set identity field; intake maps its request into it (2026-12-07) | FR-24a; one input model for every orchestrator |
 | Reuse: indexing retry | Which existing piece carries #3657's retry and catch-up? | Job retry through `RagIndexingJobHandler` plus a scheduled sweep like `DeletedDocumentIndexSweepJob` (2026-12-07) | FR-21; no hand-rolled timer |
 
 ## Assumptions
@@ -278,7 +286,6 @@ Searches and candidates: `notes/reuse-scan.md`.
 
 ## Unresolved Questions
 
-- [ ] Typed run arguments: extend `IPlaybookRunAi.StartAsCallerAsync` parameters and `sprk_inputcontextjson`, or intake's `initiatedBy` and seed? Owner asked for the long-term technical and product implications before deciding (2026-12-07). - Blocks: FR-24's argument shape.
 - [ ] Owner decision C2 (the #3536 fallback rule) - Blocks: shrinking FR-13's baseline, not the check itself.
 - [ ] PR #3665 approval - Blocks: Phase 0b.
 
