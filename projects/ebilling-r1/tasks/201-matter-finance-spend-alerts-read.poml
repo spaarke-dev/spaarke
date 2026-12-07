@@ -33,6 +33,7 @@
   </context>
 
   <constraints>
+    <constraint source="ontology-r1 2026-12-07 (notes/201-finance-alerts.md)">Follow ontology-r1's shape and conditions 1-7: one SignalReadNarrowing record replaces onlySignalId inside ReadAsync; conditions AND-ed onto the existing set; finance policies resolved at read time; core type is the sprk_recordtype_ref id; hide rules unchanged; open Signals only; no user means no alerts.</constraint>
     <constraint source="project">Alerts are read only as the caller, through SignalReadService's existing caller pipeline, narrowed to one core record and to finance Threshold policies; no app-only Signal read is exposed to a user. A Signal any worklist rule hides stays hidden.</constraint>
     <constraint source="ADR-009">The finance summary cache (tenant:{tid}:finance-summary:{matterId}:v2) never holds alerts; alerts are read per request.</constraint>
     <constraint source="project">With no user (a background workflow run) the workflow passes no alerts and the narrator says nothing about alerts; a read fault or 403 gives "Spend and budget alerts: not available here", never "0".</constraint>
@@ -51,6 +52,7 @@
       <file>docs/adr/ADR-038-testing-strategy.md</file>
       <file>docs/architecture/finance-intelligence-architecture.md</file>
       <file>projects/ebilling-r1/notes/198-finance-summary.md</file>
+      <file>projects/ebilling-r1/notes/201-finance-alerts.md</file>
     </files>
   </knowledge>
 
