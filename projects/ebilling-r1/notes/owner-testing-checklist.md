@@ -358,7 +358,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] After deploy: the BFF starts and /healthz is green. Nothing visible changes: the retired job was never run.
 - Known, not part of this PR: the matter finance summary (summary page, Copilot finance tool, matter summary) shows "no financial data" for most matters. That is ISS-063 #3832, now fixed by task 198 (section AK).
 
-## AK. Matter finance summary reads counted spend (task 198, PR #3886): merging is your call after ontology-r1's review and green CI; then test after it is in a dev BFF (uac-r2 candidate, your go there)
+## AK. Matter finance summary reads counted spend (task 198, PR #3886): MERGED 2026-12-07 (935a483025). Test after it is in a dev BFF (uac-r2 candidate, your go there)
 
 - [ ] Ask Copilot for a matter's finance figures, on a matter with at least one approved invoice. Total spend equals the matter's "Total Spend to Date" after a Recalculate. It does not say "no financial data".
 - [ ] On a matter with a budget and no approved invoice: spend is $0 and the remaining amount equals the budget.
