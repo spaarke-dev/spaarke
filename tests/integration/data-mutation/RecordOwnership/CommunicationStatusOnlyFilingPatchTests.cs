@@ -23,6 +23,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Tests.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -137,9 +138,13 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
     [InlineData(null)]
     public async Task AnUndoValue_Is200_TheStatusIsWritten_AndNoDocumentMoves(int? undo)
     {
-        // Condition e: an Undo moves nothing back (an unconfirmed status makes the mirror write nothing).
+        // Condition e: an Undo moves nothing (an unconfirmed status makes the mirror write nothing). Fix round 1 (finding 9): the
+        // documents are filed to NOTHING, which is within any prior, so each one FOLLOWS C — a mirror that read the Undo value as
+        // confirmed would file them to the new matter; one filed on its own would prove nothing.
         _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)));
-        _world.StandardDocuments(); // C's documents on the old matter (filed before), the hand-linked one too
+        _world.EmlArchive();
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
+        _world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)));
         var versions = EmailDocuments.ToDictionary(d => d, d => _world.Directory.Version("sprk_document", d));
         var user = User();
 
@@ -153,6 +158,103 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
         _world.MarkerWrites.Should().BeEmpty();
         foreach (var document in EmailDocuments)
             _world.Directory.Version("sprk_document", document).Should().Be(versions[document]);
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Fix round 1, finding 1: a status change on a MARKED communication finishes, and its marker goes
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>When the marker was first set (long before any run here).</summary>
+    private static readonly DateTime MarkerFirstSet = new(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>A marker naming <see cref="OldMatter"/> as C's prior filing and the .eml as still pending.</summary>
+    private static string MarkerLeavingTheEmlPending() =>
+        EmailDocumentFilingPendingMarker.Serialize(MarkerFirstSet, [MatterRef(OldMatter)], [Eml]).Value!;
+
+    private string? MarkerHeld() => _world.CommunicationRow.GetAttributeValue<string>(Marker);
+
+    [Theory]
+    [InlineData(AssociationStatusCodes.Suggested)]
+    [InlineData(AssociationStatusCodes.PendingReview)]
+    [InlineData(null)]
+    public async Task AnUndo_OfAMarkedResolvedC_Is200_ItsMarkerIsCleared_AndTheRetryJobThenSkipsIt(int? undo)
+    {
+        // C was re-filed OldMatter -> NewMatter and confirmed; the .eml could not follow and is pending in the marker.
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerLeavingTheEmlPending()));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        var user = User();
+
+        var result = await StatusPatchAsync(user, undo);
+
+        // Before the fix: 409 refile_unfinished, and the marker stayed for ever (the retry re-read C every run, the backfill
+        // skipped it). An unconfirmed C has nothing left to mirror: the alignment is finished and the marker is cleared.
+        Status(result).Should().Be(StatusCodes.Status200OK, Body(result));
+        LeftBehind(result).Should().Be(0);
+        StatusHeld().Should().Be(undo);
+        MarkerHeld().Should().BeNull("nothing is left for an unconfirmed C to mirror");
+        _world.MarkerWrites.Should().ContainSingle().Which.Value.Should().Be(DBNull.Value, "one conditional clear");
+        _world.DocumentWrites.Should().BeEmpty("an Undo moves no document");
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+
+        // The retry job lists only communications whose marker is not null; the retry itself now finds none and writes nothing.
+        var markerWrites = _world.MarkerWrites.Count;
+        (await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None))
+            .Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        _world.MarkerWrites.Should().HaveCount(markerWrites);
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheRetryOfAMarkedC_ThatIsNoLongerConfirmed_ClearsTheMarker_AndMovesNothing()
+    {
+        // Before the fix: StillPending on every run, for ever.
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)),
+            (Marker, (object)MarkerLeavingTheEmlPending()));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+
+        var outcome = await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        MarkerHeld().Should().BeNull();
+        _world.DocumentWrites.Should().BeEmpty();
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task TheRetryOfAMarkedC_ThatIsNoLongerAnEmail_ClearsTheMarker_AndMovesNothing()
+    {
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)),
+            ("sprk_communicationtype", new OptionSetValue(100000001)),
+            (Marker, (object)MarkerLeavingTheEmlPending()));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+
+        var outcome = await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        MarkerHeld().Should().BeNull();
+        _world.DocumentWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resolved_OfASuggestedC_ThatCarriesAMarker_Is200_ThePendingDocumentFollows_AndTheMarkerIsCleared()
+    {
+        // Finding 9: the Suggested -> Resolved transition with a marker present. The .eml is pending on the marker's prior.
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)),
+            (Marker, (object)MarkerLeavingTheEmlPending()));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef));
+        var user = User();
+
+        var result = await StatusPatchAsync(user, AssociationStatusCodes.Resolved);
+
+        Status(result).Should().Be(StatusCodes.Status200OK, Body(result));
+        LeftBehind(result).Should().Be(0);
+        StatusHeld().Should().Be(AssociationStatusCodes.Resolved);
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "the pending .eml was filed within the marker's prior");
+        Held(_world.Row(Attachment), "sprk_matter").Should().Be(NewMatter, "a document filed to nothing follows the confirm");
+        MarkerHeld().Should().BeNull();
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

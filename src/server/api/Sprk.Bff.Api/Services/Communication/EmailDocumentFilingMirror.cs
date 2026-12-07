@@ -147,12 +147,16 @@ public sealed class EmailDocumentFilingMirror
     private const string FileNameColumn = "sprk_filename";
     private const string VersionNumberColumn = "versionnumber";
     private const string RegardingRecordIdColumn = "sprk_regardingrecordid";
+    private const string RegardingRecordTypeColumn = "sprk_regardingrecordtype";
     private const string EmailActivityColumn = "sprk_email";
     private const string CanonicalDocumentColumn = "sprk_canonicaldocument";
     private const string OwnerColumn = "ownerid";
 
+    // Task 158 fix round 1 (finding 6): the pair's TYPE too, so a change that re-sends the type C already holds is no pair move
+    // (RecordReparent.MovesTheRegardingPair compares it with the row as read here).
     private static readonly string[] CommunicationColumns = RegardingFieldMap.AllRegardingFields
-        .Append(RegardingRecordIdColumn).Append(CommunicationTypeColumn).Append(AssociationStatusColumn).ToArray();
+        .Append(RegardingRecordIdColumn).Append(RegardingRecordTypeColumn).Append(CommunicationTypeColumn)
+        .Append(AssociationStatusColumn).ToArray();
 
     /// <summary>
     /// Uac-r2 gate F-1: every link that files a document to a record, as (column, table) — every
@@ -298,7 +302,8 @@ public sealed class EmailDocumentFilingMirror
 
         // Task 158 part 3d: the regarding pair too — its id picks C's primary record, which governs the documents' direct column.
         var writesFiling = request.ParentChanges.Count > 0 || request.RegardingLinksSet.Count > 0
-                           || request.AssociationStatusSet is not null || request.RegardingPairWritten.SetsEither;
+                           || request.AssociationStatusSet is not null || request.AssociationStatusCleared
+                           || request.RegardingPairWritten.SetsEither;
         if (!AppliesTo(request.EntityLogicalName) || !writesFiling)
         {
             await write(ct).ConfigureAwait(false);
@@ -1148,9 +1153,13 @@ public sealed class EmailDocumentFilingMirror
                 .ConfigureAwait(false);
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
             {
-                // Nothing to mirror (no longer an email, or Suggested now): no document moves and the marker is left as it is.
-                pass.LeaveMarker = true;
-                return pass.MarkerState == EmailDocumentFilingPendingMarker.MarkerState.Absent;
+                // Nothing to mirror (no longer an email, or unconfirmed now): no document moves, and nothing is left for C to
+                // mirror, so the alignment is finished and its marker is cleared — conditionally, at the row version the pass
+                // read with it (SettleMarkerAsync), like every other clear. Task 158 fix round 1: leaving it made a status-only
+                // Undo of a marked, Resolved C answer refile_unfinished and kept the retry job re-reading C on every run.
+                pass.LeaveMarker = false;
+                pass.Pending = [];
+                return true;
             }
 
             var listed = await ReadEmailDocumentsAsync(communicationId, CancellationToken.None).ConfigureAwait(false);
@@ -2115,6 +2124,8 @@ public sealed class EmailDocumentFilingMirror
             // Task 158 (uac-r2 condition d): the status the change writes, when it writes one; else the row's as read.
             if (request.AssociationStatusSet is { } statusSet)
                 after[AssociationStatusColumn] = new OptionSetValue(statusSet);
+            else if (request.AssociationStatusCleared)
+                after.Attributes.Remove(AssociationStatusColumn); // Task 158 fix round 1: cleared, so unconfirmed
             else if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
                 after[AssociationStatusColumn] = status;
             if (request.RegardingPairWritten.SetsId)

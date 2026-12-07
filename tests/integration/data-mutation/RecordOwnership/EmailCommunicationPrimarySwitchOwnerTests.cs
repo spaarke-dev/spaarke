@@ -254,6 +254,120 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
             "the plain write of the pair goes through the one owner path, which the new primary governs");
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Fix round 1 (finding 6): a confirm that re-sends the pair type C already holds aligns the documents that follow
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>C suggested to the old matter (its pair naming it), its email documents filed to nothing.</summary>
+    private void SuggestedWithThePairAndItsDocumentsUnfiled()
+    {
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(OldMatter)),
+            ("sprk_regardingrecordid", OldMatter.ToString("D")),
+            ("sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", MatterType)),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)));
+        _world.EmlArchive();
+        _world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), EmailAttachmentSource);
+    }
+
+    /// <summary>As Dataverse answers: an app-only read of the communication that names its columns holds only those (the row
+    /// version too); a read that names none holds every column.</summary>
+    private void ReadsOfTheCommunicationHoldOnlyTheColumnsAskedFor() =>
+        _world.AppOnly
+            .Setup(e => e.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                var row = _world.Directory.Row(table, id);
+                var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+                foreach (var (column, value) in row.Attributes)
+                {
+                    if (columns is null || columns.Length == 0 || column == "versionnumber"
+                        || columns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                    {
+                        copy[column] = value;
+                    }
+                }
+
+                return Task.FromResult(copy);
+            });
+
+    private void TheDocumentsFollowTheConfirmedFiling()
+    {
+        foreach (var document in new[] { Eml, Attachment })
+            Held(_world.Row(document), "sprk_matter").Should().Be(OldMatter, $"{document} follows the confirmed filing");
+    }
+
+    [Fact]
+    public async Task APlainConfirm_ThatReSendsThePairTypeCAlreadyHolds_AlignsTheDocumentsThatFollow()
+    {
+        // Before the fix the mirror read C without its pair type, so the unchanged type looked like a pair move: the write was
+        // routed through ReparentAsync, which (reading the type) saw no move and ran no session, so nothing was aligned.
+        SuggestedWithThePairAndItsDocumentsUnfiled();
+        ReadsOfTheCommunicationHoldOnlyTheColumnsAskedFor();
+        var payload = new Dictionary<string, object?>
+        {
+            ["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", MatterType),
+        };
+
+        var answer = await _world.NewMirror().AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", payload),
+                AssociationStatusSet = AssociationStatusCodes.Resolved,
+                SecureExitCaller = _world.Caller(AccessRights.Read | AccessRights.AppendTo),
+            },
+            current: null,
+            _ =>
+            {
+                _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+                {
+                    ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+                });
+                return Task.FromResult(true);
+            },
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.Reason.Should().Contain("no re-file of its owner", "a type C already holds is no pair move, so no owner is re-decided");
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        TheDocumentsFollowTheConfirmedFiling();
+    }
+
+    [Fact]
+    public async Task AReFileThatOnlyConfirms_ThroughTheOwnerPath_AlignsTheDocumentsThatFollow()
+    {
+        // The status counts in the resolver's own decision to run the session: a change that moves no lookup and no pair but sets
+        // Resolved runs it (before the fix it did not, so a routed confirm aligned nothing).
+        SuggestedWithThePairAndItsDocumentsUnfiled();
+
+        var answer = await _world.Resolver.ReparentAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                AssociationStatusSet = AssociationStatusCodes.Resolved,
+                WhenUnfiled = UnfiledOwnership.KeepCreator,
+                SecureExitCaller = _world.Caller(AccessRights.Read | AccessRights.AppendTo),
+            },
+            _ =>
+            {
+                _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+                {
+                    ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
+                });
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        answer.DocumentFilingUnfinished.Should().BeFalse();
+        TheDocumentsFollowTheConfirmedFiling();
+    }
+
     private IncomingAssociationResolver Engine() => new(
         [], Mock.Of<ICommunicationDataverseService>(), _world.AppOnly.Object,
         new AssociationStatusMapper(

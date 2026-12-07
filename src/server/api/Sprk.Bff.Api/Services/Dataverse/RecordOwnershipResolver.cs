@@ -1343,6 +1343,13 @@ public sealed record RecordReparent
     public int? AssociationStatusSet { get; init; }
 
     /// <summary>
+    /// Task 158 fix round 1 (finding 1): the change CLEARS the communication's association status (an Undo whose prior value the
+    /// panel does not know), so the email-document mirror runs around it and judges the row with no status — unconfirmed, with
+    /// nothing left to mirror, so a retry marker C carries is cleared. Read by the mirror only; <see langword="false"/>: no clear.
+    /// </summary>
+    public bool AssociationStatusCleared { get; init; }
+
+    /// <summary>
     /// fm task 054 piece 3b: the typed regarding lookups (<see cref="Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap"/>)
     /// the change SETS onto a table that is no ownership parent (an account, a contact, an organization), read from the payload by
     /// <see cref="RegardingLinksSetIn{TValue}"/>. They decide no owner. The unfile rule
@@ -3222,8 +3229,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // runs no session, so its outcome is as before. Task 158 part 3d: and when it moves the regarding pair (another lookup C
         // already holds made its primary, which governs the documents' direct column) — a client's switch re-sends the lookup C
         // holds with the pair, a re-bind that moves no parent.
+        // Task 158 fix round 1 (finding 6): and when the change confirms C (sets Resolved) — a confirm that re-sends what C already
+        // holds moves nothing above, yet its documents must follow the confirmed filing. Finding 1: and when it clears C's status
+        // (an Undo whose prior value is not known), so a retry marker C carries is cleared with it.
         var mirrors = mirror is not null
-                      && (movesAnOwnParentLookup || MovesARegardingLookup(request, current) || request.MovesTheRegardingPair(current));
+                      && (movesAnOwnParentLookup || MovesARegardingLookup(request, current) || request.MovesTheRegardingPair(current)
+                          || request.AssociationStatusSet == Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved
+                          || request.AssociationStatusCleared);
 
         // Task 154 (review M5) — the last check before the change is written — and review F2 / uac-r2 gate K1 around the write. A
         // caller changing a communication's filing must hold Read and AppendTo on every record its email documents would be filed

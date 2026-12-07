@@ -2501,6 +2501,10 @@ internal static class OwnedChildWrite
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(table, WrittenFieldsOf(item)),
                     // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
                     RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item)),
+                    // Task 158 fix round 1 (findings 1, 6): the status the update writes or clears (a clear reaches here as a
+                    // cleared column), so the mirror runs around it and judges the row as the update leaves it.
+                    AssociationStatusSet = AssociationStatusWrittenIn(table, item),
+                    AssociationStatusCleared = AssociationStatusClearedIn(table, item),
                     SecureExitCaller = secureExitCaller,
                 },
                 async token =>
@@ -2608,11 +2612,13 @@ internal static class OwnedChildWrite
             table, item.Lookups.Select(l => KeyValuePair.Create(
                 l.Column, (object?)new Microsoft.Xrm.Sdk.EntityReference(l.RelatedTable, l.RecordId))));
         var status = AssociationStatusWrittenIn(table, item);
+        // Task 158 fix round 1 (finding 1): an Undo that clears the status runs the session too (a marker C carries is cleared).
+        var statusCleared = AssociationStatusClearedIn(table, item);
         // Task 158 part 3d: and the regarding pair (another lookup C holds made its primary) runs the session too.
         var pair = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item));
         if (mirror is not null
             && Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table)
-            && (regardingLinks.Count > 0 || status is not null || pair.SetsEither))
+            && (regardingLinks.Count > 0 || status is not null || statusCleared || pair.SetsEither))
         {
             var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
             if (me.Failure is { } whoAmIFailure)
@@ -2626,6 +2632,7 @@ internal static class OwnedChildWrite
                     ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
                     RegardingLinksSet = regardingLinks,
                     AssociationStatusSet = status,
+                    AssociationStatusCleared = statusCleared,
                     RegardingPairWritten = pair,
                     SecureExitCaller = PersonCaller(user, me.SystemUserId),
                 },
@@ -2653,6 +2660,14 @@ internal static class OwnedChildWrite
             _ => new RefileOutcome { LockedWrite = result.Kind },
         };
     }
+
+    /// <summary>Task 158 fix round 1 (finding 1): whether a mapped update of a communication clears its association status (the
+    /// column in the body as <c>null</c>).</summary>
+    private static bool AssociationStatusClearedIn(string table, DataverseWriteItemMapper.MappedItem item) =>
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table)
+        && WrittenFieldsOf(item).Any(f =>
+            string.Equals(f.Key.Trim(), "sprk_associationstatus", StringComparison.OrdinalIgnoreCase)
+            && f.Value is null or System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Null });
 
     /// <summary>The association status a mapped update of a communication writes (<see langword="null"/>: none, or not an
     /// integer).</summary>
