@@ -652,3 +652,7 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **Accepted as K:** the chip resets to null; a regression-pin test.
   - **Filed:** #3908 (vetoes not seen by the RetrievePrincipalAccess filing checks, pre-existing) and #3909 (inquiry disposition silent success).
 - **Correction to K5 (2026-12-07): `ReconciledEmailFiling` was already decided by the owner.** The owner's 2026-12-06 task 158 ruling (1), option A, in word-add-in-r1's project CLAUDE.md and `notes/158-notes.md` §1, names the status-only confirm writers `ReconciledEmailFiling` (review panel Confirm and Office save), `InquiryDispositionService` and `MarkFiledBySender`. They run the mirror session with the person where there is one, and the same 403/409 shape applies. uac-r2's K5 line ("stays as it is") and #3878 missed that ruling. #3907's change follows the owner, so no owner question is needed. #3878 is closed as decided.
+- **#3907 round 6 item 3 (2026-12-07):**
+  - **Predicate:** a record counts as Restricted when `RanksAsRestricted(own value)` OR `IsRestrictedThroughFilingAsync`, with null meaning Restricted (as in `ProvisionProjectEndpoint`). If the code is extracted, it goes into one shared helper, never a copy.
+  - **Scope, option (b):** every no-person retry move that leaves an effectively Restricted record waits for a person, as secure exits do. It is counted (`pendingOnRestricted`), logged at Warning, and needs no marker-format change.
+  - **Item 1:** the Undo un-file's secure-exit hold is accepted as K.
