@@ -1611,7 +1611,8 @@ public sealed class IncomingCommunicationProcessor
         var filing = new EmailDocumentFilingMirror.CreateFiling(
             _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
             _genericEntityService, _logger,
-            scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>()); // round 5b item 6
+            scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>(), // round 5b item 6
+            scope.ServiceProvider.GetService<EmailDocumentFilingMirror>()); // round 6 item 1: un-file after an un-confirm
         var result = await filing.CreateAsync(
             document, communicationId, current: null, requestedBy: null, ct).ConfigureAwait(false);
         return result.DocumentId;

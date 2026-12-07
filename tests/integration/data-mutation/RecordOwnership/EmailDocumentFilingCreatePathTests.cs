@@ -485,6 +485,105 @@ public sealed class EmailDocumentFilingCreatePathTests
         world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
     }
 
+    // ── round 6 item 1 (uac-r2): an Undo that lands between the plan and the create ───────────────────────────────────────
+
+    /// <summary>The panel's Undo on C: its filing cleared first, then its status (every reader sees it).</summary>
+    private static void Undo(EmailFilingMirrorWorld world)
+    {
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingmatter"] = null,
+            ["sprk_regardingproject"] = null,
+            ["sprk_regardingrecordid"] = null,
+            ["sprk_associationstatus"] = null,
+        });
+        world.Stamps.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
+        world.Shares.Set("sprk_communication", CommunicationId, "sprk_regardingmatter", null);
+    }
+
+    [Fact]
+    public async Task Round6_Item1_AnUndoBetweenThePlanAndTheCreate_UnfilesTheDocument_WithNoPendingEntry_AndItsOwnerKept()
+    {
+        var world = World();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        OnTheReadAfterTheCreate(world, () => Undo(world));
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, "C was Resolved for the plan");
+        Held(creates.Single(), "sprk_matter").Should().Be(OldMatter, "created with the plan's filing");
+        var row = world.Row(NewAttachment);
+        Held(row, "sprk_matter").Should().BeNull("Undo's own rule: un-filed, as the Undo's pass would have");
+        Held(row, "sprk_relatedproject").Should().BeNull();
+        Held(row, "ownerid").Should().Be(Held(creates.Single(), "ownerid"), "no person: the owner is kept (never loosened)");
+        world.DocumentWrites.Should().ContainSingle(w => w.Id == NewAttachment, "one conditional per-document write");
+        world.MarkerWrites.Should().BeEmpty("no pending entry for it");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        world.MirrorLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("was un-filed")
+                && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()))
+            .Which.Message.Should().NotContain("exhibit.pdf", "ids only");
+    }
+
+    [Fact]
+    public async Task Round6_Item1_AnUndoOfARestrictedC_DuringTheCreate_UnfilesTheDocument_ButItKeepsItsRestrictedAccessPermission()
+    {
+        // Undo condition 2: un-filing never loosens — the document keeps its stored Access Permission.
+        var world = World(project: Guid.Empty);
+        world.Stamps.Set("sprk_matter", OldMatter, "sprk_accesspermission", new OptionSetValue(Restricted));
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        OnTheReadAfterTheCreate(world, () =>
+        {
+            // One Dataverse: the restamper's reader sees the Access Permission the create stored.
+            world.Stamps.Set("sprk_document", NewAttachment, "sprk_accesspermission",
+                creates.Single().GetAttributeValue<OptionSetValue>("sprk_accesspermission"));
+            Undo(world);
+        });
+
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        creates.Single().GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value.Should().Be(Restricted, "the setup");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().BeNull("un-filed");
+        world.StampedAccess("sprk_document", NewAttachment).Should().Be(Restricted, "its stored Access Permission is kept");
+        world.Stamps.AccessPermissionWrites.Should().NotContain(w => w.Id == NewAttachment && w.Value != Restricted, "never lowered");
+        world.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Round6_Item1_AnUndoOfASecureC_DuringTheCreate_LeavesTheDocumentOnItsSecureRecord_FailClosed_WithAWarning_AndNoEntry()
+    {
+        // No person: the move off a secure record needs F3 rights, so it is held (the document stays protected) and said.
+        var world = World(matter: SecureMatter, project: Guid.Empty);
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        OnTheReadAfterTheCreate(world, () => Undo(world));
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(SecureMatter, "held: un-filing it needs a person");
+        Held(world.Row(NewAttachment), "ownerid").Should().Be(Held(creates.Single(), "ownerid"), "still the Secure Record Owners team");
+        world.MarkerWrites.Should().BeEmpty("no pending entry: a parked C is never retried");
+        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("stays on its secure record")
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()));
+    }
+
+    [Fact]
+    public async Task Round6_Item1_MustNotFire_AReCheckThatStillSeesCResolved_WritesNothingAfterTheCreate()
+    {
+        var world = World();
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => { }); // C unchanged: still Resolved, same binding
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(OldMatter, "filed like C, as today");
+        world.DocumentWrites.Should().BeEmpty("never un-filed");
+        world.MarkerWrites.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AReFileOfCDuringTheCreate_OverAMarkerCAlreadyHolds_MergesByTheMarkerSetsRule()
     {

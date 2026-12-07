@@ -11,7 +11,85 @@ namespace Sprk.Bff.Api.Services.Communication;
 public sealed partial class EmailDocumentFilingMirror
 {
     /// <summary>The helper's create-time services, as this mirror holds them (the retry plans through the same helper).</summary>
-    internal CreateFiling AtCreate => new(_ownership, _restamper, _appOnly, _logger, _shares);
+    internal CreateFiling AtCreate => new(_ownership, _restamper, _appOnly, _logger, _shares, this);
+
+    /// <summary>
+    /// Task 158 round 6 (item 1, uac-r2): the create helper filed <paramref name="documentId"/> to C's filing as the plan read it
+    /// (<paramref name="plannedFiling"/>), and C was no longer a confirmed email right after the create — an Undo (or any
+    /// un-confirm) whose own pass listed C's documents before this one existed. Undo's own rule is applied to it, as if the Undo
+    /// pass had seen it (uac-r2 Undo conditions 1-4; no person's intent is involved: the helper made that filing a moment ago):
+    /// a document that still follows that filing (<see cref="Follows(Entity, PriorFiling)"/>) has every owned column cleared in
+    /// THE per-document write (<see cref="WriteDocumentAsync"/>: task 159's core with no person, one update at the document's row
+    /// version). Un-filing never loosens: no person, so the owner is kept (<see cref="UnfiledOwnership.KeepCreator"/>) and decided
+    /// only through the resolver; its stored secure flag and Access Permission stay; a move off a SECURE record needs a person's
+    /// F3 rights, so it is held (a Warning with the ids and the code; the document stays, fail closed). No retry entry is written.
+    /// <see langword="true"/> when the document is off that filing (un-filed now, or filed to nothing already): its secure sharee
+    /// sync is not run by the create. Never throws.
+    /// </summary>
+    internal async Task<bool> UnfileCreatedAfterUnconfirmAsync(
+        Guid communicationId, Guid documentId, IReadOnlyList<EntityReference> plannedFiling)
+    {
+        try
+        {
+            var document = await _appOnly
+                .RetrieveAsync(DocumentTable, documentId, DocumentColumns, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (document is null)
+            {
+                _logger.LogWarning(
+                    "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                    + "created on its filing, and the document was not found to un-file.", communicationId, documentId);
+                return false;
+            }
+
+            if (FiledRecordsOf(document).Count == 0)
+                return true;
+
+            if (!Follows(document, PriorFiling.Of(false, plannedFiling)))
+            {
+                // Filed elsewhere since the create (a person): Undo's rule leaves a document filed on its own where it is.
+                _logger.LogInformation(
+                    "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                    + "created on its filing; the document is filed on its own now and is left where it is.",
+                    communicationId, documentId);
+                return false;
+            }
+
+            var cleared = EmailDocumentFilingMap.OwnedColumns.ToDictionary(
+                c => c, _ => (EntityReference?)null, StringComparer.OrdinalIgnoreCase);
+            switch (await WriteDocumentAsync(communicationId, document, cleared, governing: null, refiler: null).ConfigureAwait(false))
+            {
+                case DocumentWrite.Written:
+                    await _restamper.RefreshInheritedAccessPermissionAsync(DocumentTable, documentId, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    await RefreshIndexesAsync([document]).ConfigureAwait(false);
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                        + "created on its filing; the document was un-filed, as the un-confirm's own pass un-files its documents.",
+                        communicationId, documentId);
+                    return true;
+                case DocumentWrite.HeldSecureExit:
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                        + "created on its filing; the document stays on its secure record: un-filing it needs a person (the "
+                        + "re-file log gives the code).", communicationId, documentId);
+                    return false;
+                default:
+                    _logger.LogError(
+                        "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                        + "created on its filing, and the document could not be un-filed (the re-file log says why); it stays on "
+                        + "the communication's earlier filing.", communicationId, documentId);
+                    return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex,
+                "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was created on "
+                + "its filing, and whether the document was un-filed could not be settled.", communicationId, documentId);
+            return false;
+        }
+    }
 
     /// <summary>How <see cref="CreateFiling.CreateAsync"/> ended.</summary>
     internal enum CreateFilingOutcome
@@ -80,25 +158,29 @@ public sealed partial class EmailDocumentFilingMirror
         private readonly IGenericEntityService _appOnly;
         private readonly ILogger _logger;
         private readonly SecureChildShareSynchronizer? _shares;
+        private readonly EmailDocumentFilingMirror? _mirror;
 
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
         /// <param name="shares">uac-r2's per-child sharee mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
         /// run for a document created filed (round 5b, item 6); <see langword="null"/> where the host composes none (the */2
         /// reconcile then mirrors it, and each such create logs one Warning with the ids: round 5c, item 6b).</param>
+        /// <param name="mirror">Round 6 (item 1): the mirror whose per-document write un-files a document created filed when C was
+        /// un-confirmed during its create (<see cref="UnfileCreatedAfterUnconfirmAsync"/>); <see langword="null"/> where the host
+        /// composes none (that case is then logged as an Error with the ids, and the document stays on C's earlier filing).</param>
         internal CreateFiling(
             IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger,
-            SecureChildShareSynchronizer? shares = null)
+            SecureChildShareSynchronizer? shares = null, EmailDocumentFilingMirror? mirror = null)
             : this(ownership, (coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors))).ProbeColumnsAsync,
-                coreAncestors.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares)
+                coreAncestors.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares, mirror)
         {
         }
 
         /// <summary>The mirror's form: it holds the restamper, which passes the same two questions through to the resolver.</summary>
         internal CreateFiling(
             IRecordOwnershipResolver ownership, CoreAncestorRestamper restamper, IGenericEntityService appOnly, ILogger logger,
-            SecureChildShareSynchronizer? shares = null)
+            SecureChildShareSynchronizer? shares = null, EmailDocumentFilingMirror? mirror = null)
             : this(ownership, (restamper ?? throw new ArgumentNullException(nameof(restamper))).ProbeColumnsAsync,
-                restamper.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares)
+                restamper.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares, mirror)
         {
         }
 
@@ -106,7 +188,7 @@ public sealed partial class EmailDocumentFilingMirror
             IRecordOwnershipResolver ownership,
             Func<string, CancellationToken, Task<IReadOnlySet<string>>> probeColumns,
             Func<string, IReadOnlyDictionary<string, object>, int?, CancellationToken, Task<CoreAncestorResolver.NewDocumentAccessPermission>> decideAccess,
-            IGenericEntityService appOnly, ILogger logger, SecureChildShareSynchronizer? shares)
+            IGenericEntityService appOnly, ILogger logger, SecureChildShareSynchronizer? shares, EmailDocumentFilingMirror? mirror)
         {
             _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
             _probeColumns = probeColumns;
@@ -114,6 +196,7 @@ public sealed partial class EmailDocumentFilingMirror
             _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _shares = shares;
+            _mirror = mirror;
         }
 
         /// <summary>The plan for one document (<see cref="PlanAsync"/>).</summary>
@@ -403,7 +486,9 @@ public sealed partial class EmailDocumentFilingMirror
         /// A marker C already holds is merged by that same rule: its prior and the plan's filing unioned, its pending documents and
         /// this one unioned (an overflow marker stays overflow), its <c>since</c> and its "unfiled at create" entries kept. Only a
         /// document created FILED comes here (a copy left as built, an unfiled or a not-confirmed document never does). A marker
-        /// this helper cannot read is never overwritten. Never throws. <see langword="true"/> when the document was marked pending
+        /// this helper cannot read is never overwritten. Round 6 (item 1): when C is no longer a confirmed email, the document is
+        /// un-filed instead (<see cref="UnfileAfterUnconfirmAsync"/>), never marked; <see langword="true"/> then when it is off C's
+        /// earlier filing. Never throws. <see langword="true"/> when the document was marked pending
         /// (C's marker now holds it: round 5d item 5, its sharee sync is then left to the retry's move; round 5e item 3: only a valid,
         /// non-overflow marker that names the document holds it).
         /// </summary>
@@ -416,6 +501,13 @@ public sealed partial class EmailDocumentFilingMirror
                     .ConfigureAwait(false);
                 if (now is null || string.Equals(BindingOf(now), BindingOf(planned), StringComparison.Ordinal))
                     return false;
+
+                // Round 6 (item 1, uac-r2): C is no longer a confirmed email (an Undo landed between the plan and the create, and
+                // its own pass listed C's documents before this one existed). Undo's own rule is applied to the document the helper
+                // just filed: un-filed in the one per-document write, no pending entry (a parked C is never retried, so a pending
+                // entry would leave it on the earlier filing for good).
+                if (IsParked(now))
+                    return await UnfileAfterUnconfirmAsync(communicationId, documentId, planned).ConfigureAwait(false);
 
                 var held = EmailDocumentFilingPendingMarker.Parse(now.GetAttributeValue<string>(PendingMarkerColumn));
                 if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
@@ -481,6 +573,24 @@ public sealed partial class EmailDocumentFilingMirror
                     + "created could not be settled; the document may be left on its earlier filing.", communicationId, documentId);
                 return false;
             }
+        }
+
+        /// <summary>Round 6 (item 1): <see cref="UnfileCreatedAfterUnconfirmAsync"/> through the mirror this helper holds; with none
+        /// composed, an Error with the ids (the document stays on C's earlier filing). <see langword="true"/>: the document is off
+        /// that filing.</summary>
+        private async Task<bool> UnfileAfterUnconfirmAsync(Guid communicationId, Guid documentId, Entity planned)
+        {
+            if (_mirror is null)
+            {
+                _logger.LogError(
+                    "Email-document create: communication {CommunicationId} was un-confirmed while document {DocumentId} was "
+                    + "created on its filing, and no mirror is composed here to un-file it; it stays on the communication's earlier "
+                    + "filing.", communicationId, documentId);
+                return false;
+            }
+
+            return await _mirror.UnfileCreatedAfterUnconfirmAsync(
+                communicationId, documentId, EmailDocumentFilingMap.FilingOf(planned, RegardingFieldMap.All)).ConfigureAwait(false);
         }
 
         /// <summary>A filed plan onto the create row: the owner (a team, or the caller's when the answer is unchanged), then the
