@@ -1407,3 +1407,16 @@ When a communication is re-filed, its email documents follow it. The caller's Re
 
 **Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Documents/DocumentRefileCore.cs` (`AuthorizeRefileTargetsAsync`, `FollowingRefileBy`); `src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs` (the caller check before the write).
 **Question**: should a document re-file (the following path and the direct path alike) also require AppendTo or Read on the source records, or Write on the documents? Owner: uac-r2 to propose; the rule applies to both paths.
+## ISS-047 — Record family view places an email under its lineage-first parent, not its primary record
+
+| Field | Value |
+|---|---|
+| **Status** | Handed off to field-mapping-r1 (owner of `RecordFamilyReader`, W7), 2026-12-07; they are told |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-07 (task 158 part 3f) |
+| **Source** | Static read of `RecordFamilyReader` after the primary-unit owner rule |
+| **GitHub Issue** | [#3866](https://github.com/spaarke-dev/spaarke/issues/3866) |
+
+Task 158 part 3f, under uac-r2's ruling of 2026-12-07, makes an email communication with parents in more than one business unit owned by its primary record's unit (the pair). `RecordFamilyReader` does not read the pair, so the family view still lists the email under its lineage-first parent. Failure: an email whose primary is a project in unit 2, and which also holds a matter in unit 1, shows under the matter while it is owned in unit 2. This is display only; every family row is still read-checked.
+
+**Entry-points**: `RecordFamilyReader` (field-mapping-r1, #3862 open on the same file); `RecordOwnershipResolver.SubjectColumnOf` (the rule to reuse).
