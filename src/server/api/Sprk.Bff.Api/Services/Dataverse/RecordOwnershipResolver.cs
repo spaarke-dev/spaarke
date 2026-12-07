@@ -1454,6 +1454,28 @@ public sealed record RecordReparent
         return null;
     }
 
+    /// <summary>
+    /// Task 158 fix round 2 (item G): whether <paramref name="fields"/> CLEARS a communication's association status — the column
+    /// written as <see langword="null"/> (a CLR null or a JSON null). The reader a generic writer's payload passes to
+    /// <see cref="AssociationStatusCleared"/>, the one "status cleared" signal the filing PATCH also sends, so the mirror runs and
+    /// finishes as it does there. <see langword="false"/> for any other table.
+    /// </summary>
+    public static bool AssociationStatusClearedIn<TValue>(string entityLogicalName, IEnumerable<KeyValuePair<string, TValue>> fields)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(entityLogicalName))
+            return false;
+
+        foreach (var (key, value) in fields)
+        {
+            if (string.Equals(key?.Trim(), AssociationStatusColumn, StringComparison.OrdinalIgnoreCase))
+                return value is null or System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Null };
+        }
+
+        return false;
+    }
+
     private const string AssociationStatusColumn = "sprk_associationstatus";
 
     /// <summary>

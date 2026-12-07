@@ -492,6 +492,9 @@ internal sealed class UpdateRecordActionCore
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(input.EntityLogicalName, updatePayload),
                     // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
                     RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload),
+                    // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing PATCH's signal,
+                    // so the mirror runs and finishes (a marker C carries is cleared).
+                    AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(input.EntityLogicalName, updatePayload),
                     // Task 146 c1-r1, owner round 13 item 8: a move out of a secure root (F3) is asked of the user this
                     // update IMPERSONATES — the person it acts for — with RetrievePrincipalAccess asked as that user. An
                     // update that impersonates nobody (a system run's playbook node) passes no caller and is refused such

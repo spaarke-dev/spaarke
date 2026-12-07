@@ -2664,10 +2664,7 @@ internal static class OwnedChildWrite
     /// <summary>Task 158 fix round 1 (finding 1): whether a mapped update of a communication clears its association status (the
     /// column in the body as <c>null</c>).</summary>
     private static bool AssociationStatusClearedIn(string table, DataverseWriteItemMapper.MappedItem item) =>
-        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table)
-        && WrittenFieldsOf(item).Any(f =>
-            string.Equals(f.Key.Trim(), "sprk_associationstatus", StringComparison.OrdinalIgnoreCase)
-            && f.Value is null or System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Null });
+        RecordReparent.AssociationStatusClearedIn(table, WrittenFieldsOf(item));
 
     /// <summary>The association status a mapped update of a communication writes (<see langword="null"/>: none, or not an
     /// integer).</summary>

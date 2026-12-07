@@ -535,4 +535,110 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
         _world.RightsAsked.Should().BeEmpty();
         _world.DocumentWrites.Should().BeEmpty();
     }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Fix round 2, item G: a status CLEAR through these writers runs the session, with the filing PATCH's signal
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>C re-filed OldMatter → NewMatter and confirmed; the .eml could not follow and is pending in C's marker.</summary>
+    private void AMarkedResolvedEmail()
+    {
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)),
+            (Marker, (object)EmailDocumentFilingPendingMarker.Serialize(
+                new DateTime(2026, 12, 6, 9, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], [Eml]).Value!));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+    }
+
+    /// <summary>The status is cleared, and with it the marker (one conditional clear): an unconfirmed C has nothing left to
+    /// mirror, as on the filing PATCH. No document moves.</summary>
+    private void TheStatusAndTheMarkerAreCleared()
+    {
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Should().BeNull("the status was cleared");
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("nothing is left for an unconfirmed C to mirror");
+        _world.MarkerWrites.Should().ContainSingle().Which.Value.Should().Be(DBNull.Value, "one conditional clear");
+        _world.DocumentWrites.Should().BeEmpty("a status clear moves no document");
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task TheUpdateHandler_AStatusClearOfAMarkedResolvedEmail_RunsTheSession_AndClearsTheMarker()
+    {
+        // Item G, end to end (must fire): a playbook output mapping sets sprk_associationstatus to null. Before the fix the plain
+        // write ran no session (the handler passed a set status only), so the marker stayed until the retry job cleared it.
+        AMarkedResolvedEmail();
+
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, new() { ["sprk_associationstatus"] = null },
+            ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication", "one write of C");
+        TheStatusAndTheMarkerAreCleared();
+    }
+
+    [Fact]
+    public async Task TheUpdateRecordNode_AStatusClearOfAMarkedResolvedEmail_RunsTheSession_AndClearsTheMarker()
+    {
+        // Item G (must fire): the Update Record node carries the same signal.
+        AMarkedResolvedEmail();
+
+        await UpdateRecordCore().UpdateAsync(
+            new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_associationstatus"] = null },
+                Lookups: null, ImpersonateSystemUserId: Person),
+            CancellationToken.None);
+
+        _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
+        TheStatusAndTheMarkerAreCleared();
+    }
+
+    [Theory]
+    [MemberData(nameof(StatusClears))]
+    public void TheStatusClearSignal_IsReadFromEveryPayloadShapeTheWritersSend(object? cleared)
+    {
+        // Item G, at the signal: the field-mapping push and the update handler send a Dictionary<string, object?> (a CLR null),
+        // the filing PATCH a JSON body (a JSON null). Each is THE one clear signal; a set status, no status and another table are not.
+        RecordReparent.AssociationStatusClearedIn("sprk_communication",
+                new Dictionary<string, object?> { ["sprk_associationstatus"] = cleared })
+            .Should().BeTrue();
+        RecordReparent.AssociationStatusClearedIn("sprk_communication",
+                new Dictionary<string, object?> { [" sprk_associationstatus "] = cleared })
+            .Should().BeTrue("a column name is trimmed, as the mapper trims it");
+        RecordReparent.AssociationStatusClearedIn("sprk_event", new Dictionary<string, object?> { ["sprk_associationstatus"] = cleared })
+            .Should().BeFalse("another table");
+    }
+
+    public static TheoryData<object?> StatusClears => new()
+    {
+        null,
+        System.Text.Json.JsonDocument.Parse("null").RootElement.Clone(),
+    };
+
+    [Fact]
+    public void TheStatusClearSignal_IsNotRaised_ByASetStatus_OrNoStatus()
+    {
+        RecordReparent.AssociationStatusClearedIn("sprk_communication",
+                new Dictionary<string, object?> { ["sprk_associationstatus"] = AssociationStatusCodes.Suggested })
+            .Should().BeFalse();
+        RecordReparent.AssociationStatusClearedIn("sprk_communication",
+                new Dictionary<string, object?> { ["sprk_associationstatus"] = System.Text.Json.JsonDocument.Parse("100000003").RootElement.Clone() })
+            .Should().BeFalse();
+        RecordReparent.AssociationStatusClearedIn("sprk_communication", new Dictionary<string, object?> { ["sprk_subject"] = null })
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheFieldMappingPush_ASourceWithNoValue_IsSkipped_SoAPushNeverClearsTheStatus()
+    {
+        // Item G, the push: it carries the same signal (TheStatusClearSignal_*), but a rule whose source value is null is skipped
+        // (ApplyMappingRule, "Source value is null"), so no push writes a status clear today: nothing is written, the marker stays
+        // for the retry job, as before.
+        AMarkedResolvedEmail();
+
+        var push = await PushAsync(Rule("sprk_statussource", "sprk_associationstatus", "OptionSet"), null!);
+
+        push.Updated.Should().Be(0);
+        _writes.Should().BeEmpty();
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus")?.Value
+            .Should().Be(AssociationStatusCodes.Resolved);
+    }
 }

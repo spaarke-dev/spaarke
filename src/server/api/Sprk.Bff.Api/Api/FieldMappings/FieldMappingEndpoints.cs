@@ -2028,6 +2028,10 @@ public static class FieldMappingEndpoints
                                     // Task 158 part 3d: the regarding pair the push writes (a switch of the primary runs the mirror).
                                     RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(
                                         targetEntity, updatePayload),
+                                    // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing
+                                    // PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                                    AssociationStatusCleared = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusClearedIn(
+                                        targetEntity, updatePayload),
                                     // A move out of a secure root (owner round 10 item 7) is asked of the person this push acts as.
                                     SecureExitCaller = secureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
                                         callerSystemUserId,

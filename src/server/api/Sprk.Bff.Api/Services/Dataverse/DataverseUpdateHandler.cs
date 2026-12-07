@@ -299,6 +299,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(entityLogicalName, fields),
                     // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
                     RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields),
+                    // Task 158 fix round 2 (item G): a null status is passed as a candidate clear, so a status CLEAR reaches this
+                    // branch; it carries the filing PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                    AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(entityLogicalName, fields),
                     SecureExitCaller = secureExitCaller = impersonateSystemUserId is { } person
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
