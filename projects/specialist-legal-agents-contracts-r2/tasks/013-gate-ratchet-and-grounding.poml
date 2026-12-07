@@ -4,7 +4,7 @@
     <title>Ratchet input to RiskTierResolver; grounding trim and caller-Read loading</title>
     <phase>2 Server core</phase>
     <gate>after 003</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
     <model-tier>opus</model-tier>

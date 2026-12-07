@@ -135,7 +135,7 @@ public sealed partial class AgentProfileCompiler
             return new AgentProfileCompileResult { Refusal = firmRefusal };
         }
 
-        var state = new State(
+        var state = new CompileState(
             firm.GateFloor!.Value,
             new SortedSet<string>(firm.AllowedTools!, StringComparer.Ordinal),
             new SortedSet<AiModelTier>(firm.AllowedModelTiers!),
@@ -237,7 +237,7 @@ public sealed partial class AgentProfileCompiler
     // Ratchet rules
     // =============================================================================================================
 
-    private static void ApplyGateFloor(State state, ProfileLayer layer, List<RatchetViolation> violations)
+    private static void ApplyGateFloor(CompileState state, ProfileLayer layer, List<RatchetViolation> violations)
     {
         if (layer.GateFloor is not { } floor)
         {
@@ -261,7 +261,7 @@ public sealed partial class AgentProfileCompiler
         state.GateFloor = floor;
     }
 
-    private static void ApplyTools(State state, ProfileLayer layer, List<RatchetViolation> violations)
+    private static void ApplyTools(CompileState state, ProfileLayer layer, List<RatchetViolation> violations)
     {
         if (layer.AllowedTools is not { } listed)
         {
@@ -285,7 +285,7 @@ public sealed partial class AgentProfileCompiler
         state.Tools.IntersectWith(named);
     }
 
-    private static void ApplyModelTiers(State state, ProfileLayer layer, List<RatchetViolation> violations)
+    private static void ApplyModelTiers(CompileState state, ProfileLayer layer, List<RatchetViolation> violations)
     {
         if (layer.AllowedModelTiers is null && layer.DefaultModelTier is null)
         {
@@ -337,7 +337,7 @@ public sealed partial class AgentProfileCompiler
     }
 
     private static void ApplyPositions(
-        State state, ProfileLayer layer, List<RatchetViolation> violations, List<PositionOverride> overrides)
+        CompileState state, ProfileLayer layer, List<RatchetViolation> violations, List<PositionOverride> overrides)
     {
         var isFirm = layer.Kind == ProfileLayerKind.Firm;
         var layerName = LayerName(layer.Kind);
@@ -650,7 +650,7 @@ public sealed partial class AgentProfileCompiler
         new() { Refusal = new AgentProfileRefusal(code, detail) };
 
     /// <summary>What is in force while the layers are applied.</summary>
-    private sealed class State(
+    private sealed class CompileState(
         GateRiskTier gateFloor,
         SortedSet<string> tools,
         SortedSet<AiModelTier> modelTiers,

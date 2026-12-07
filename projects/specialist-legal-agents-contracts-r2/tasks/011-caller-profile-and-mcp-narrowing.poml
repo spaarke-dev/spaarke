@@ -4,7 +4,7 @@
     <title>Caller profile resolution (fail-closed) and per-caller MCP narrowing</title>
     <phase>2 Server core</phase>
     <gate>after 002 and 003</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; tags include bff-api and auth</rigor-reason>
     <model-tier>sonnet</model-tier>

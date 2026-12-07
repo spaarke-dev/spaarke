@@ -1,0 +1,252 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.AgentProfiles;
+using Sprk.Bff.Api.Services.Ai.Chat.Gate;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
+
+namespace Sprk.Bff.Api.Tests.Domain.Ai.AgentProfiles;
+
+// Shared by AgentProfileResolverTests (task 011, the resolver on its own) and McpProfileNarrowingTests (task 011, the resolver behind a
+// real MCP route). The REAL CallerSystemUserResolver, AgentProfileStore, AgentProfileCompiler and AgentProfileResolver run over two
+// hand-written boundary doubles: an oid-to-user map and an in-memory Dataverse that applies each query's criteria and column set.
+// All data is synthetic.
+
+/// <summary>Synthetic ids and builders for profile tests.</summary>
+internal static class AgentProfileTestData
+{
+    /// <summary>The Entra object ids of three attorneys in the same firm; each maps to a Dataverse user in <see cref="AgentProfileTestRig"/>.</summary>
+    public static readonly Guid CallerAOid = Guid.Parse("11000000-0000-4000-8000-00000000000a");
+    public static readonly Guid CallerBOid = Guid.Parse("11000000-0000-4000-8000-00000000000b");
+    public static readonly Guid CallerCOid = Guid.Parse("11000000-0000-4000-8000-00000000000c");
+
+    /// <summary>The Dataverse <c>systemuserid</c> each maps to.</summary>
+    public static readonly Guid CallerAUser = Guid.Parse("21000000-0000-4000-8000-00000000000a");
+    public static readonly Guid CallerBUser = Guid.Parse("21000000-0000-4000-8000-00000000000b");
+    public static readonly Guid CallerCUser = Guid.Parse("21000000-0000-4000-8000-00000000000c");
+
+    /// <summary>An oid that maps to no active Dataverse user.</summary>
+    public static readonly Guid UnknownOid = Guid.Parse("11000000-0000-4000-8000-0000000000ff");
+
+    public static readonly Guid MatterOne = Guid.Parse("31000000-0000-4000-8000-000000000001");
+    public static readonly Guid MatterTwo = Guid.Parse("31000000-0000-4000-8000-000000000002");
+
+    public static ClaimsPrincipal Principal(Guid oid) =>
+        new(new ClaimsIdentity([new Claim("oid", oid.ToString("D"))], "test"));
+
+    public static AgentPosition Position(string topicId, string text, string source) =>
+        new() { TopicId = topicId, OnBehalfOf = "mutual", Text = text, Source = source };
+
+    public static ProfileLayer Layer(ProfileLayerKind kind, params AgentPosition[] positions) =>
+        new() { Kind = kind, Positions = positions };
+
+    /// <summary>A complete firm layer: floor Tier2a, three tools, all three model tiers, one position.</summary>
+    public static ProfileLayer FirmBody() => new()
+    {
+        Kind = ProfileLayerKind.Firm,
+        GateFloor = GateRiskTier.Tier2a,
+        AllowedTools = ["review_nda", "review_contract", "export_playbook"],
+        AllowedModelTiers = [AiModelTier.Fast, AiModelTier.Standard, AiModelTier.Reasoning],
+        DefaultModelTier = AiModelTier.Standard,
+        Positions = [Position("nda.term", "Two years from disclosure.", "firm")],
+    };
+}
+
+/// <summary>The ids of one seeded profile row and the version it names.</summary>
+internal readonly record struct SeededProfile(Guid ProfileId, Guid VersionId);
+
+/// <summary>
+/// The real resolver chain over an in-memory Dataverse. Seed rows with <c>Add*</c>, then resolve through <see cref="Resolver"/>.
+/// <see cref="IgnoreCriteria"/> models a data layer that hands back every row regardless of the query (a bug or a mis-scoped read),
+/// to prove the store does not trust its filter alone.
+/// </summary>
+internal sealed class AgentProfileTestRig
+{
+    private readonly FakeIdentityResolver _identity = new();
+    private ProfileDataverse? _data;
+    private AgentProfileResolver? _resolver;
+
+    public AgentProfileTestRig()
+    {
+        _identity.Users[AgentProfileTestData.CallerAOid.ToString("D")] = AgentProfileTestData.CallerAUser;
+        _identity.Users[AgentProfileTestData.CallerBOid.ToString("D")] = AgentProfileTestData.CallerBUser;
+        _identity.Users[AgentProfileTestData.CallerCOid.ToString("D")] = AgentProfileTestData.CallerCUser;
+    }
+
+    public bool IgnoreCriteria { get; init; }
+
+    public ProfileDataverse Data => _data ??= new ProfileDataverse(IgnoreCriteria);
+
+    public AgentProfileResolver Resolver => _resolver ??= new AgentProfileResolver(
+        new CallerSystemUserResolver(_identity, NullLogger<CallerSystemUserResolver>.Instance),
+        new AgentProfileStore(Data.Service, NullLogger<AgentProfileStore>.Instance),
+        new AgentProfileCompiler(),
+        NullLogger<AgentProfileResolver>.Instance);
+
+    public SeededProfile AddFirm(bool activated = true, int state = 0, ProfileLayer? body = null) =>
+        Add(AgentProfileStore.FirmLayerValue, JsonSerializer.Serialize(body ?? AgentProfileTestData.FirmBody()), owner: null, matter: null, activated, state);
+
+    public SeededProfile AddPerson(Guid owner, ProfileLayer body) =>
+        Add(AgentProfileStore.PersonLayerValue, JsonSerializer.Serialize(body), owner, matter: null);
+
+    public SeededProfile AddMatter(Guid matter, ProfileLayer body) =>
+        Add(AgentProfileStore.MatterLayerValue, JsonSerializer.Serialize(body), owner: null, matter);
+
+    /// <summary>Adds a row of <paramref name="kind"/> whose body is <paramref name="json"/> as written (a Role row is 100000001).</summary>
+    public SeededProfile AddRaw(ProfileLayerKind kind, Guid? owner, string json) =>
+        Add(kind switch
+        {
+            ProfileLayerKind.Firm => AgentProfileStore.FirmLayerValue,
+            ProfileLayerKind.Role => 100000001,
+            ProfileLayerKind.Person => AgentProfileStore.PersonLayerValue,
+            _ => AgentProfileStore.MatterLayerValue,
+        }, json, owner, matter: null);
+
+    private SeededProfile Add(int layer, string json, Guid? owner, Guid? matter, bool activated = true, int state = 0)
+    {
+        var profileId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var profile = new Entity(AgentProfileStore.ProfileEntity, profileId)
+        {
+            ["sprk_layer"] = new OptionSetValue(layer),
+            ["statecode"] = new OptionSetValue(state),
+        };
+        if (owner is { } user)
+        {
+            profile["sprk_owneruser"] = new EntityReference("systemuser", user);
+        }
+
+        if (matter is { } m)
+        {
+            profile["sprk_matter"] = new EntityReference("sprk_matter", m);
+        }
+
+        if (activated)
+        {
+            profile["sprk_activeversion"] = new EntityReference(AgentProfileStore.VersionEntity, versionId);
+        }
+
+        Data.Add(profile);
+        Data.Add(new Entity(AgentProfileStore.VersionEntity, versionId)
+        {
+            ["sprk_agentprofile"] = new EntityReference(AgentProfileStore.ProfileEntity, profileId),
+            ["sprk_versionnumber"] = 1,
+            ["sprk_layerjson"] = json,
+            ["statecode"] = new OptionSetValue(0),
+        });
+        return new SeededProfile(profileId, versionId);
+    }
+}
+
+/// <summary>
+/// An in-memory Dataverse for the two profile tables: answers <c>RetrieveMultipleAsync(QueryExpression)</c> by applying the query's
+/// criteria (equal and in; and / or, nested) and returning only the requested columns, as Dataverse does. A condition it does not
+/// evaluate throws, so a query that grows an operator this fake cannot judge fails loudly instead of matching everything.
+/// </summary>
+internal sealed class ProfileDataverse
+{
+    private readonly List<Entity> _rows = [];
+    private readonly bool _ignoreCriteria;
+    private int _queries;
+
+    public ProfileDataverse(bool ignoreCriteria)
+    {
+        _ignoreCriteria = ignoreCriteria;
+        var mock = new Mock<IDataverseService>();
+        mock.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
+        Service = mock.Object;
+    }
+
+    public IDataverseService Service { get; }
+
+    /// <summary>How many queries were run.</summary>
+    public int Queries => Volatile.Read(ref _queries);
+
+    /// <summary>When set, every query throws it.</summary>
+    public Exception? Fault { get; set; }
+
+    public void Add(Entity row) => _rows.Add(row);
+
+    public void Remove(Guid id) => _rows.RemoveAll(r => r.Id == id);
+
+    public void Replace(Guid id, Action<Entity> change) => change(_rows.Single(r => r.Id == id));
+
+    private EntityCollection Run(QueryExpression query)
+    {
+        Interlocked.Increment(ref _queries);
+        if (Fault is { } fault)
+        {
+            throw fault;
+        }
+
+        var matches = _rows
+            .Where(r => r.LogicalName == query.EntityName)
+            .Where(r => _ignoreCriteria || Matches(r, query.Criteria))
+            .Select(r => Project(r, query.ColumnSet))
+            .ToList();
+        return new EntityCollection(matches) { EntityName = query.EntityName };
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        var projected = new Entity(row.LogicalName, row.Id);
+        IEnumerable<string> names = columns.AllColumns ? row.Attributes.Keys.ToList() : columns.Columns;
+        foreach (var name in names)
+        {
+            if (row.Contains(name))
+            {
+                projected[name] = row[name];
+            }
+        }
+
+        return projected;
+    }
+
+    private static bool Matches(Entity row, FilterExpression filter)
+    {
+        var parts = filter.Conditions.Select(c => Matches(row, c)).Concat(filter.Filters.Select(f => Matches(row, f))).ToList();
+        return filter.FilterOperator == LogicalOperator.Or ? parts.Any(p => p) : parts.All(p => p);
+    }
+
+    private static bool Matches(Entity row, ConditionExpression condition)
+    {
+        var value = condition.AttributeName == row.LogicalName + "id"
+            ? row.Id
+            : Plain(row.Contains(condition.AttributeName) ? row[condition.AttributeName] : null);
+        return condition.Operator switch
+        {
+            ConditionOperator.Equal => condition.Values.Count == 1 && Equals(value, condition.Values[0]),
+            ConditionOperator.In => condition.Values.Contains(value),
+            _ => throw new NotSupportedException($"The in-memory Dataverse does not evaluate {condition.Operator}."),
+        };
+    }
+
+    private static object? Plain(object? attribute) => attribute switch
+    {
+        OptionSetValue option => option.Value,
+        EntityReference reference => reference.Id,
+        _ => attribute,
+    };
+}
+
+/// <summary>A hand-written oid-to-systemuser map: the boundary double under the real <c>CallerSystemUserResolver</c>.</summary>
+internal sealed class FakeIdentityResolver : ISystemUserIdentityResolver
+{
+    public Dictionary<string, Guid> Users { get; } = new();
+
+    public Task<Guid?> ResolveSystemUserIdAsync(string oid, CancellationToken ct = default) =>
+        Task.FromResult(Users.TryGetValue(oid, out var id) ? (Guid?)id : null);
+
+    public Task<string?> ResolveOidAsync(Guid systemUserId, CancellationToken ct = default) =>
+        throw new NotSupportedException("The profile resolver only maps oid to systemuserid.");
+
+    public Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default) =>
+        throw new NotSupportedException("The profile resolver only maps oid to systemuserid.");
+}

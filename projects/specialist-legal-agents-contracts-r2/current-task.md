@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Wave 1 (001, 002, 003) |
-| **Step** | Wave 1 built and reviewed; waiting on coordination replies |
-| **Status** | 003 ✅ done; 001 and 002 🔄 wip (acceptance waits on peer agreement) |
-| **Next Action** | When replies arrive: record them in `notes/decisions.md`, close 001/002. Then wave 2 (010, 011, 013, 014) once intake-r1 has seen the `IAgreementAi` member list and the engine-op contract |
+| **Task** | Wave 2a partial: 011 (code complete) and 013 (gate half only), implemented 2026-12-06, reviewed, review findings fixed, committed (no PR: merge gate) |
+| **Step** | Verified: BFF build 0 warnings / 0 errors; `Sprk.Bff.Api.Tests` Gate/AgentProfile/Mcp filter 3007 passed, 0 failed; ArchTests 3031 passed |
+| **Status** | 003 ✅; 001, 002 🔄 (peer agreement); 011 🔄 (only open criterion: mcp-r2 successor review of the `McpToolCatalog`/`McpModule` change, via the shared-change notice); 013 🔄 (steps 3–5); 010 and 014 waiting |
+| **Next Action** | Send the shared-change notice for 011 to consolidation (it names mcp-r2's successor). 011 → ✅ when that review comes back. 013 steps 3–5 edit `AgreementAi.cs`: wait for intake-r1's D7-1 re-pin to merge. 010 waits on that merge too; 014 waits on intake-r1's agreement |
 
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done.
@@ -33,6 +33,8 @@
 ## Open owner questions
 
 1. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
+2. **How a user gets a role layer (FR-15).** Recommended: a lookup on the person-layer row to the role-layer row. Until decided, the role layer is never applied. Amend 002 before 040.
+3. **One firm row or one per practice (`sprk_practicekey`).** Today two active firm rows make every profile `PROFILE_INVALID`. Recommended: one firm row for Phase 1, enforced by task 030.
 
 ---
 

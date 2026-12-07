@@ -251,14 +251,20 @@ internal sealed class McpTestHost : IAsyncDisposable
 /// <summary>
 /// The tool scan set of every MCP test host in this assembly: all its types EXCEPT the tools in
 /// <see cref="StartupRefusalNamespace"/>, which break the per-tool rule on purpose (task 021 fix round 1) and are served only by
-/// the host that proves the app refuses to start on them.
+/// the host that proves the app refuses to start on them, and the tools in <see cref="ProfileNarrowingNamespace"/>
+/// (specialist-legal-agents-contracts-r2 task 011), whose visibility depends on the host's agent-profile service and which only the
+/// host that registers one serves.
 /// </summary>
 internal static class McpProbeTools
 {
     internal const string StartupRefusalNamespace = "Sprk.Bff.Api.Tests.Auth.Mcp.StartupRefusals";
 
+    internal const string ProfileNarrowingNamespace = "Sprk.Bff.Api.Tests.Auth.Mcp.ProfileNarrowing";
+
     public static IEnumerable<Type> Served =>
-        typeof(McpProbeTools).Assembly.GetTypes().Where(t => !string.Equals(t.Namespace, StartupRefusalNamespace, StringComparison.Ordinal));
+        typeof(McpProbeTools).Assembly.GetTypes().Where(t =>
+            !string.Equals(t.Namespace, StartupRefusalNamespace, StringComparison.Ordinal)
+            && !string.Equals(t.Namespace, ProfileNarrowingNamespace, StringComparison.Ordinal));
 }
 
 /// <summary>What the probe tools and the request pipeline saw in one <see cref="McpTestHost"/>.</summary>

@@ -60,7 +60,7 @@ public static class McpModule
         services.AddMcpServer().AddAuthorizationFilters().WithHttpTransport(transport =>
         {
             transport.SessionMode = HttpServerSessionMode.Stateless;
-            transport.ConfigureSessionOptions = (httpContext, serverOptions, _) =>
+            transport.ConfigureSessionOptions = async (httpContext, serverOptions, cancellationToken) =>
             {
                 // Runs on EVERY request in stateless mode: the route's tool set, by the area the route was mapped for. No area
                 // metadata (cannot happen on a mapped route) means no tools, never another area's.
@@ -68,7 +68,12 @@ public static class McpModule
                 var tools = new McpServerPrimitiveCollection<McpServerTool>();
                 if (area is not null)
                 {
-                    foreach (var tool in httpContext.RequestServices.GetRequiredService<McpToolCatalog>().ToolsFor(area))
+                    var catalog = httpContext.RequestServices.GetRequiredService<McpToolCatalog>();
+
+                    // The per-caller pre-filter (specialist-legal-agents-contracts-r2 task 011, FR-16): tools marked [McpProfileGoverned] are
+                    // listed (and callable) only for a caller whose compiled agent profile names them; every other tool is exactly as before.
+                    // It only removes tools from the catalogue's list, never adds one (ADR-039).
+                    foreach (var tool in await McpProfileNarrowing.NarrowAsync(catalog.ToolsFor(area), catalog, httpContext, cancellationToken))
                     {
                         tools.Add(tool);
                     }
@@ -89,8 +94,6 @@ public static class McpModule
                         EmailComposeWidgetResource.Instance,
                     };
                 }
-
-                return Task.CompletedTask;
             };
         });
 

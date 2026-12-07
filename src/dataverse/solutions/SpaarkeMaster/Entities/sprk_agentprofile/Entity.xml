@@ -525,10 +525,10 @@
             <Description description="Unique identifier for entity instances" languagecode="1033" />
           </Descriptions>
         </attribute>
-        <attribute PhysicalName="sprk_currentversion">
+        <attribute PhysicalName="sprk_activeversion">
           <Type>lookup</Type>
-          <Name>sprk_currentversion</Name>
-          <LogicalName>sprk_currentversion</LogicalName>
+          <Name>sprk_activeversion</Name>
+          <LogicalName>sprk_activeversion</LogicalName>
           <RequiredLevel>none</RequiredLevel>
           <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
           <ImeMode>auto</ImeMode>
@@ -558,7 +558,7 @@
           <LookupStyle>single</LookupStyle>
           <LookupTypes />
           <displaynames>
-            <displayname description="Current Version" languagecode="1033" />
+            <displayname description="Active Version" languagecode="1033" />
           </displaynames>
           <Descriptions>
             <Description description="The profile version that is in force now. Set by the BFF only, in the same request that activates or rolls back a version." languagecode="1033" />

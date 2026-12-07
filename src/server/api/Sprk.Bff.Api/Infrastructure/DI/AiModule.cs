@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 /// Baseline DI count before this module: 89 (per ADR-010 tracking comment in CLAUDE.md).
 /// This module adds non-framework singleton/scoped registrations (ADR-010: ≤15 unconditional):
 ///
-/// UNCONDITIONAL (always registered when AddAiModule is invoked) — 12 total
+/// UNCONDITIONAL (always registered when AddAiModule is invoked) — 15 total
 /// (task 035 / FR-P2-06 deleted the keyed "raw" IChatClient, the FR-12 validation gate,
 /// the FR-13 hash calculator + nightly drift-detection job, and the playbook-embeddings
 /// hosted indexer with the dispatcher stack):
@@ -35,6 +35,9 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///  10. AddScoped&lt;PendingPlanManager&gt;                    — ADR-010 (task 071; generalized to THE unified gate store in task 031)
 ///  11. AddSingleton&lt;IRecentlyDiscussedTracker, RecentlyDiscussedTracker&gt; — ADR-010 (chat-routing-redesign-r1 task 091 MVP) — Redis-backed per-session recent-files cue (architecture §6.3 / §11.1)
 ///  12. AddSingleton&lt;AgentProfileCompiler&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 003) — pure profile layer compiler with the ratchet
+///  13. AddSingleton&lt;AgentProfileStore&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — caller-scoped read of the profile layer rows (concrete; tests fake IDataverseService)
+///  14. AddScoped&lt;AgentProfileResolver&gt;                 — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — the signed-in caller's compiled profile or a fail-closed refusal (Scoped: ICallerSystemUserResolver is)
+///  15. AddScoped&lt;IAgentProfileToolAccess&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — PublicContracts facade over line 14 for the MCP per-caller pre-filter (ADR-013)
 ///
 /// PROMOTED TO UNCONDITIONAL (registered by AnalysisServicesModule.AddUnconditionalChatAndNotificationServices —
 /// task 011 Phase 1b Tier 1, D-09 §2 B4/B5/L5, 2026-06-01):
@@ -290,6 +293,20 @@ public static class AiModule
         // ADR-010: concrete type, no interface (no seam needed — tests call it directly).
         services.AddSingleton<Services.Ai.AgentProfiles.AgentProfileCompiler>();
 
+        // AgentProfileStore / AgentProfileResolver / IAgentProfileToolAccess — specialist-legal-agents-contracts-r2 task 011
+        // (FR-09/FR-16/NFR-01). The store reads the caller's profile layer rows (holds only the singleton IDataverseService, so
+        // singleton); the resolver joins ICallerSystemUserResolver + store + compiler into the caller's compiled profile or a
+        // fail-closed refusal (SCOPED: ICallerSystemUserResolver is). ADR-010: both concrete — the Dataverse boundary is faked in
+        // tests, so neither needs an interface. IAgentProfileToolAccess is the one interface, the ADR-013 PublicContracts facade
+        // the MCP host (Api/Mcp, which may name no other Services/Ai type) resolves per request for its per-caller tool pre-filter.
+        // It forwards to the SAME scoped resolver instance. Registered inside the compound AI gate with the rest of the AI
+        // module (ADR-032): the MCP host reads it with GetService and treats an absent service as "no profile" (profile-governed
+        // tools are hidden), so the gate-off path fails closed with no Null-Object peer.
+        services.AddSingleton<Services.Ai.AgentProfiles.AgentProfileStore>();
+        services.AddScoped<Services.Ai.AgentProfiles.AgentProfileResolver>();
+        services.AddScoped<Services.Ai.PublicContracts.IAgentProfileToolAccess>(
+            sp => sp.GetRequiredService<Services.Ai.AgentProfiles.AgentProfileResolver>());
+
         return services;
     }
 }
@@ -301,7 +318,7 @@ public static class AiModule
 //                                            updated chat-routing-redesign-r1 task 091 MVP, 2026-06-23)
 // ADR-010 Limit: 15 non-framework registrations per module
 // =============================================================================
-// UNCONDITIONAL REGISTRATIONS — 12 / 15 (5 promoted out — see Promoted block below;
+// UNCONDITIONAL REGISTRATIONS — 15 / 15 (5 promoted out — see Promoted block below;
 //   4 deleted by spaarke-ai-architecture-redesign-r1 task 035 / FR-P2-06 with the
 //   dispatcher stack: the keyed "raw" IChatClient, the FR-12 validation gate, the
 //   FR-13 hash calculator, and the FR-13 IJobHandler drift-detection job)
@@ -318,6 +335,9 @@ public static class AiModule
 // 10. AddScoped<PendingPlanManager>                        — THE unified gate store (task 071; generalized task 031)
 // 11. AddSingleton<IRecentlyDiscussedTracker, RecentlyDiscussedTracker> — per-session recent-files cue layer (chat-routing-redesign-r1 task 091 MVP)
 // 12. AddSingleton<AgentProfileCompiler>                   — profile layer compiler + ratchet (specialist-legal-agents-contracts-r2 task 003)
+// 13. AddSingleton<AgentProfileStore>                      — caller-scoped profile layer reads (specialist-legal-agents-contracts-r2 task 011)
+// 14. AddScoped<AgentProfileResolver>                      — the caller's compiled profile or a fail-closed refusal (task 011)
+// 15. AddScoped<IAgentProfileToolAccess>                   — PublicContracts facade over 14 for the MCP per-caller pre-filter (task 011)
 // -----------------------------------------------------------------------------
 // PROMOTED TO UNCONDITIONAL (in AnalysisServicesModule.AddUnconditionalChatAndNotificationServices)
 //   — D-09 §2 B4/B5/L5, task 011 Phase 1b Tier 1, 2026-06-01

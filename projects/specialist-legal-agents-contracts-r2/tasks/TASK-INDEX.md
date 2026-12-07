@@ -13,8 +13,8 @@
 | 002 | Dataverse schema: profile tables, run columns, agreement types | 1 | 🔄 [wip] | none | W1 | sonnet / high | STANDARD |
 | 003 | Profile layer compiler with the escalate-only ratchet | 1 | ✅ [done] | none | W1 | opus / high | FULL |
 | 010 | IAgreementAi additive extension: type, side, positions, outcomes, tier | 2 | 🔲 [open] | 001, 003 | W2a | opus / high | FULL |
-| 011 | Caller profile resolution (fail-closed) and per-caller MCP narrowing | 2 | 🔲 [open] | 002, 003 | W2a | sonnet / xhigh | FULL |
-| 013 | Ratchet input to RiskTierResolver; grounding trim and caller-Read loading | 2 | 🔲 [open] | 003 | W2a | opus / high | FULL |
+| 011 | Caller profile resolution (fail-closed) and per-caller MCP narrowing | 2 | 🔄 [wip] | 002, 003 | W2a | sonnet / xhigh | FULL |
+| 013 | Ratchet input to RiskTierResolver; grounding trim and caller-Read loading | 2 | 🔄 [wip] | 003 | W2a | opus / high | FULL |
 | 014 | Engine-job operations markup, library-grid, export-playbook (both sides) | 2 | 🔲 [open] | none (intake-r1 agreement) | W2a | sonnet / high | FULL |
 | 012 | Run record, review id, route code and keyed header hashes | 2 | 🔲 [open] | 002, 011 | W2b | opus / high | FULL |
 | 020 | General contract review with SIDE_MISMATCH | 3 | 🔲 [open] | 002, 010, 011, 012, 013 | W3a | sonnet / xhigh | FULL |

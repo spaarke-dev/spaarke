@@ -468,7 +468,14 @@ public class ADR010_DITests
         // ───────── Ceiling 177 → 176, 2026-12-05 (spaarke-intake-pipeline-r1 task 022) ─────────
         // IIntakeDoorReturn now has two implementations (FrontDoorReturn and the Console door's ConsoleReturn, both over
         // IntakeDoorReturnBase), so it is no longer a 1:1 mapping: 177 - 1 = 176. This is the second door the task 021b entry above planned for.
-        const int knownOneToOneCeiling = 176;
+        // ───────── Ceiling 176 → 177, 2026-12-06 (specialist-legal-agents-contracts-r2 task 011) ─────────
+        // IAgentProfileToolAccess -> AgentProfileResolver. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3): the MCP host
+        // narrows tools/list per caller and may name only PublicContracts types, so it cannot name the AI-internal resolver. Same category as
+        // IPlaybookRunAi and IAnalysisStartAi above. It carries only the compiled tool list and a refusal code, never a position or a tier.
+        // Doubled in tests (McpProfileNarrowingTests.ScriptedProfileAccess). Named further consumers: the contracts tools of tasks 020-025 read
+        // the same facade through the MCP host. Accepted. Falsifiable: if the contracts tools never consume it beyond the host's pre-filter,
+        // the host takes the concrete resolver through a PublicContracts static entry point and the ceiling drops by 1.
+        const int knownOneToOneCeiling = 177;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

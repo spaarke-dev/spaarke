@@ -34,15 +34,41 @@ public static class RiskTierResolver
 {
     /// <summary>
     /// Resolves the effective risk tier for a catalog-declared profile: the stricter of the
-    /// declared tier and the factor floor (fail-closed escalation, never a down-rank).
+    /// declared tier and the factor floor (fail-closed escalation, never a down-rank), then the
+    /// stricter of that and the optional <paramref name="gateFloor"/>.
     /// </summary>
-    public static GateRiskTier Resolve(GateRiskProfile profile)
+    /// <param name="profile">The catalog-declared risk profile of the invoked capability.</param>
+    /// <param name="gateFloor">
+    /// OPTIONAL escalate-only floor from the caller's compiled agent profile (the ratchet's
+    /// <c>CompiledAgentProfile.GateFloor</c>; specialist-legal-agents-contracts-r2 FR-04/FR-15).
+    /// It is DATA into this one resolver — not a second gate — and it can only RAISE the tier:
+    /// a floor below the computed tier is ignored, so a lower layer (or anything derived from
+    /// user wording, which has no path into this method) never lowers a gate. <c>null</c> (the
+    /// default) reproduces the pre-floor behaviour exactly.
+    /// </param>
+    public static GateRiskTier Resolve(GateRiskProfile profile, GateRiskTier? gateFloor = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
-        var floor = FactorFloor(profile);
-        return Severity(floor) > Severity(profile.DeclaredTier) ? floor : profile.DeclaredTier;
+        var computed = Stricter(profile.DeclaredTier, FactorFloor(profile));
+        if (gateFloor is not { } floor)
+        {
+            return computed;
+        }
+
+        // An undefined floor value fails closed to the strictest DEFINED tier. It must not flow through as an
+        // out-of-range enum: GateDecisionProjector compares tiers by enum value in its overlays, so a negative
+        // value would rank BELOW Tier1 there and could execute without a dialog (review finding, 2026-12-06).
+        return Enum.IsDefined(floor) ? Stricter(computed, floor) : GateRiskTier.Tier4;
     }
+
+    /// <summary>
+    /// The stricter of two tiers by <see cref="Severity"/>; on equal severity
+    /// <paramref name="current"/> is kept. An unknown tier ranks maximally strict, so an
+    /// out-of-range floor wins and the gate fails closed.
+    /// </summary>
+    private static GateRiskTier Stricter(GateRiskTier current, GateRiskTier candidate) =>
+        Severity(candidate) > Severity(current) ? candidate : current;
 
     /// <summary>
     /// The minimum tier the risk factors alone justify (Policy v2 note §1 columns). Returns

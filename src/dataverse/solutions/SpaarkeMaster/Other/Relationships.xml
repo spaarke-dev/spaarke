@@ -517,7 +517,7 @@
   <EntityRelationship Name="owner_sprk_workassignment" />
   <EntityRelationship Name="owner_sprk_workoffice" />
   <EntityRelationship Name="owner_sprk_workspacelayout" />
-  <EntityRelationship Name="sprk_agentprofile_currentversion" />
+  <EntityRelationship Name="sprk_agentprofile_activeversion" />
   <EntityRelationship Name="sprk_agentprofile_matter" />
   <EntityRelationship Name="sprk_agentprofileversion_agentprofile" />
   <EntityRelationship Name="sprk_agentprofileversion_playbookrun_profileversion" />

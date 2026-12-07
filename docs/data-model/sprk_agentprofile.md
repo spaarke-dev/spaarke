@@ -19,12 +19,12 @@ User-owned (like `sprk_policy`), entity set `sprk_agentprofiles`, primary name `
 | `sprk_owneruser` | Lookup -> `systemuser` (delete RemoveLink) | The signed-in user a **Person**-layer profile applies to; the caller resolver matches on it. Empty on the other layers. Not the record owner (`ownerid`). Relationship `sprk_systemuser_sprk_agentprofile_owneruser`. |
 | `sprk_matter` | Lookup -> `sprk_matter` (delete RemoveLink) | Set only on a **Matter**-layer profile. RemoveLink: if the matter is deleted the profile is inert (the resolver skips a Matter layer with no matter). Relationship `sprk_agentprofile_matter`. |
 | `sprk_practicekey` | Text (50) | The practice as the topic-id prefix: `nda`, `msa`, `svc`, `lic`, `dpa`. See the practice map below. |
-| `sprk_currentversion` | Lookup -> `sprk_agentprofileversion` (delete RemoveLink) | The version in force. Set by the BFF only, in the same request that activates or rolls back a version. Relationship `sprk_agentprofile_currentversion`. |
+| `sprk_activeversion` | Lookup -> `sprk_agentprofileversion` (delete RemoveLink) | The version in force. Set by the BFF only, in the same request that activates or rolls back a version. Relationship `sprk_agentprofile_activeversion`. |
 | `statecode` / `statuscode` | State / Status | Active (state 0, status 1), Inactive (state 1, status 2). Retire a profile by deactivating it; a profile with versions cannot be deleted. |
 
 ## sprk_agentprofileversion (Agent Profile Version)
 
-User-owned, entity set `sprk_agentprofileversions`, primary name `sprk_name`, audit on (the JSON columns have field audit off: the version row is itself immutable history and the bodies are large). A version is **immutable once written**; a change writes a new version and moves `sprk_currentversion`.
+User-owned, entity set `sprk_agentprofileversions`, primary name `sprk_name`, audit on (the JSON columns have field audit off: the version row is itself immutable history and the bodies are large). A version is **immutable once written**; a change writes a new version and moves `sprk_activeversion`.
 
 | Logical name | Type | Notes |
 |---|---|---|
@@ -89,4 +89,4 @@ Security roles for this solution are defined in `src/dataverse/solutions/Spaarke
 
 - **No form and no view** is authored for either table. Both are written and read through the BFF and the profile Code Page, not a model-driven form. If the import shows the tables need a default view in an app, add it then.
 - The solution `Version` in `Other/Solution.xml` is not bumped here; the bump belongs to the import task (040).
-- `sprk_agentprofile.sprk_currentversion` and `sprk_agentprofileversion.sprk_agentprofile` reference each other. The import creates both tables first and the lookups after; no manual step is expected, but check the import log.
+- `sprk_agentprofile.sprk_activeversion` and `sprk_agentprofileversion.sprk_agentprofile` reference each other. The import creates both tables first and the lookups after; no manual step is expected, but check the import log.

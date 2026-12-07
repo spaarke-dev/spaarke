@@ -15,6 +15,14 @@ public sealed record PolicyEvaluationContext
     /// <summary>The catalog-declared risk profile for the invoked capability (task-020 seed DATA).</summary>
     public required GateRiskProfile RiskProfile { get; init; }
 
+    /// <summary>
+    /// OPTIONAL escalate-only tier floor from the caller's compiled agent profile (the ratchet's
+    /// <c>CompiledAgentProfile.GateFloor</c>; specialist-legal-agents-contracts-r2 FR-04). Passed
+    /// to <see cref="RiskTierResolver.Resolve"/> as DATA: it can raise the effective tier, never
+    /// lower it. Null (the default) leaves the gate exactly as before.
+    /// </summary>
+    public GateRiskTier? GateFloor { get; init; }
+
     /// <summary>The deterministic origin-classifier input.</summary>
     public required GateOriginRequest Origin { get; init; }
 
@@ -99,7 +107,7 @@ public static class ConfirmationPolicyEngine
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var tier = RiskTierResolver.Resolve(context.RiskProfile);
+        var tier = RiskTierResolver.Resolve(context.RiskProfile, context.GateFloor);
         var origin = RequestOriginClassifier.Classify(context.Origin);
         var completeness = context.ArgsComplete ? GateArgCompleteness.Complete : GateArgCompleteness.Incomplete;
 
