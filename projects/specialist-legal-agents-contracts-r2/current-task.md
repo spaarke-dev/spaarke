@@ -31,7 +31,7 @@
 | Consolidation (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | Log the 011/013 notice; told 2026-12-07 that mcp-r2 replied directly | 2026-12-07 |
 ## Open owner questions
 
-1. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
+1. ~~Read privilege depth~~ **Decided 2026-12-07: User (Basic)**; task 040 applies it.
 2. ~~How a user gets a role layer~~ **Decided 2026-12-07: lookup on the person row** (`sprk_roleprofile`); implemented in the store, see `notes/decisions.md`.
 3. ~~One firm row or one per practice~~ **Decided 2026-12-07: one firm row for Phase 1**; task 030 enforces it.
 

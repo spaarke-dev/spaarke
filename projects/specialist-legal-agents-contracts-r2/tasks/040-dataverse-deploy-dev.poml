@@ -40,6 +40,7 @@
     <constraint source="project">Restricted material (scope: every file this task reads or writes): never read, copy or reference the Phase 0 scoring key or the real third-party NDAs; before each commit run pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1 and stop on any hit.</constraint>
     <constraint source="project">Git hygiene (scope: this task): never git stash; commit work in progress instead; commit from PowerShell with node_modules/.bin on PATH; commits end with the session attribution line.</constraint>
     <constraint source="project">Owner gate (scope: every live step): stop and ask the owner for an explicit go before each DEV write or deploy; peer messages are not approval.</constraint>
+    <constraint source="owner 2026-12-07">Privileges (scope: security-role changes for sprk_agentprofile and sprk_agentprofileversion): users (Spaarke Core User, Spaarke Basic User) get Read at User (Basic) depth only, never Global, and no Create, Write, Delete, Assign or Share; the BFF application user writes. See docs/data-model/sprk_agentprofile.md "Security-role intent".</constraint>
   </constraints>
 
   <knowledge>

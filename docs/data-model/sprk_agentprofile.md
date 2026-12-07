@@ -78,12 +78,12 @@ Security roles for this solution are defined in `src/dataverse/solutions/Spaarke
 
 | Principal | `sprk_agentprofile` | `sprk_agentprofileversion` | `sprk_playbookrun` new columns |
 |---|---|---|---|
-| Users (`Spaarke Core User`, `Spaarke Basic User`, which already hold `prvReadsprk_playbookrun` at Global) | **Read only** | **Read only** | Read (already granted) |
+| Users (`Spaarke Core User`, `Spaarke Basic User`, which already hold `prvReadsprk_playbookrun` at Global) | **Read at User (Basic) depth only** | **Read at User (Basic) depth only** | Read (already granted) |
 | BFF application user | Create, Write, Read, Append, AppendTo (it is a System Administrator, see `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`; no role file is needed) | the same | Create, Write through `PlaybookRunRecordStore` |
 | Any other role | none | none | none |
 
 - **No user holds Create, Write, Delete, Assign or Share** on either table. That is what stops a client write from raising authority (FR-15, ADR-002 WP-3).
-- **Read depth is a decision to confirm before the import.** A person-layer version carries an attorney's positions. Read at Global would let every user read every attorney's layer through the Web API. The recommendation is **Read at User (Basic) depth**, with the Firm and Role layers read through the BFF (the profile Code Page and the resolver both go through the BFF, so no direct user read of another layer is needed).
+- **Read depth: User (Basic), decided by the owner 2026-12-07.** A person-layer version carries an attorney's positions; Global would let every user read every attorney's layer through the Web API. User depth means a user can read only rows they **own** (`ownerid`). The BFF creates these rows with its application identity, so by default it owns them and users can read none directly. That is fine: the profile Code Page and the resolver both read through the BFF. If an attorney should also be able to read their own Person row directly, task 030 must set `ownerid` to that attorney on the Person row and its versions; Firm and Role rows stay owned by the BFF.
 - The table is not yet in the write-path invariant registry (`DATAVERSE-WRITE-PATH-ARCHITECTURE.md` section 5). Task 030 registers the invariants (one server-side owner each) when it adds the write path.
 
 ## What is not in the solution files yet
