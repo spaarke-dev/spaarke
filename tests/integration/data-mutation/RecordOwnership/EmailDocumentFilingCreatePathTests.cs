@@ -581,6 +581,15 @@ public sealed class EmailDocumentFilingCreatePathTests
         StoredMarker(world).Overflow.Should().BeTrue("still overflow: it names no document");
         world.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
             .Should().NotBeNull("an overflow marker does not hold the document, so it is shared at create, not left unshared until the reconcile");
+
+        // Round 5e (log wording): the create's log says what happens, never that the document was marked.
+        var said = world.MirrorLog.Entries
+            .Where(e => e.Message.Contains("re-filed while document") && e.Message.Contains(NewAttachment.ToString()))
+            .Should().ContainSingle().Subject;
+        said.Level.Should().Be(LogLevel.Warning);
+        said.Message.Should().NotContain("marked for the alignment pass")
+            .And.Contain("overflow").And.Contain("not marked").And.Contain("stays on the earlier filing")
+            .And.Contain(CommunicationId.ToString()).And.NotContain("exhibit.pdf");
     }
 
     [Fact]

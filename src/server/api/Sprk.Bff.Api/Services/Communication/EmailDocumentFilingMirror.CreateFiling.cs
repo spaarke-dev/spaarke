@@ -427,9 +427,6 @@ public sealed partial class EmailDocumentFilingMirror
                     return false;
                 }
 
-                _logger.LogWarning(
-                    "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created on "
-                    + "its earlier filing; the document is marked for the alignment pass.", communicationId, documentId);
                 var valid = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid;
                 var filingNow = EmailDocumentFilingMap.FilingOf(now, RegardingFieldMap.All);
                 var pass = new PassState
@@ -448,9 +445,34 @@ public sealed partial class EmailDocumentFilingMirror
                 // Round 5e item 3: marked only when C's marker now NAMES the document (valid, not overflow): the retry moves a
                 // named pending document, while an overflow marker names none, so the no-person retry moves nothing and the
                 // document's sharee sync must run now rather than wait for the reconcile.
-                return pass.MarkerWritten
+                var marked = pass.MarkerWritten
                     && pass.MarkerLeft is { State: EmailDocumentFilingPendingMarker.MarkerState.Valid, Overflow: false } left
                     && left.Pending.Contains(documentId);
+
+                // Round 5e: the log says what happened (ids only), after the marker set, not before it.
+                if (marked)
+                {
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created "
+                        + "on its earlier filing; the document is marked for the alignment pass.", communicationId, documentId);
+                }
+                else if (pass.MarkerWritten)
+                {
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created "
+                        + "on its earlier filing; its retry marker is overflow and names no document, so the document is not marked: "
+                        + "it stays on the earlier filing (the scheduled retry moves nothing on an overflow marker; a person's re-file "
+                        + "of the communication moves it), and its sharees are synced now.", communicationId, documentId);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Email-document create: communication {CommunicationId} was re-filed while document {DocumentId} was created "
+                        + "on its earlier filing, and the document could not be marked (the marker log says why): it stays on the "
+                        + "earlier filing, and its sharees are synced now.", communicationId, documentId);
+                }
+
+                return marked;
             }
             catch (Exception ex)
             {
