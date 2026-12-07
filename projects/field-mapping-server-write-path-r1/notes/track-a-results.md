@@ -22,3 +22,27 @@ Route is `GET /api/v1/records/{table}/{id}/family` (the plan's `/api/records/{id
 
 Data note (not a product defect): the deleted matter CMRCL-342387 left two work assignments whose regarding pair names a
 row that no longer exists (`8a39fc23-…`, `425fa95a-…`). Read-only observation; nothing changed.
+
+## 2. 036 — one create per W3 server path (owner token)
+
+Profiles on dev (read 04:09Z): active from Matter: Event, Work Assignment, Project, Invoice, Report Card; Project to
+Matter. Matter to To Do, Analysis and Document exist only as inactive FMSWP live-check profiles, so 2c, 2e and 2f check
+owner and stamp only (POML 036). MAT-000113 (`68190578-…`): owner team "Spaarke Business Unit 1"; Assigned-To set:
+attorney1, paralegal1, law firm 1, law firm 2, internal; empty: attorney2, paralegal2, external.
+
+| # | Created row (id) | Result |
+|---|---|---|
+| 2a | `sprk_event` `98f6de66-4c3b-4477-b451-e4636c76f5a0` "TEST fm-trackA 036-event 20261207-041045", 04:10:47Z | **Pass.** 201. Owner = the Matter's team (type team). `createdby` = BFF identity; `sprk_createdbyperson` = caller. All 5 set Assigned-To columns copied; the 3 empty stay empty. `createdon` = `modifiedon` (no later server update). No index column. |
+| 2b | none | **Not runnable on this route:** `CreateEventRequest` has no Assigned-To field, so a typed value cannot be sent. Fill-only (caller wins) stays covered by the service tests. |
+| 2c-1 | `sprk_todo` `ef50bcdc-d76b-453c-971c-31be10b22af6` "TEST fm-trackA 036-office-todo 20261207-041149" | **Test input error, not a product result.** Sent `regardingEntityType` "sprk_matter"; the route accepts only "Matter", "Project", "Invoice" and ignores anything else by design (word-add-in-r1 task 064, `TodoSourceAccessFilter` remarks). Created unfiled, owned by the root team "Spaarke". Test row left in place. |
+| 2c | `sprk_todo` `be10efd7-c976-421d-aa5a-e62d84ee2fec` "TEST fm-trackA 036-office-todo 20261207-041243" | **Pass.** 201. Filed under MAT-000113 (typed lookup and pair). Owner = the Matter's team. Assigned To blank → caller's contact. Access Permission Standard. Stamp and `createdby` as 2a; `createdon` = `modifiedon`. No mapping (no active profile). |
+| 2c-2 | `sprk_todo` `4028d9e4-f902-4ccf-9b69-68592b80eaab` "TEST fm-trackA 036-office-todo-assigned 20261207-041306" | **Pass.** Chosen contact (Jane Smith) kept. Owner and filing as 2c. |
+| 2d | none | **Not run yet:** needs testuser1 (flagged by uac-r2). |
+| 2e | `sprk_document` `430c62cc-36ab-4000-b698-472bb1c211b1` "TEST fm-trackA 036-office-doc 20261207-041413.txt" (job `3ed8cea7-f4f1-f111-a5ed-002248359bb2`) | **Pass.** First try sent `entityType` "sprk_matter" → 400 `OFFICE_002` (the route takes "matter"; no row). Retry 202; job Completed at 04:14:15Z. Audit: the create itself carries `sprk_matter`, `ownerid` (the Matter's team), `sprk_createdbyperson` and Access Permission; later updates touch only the file fields (04:14:14), the summary status, the index columns (04:14:18, `sprk_searchindexname` = `spaarke-files-index`, FR-40) and the AI profile. No update touches the association or the owner. No mapping (no active profile). |
+| 2f | `sprk_analysis` `8035ed8a-a472-47ae-863d-ee1725b66d70` "TEST fm-trackA 036-analysis 20261207-041515" | **Pass.** 201 at 04:15:16Z. Owner = the Matter's team (via the document); `sprk_createdbyperson` = caller; `sprk_documentid` set; skill "Action-Oriented" associated (`sprk_analysis_skill`). The playbook-id leg (031 F1, ordinary user) waits for testuser1. |
+| 2g | none created | **Pass, from existing rows (read-only).** `TodoGenerationService` runs daily at 21:00Z on dev. Every generated To Do since 2026-11-24 is team-owned ("Spaarke Business Unit 1", or root team "Spaarke" for one standalone row on 2026-12-05); none is owned by the BFF application user. |
+| 2h, 2i | none | Not run, as planned (ebilling-r1; no test injection path for inbound mail). |
+
+App Insights 04:08–04:17Z: `POST /api/v1/events/` 201; `/api/office/todo` 201 ×3; `/api/office/save` 202 and the one 400 above; `/api/ai/analysis/create` 201. No 5xx. Exceptions in the window (`TaskCanceledException`, an `OrganizationServiceFault`) were both seen in the prior 24 h. One `GET …/family` ended 499 (caller gave up; consistent with DI-061).
+
+Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): event `98f6de66-…`; To Dos `ef50bcdc-…`, `be10efd7-…`, `4028d9e4-…`; document `430c62cc-…` (with its SPE file); analysis `8035ed8a-…`. Removing them needs the owner's OK.
