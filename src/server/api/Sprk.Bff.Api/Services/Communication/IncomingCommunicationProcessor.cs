@@ -826,8 +826,9 @@ public sealed class IncomingCommunicationProcessor
         // ── Step 4.5: Apply the association evaluated in step 3.7 (non-fatal) ──
         // Only for an email that kept its creator (E1): one owned from its filing was created WITH the filing (task 146
         // r2 — written separately, a failed write left a secure team's email filed under nothing, which nobody can see).
-        // The row was created with the owner this decision resolved, so this writes only the association fields, status
-        // and provenance — no reparent re-derivation is needed.
+        // The row was created filed to nothing, so the decision writes the regarding pair onto an empty row: a pair move, which
+        // the email-document mirror routes through RecordOwnershipResolver.ReparentAsync (task 158 part 3f): the owner is
+        // re-decided from the new primary record and the step after a re-file runs (ApplyToNewRecordAsync).
         if (filingFields is null)
         {
             try
@@ -836,12 +837,13 @@ public sealed class IncomingCommunicationProcessor
             }
             catch (Exception ex)
             {
-                // Association resolution failure is non-fatal
-                _logger.LogWarning(
+                // Non-fatal: the email exists. Task 158 fix round 2 (item 7): logged at Error, because a refused or failed owner
+                // move leaves a new email unfiled or owned by its creator rather than by its primary record's unit. Ids only:
+                // the communication's.
+                _logger.LogError(
                     ex,
-                    "Association resolution failed (non-fatal) | CommunicationId: {CommunicationId}, " +
-                    "GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
+                    "Association of new communication {CommunicationId} failed (non-fatal); it is not filed as decided.",
+                    communicationId);
             }
         }
 

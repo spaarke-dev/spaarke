@@ -19,6 +19,8 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -26,8 +28,11 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -435,20 +440,93 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         },
     };
 
-    [Fact]
-    public async Task TheEnginesPlainWrite_MakingTheHeldBuTwoProjectPrimary_OwnsTheCommunicationInBuTwo()
+    /// <summary>The inbound processor over the REAL association engine, resolver and mirror (as
+    /// <c>BudgetInquiryEmailFilingTests.Processor</c> composes it; only Dataverse is doubled).</summary>
+    private IncomingCommunicationProcessor Processor(CapturingLogger<IncomingCommunicationProcessor> log) => new(
+        graphClientFactory: null!, communicationService: Mock.Of<ICommunicationDataverseService>(),
+        genericEntityService: _world.AppOnly.Object, accountService: null!, associationResolver: Engine(),
+        messageNormalizer: new GraphMessageNormalizer(), emlConverter: null!, scopeFactory: null!, jobSubmissionService: null!,
+        notificationService: null!, enrichmentService: null!, options: Options.Create(new CommunicationOptions()),
+        textExtractor: null!, attachmentMatchOptions: Options.Create(new AttachmentMatchOptions { Enabled = false }),
+        configuration: new ConfigurationBuilder().Build(), ownership: _world.Resolver, logger: log, threadResolver: null);
+
+    /// <summary>A new inbound email as created when it keeps its creator (owned in BU1, filed to nothing, no status yet), with
+    /// its .eml and an attachment filed to nothing.</summary>
+    private void ANewEmailThatKeptItsCreator()
     {
-        // Must fire (IncomingAssociationResolver's plain write, WriteWithEmailDocumentMirrorAsync, reached through
-        // ApplyToNewRecordAsync, which skips its own reparent). C holds the BU1 matter (its primary) and the BU2 project; the
-        // decision makes the project primary. Before defect a the plain write decided no owner and C stayed in BU1.
-        Given(holdsTheProject: true);
+        _world.EmailCommunication();
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_regardingmatter"] = null,
+            ["sprk_associationstatus"] = null,
+        });
+        _world.EmlArchive();
+        _world.Document(Attachment, ("sprk_relatedcommunication", CommunicationRef), EmailAttachmentSource);
+    }
+
+    private static NormalizedMessage AnInboundEmail() => new()
+    {
+        Direction = CommunicationDirection.Incoming,
+        From = "counsel@firm.example",
+        To = ["user@contoso.com"],
+        Subject = "Project Beta",
+        BodyText = "Filed by its tracking token.",
+    };
+
+    private Task FileTheNewEmailAsync(CapturingLogger<IncomingCommunicationProcessor> log) =>
+        Processor(log).FileAndThreadNewRecordAsync(
+            CommunicationId, AnInboundEmail(), "graph-158", TheBuTwoProjectAsPrimary(), filingFields: null, inquiryReply: false,
+            CancellationToken.None);
+
+    [Fact]
+    public async Task TheInboundCreatePath_FilingANewEmailThatKeptItsCreator_OwnsItInItsPrimarysUnit()
+    {
+        // The REAL create path (IncomingCommunicationProcessor.FileAndThreadNewRecordAsync, step 4.5 for an email that kept its
+        // creator): the decision writes the pair onto an empty row, so the change is a pair move, routed through ReparentAsync.
+        // C ends Resolved and owned by its primary's (the BU2 project's) unit.
+        //
+        // Its documents filed to nothing (an archive linked to C before step 4.5) do NOT follow here: the inbound engine is a
+        // writer with no person, and with no person only documents filed to exactly C's records before the write, or listed in
+        // its marker, move (uac-r2 gate F-2/F-3; never an empty set). C was filed to nothing, so none is vouched: they are left
+        // where they are and reported; the backfill (owner ruling 2, fill empty only) is what fills them.
+        ANewEmailThatKeptItsCreator();
         OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
+        var log = new CapturingLogger<IncomingCommunicationProcessor>();
 
-        await Engine().ApplyToNewRecordAsync(CommunicationId, TheBuTwoProjectAsPrimary(), CancellationToken.None);
+        await FileTheNewEmailAsync(log);
 
-        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning, "the filing step succeeded");
+        var row = _world.CommunicationRow;
+        row.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
+        Held(row, "sprk_regardingproject").Should().Be(BuTwoProject);
+        row.GetAttributeValue<OptionSetValue>("sprk_associationstatus")?.Value.Should().Be(AssociationStatusCodes.Resolved);
         OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.CustomerChildTeam,
-            "the engine's plain write of the pair goes through the one owner path, which the new primary governs");
+            "a new email is owned by its primary record's unit");
+        foreach (var document in new[] { Eml, Attachment })
+        {
+            Held(_world.Row(document), "sprk_project").Should().BeNull($"{document} was vouched by no one, so it is left");
+            OwnerOf("sprk_document", document).Should().Be(OwnershipDirectory.ChildTeam);
+        }
+        _world.MirrorLog.Entries.Should().Contain(e => e.Message.Contains("were left where they are"),
+            "the documents left behind are reported");
+    }
+
+    [Fact]
+    public async Task TheInboundCreatePath_WhoseRoutedOwnerMoveFails_LogsAnError_WithTheCommunicationIdOnly()
+    {
+        // The same create path; the routed pair move's owner write fails. The filing step stays non-fatal (the email exists),
+        // but a new email left with a refused or failed owner move is logged at Error, naming the communication by id only.
+        ANewEmailThatKeptItsCreator();
+        _world.Directory.AssignmentFault = new InvalidOperationException("Test: missing prvAssignsprk_communication");
+        var log = new CapturingLogger<IncomingCommunicationProcessor>();
+
+        await FileTheNewEmailAsync(log);
+
+        var entry = log.Entries.Should().ContainSingle(e => e.Level >= LogLevel.Warning).Subject;
+        entry.Level.Should().Be(LogLevel.Error);
+        entry.Field("CommunicationId").Should().Be(CommunicationId);
+        entry.Fields.Keys.Where(k => k != "{OriginalFormat}").Should().BeEquivalentTo(["CommunicationId"], "ids only: the communication's");
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam, "the owner write failed");
     }
 
     /// <summary>A plain write of C's pair alone, naming <paramref name="pairId"/>, through the mirror's

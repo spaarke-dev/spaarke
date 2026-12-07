@@ -152,8 +152,12 @@ public sealed class IncomingAssociationResolver
     /// Applies a decision evaluated BEFORE the communication was created to the row just created with the owner
     /// that decision resolved (unified-access-control-r2 task 146 — the inbound and upload-capture paths evaluate
     /// first so a secure email is owned by the named Secure team from its first write, never exposed in between).
-    /// Writes the same fields <see cref="ResolveAsync"/> does; skips the reparent re-derivation, because the
-    /// caller created the row from these very parents.
+    /// Writes the same fields <see cref="ResolveAsync"/> does, through the plain write (no reparent of its own: the caller created
+    /// the row from these very parents). Spaarkeai-word-add-in-r1 task 158 part 3f: that write runs the email-document mirror's
+    /// session, and on a row created filed to nothing the decision's regarding pair is a pair move, which the mirror routes
+    /// through <see cref="Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver.ReparentAsync"/>: the owner is re-decided
+    /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
+    /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
     public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
     {
