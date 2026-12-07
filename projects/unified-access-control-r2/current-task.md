@@ -2,65 +2,69 @@
 
 > **Format:** CURRENT state only. Rewrite at each checkpoint (never prepend); keep ≤ 10 KB.
 > - **Standing rules:** project `CLAUDE.md`. **Decisions:** `notes/decisions.md`. **Defer list:** `notes/defer-issues.md`.
-> - **History:** git log of this file. **Earlier checkpoints:** `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md`.
-> - **NOTE:** master is ahead of this work branch on project files. Read master's TASK-INDEX and README for task status (master's TASK-INDEX still shows 191b–f and 193 as open/wip although merged: flip at 191 close).
+> - **History:** git log of this file. **Earlier checkpoints:** `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md` (the previous version of this file is archived verbatim at the end of 2026-12.md).
+> - Master is ahead of this branch on project files: read master's TASK-INDEX and README for task status.
+> - Private details only in `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-07 ~06:25Z (uac-r2). Candidate 65 b841ac0897 LIVE 05:36:57Z, GATE PASS ~06:12Z (only known: catalog 503, #3391 assigned-access, secure census). RecordRepair__Pass__GoLive set 06:14:13Z (owner go), effective from the 06:20 tick (06:15 tick still read it unset; told field-mapping-r1). BEFORE/LIVE/GATE/AFTER sent to 13 sessions (consolidation holds messages: not delivered). 191i step 11 parts A+B done (AC-8 = #3861). Private: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (never copy into repo text).
+> **Last Updated**: 2026-12-07 ~16:30Z (uac-r2, context-handoff).
 
 ## Quick Recovery (READ THIS FIRST)
 
-> **191i:** step 11 is done (parts A and B). Remaining: 191j, then 191 close. AC-8 is #3861; the owner's browser checks (Word edit, the Dataverse MCP tools as a flagged user) wait on it. The 24-hour search re-check (F3) is due 2026-12-07 after ~22:00Z.
-> **158 (in flight 2026-12-07 ~06:35Z):** answering word-add-in-r1 review round: Q1 Undo of a primary un-files the following documents (keep order; copy fix; left-behind count; refuse before any write if no status fn), Q2 fill-empty sprk_relatedcommunication on unconfirmed archive children. Ruling SENT ~06:40Z (notes/decisions.md 2026-12-07): agree both, with conditions. Gate their PR when asked.
-> **Owner decisions open:** candidate 65 (exact-SHA go here); merges of #3852, #3854 and #3848; confirm #1548 option (a); OQ-2; #1973.
-> - Peer ask resolved: the word-add-in-r1 `RecordOwnershipResolver` defect is fixed in 158 part 3f under the owner's rule (primary record's BU); gate their PR, including the 3f resolver diff.
-
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. `uac-r2` is the authority: the access gate for peers, and it runs EVERY dev deploy. Live actions need the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. ≤ 2 agents at once. |
-| **Live** | Dev BFF `b841ac0897` (candidate 65, C:/wtdep65 = live 4ade5f9186 + master b531468657) since 2026-12-07 05:36:57Z (owner go here); GATE PASS ~06:12Z (162 requests, external 0 5xx; only known failures). Rollback 4ade5f9186 (C:/wtdep64). |
-| **ebilling 121** | Owner chose A ("Run 191i steps 5–7"). Steps 5–7 PASSED 2026-12-06. Written agreement sent to ebilling-r1 with conditions 1–6 (`notes/decisions.md` e876f5b6ff): O-6 Read → Core User; external role nothing on Procedure tables + stored file; no privilege on procedureassignment; stored file stays dark; **dev live run only after candidate 65 (191e) is live — tell ebilling-r1 when it is**; other envs only with placement on + census 0 Placement findings. ebilling-r1 acked; it sends its PR to me for the gate. |
-| **Dev settings (2026-12-06/07)** | `RecordRepair__Pass__GoLive` (06:14:13Z 2026-12-07, owner go). `ExternalAccess__ExternalTeamShare__WritesEnabled=true` (17:25:33Z) and `ExternalAccess__FlaggedUserPlacement__WritesEnabled=true` (17:54:05Z), owner go. `ExternalAccess__ExternalTeamShare__ReownWritesEnabled=true` (19:37:59Z, step 8, owner go). `ExternalAccess__FlaggedOfficeEdit__Enabled=true` (21:05:46Z, step 10, owner go). OTEL_TRACES_SAMPLER/_ARG REMOVED by mcp-r2 14:15:51Z 2026-12-07 (their owner go; RequestFirst sampler replaces them; 242 names, healthz and jobs checked). |
-| **Next candidate (66)** | OWNER 2026-12-07: WAIT for 158 (no candidate 66 before 158 merges). master after b531468657: word-add-in task 158 (3f + defects a/b + review fixes, when merged; #3876 makes `EmailDocumentFilingAlignment__WritesEnabled` fail closed, so the retry job stops writing on dev until the owner gives a SEPARATE go for `=true` after the gate; repair -Apply token = clean master commit, condition n; 158 round 4 files documents at create on 4 paths (inbound steps 5/6, outbound attachments, ArchiveExisting .eml + attachments); #3879 Office save to fm; dev backlog ~66 unfiled follower docs = backfill on owner go), spa-r4 #3854 MERGED bbc9e42040 (gate PASS on 5b97e1b618; after it only a739a5ae6a, a test-typecheck baseline line; deploy BFF before SPA; D-59 #3826 is SPA-only), ebilling #3848 MERGED 83275cbe7e (task 197) + #3886 MERGED 935a483025 (task 198), BFF-only; tell ebilling-r1 the candidate SHA (owner checklist AJ/AK). Build = live b841ac0897 + master in a fresh short worktree; exact-SHA owner go here. #3871 MERGED bc244f4dd6 (`AiSummaryResponse.IsFallback` on `POST /api/workspace/ai/summary`): its BFF must reach DEV before or with the next SpaarkeAi deploy. The SpaarkeMaster hold is lifted (#3864 merged 7639101098). |
-| **word-add-in task 158** | Design check answered: rulings 1–3 OK under my binding conditions a–n (recorded in their `notes/158-notes.md` §3). Backfill: dry-run report to me first; -Apply only on the owner's go in uac-r2 for the exact script SHA, after S18. Gate their PR when they ask. |
-| **191i** | Step 11 part A PASS (owner go "Yes, run step 11"): AC-1, AC-2, AC-3 Web API, AC-4/5 (revoke 22 s/100 s, regrant 108 s/104 s), AC-10 Dataverse search, with the flagged user impersonated and testuser1 as the control. Undo done and read back (4 test rows deleted, seeded shares gone, values restored). Finding #3836: a per-user share to a flagged user on an unchanged hidden row waits for the hourly sweep (24 min seen). Notes 6e7d12099d (C:/wt3721). Part B DONE 2026-12-07 (owner go): AC-7, AC-3 BFF, AC-10 PASS; AC-8 FAIL #3861; testuser1 restored exactly; notes 997b23bcd1. testuser1 before-state: `private-191i-step11-testuser1-before.json`. 24-h search re-check (F3) due 2026-12-07 ~22:00Z. Steps 1–10 DONE on dev. 10: marker gate v3 PASS (both read paths exact, UNDO-VERIFIED; v1/v2 read-back=no was my script matcher; Graph refuses custom-property keys > 64 chars = the 191g Nov failure, code uses 39), setting on 21:05:46Z, healthz 200 21:06:52Z, 21:10Z membership sync flaggedRoleSweep=True removed=0 failed=0, AFTER notices sent, notes 2426269de8. NEXT needs owner go: 11 (AC-1..AC-10 live gate, test flagged user + unflagged control); then 191j. (9: read-only, PASS — flaggedUserRevokes=0 every sweep, flagged user only 3 non-lineage shares, External team 0 shares on Restricted rows; notes 0af1825a18) (8: re-own writes on 19:37:59Z, 0 re-owns, notes 7f604a86ba); (5: 2,051 External-team shares, none on never tables; 6: markers locked, -Verify PASS; 7: flagged user placed, census 0 Placement findings at 18:00Z). Notes in C:/wt3721 (docs/uac-191i-dev-migration) through bb5e737bb9, NOT pushed. Private before-state of the moved user: `private-191i-step7.md`. |
-| **#1548 FIX ROUND (2026-12-06 ~20:00Z)** | Owner chose (a) (relayed by ontology; confirm here): keep, scoped to NotificationActionCore + ActionSeam (ebilling approver bell, CommunicationArrivedProducer, OutputRouter); drop executor wiring (D-100, #1507). Adversarial pass 1: F1 secure-parent No Access missed for threads/WA/project; F1/F4 veto on non-secure records (align to Q4/N3); F1 Direct-thread 197b exception missing; F2 fault == duplicate (typed Unverified + SkipReason); F3 ActionSeamTests duplicate test passes via fault path; F3 mocked logic. Fixes committed in C:/wt1548: f7e101f797 (pass 1 findings) + 04268da802 (callers report an unverified bell on their own failure path); implementer done (ArchTests 3031/3031; targeted 299/299; full-suite failures under load are unrelated classes, sampled classes pass alone; KnowPromotion = #3809). Main-session decision (2026-12-06 ~22:30Z): the Direct-thread exception does NOT require Direct-owner-team ownership of the thread (participants = owner + Read sharees, i.e. who can already read it; sprk_threadtype is BFF-only via field security). Adversarial pass 2 (Opus) running. Not pushed. K7 filed #3814. NEXT: triage pass 2 → fix → push + PR (ontology-r1 reviews its files) → candidate 65. Also: a lint-staged backup stash entry e7cf90513a (~2 h old) remains, origin unknown: leave it. Master KnowPromotion failure = #3809 (not ours). |
-| **#1548 (taken from ontology-r1, 2026-12-06)** | Notification playbooks name records the recipient cannot read. uac-r2 owns it end to end (check + playbook wiring). Opus implementer running in C:/wt1548, branch fix/uac-1548-notification-recipient-access (not pushed). Scope: D-98 (per record+recipient RetrievePrincipalAccess, No Access on record/governing record excludes, fail closed, membership stays the source) + flagged-external recipients through ExternalVisibility. NEXT: review its report → 2 adversarial passes (auth) → PR → candidate. The notification playbooks are RETIRED by owner decision D-100 (2026-10-09 02:42Z; executor deletion D-104, #1507/#1696). Do NOT re-activate: CreateNotificationNodeExecutor writes with recipientAccess: null (:368, :550), so the #1548 check does not cover them. A re-activation would need that check first plus a D-100 reversal by the owner. #1548 has been live since 05:36:57Z for the ActionSeam paths. |
-| **Owner questions open** | (0) #3880: should chat/ACS message attachments follow their communication's filing like email documents (needs a new source-type value)? Recommend yes; dev has 0 such docs; not blocking 158. (1b) Confirm #1548 option (a) in this session (ontology relayed "Keep it, option (a)"). (2) OQ-2: drop the External Collaborator role's 28 MDA metadata privileges? (3) ebilling-r1 proposes handing #1973 (invoice-family guard review) to uac-r2 — owner decides; ebilling relabels only after owner yes + my confirm. |
-| **Peer gates 2026-12-06** | field-mapping #3803 (DI-024) and #3804 (DI-058): access gate PASS sent (3804 known limit: number column copied app-only; fine while no catalog row names a secured column). Their adversarial review may still send findings. |
-| **Access ribbon (round 2)** | theme r3 ts8 imported 20:41Z / published 21:55Z (ThemeSwitch -Verify PASS 21:59Z); field-mapping #3820 (New after Refresh) imported 22:04–22:09Z, Access/SecureChild nodes unchanged. NEXT: theme r3 sends the owner's Regenerate time → run Access -Verify ×3 from a master checkout with before-amended-3642.json. Hold no imports now (clear). |
-| **Access ribbon (round 1)** | DONE 2026-12-06. After theme-r3 import + owner Regenerate (~18:05Z), -Verify ×3 from master (18:40Z) failed only on 3 commands the owner removed on purpose (Navigator Open on matter/project = decision 11; Matter Playbook Library = #3642 agreement; issue #3642 comments 7460395630, 7440515121). Re-run against a before-list without those 3 (scratchpad before-amended-3642.json): PASS on project (84), matter (85), work assignment (79), exit 0. No further ribbon action. |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers' PRs and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. At most 2 agents at once; Opus for authorization reviews; two adversarial passes for auth or security work. |
+| **Live** | Dev BFF `b841ac0897` (candidate 65, C:/wtdep65) since 2026-12-07 05:36:57Z; GATE PASS. Rollback `4ade5f9186` (C:/wtdep64). |
+| **Next candidate (66)** | **The owner chose to WAIT for task 158 (#3907).** Then: build = live b841ac0897 + origin/master in a fresh short worktree, commit "candidate 66: live X + master Y", Release build, and ask the owner for a go on the exact SHA. It carries spa-r4 #3854 (deploy the BFF before the SPA), ebilling #3848 + #3886 (send ebilling-r1 the SHA for checklist AJ/AK), and #3871 (`IsFallback`; must reach dev before or with the next SpaarkeAi deploy). After its gate passes, `EmailDocumentFilingAlignment__WritesEnabled=true` needs a SEPARATE owner go (#3876 makes it fail closed). The backfill of ~66 unfiled follower documents (about 46 inbound + 20 outbound) runs only on the owner's go, from a clean master commit (condition n). |
+| **Next action** | Wait for: (1) word-add-in-r1's #3907 round 6 fix diff, then a scoped re-check of the fix diff and its callers; (2) the gate3912 Opus pass on field-mapping-r1's #3912 plus their second pass, then one verdict. |
 
-## Project status (given to the owner 2026-12-06)
-- 196 tasks: 170 done, 10 cancelled, 6 deferred, 8 open (191 family), 2 wip (193 merged #2700 but row not flipped; 090 wrap-up waits on 191).
-- Owner UAT U-1..U-13 (notes/wrap-up-uat-and-decisions-2026-11-11.md): none recorded as run.
-- 105 open issues labeled unified-access-control-r2. Roadmap: #1303 attestation, #2362 record family, D-7 agreement core record.
+## Gates in flight
 
-## Gates in flight (peers)
-- **Intake Console door**: GATE PASS. intake-pipeline-r1 sends the owner's E2E-6 submit UTC and row id → check the requests, and the owner and access on the created row.
-- **Secure census** fails every run on the same two users since candidate 58: known.
-- provisioning-r1: no L2 Worker deploy from master ≥ 18c8aa0d1c and no ACME BFF past it until SpaarkeMaster 1.3.7.0 is published/imported.
+- **#3907, task 158 (word-add-in-r1), head 8a922f1bb9, CHANGES REQUESTED** (`notes/decisions.md` 8c3ac27559). Round 6 is done for items 1, 2, 4 and 5:
+  - 1: un-file a document whose email was undone during its create (51a7f82dd4);
+  - 2: Errors on entry consumption (acadbb225e);
+  - 4: parked emails' entries consumed (b3f4893019);
+  - 5: whole-checkout clean check (2eeb2e3229).
+  - Item 3 was ruled (b475206c3d): effective-Restricted predicate = `RanksAsRestricted` OR `IsRestrictedThroughFilingAsync` (null = Restricted); option (b): every no-person move off Restricted waits for a person; counted as `pendingOnRestricted`; Warning `sdap.restricted.exit_needs_person`.
+  - Item 6: the PR names my 3 approved guard widenings and records field-mapping-r1's agreement on `RecordFamilyReader`.
+  - The `ReconciledEmailFiling` question is withdrawn: the owner ruled on it 2026-12-06 (K5 corrected, #3878 closed).
+  - Next: they merge master (38 behind), CI runs, they send the full fix diff → I run the scoped re-check → PASS → the owner's merge go.
+- **#3912 (field-mapping-r1, create latency, access half), head 766ab4246a:** my Opus pass `gate3912` is running; their second pass is due. My conditions are in `notes/decisions.md` (0085683a34). Their ledger question is filed as #3913.
+- **provisioning-r1, L2 Billing Administrator role step plus piece 2** (placement switches and the Model 1 flag step): the conditions are in decisions (fecd061892, 67050d34f5). The PRs come to my gate, with two adversarial passes for the flag step. The owner is asked in provisioning-r1's session about the defaults.
+- **ebilling task 121:** live on dev and accepted (234950cc78).
+- **messaging-communication-app-r4** (the session I started: `messaging-attachments`, local_8e5ba0a4-…): its project is set up (#3887), tasks 001 and 020 are done, and 021–024 wait for the owner. Message attachments follow their message's filing (#3880, owner 2026-12-07; word-add-in-r1 builds that after 158). #3881: a message send silently drops attachments.
+
+## Owner questions open
+- Confirm #1548 option (a) in this session. ontology-r1 relayed "Keep it, option (a)".
+- OQ-2: drop the External Collaborator role's 28 MDA metadata privileges?
+- #1973: hand the invoice-family guard review to uac-r2?
+
+## 191 close-out
+- 191i step 11 is done (parts A and B). AC-8 = #3861; the owner's browser checks (Word edit, the Dataverse MCP tools as a flagged user) wait on it.
+- The 24-hour search re-check (F3) is due 2026-12-07 after ~22:00Z.
+- The 191i notes branch is C:/wt3721 `docs/uac-191i-dev-migration` through 997b23bcd1, NOT pushed: push it and open a PR.
+- Then 191j, then close 191.
+
+## My fix round (wrap-up rule)
+#3789 (promised this week), #3792, #3747, #3444 part 1, #3264, #3265/#3315, #3391/#3390 (repair jobs fail every dev run; fail closed), #1044 (run the 152 live gate, then close), #2800, #3153 (send spa-r4 the server shape), #3811, #3908/#3909/#3913 (filed today).
 
 ## Dev state
-- **SpaarkeMaster hold LIFTED 2026-12-07:** #3864 merged (7639101098). Repo SpaarkeMaster binds the Matter form to RecordHeader and no longer ships MatterHeader; code-reuse-r1 removed MatterHeader and `MatterHeaderPcf` from spaarkedev1 (0 dependencies) and published the header layout on the owner's go.
-- `RecordRepair__Pass__GoLive` = 2026-12-07T06:13:58.7743309+00:00 on dev (owner go 2026-12-07; field-mapping-r1 runs its 053 check; rollback = delete it, owner go). Notification playbooks stay RETIRED (D-100). Do NOT deploy SemanticSearch v1.1.95 (#3482). Keep the specialist spike + the mcp-r2 file probe (local merge commits in each candidate).
-- External Collaborators unit `cc8d322f-0bf1-f111-a5ed-002248359bb2`, role `c40baa44-0bf1-f111-a5ed-3833c5eb8024`, default team `ce8d322f-…` (0 roles, 0 profiles). Placement and External-team share writes are ON since 2026-12-06 (191i steps 5, 7); re-own writes ON since 19:37:59Z.
-- `sprk_communication.sprk_documentfilingpending` exists on dev and is field-secured (9 columns locked).
-- **Deploy notice list (BEFORE / LIVE / GATE):** code-reuse-r1, specialist-legal-agents-r1 (holds messages: different permission mode, notices expire), mcp-r2 ("mcp-r2: project-pipeline and Phase 0"), mcp-r1, ontology-r1, field-mapping-r1, word-add-in-r1, spa-r4, intake-pipeline-r1, ebilling-r1, consolidation ("Spaarke AI platform consolidation project (r1)"). doc-twins not listed in ListAgents. GATE also to provisioning-r1. Gate scripts: scratchpad `gate64.sh` / `after64.ps1` / `gate-now.ps1`.
-
-## Test-run lessons
-- Pester: import **5.7.1** explicitly; 6.2.0 breaks these suites. The ebilling Deploy-*Schema suites need **3.4.0**.
-- A full unit run takes ~80–90 min; under load ~33 host-start/timing classes fail: re-run the failed classes alone before calling them flakes. A TaskStop of a bash loop does NOT stop its dotnet children.
-- `tests/Spaarke.ArchTests` is not in Spaarke.sln: build it on its own.
-- Size baseline: master 3b09e06f6a publish folder 139.25 MB.
-
-## My next fix round (wrap-up rule)
-- #3789 (re-file write conditional on its read version; ours). #3792 (Dataverse transport failure → 503). #3747 document primary rank (count dev rows first; the re-own needs an owner go). #3444 part 1; #3264 D-43; #3265 D-44 + #3315 D-47; #3391/#3390 repair jobs fail each dev run.
-- Promised 2026-12-06: #3789 this week, after #1548 (told word-add-in: no wait for 158; new "changed since plan" outcome = skip-and-report). #1044: run 152 live gate (team-owned to-do in its creator's briefing) then close. #2800: delete external to-do routes once spa-r4 confirms no caller in the LIVE SPA (route list). #3153 D-39: send spa-r4 the server shape (per-tab entitlements in /me) next week. D-58 #3744: spa-r4 implements, I gate.
-- #3806 (ontology-r1, GET /api/communications/templates): design OK with 4 changes sent (503 not 502; truncated flag at 500; resolver must refuse home-directory tokens + test; strict app-only mock; /draft zero-reads test). Gate their PR.
-- D-57: PASS 18:57:01Z ("2 of 2 own service request(s)", 5/7 rows, 2 own_restricted hidden); spa-r4 told. Portal perf (owner report): no regression vs the #2845 baseline; repeated per-request reads + 3 parallel Organization.svc calls on notifications filed as #3811 (mine, BFF access resolution).
-- ebilling 121 Q1 (A) + Q2 (a) SENT (e0d6279d0a). PR #3818 (head cd5635b862) access gate PASS sent ~20:45Z; non-blocking note: Billing Admin Global Create/Write on sprk_procedure allows direct MDA/Web API edits outside ProcedureService (I-22 limit already says so). Dev live run waits for candidate 65 + owner OK in ebilling-r1; after it, re-run the secure census check.
-- word-add-in 158: owner chose (ii) narrow mirror (one classifier; hand-linked docs get no write). My gate adds: no write on any path, unknown sourcetype = hand-linked, a single classifier method. Built in their part 2C1.
+- **Settings (owner go):**
+  - `RecordRepair__Pass__GoLive` (2026-12-07 06:14Z);
+  - ExternalTeamShare Writes + ReownWrites, FlaggedUserPlacement Writes, FlaggedOfficeEdit Enabled (2026-12-06);
+  - OTEL sampler settings removed by mcp-r2 at 14:15:51Z (checks passed).
+- The SpaarkeMaster DEV hold is LIFTED (#3864 merged). Import PCFs only through `scripts/Import-SolutionScoped.ps1`. Do NOT deploy SemanticSearch v1.1.95 (#3482).
+- The notification playbooks stay RETIRED (D-100). Never re-activate them; `CreateNotificationNodeExecutor` uses `recipientAccess: null`.
+- `sprk_document.sprk_modifiedbyperson` was added by the search session (owner go). It is display-only (#3874).
+- External Collaborators unit `cc8d322f-0bf1-f111-a5ed-002248359bb2`, role `c40baa44-0bf1-f111-a5ed-3833c5eb8024`.
+- **Known failing every run:** the catalog 503, #3391 assigned-access (fails closed), and the secure census (the same 2 users).
+- **Deploy notice list (BEFORE / LIVE / GATE):** code-reuse-r1, specialist-legal-agents-r1, mcp-r2, mcp-r1, ontology-r1, field-mapping-r1, word-add-in-r1, spa-r4, intake-pipeline-r1, ebilling-r1, consolidation. GATE also goes to provisioning-r1.
+- **Gate scripts:** scratchpad `gate-now.ps1 <t0>` and `after65.ps1`. The App Insights AppId comes from `spe-insights-dev-67e2xz`.
 
 ## Scratch
-- Keep: `C:/wtdep64` (live), `C:/wtdep63` (rollback), `C:/wtdep62`, `C:/wtdep61`, `C:/wtdep53`, `C:/wt191e` (merged; removable), `C:/wtoq1` (merged; removable), `C:/wt3721`, `C:/wtrib`, `C:/wtsz` (master checkout, detached), reviewer throwaway `C:/wtr3777` (at 038df139a2), `C:/wtadv1`. Remove worktrees only via `scripts/worktree/Remove-WorktreeSafe.ps1`.
-- Leave the untracked 0-byte `tests/integration/data-mutation/ExternalAccess/DirectMessageParticipantSharesTests.cs` alone.
+- Worktrees: C:/wtdep65 (live), C:/wtdep64 (rollback), C:/wt3721 (191i notes), C:/wtrib (do not touch its RibbonDiff.xml). The others are older and removable only through `scripts/worktree/Remove-WorktreeSafe.ps1`.
+- PR heads fetched locally: `origin/pr-3907`, `origin/pr-3912`.
+- **Leave alone:**
+  - the untracked 0-byte `tests/integration/data-mutation/ExternalAccess/DirectMessageParticipantSharesTests.cs`;
+  - stash e7cf90513a;
+  - `C:\wtD\scripts\logs\`;
+  - secure project `65a3fab2…`.
