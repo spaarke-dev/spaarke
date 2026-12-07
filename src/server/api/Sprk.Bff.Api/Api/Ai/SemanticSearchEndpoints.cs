@@ -46,7 +46,8 @@ public static class SemanticSearchEndpoints
             .ProducesProblem(400)
             .ProducesProblem(401)
             .ProducesProblem(403)
-            .ProducesProblem(500);
+            .ProducesProblem(500)
+            .ProducesProblem(503); // ACCESS_CHECK_UNAVAILABLE: a request-phase access check could not run (#3699)
 
         // POST /api/ai/search/count - Get count of matching documents
         group.MapPost("/count", Count)
@@ -59,7 +60,8 @@ public static class SemanticSearchEndpoints
             .ProducesProblem(400)
             .ProducesProblem(401)
             .ProducesProblem(403)
-            .ProducesProblem(500);
+            .ProducesProblem(500)
+            .ProducesProblem(503); // ACCESS_CHECK_UNAVAILABLE: a request-phase access check could not run (#3699)
 
         return app;
     }
@@ -306,6 +308,12 @@ public static class SemanticSearchEndpoints
                 tenantId, request.Scope);
 
             var response = await searchService.CountAsync(countRequest, tenantId, cancellationToken);
+
+            // GitHub #3699: a count over only the ids confirmed readable says so, as a partial search page does.
+            if (countAccess.AccessCheckIncomplete)
+            {
+                response = SemanticSearchAuthorizationFilter.WithPartialAccessCheckWarnings(response);
+            }
 
             logger.LogInformation(
                 "Semantic search count completed for tenant {TenantId}: {Count} documents",

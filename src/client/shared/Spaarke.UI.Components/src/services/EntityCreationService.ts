@@ -95,14 +95,28 @@ export interface ISpeFileMetadata {
    * Optional for backwards compatibility with response payloads that pre-date the field.
    */
   driveId?: string;
+  /**
+   * The `IUploadedFile.id` of the file this upload came from, set by {@link EntityCreationService.uploadFilesToSpe}.
+   * An upload or a document create that fails drops its file from the result lists, so a result's position is NOT the
+   * input's position: this is the only key that says which input file a result belongs to.
+   */
+  clientFileId?: string;
 }
 
 /** Result of creating sprk_document records. */
 export interface IDocumentLinkResult {
   success: boolean;
   linkedCount: number;
-  /** GUIDs of successfully created sprk_document records. */
+  /**
+   * GUIDs of successfully created sprk_document records. A file whose create failed has no entry, so this list is
+   * NOT index-aligned with the files passed in: map a file to its document with `documentIdByClientFileId`.
+   */
   createdDocumentIds: string[];
+  /**
+   * `sprk_document` GUID by `ISpeFileMetadata.clientFileId` (the wizard's `IUploadedFile.id`), for the files whose
+   * document was created. Optional for results built by callers and test doubles that pre-date the field.
+   */
+  documentIdByClientFileId?: Record<string, string>;
   warnings: string[];
 }
 
@@ -207,16 +221,18 @@ export class EntityCreationService {
    * @param tenantId AAD tenant GUID — required for multi-tenant index routing
    * @param parentEntity Optional parent entity context for entity-scoped search
    *   (e.g. `{ entityType: 'sprk_matter', entityId: matterId, entityName: matterName }`)
-   * @param createdDocumentIds Optional Dataverse document GUIDs in the same order as
-   *   `uploadedFiles` (returned by `createDocumentRecords`). When provided, the BFF
-   *   updates `sprk_searchindexed` + tracking fields on each document.
+   * @param documentIdByClientFileId Optional `IDocumentLinkResult.documentIdByClientFileId` from
+   *   `createDocumentRecords`: the document GUID by `ISpeFileMetadata.clientFileId`. A file's document is found
+   *   by that key, never by position (a failed upload or document create drops its file from the result lists).
+   *   A file with an entry gets its `sprk_searchindexed` + tracking fields updated by the BFF; a file with none
+   *   is indexed without a document id.
    * @returns Warnings array describing per-file failures (empty when all succeed).
    */
   async indexUploadedFiles(
     uploadedFiles: ISpeFileMetadata[],
     tenantId: string,
     parentEntity?: { entityType: string; entityId: string; entityName: string },
-    createdDocumentIds?: string[]
+    documentIdByClientFileId?: Readonly<Record<string, string>>
   ): Promise<string[]> {
     const warnings: string[] = [];
     if (uploadedFiles.length === 0) return warnings;
@@ -228,9 +244,7 @@ export class EntityCreationService {
 
     const client = this._getSdapClient();
 
-    for (let i = 0; i < uploadedFiles.length; i++) {
-      const file = uploadedFiles[i];
-
+    for (const file of uploadedFiles) {
       if (!file.driveId) {
         warnings.push(`RAG indexing skipped for ${file.name}: missing driveId on upload response.`);
         continue;
@@ -261,7 +275,7 @@ export class EntityCreationService {
         itemId: file.id,
         fileName: file.name,
         tenantId,
-        documentId: createdDocumentIds?.[i],
+        documentId: file.clientFileId ? documentIdByClientFileId?.[file.clientFileId] : undefined,
         parentEntity: normalizedParentEntity,
       };
 
@@ -499,6 +513,7 @@ export class EntityCreationService {
           size: item.size ?? 0,
           webUrl: item.webUrl,
           driveId: item.driveId,
+          clientFileId: file.id,
         });
 
         onProgress?.({
@@ -610,6 +625,7 @@ export class EntityCreationService {
     const warnings: string[] = [];
     let linkedCount = 0;
     const createdDocumentIds: string[] = [];
+    const documentIdByClientFileId: Record<string, string> = {};
 
     const containerId = options?.containerId;
 
@@ -696,6 +712,7 @@ export class EntityCreationService {
         }
 
         createdDocumentIds.push(documentId);
+        if (file.clientFileId) documentIdByClientFileId[file.clientFileId] = documentId;
         linkedCount++;
       } catch (err) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -715,6 +732,7 @@ export class EntityCreationService {
       success: linkedCount > 0 || uploadedFiles.length === 0,
       linkedCount,
       createdDocumentIds,
+      documentIdByClientFileId,
       warnings,
     };
   }

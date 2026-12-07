@@ -113,6 +113,9 @@ export { plainTextToHtml, toPlainText } from './composeOnlyText';
 export {
   EMAIL_NOT_SENT_NO_SERVER,
   EMPTY_COMPOSED_EMAIL,
+  attachWizardFilesToEmail,
+  isWizardFileIncluded,
+  setWizardFileIncluded,
   composedEmailFromState,
   discardComposedEmailUploads,
   pendingAttachments,
@@ -124,8 +127,10 @@ export {
 // Task 220 (#2813): a compose-only wizard deletes its Send Email step's unsent uploads when it closes.
 export { holdComposedEmailUploadsDuring, useDiscardComposedEmailUploadsOnClose } from './uploadDiscard';
 export type {
+  IAttachWizardFilesResult,
   IComposedEmail,
   IEmailComposeHandlers,
+  IWizardEmailFile,
   ISendComposedEmailOptions,
   ISendComposedEmailResult,
 } from './composeOnlySend';

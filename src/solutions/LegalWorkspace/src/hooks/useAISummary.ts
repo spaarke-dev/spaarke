@@ -119,7 +119,8 @@ export function useAISummary(eventId: string | null): IUseAISummaryResult {
     const settledKey = `${eventId}:${attempt}`;
     const controller = new AbortController();
 
-    (async () => {
+    // `void`: the body catches every failure itself, so the promise never rejects.
+    void (async () => {
       let outcome: Omit<ISettled, "key">;
       try {
         const response = await authenticatedFetch(`${getBffBaseUrl()}/api/workspace/ai/summary`, {

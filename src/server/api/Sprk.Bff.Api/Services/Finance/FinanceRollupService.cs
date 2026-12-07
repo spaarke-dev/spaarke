@@ -48,7 +48,9 @@ public class FinanceRollupService
     private const string Invoice_Matter = FinanceBaseValues.MatterEntity;
     private const string Invoice_Project = FinanceBaseValues.ProjectEntity;
     private const string Invoice_StatusCode = FinanceBaseValues.InvoiceStatusCodeColumn;
-    private const string Invoice_InvoiceDate = "sprk_invoicedate";
+    /// <summary>The invoice date the monthly figures bucket on; the finance summary reads it with the counted invoices (task 198).</summary>
+    internal const string InvoiceDateColumn = "sprk_invoicedate";
+    private const string Invoice_InvoiceDate = InvoiceDateColumn;
 
     private const string BudgetEntity = FinanceBaseValues.BudgetEntity;
     private const string Budget_Matter = FinanceBaseValues.MatterEntity;
@@ -376,10 +378,10 @@ public class FinanceRollupService
             ct,
             (columns, token) => ReadStoredAsync(parentEntityName, parentId, columns, token));
 
+        // ADR-015: ids and counts only, never spend (task 198).
         _logger.LogInformation(
-            "Finance rollup complete for {Entity} {EntityId}: " +
-            "TotalSpend={TotalSpend:C}, Invoices={InvoiceCount}, Budget={Budget:C}, Utilization={Utilization:F1}%",
-            parentEntityName, parentId, totalSpend, invoiceCount, totalBudget, utilization);
+            "Finance rollup complete for {Entity} {EntityId}: Invoices={InvoiceCount}",
+            parentEntityName, parentId, invoiceCount);
 
         return new RecalculateFinanceResponse
         {
@@ -451,6 +453,20 @@ public class FinanceRollupService
         IGenericEntityService entities,
         Guid parentId,
         string lookupField,
+        CancellationToken ct) =>
+        (await QueryBudgetAsync(entities, parentId, lookupField, ct).ConfigureAwait(false)).Total;
+
+    /// <summary>A parent's budget read: the sum of sprk_totalbudget and how many Budget rows it has (0: no budget is recorded).</summary>
+    internal readonly record struct BudgetRead(decimal Total, int Rows);
+
+    /// <summary>
+    /// The budget read with its row count. Internal: the finance summary reads its budget here (task 198); the row count tells "no budget
+    /// recorded" (variance 0, review round 1 F1) apart from budgets that sum to 0.
+    /// </summary>
+    internal static async Task<BudgetRead> QueryBudgetAsync(
+        IGenericEntityService entities,
+        Guid parentId,
+        string lookupField,
         CancellationToken ct)
     {
         var query = new QueryExpression(BudgetEntity)
@@ -461,6 +477,6 @@ public class FinanceRollupService
         query.Criteria.AddCondition(lookupField, ConditionOperator.Equal, parentId);
 
         var results = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        return FinanceBaseValues.SumMoney(results.Entities, Budget_TotalBudget);
+        return new BudgetRead(FinanceBaseValues.SumMoney(results.Entities, Budget_TotalBudget), results.Entities.Count);
     }
 }
