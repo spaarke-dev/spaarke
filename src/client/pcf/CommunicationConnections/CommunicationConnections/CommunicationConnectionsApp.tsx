@@ -572,6 +572,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
           setError(res.error ?? 'Could not file this connection.');
           return;
         }
+        // Task 158 fix round 3 (item 4): the filing write's 409 refile_unfinished is no refusal — the filing was saved.
+        if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
         const next = new Set(confirmedFields).add(field);
         setConfirmedFields(next);
         if (!(await maybeAdvanceStatus(next))) {
@@ -624,6 +626,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
               setConfirmedFields(next);
               return;
             }
+            // Task 158 fix round 3 (item 4): the filing write's 409 refile_unfinished is no refusal — it was saved.
+            if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
             next.add(conn.field);
           }
           setConfirmedFields(next);
@@ -745,12 +749,15 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       void (async () => {
         setBusy(true);
         setError(null);
+        setWarning(null);
         try {
           const res = await unlinkRegarding(writeCtx, conn.entity);
           if (!res.success) {
             setError(res.error ?? 'Could not unlink this connection.');
             return;
           }
+          // Task 158 fix round 3 (item 4): the unlink's 409 refile_unfinished is no refusal — the unlink was saved.
+          if (res.documentsStillFiling) setWarning(`Unlinked. ${STILL_FILING_WARNING}`);
           setConfirmedFields(prev => {
             const nextSet = new Set(prev);
             nextSet.delete(conn.field);

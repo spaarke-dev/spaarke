@@ -52,6 +52,11 @@ jest.mock('@spaarke/ui-components', () => {
       if (!navProps.some(n => n.columnName.toLowerCase() === 'sprk_regardingrecordtype')) return;
       payload['sprk_regardingrecordnumber'] = null;
     },
+    // Task 158 fix round 3 (item 4): a refused re-file is told from a saved one with documents still being filed (409
+    // refile_unfinished) by the shared test — the real one, from TS source.
+    isRefileUnfinished: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter'
+    ).isRefileUnfinished,
   };
 });
 

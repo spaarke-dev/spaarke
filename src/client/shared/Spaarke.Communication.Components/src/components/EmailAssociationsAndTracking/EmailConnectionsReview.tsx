@@ -235,7 +235,8 @@ export function EmailConnectionsReview(props: EmailConnectionsReviewProps): Reac
         if (typeof confirmed.documentsLeftBehind === 'number' && confirmed.documentsLeftBehind > 0) {
           setNotice(leftBehindNotice(confirmed.documentsLeftBehind));
         }
-        if (confirmed.documentsStillFiling) {
+        // Fix round 3 (item 4): the filing write's own 409 refile_unfinished is no refusal either — the filing was saved.
+        if (confirmed.documentsStillFiling || res.documentsStillFiling) {
           // Fix round 1 (finding 2): the Confirm was saved; the panel shows it confirmed, with this warning.
           setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
         }

@@ -19,6 +19,7 @@ import * as path from 'path';
 import * as React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import { ChildRecordWriteError } from '@spaarke/ui-components';
 import { EmailConnectionsReview } from '../EmailConnectionsReview';
 import { EmailTrackingPanel } from '../EmailTrackingPanel';
 import {
@@ -311,6 +312,46 @@ describe('EmailConnectionsReview (single-primary redesign 2026-07-29)', () => {
 
     await waitFor(() => expect(ctx.refileThroughBff).toHaveBeenCalled());
     expect(recordAffinity).not.toHaveBeenCalled();
+  });
+
+  // Task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished on the Confirm's FILING write is no refusal — the filing
+  // was saved and some of the email's documents are still being filed. The Confirm goes on (the status is advanced), the
+  // panel shows the warning and the host re-reads the row. A real refusal stays an error and confirms nothing.
+  it('fix round 3 item 4: a Confirm whose filing the BFF saved with documents still being filed (409 refile_unfinished) is confirmed, with the warning', async () => {
+    const recordAffinity = jest.fn();
+    const ctx = makeWriteContext();
+    (ctx.refileThroughBff as jest.Mock).mockRejectedValue(
+      new ChildRecordWriteError('saved, documents not filed yet', 409, 'refile_unfinished')
+    );
+    const onAssociationsChanged = jest.fn();
+    const props = baseProps({ writeContext: { ...ctx, recordAffinity }, onAssociationsChanged });
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    const warning = await screen.findByTestId('association-still-filing-warning');
+    expect(warning).toHaveTextContent('Confirmed. Some documents from this email are still being filed.');
+    expect(ctx.associationStatusThroughBff).toHaveBeenCalledWith('sprk_communication', HOST_ID, STATUS_RESOLVED);
+    expect(screen.queryByText(/saved, documents not filed yet/)).not.toBeInTheDocument();
+    expect(recordAffinity).toHaveBeenCalledWith('sprk_matter', MTR1);
+    expect(onAssociationsChanged).toHaveBeenCalled();
+  });
+
+  it('fix round 3 item 4: a real refusal of the Confirm filing (409 other than refile_unfinished) stays an error and confirms nothing', async () => {
+    const ctx = makeWriteContext();
+    (ctx.refileThroughBff as jest.Mock).mockRejectedValue(
+      new ChildRecordWriteError('the owner is not settled', 409, 'record_owner.unsettled')
+    );
+    const props = baseProps({ writeContext: ctx });
+    await renderReady(<EmailConnectionsReview {...props} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Acme v Beta/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText('the owner is not settled')).toBeInTheDocument();
+    expect(ctx.associationStatusThroughBff).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('association-still-filing-warning')).not.toBeInTheDocument();
   });
 
   // ── Task 064 (E1b): "New record" launcher → confirmable candidate ──────────

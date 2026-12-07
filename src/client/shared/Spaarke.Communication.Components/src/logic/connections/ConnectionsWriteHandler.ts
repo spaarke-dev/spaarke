@@ -328,6 +328,17 @@ export async function applyRegardingSelection(
     try {
       await writeRegarding(ctx, cleanGuid(ctx.hostRecordId as string), payload);
     } catch (err) {
+      // Task 158 fix round 3 (item 4): a 409 refile_unfinished is no refusal. The filing WAS saved; the documents still
+      // moving are the server's to finish.
+      if (isRefileUnfinished(err)) {
+        return {
+          success: true,
+          catalogEntry,
+          payload,
+          recordNumber: applyResult.recordNumber,
+          documentsStillFiling: true,
+        };
+      }
       return {
         success: false,
         catalogEntry,
@@ -389,6 +400,10 @@ export async function unlinkRegarding(
     });
     return { success: true };
   } catch (err) {
+    // Task 158 fix round 3 (item 4): a 409 refile_unfinished is no refusal. The unlink WAS saved.
+    if (isRefileUnfinished(err)) {
+      return { success: true, documentsStillFiling: true };
+    }
     return { success: false, error: err instanceof Error ? err.message : 'unlink failed' };
   }
 }
