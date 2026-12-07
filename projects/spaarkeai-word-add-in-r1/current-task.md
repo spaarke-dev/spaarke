@@ -2,42 +2,80 @@
 
 > **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives + gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log + `notes/handoff-history/` (do not load on recovery).
 
-> **Last Updated**: 2026-12-06 (late). **ACTIVE: TASK 158 (FULL, Step 8).** Worktree `C:\wt158`, branch `task/wai-158-email-filing-safety-net` (base d1ebd55e17, NOT pushed). Commits: p1 886840cc98+2a919b4612; 2A c260fa1168 (retry job `email-document-filing-alignment`); 2C1a c459f7a965 (`EmailDocumentClassifier`, hand-linked never follow, marker churn); 2C1b dc9dec28c8 (`BackfillAsync`, `StampArchiveChildrenAsync`); 2C2 f10c73c840+f5fb8a0f6f (admin route `POST /api/admin/jobs/email-document-filing-alignment/runs`, enrichment, reports); 2D e4ac97722c (`scripts/Repair-EmailDocumentFiling.ps1`+Pester); p3 dc3843daaa (gap 2: non-parent regarding set/clear runs the mirror). Owner rulings: A, fill-empty, AC1 dropped; **2026-12-06 'Narrow the mirror'** (hand-linked never follow; one classifier). **OPEN OWNER QUESTIONS:** (1) gap 1: the review-panel Confirm (`advanceAssociationStatus`, client `webApi.updateRecord`) bypasses the BFF; options (a) widen `PATCH /api/communications/{id}/filing` to accept a status-only body (reverses round-36; three uac-r2 tests pin it) or (b) a new status route; the line-350 status clear (null) cannot stay on the client either. (2) **status semantics**: the mirror and the backfill treat ONLY Suggested as unconfirmed; dev has email C with Pending Review 22, Ambiguous 6, Unresolved 1, null 92, which therefore count as confirmed (documents follow / backfill fills). Needs an owner ruling + uac-r2 before the PR. Part 3 also found: a refused panel Confirm looks like success (`confirmCandidate` ignores the result); a pair-type-only change (`sprk_regardingrecordtype`) runs no mirror. **Next:** owner decisions → part 3b brief → merge master → gates → two adversarial reviews → PR → uac-r2 gate → owner merge → dev deploy (not gated by L2 Worker) → dry run → reports to uac-r2 + spa-r4 → Apply on the owner's go. **Also:** #3136 server PR #3829 has auto-merge ON (head 278922dbce); after it merges, dev BFF deploy via uac-r2, then open the client PR from `fix/wai-iss041-profile-wait` (C:\wt3136, tip 20dbcdc71e). #3135 not started (new worktree). ontology #3827 reviewed OK (owner's merge). Plan: `notes/status-report-2026-12-06.md`.
+> **Last Updated**: 2026-12-07 ~07:30Z. **ACTIVE: TASK 158 (FULL, Step 9.5: adversarial-review FIX ROUND).** Plan and owner action list: `notes/status-report-2026-12-06.md`.
 
-## Quick Recovery (READ THIS FIRST)
+## Task 158: where it stands
+- **Worktree and branch:** `C:\wt158`, branch `task/wai-158-email-filing-safety-net`. NOT pushed. Master f65b053081 is merged in (a3869b8fe8, 40d5be3554). The branch's own diff is `git -C C:\wt158 diff f65b053081..HEAD`.
+- **Parts done:**
+  - p1, 2A, 2C1a/b, 2C2, 2D, p3: see the git log.
+  - **3b**:
+    - 197e5e1539: only Resolved is confirmed.
+    - f54fc5597b + 9a0b51c53c: the filing PATCH takes a status-only body.
+  - **3c**:
+    - db321be25a: NFR-01. A status-only body answers one 403, never a 404 (uac-r2's corrected condition a).
+    - 89f9a12ba0: the panel's Confirm and Undo go through the BFF.
+    - 446399d8e7: PCF solution.xml set to 1.8.0.
+  - **3d**:
+    - d948e3d7e5: a pair change moves the documents.
+    - da14ca871a: `removePrimary` deps fix.
+  - **3e**:
+    - b9ddf24eb6: `DataverseUpdateHandler`, `UpdateRecordActionCore` and `FieldMappingEndpoints` run the mirror.
+    - a6e2382ea2: skipped owner tests, later un-skipped.
+  - **3f**:
+    - 514bfa344e: the primary-unit owner rule, with the R3-1 amendment.
+    - 20138ada39 + 9a6b5e8e75: defect a. A pair-only plain write goes through `ReparentAsync`; there is a `NeverUnfiles` entry for `ReparentPairMoveAsync`, which review 1 judged sound.
+    - c3d3873a2c: defect b. The pair goes into `restore`.
+- **Gates (after 3f):** BFF tests 9,046 passed, 0 failed; ArchTests 3,096/3,096; uac-r2's three tests unchanged and passing. Publish size +0.06 MB against master.
+- **Rulings (2026-12-06/07):**
+  - Owner: only Resolved counts as confirmed.
+  - Owner: the panel Confirm and Undo go through the filing PATCH.
+  - uac-r2: a status-only body answers as a filing body does (NFR-01).
+  - uac-r2 and ontology-r1: an email is owned by its PRIMARY record's unit (the pair), inquiry replies included (D-216 R3-1 amended by ontology-r1). A Person or Organization primary keeps lineage order.
+  - uac-r2: defects a and b go into 158.
+  - uac-r2: the Undo order stays "clear the filing, then reset the status". The conditions are in `scratchpad\uac-r2-undo-rulings.md`; copied below.
+- **ISS-047 / #3866 (the family view follows the pair):** 158 takes it AFTER field-mapping-r1 merges #3862 and sends the SHA. Do NOT edit `RecordFamilyReader` before then.
 
-| Field | Value |
-|---|---|
-| **Task 148 ✅ (closed 2026-12-03)** | Quick Save dialog compact + themed. Owner live check 2026-12-03 (new Outlook): theme PASS (#3555), in-window overlay PASS (#3568 `displayInIframe`), size 20×20 PASS ("yes the size is good", #3572 merged 836a015073, deploy run 47033535953). Worktrees `C:\wt148`, `C:\wt148b` to remove. Apps-flyout menu at the screen corner: known new-Outlook placement bug (Microsoft Q&A, no fix); workaround = the pinned toolbar button; owner 2026-12-04: keep the pinned button, no two-button change. |
-| **Task 150 ✅ (closed 2026-12-03)** | Record links open in the full Spaarke app (`buildOpenRecordUrl` drops `navbar=off`). Owner live check "Works". Worktree `C:\wt150` removed. |
-| **Owner check 2026-12-03 (after 150 deploy)** | (1) "i created a new record and the link still has '&navbar=off'": no add-in code builds an open-record link with it any more (reviewer + grep: every path goes through `buildOpenRecordUrl`; the dead `onQuickCreate` in `App.tsx` has no caller). Likely cause: the site serves fixed file names (`[name].bundle.js`) with `Cache-Control: public, max-age=3600` (`staticwebapp.config.json`), so a client can run old code after a deploy (and an old page mixed with new chunks). Asked the owner which link. Proposed fix: content-hashed bundle names + no-cache HTML. (2) Saved card showed a bare "Unsaved attachments" for an email whose attachment WAS saved (dev: the new `.eml` `bfc693d0…` has child `Halverson NDA v1.docx` created 4 s after it, same project). Cause: `SaveFlow.tsx` `onComplete` re-reads the identity as soon as the save job is Completed, before the worker creates the attachment children, so the list is empty and the attachment shows unsaved and tickable. Owner also wants the warning to say why. Known reasons: not ticked at save, failed to store (`attachmentsNotStored`, session only); the email save path does no content dedup on children (only the attachments-only save does, task 143). Owner go 2026-12-03 ("Yes, go ahead") → tasks 151 + 152. |
-| **Task 151 ✅ (closed 2026-12-03)** | No false "Unsaved attachments" after a first email save; a real warning names file, reason, next step. PR #3601 merged 75c89044a4, deploy run 47174593248. Owner live check "Works". Worktree `C:\wt151` removed. |
-| **Task 152 ✅ (closed 2026-12-03)** | Content-hashed JS/CSS + HTML no-cache on the add-in site. PR #3593 merged 93d1ebec1d. Confirmed by the 151 deploy (only the changed chunk got a new name) and the owner's pane load. Worktree `C:\wt152` removed. |
-| **Task 149 ✅ (closed 2026-12-04)** | ISS-045 #3554 closed. PR #3623 merged dbeb32b2be + PCF 1.7.9 PR #3626 c1dffaa1dc; add-in, Console, code page, PCF all live. Owner live check: "the title does now show". Worktrees `C:\wt149`, `C:\wt149d` being removed. The pre-existing finding (stored association provenance not trimmed to the reader's access; rule level only) went to uac-r2 with the owner's go 2026-12-04: uac-r2 owns it, tracks it privately, design to the owner today, fix PR after their go; it will send us the route and shape before the client side changes. Package jest not in CI: #851. |
-| **Task 153 ✅ (closed 2026-12-04)** | Review card record number opens the record in a new tab. PR #3637 merged b222fcc4e3; Console (run 47349250614) + code page `sprk_communicationreconciliation` (from master b222fcc4e3, read-back match) deployed. Owner live check: "it looks good now" (an earlier view was a cached page). Owner: no permanent underline. Worktree `C:\wt153` removed. |
-| **Owner check 2026-12-02 (results)** | PASS: attachment-only save with no record; same-name "(2)"; saved-card icons; shared mailbox (package 1.1.5 uploaded); Word loads and saves. Not separately reported: the add under an unfiled saved email (143). Item 1 (Spaarke menu from the Apps flyout opens at the top-left of the screen): Outlook host placement; workaround = the pinned toolbar button; no change. Item 2 → task 148. Item 3: review card titled with an attachment name → **ISS-045 #3554** (communications); clearing the filing in the panel cleared only the communication while the .eml kept its matter slot (pane reads the .eml slot first) + "un-Related from the add-in" → **task 144** (row note added). |
-| **Task 144 (design)** | Communication and Document always filed to the same record. Inventory `notes/144-email-filing-alignment-inventory.md`, DRAFT design `notes/144-email-filing-alignment-design.md` (peers recommend A: copy, mirror inside `RecordOwnershipResolver.ReparentAsync`). Owner asks (2026-11-30, 2026-12-02): change or clear the filed record from Outlook. No unfile route exists (`PATCH /api/communications/{id}/filing` clears the communication only). **Owner answers 2026-12-04 (design §7):** A; Q1 no; Q2 yes; Q3 keep C + Change action; Q4 delegate; Q5 no; Q6 values stay. Outlook re-file = a dialog in the Outlook window (Change + Clear) calling the C re-file (supersedes 2026-11-27). Tasks: {159 shared document re-file core, 160 Restricted-communication veto} → 154 mirror → 158 safety net + backfill (fast follow, owner 2026-12-05) → {155 copy at create, 156 document re-file delegates} → 157 Outlook dialog; 144 is the umbrella (owner end-to-end check). field-mapping-r1 task 080 = PR #3685 MERGED f2f8a4ec7a 2026-12-04 after uac-r2 ACCESS PASS (not on dev yet: next uac-r2 BFF candidate; pushes now also refuse a child the caller cannot write, field_mapping.push.child_not_writable; skip warning code field_mapping.email_document_link_not_mapped, Repair record_repair.mapped_value_email_document_link; 156 criterion covered by FieldMappingPushFamilyContractTests.EmailDocumentLinks.cs): refuses sprk_relatedcommunication + sprk_parentdocument on every document, and every DocumentLinkFields lookup (direct, sprk_related*, sprk_email) on an email document (row test = R2-S4), on create, push and Repair, each named in a warning; RefuseAppOnlyWrite unchanged. Acked as fitting. It gates 156 and the dev deploy of 154/155. |
-| **Dev BFF** | **LIVE 82100e5dfb** (uac-r2 LIVE, window from 21:27:49Z 2026-12-04, 4 critical files SHA-256 match; our probe 21:33Z: /healthz 200, signed-in /api/office/search/matter-types 200; **GATE PASS 21:27:49Z–22:03:43Z** (uac-r2: 290 requests, only 5xx the baseline catalog 503; jobs clean except known #3391; one client-closed 499). Next: uac-r2 asks the owner to merge #3682 (add-in auto-deploys) → our pane check) (BEFORE ~18:50Z; owner go "Go 82100e5dfb" in its session) = live 2c7a4879e3 + master 93627bc134. Checked: 93627bc134 on master; 2c7a4879e3 and 93627bc134 both ancestors. Range in our areas: Communication #3681 (provenance stores ids; Office `CommunicationsEndpoints` suggestions response gains an additive `numbers` map from the caller's own read; `SuggestionCandidateAccess`; `IncomingCommunicationJobHandler` small change); Spaarke.Dataverse `IDocumentDataverseService` +11 / impl (search #3500 batched detail read, #3679); notifications #3668. No Office save / Finance change. Next: LIVE → signed-in Office probe; then #3682 (add-in) waits on the owner's go → pane check. Previous: **LIVE 2c7a4879e3** (uac-r2 LIVE ~17:27Z 2026-12-04, hash-verified; owner go "Go 2c7a4879e3" in its session) = live ace5b6e053 + master 7ef5d4f70d. Checked: 7ef5d4f70d on master; ace5b6e053 and 7ef5d4f70d both ancestors; **no `src/server` change at all** in ace5b6e053..2c7a4879e3 (no Office / Communication / Finance / shared). Our probe 17:31Z: /healthz 200, signed-in `/api/office/search/matter-types` 200. Gate 17:21Z–~17:52Z; next: GATE notice. Previous: **Live 29a17262f6** (uac-r2 confirmed by served DLL hash 2026-12-04). **LIVE ace5b6e053** (uac-r2 LIVE 2026-12-04, gate 14:08Z–~14:44Z; owner go "Go ace5b6e053" in their session; = live 29a17262f6 + master 95d29b8643). Our probe: /healthz 200, signed-in `/api/office/search/matter-types` 200 (reported to uac-r2). GATE PASS 14:08Z–14:44Z (0 exceptions, known items only). Then app setting `IntakePipeline__Doors__FrontDoor=true` (intake-pipeline-r1, owner go in their session) LIVE 15:46Z, code unchanged; our signed-in Office probe 200; **GATE PASS 15:46Z–16:17Z** (uac-r2). An earlier BEFORE for it, sent without a go, was withdrawn. Its range (1b79e1090a..95d29b8643) has no Office / Communication / Finance / shared server change. Checked: 95d29b8643 on master, 1b79e1090a an ancestor; range 1b79e1090a..95d29b8643 has no Office / Communication / Finance / shared server change. Next: LIVE → signed-in Office probe. Previous: **29a17262f6 GATE PASS** (03:45:18Z–04:29Z 2026-12-04, no 5xx, jobs clean except two known failures) (uac-r2 LIVE 03:45:18Z; our probe: /healthz 200, `/api/office/search/matter-types` signed-in 200 (an anonymous 401 proves only auth since uac-r2 task 167's FallbackPolicy; probe signed-in, expect not 404); gate until ~04:17Z) (uac-r2 BEFORE 2026-12-04, owner go in their session) = live 8bd9d9aa4f + master 1b79e1090a; rollback 8bd9d9aa4f (GATE PASS 2026-12-03 22:56-23:40Z). Checked: 1b79e1090a on master, 8bd9d9aa4f an ancestor. Range 15c1044b66..1b79e1090a in our areas: no Office change; Communication 651b23d1b1 (#3625): budget-inquiry sends may carry a server-set Reply-To (`SendCommunicationRequest.ReplyTo` is internal + `[JsonIgnore]`, so the add-in's Email-tab send cannot set it; normal sends unchanged). Next: their LIVE notice → probe /healthz + an Office route 401. |
-| **Worktrees to remove** | `C:\wt147`, `C:\wt146`, `C:\wt146p`, `C:\wt145p`, `C:\wt145`, `C:\wtrev143`, `C:\wt143`, `C:\wt141`, `C:\wt142`, `C:\wt136`–`C:\wt140`, only with `scripts/worktree/Remove-WorktreeSafe.ps1`. `C:\wt137pub` needs manual deletion (tell the owner). |
-| **Deploy rule** | Dev BFF deploys only through uac-r2, on the owner's exact-SHA go in uac-r2's session. The add-in deploys on every master merge. uac-r2 sends BEFORE / LIVE / GATE notices: check each candidate's base contains our merged SHAs (`git merge-base --is-ancestor`). |
-| **uac-r2 #3681 (server) / #3682 (client)** | Association provenance stores ids; the Office suggestions response gains a `numbers` map; #3682 edits our `communicationSuggestionsService.ts` (no conflict: we have nothing in flight there). Told uac-r2: merging #3682 auto-deploys the add-in, so merge it after #3681 is LIVE on dev or numbers show empty meanwhile. **#3682 MERGED 9135512fdc** (owner go in uac-r2 session); add-in deploy run 47469488753 success; dev provenance backfill applied (163/163 id-only). Our API check: suggestions route 200, names 61/61, numbers present (matters 20/20, events 25/40, contact 0), provenance id-only (participant rung carries the email sender address; flagged to uac-r2). Visual pane check in Outlook: owner. |
-| **Owner questions open** | Older: the pane message for ebilling's 413 `too_large`. |
-| **Tell others** | field-mapping-r1 (W3) and the Compose/mailbox owners: duplicate notifications no longer carry the document link (143). |
-| **Other open items** | Task 090 wrap-up (`/test-diet`). (`deploy-spaarke-ai.yml` paths DO include `Spaarke.Communication.Components/**` on master, checked 2026-12-04.) NOTE: stash@{0} cfc415984e is intake-pipeline-r1's — leave it. |
+## NEXT ACTION: one implementer fix round
+Launch one opus implementer in C:\wt158 with all fixes from both reviews. The review outputs are in `C:\Users\RALPHS~1\AppData\Local\Temp\claude\209538ce9c5d7b60\7f04408f-387f-4eed-87c1-8a2e70d5a445\tasks\` (ab87d1ddfbb9e1708 = review 2, a0cdb1513c4d2f143 = review 1). Do not read those files in the main session; put their findings in the brief.
 
-## Still with the owner
-- Test-diet deletions (`notes/test-diet-report.md`); #996 blocking gate (ruleset choice); 125/135 checks; ISS-001 has no GitHub issue; F-g leftover `event` entry in EntityAccessFilter; task 065 leftover checks.
-- Quality alerts #1821, #1906, #2866 (failing nightly checks; do not fix).
-- Prod Entra: the add-in's `brk-…://addins.spaarke.com` redirect on prod `1958aec2`. Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` (keep `60055573…`). Excel/PowerPoint add-in (no go yet).
+**Fix now:**
+1. **409 that is not a refusal.** A status-only change on a C with a pending marker, where C is now unconfirmed or not an email, answers 409 and never clears the marker. Fix: clear the marker conditionally and treat the alignment as finished. This also fixes retry-job churn.
+2. **Client handling of 409 `refile_unfinished`.** The client must treat it as "saved, documents still catching up": confirmed with a warning, prior status recorded. Applies in `bffChildWriteAdapter` / `EmailConnectionsReview`.
+3. **PCF `CommunicationConnectionsApp.maybeAdvanceStatus`.** Show the left-behind count, and roll back `confirmedFields` on a refusal.
+4. **Undo un-files following documents.** Keep the order. uac-r2's conditions:
+   - refuse before any write when the host has no status function;
+   - un-filing never loosens, so a document keeps its stored `sprk_issecure`/`sprk_accesspermission` and the Secure Record Owners team owner; tests for a secure C and a Restricted C;
+   - if the status reset fails after the un-file, show a defined "filing cleared, status not" with a retry; tested;
+   - fix the copy and comments;
+   - report the left-behind count on the clear.
+5. **`ChildRecordEndpoints.cs:942`.** Wrap `PlainUpdateAsync` in the `RecordOwnerUnsettledException` catch so it answers 409 instead of 500.
+6. **Unchanged pair type plus Resolved aligns nothing.** Add `sprk_regardingrecordtype` to `CommunicationColumns`, and/or count `AssociationStatusSet` in `mirrors`.
+7. **Inbound engine.** A routed move that is refused logs at Error.
+8. **Doc comment and test.** Fix the `ApplyToNewRecordAsync` doc comment, and replace the unreachable-path test `TheEnginesPlainWrite` with the processor's create path.
+9. **409 wording.** Reword the 409 so it does not say "re-filed" for a status-only change.
+10. **Weak test.** Fix `CommunicationStatusOnlyFilingPatchTests.AnUndoValue_*` so it uses a document that only follows C. Add a Suggested → Resolved transition with a marker.
+11. **Archive-children stamp.** `StampArchiveChildrenAsync` stays fill-only, never touches owner, access or record lookups, and stays on the app path. Pin it with a test.
 
-## Word Email tab: templates + AI draft (ontology D-220, owner ruling 2026-11-12)
-- Ontology task 189 builds `GET /api/communications/templates`. Then this project adds the pane side as a new task. Trigger: ontology sends the master SHA + contract.
+**Ask uac-r2:**
+- K7: the subject-first order applies to ALL communication types, chat/ACS included. Confirm, or gate it on email.
+- K5: two status writers do not use the caller's own PATCH and person:
+  - `ReconciledEmailFiling` writes the status app-only (task 140, owner-ruled);
+  - `InquiryDispositionService`'s mirror runs with no person.
 
-## Submit Invoice
-- **Slice C (needs the owner's explicit go):** remove Invoice from Save and "+ New" in both hosts; tell the owner Word loses Invoice save; then tell ebilling for 096.
-- ebilling task 123 upload contract agreed (`projects/ebilling-r1/notes/123-upload-contract.md` on `task/ebilling-123`); the pane's supporting-files choice stays unwired until 123 merges.
+  Correct the brief and notes, or file an issue.
 
-## Peers (SendMessage by session name)
-- `uac-r2`: dev BFF deploys (owner go per SHA); access reviews; review of the 144 design (re-file path owner).
-- `field-mapping-r1`: Office create paths (W3); review of the 144 design.
-- `ebilling-r1`, `ontology-r1`: as before.
+**File as issues:**
+- K9 (task 154): M5 is not re-asked when the targets change mid-pass.
+- K10: `WritesEnabled` does not fail closed.
+- K11: the script's SHA check depends on running from the repo; document it.
+
+**PR deploy checklist:** the committed PCF bundle is the 1.7.9 build. Rebuild with `build:prod` and copy before packing.
+
+**After the fixes:** re-run the gates. Then a fix-diff re-check (scoped, not a full review). Then the PR to uac-r2's gate; also send ontology-r1 the R3-1 test diff and send field-mapping-r1 nothing yet. Then the owner's merge go, the dev deploy via uac-r2, the dry run, the reports to uac-r2 (full) and spa-r4 (counts-only), and Apply on the owner's go in uac-r2's session.
+
+## Other open items
+- **#3136:** both halves are live on dev. Server: candidate 65 b841ac0897, live 05:36:57Z, gate passed. Client: #3856 merged at 8b6fb366de. Waits for the owner's live check of Generate Profile in Word (action list item 14).
+- **#3872:** a flaky `BudgetInquiryComposerAndLinkTests` cancelled-request test, filed. Review 2 says it is not caused by this branch.
+- **Not started:** #3135 (needs a new worktree), then #1505, #2356, #2306, #2307, #2355, #3123, #1504, and the Submit Invoice supporting-files wiring.
+- **ACME import decision:** the owner's (expect 1.3.8.0). Dev L2 Worker is on master b531468657.
+- **Researcher memory:** leave the uncommitted `.claude/agent-memory/researcher/*` files in the main worktree alone.
