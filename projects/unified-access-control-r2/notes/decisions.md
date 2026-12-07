@@ -627,3 +627,16 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
     5. order: after the BFF and the setting, the External Collaborators setup and, on Model 1, the B2B flag step in Model 1 mode.
   - **Why the default-team check alone is not enough:** roles assigned later, directly or through a group, are caught only by the placement job.
   - **Grants and depths:** exactly the script's, from one shared data file. ebilling-r1 owns the file; uac-r2 gates changes to it.
+- **L2 piece 2 (provisioning-r1; the owner is being asked about the defaults), uac-r2 2026-12-07:**
+  - **H4b writes the whole 191 family:** CustomerBusinessUnitId, ExternalTeamShare Writes and ReownWrites, FlaggedUserPlacement Writes.
+    - ON by default only on a fresh stamp.
+    - An existing stamp gets report-only, then a manual gate with the planned counts, then the owner's go per switch.
+    - The External Collaborators unit, team and role must exist first.
+  - **L2 flag step:**
+    - flag only guests whose directory resolves and is not a listed customer tenant;
+    - an unresolved guest goes to a manual gate;
+    - never clear a stored true;
+    - no -AllGuestsExternal path (guard test);
+    - refuse on an empty CustomerTenantIds;
+    - runs after H11 and before the role step and placement.
+  - **Gate:** all of it goes through the uac-r2 PR gate, with two adversarial passes on the flag step.
