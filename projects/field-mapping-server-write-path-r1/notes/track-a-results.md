@@ -46,3 +46,12 @@ attorney1, paralegal1, law firm 1, law firm 2, internal; empty: attorney2, paral
 App Insights 04:08–04:17Z: `POST /api/v1/events/` 201; `/api/office/todo` 201 ×3; `/api/office/save` 202 and the one 400 above; `/api/ai/analysis/create` 201. No 5xx. Exceptions in the window (`TaskCanceledException`, an `OrganizationServiceFault`) were both seen in the prior 24 h. One `GET …/family` ended 499 (caller gave up; consistent with DI-061).
 
 Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): event `98f6de66-…`; To Dos `ef50bcdc-…`, `be10efd7-…`, `4028d9e4-…`; document `430c62cc-…` (with its SPE file); analysis `8035ed8a-…`. Removing them needs the owner's OK.
+
+## 3. 053 — first half (go-live unset)
+
+| # | Result |
+|---|---|
+| 3a | **Pass.** `scripts/Test-NativeCreateSurfaces.ps1 -Verify -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` at ~04:19Z: PASS on 23 tables, exit 0. |
+| 3b | **Held, not run.** The pass is forward-only: a row created before `RecordRepair:Pass:GoLive` is never written. Rows created now would be pre-go-live for good and could never show a repair. They are created only after the owner chooses B1 (go-live set first). |
+| 3c | **Baseline recorded (read-only).** `sprk_event` `7300ed8f-8fbf-f111-aaaf-0022482913fc`, created 2026-10-03 21:04:38Z, modified 2026-10-13 16:18:10Z, `versionnumber` 29353138, owned by the BFF application user (type user). A pass must leave it unchanged. |
+| 3d–3g | Blocked on B1 (go-live unset; the on-demand route answers 409 `not_configured`). |
