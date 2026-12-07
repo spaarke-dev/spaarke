@@ -441,7 +441,8 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
         }
       })();
     },
-    [webApi, record.reload]
+    // Task 158 part 3d: the fetch and the BFF URL too, so a host that swaps its fetch is used by the next remove.
+    [webApi, record.reload, authenticatedFetch, bffBaseUrl]
   );
 
   return (

@@ -496,6 +496,54 @@ describe('Save to SharePoint: a refused save is shown, not only logged (ISS-010 
   });
 });
 
+describe("The confirmed chip's remove uses the host's CURRENT fetch (task 158 part 3d)", () => {
+  /** A fetch that answers the filing PATCH (204, and the status-only one 200) and every other call as the rendered body. */
+  function fetchAnsweringTheFiling(): jest.Mock {
+    return jest.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).includes('/filing')
+        ? ({
+            ok: true,
+            status: String(init?.body ?? '').includes('sprk_associationstatus') ? 200 : 204,
+            json: async () => ({ documentsLeftBehind: 0 }),
+            text: async () => '',
+          } as unknown as Response)
+        : ({ ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response)
+    );
+  }
+
+  const filingCalls = (fetchFn: jest.Mock): unknown[][] =>
+    fetchFn.mock.calls.filter(([url]) => String(url).includes(`/communications/${COMMUNICATION_ID}/filing`));
+
+  it('a re-render with a new authenticatedFetch sends the remove through the new one, never the old one', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const dataService = makeDataService();
+    // Resolved → the confirmed chip (with its remove) is in the "Related to" header.
+    (dataService.retrieveRecord as jest.Mock).mockResolvedValue({ ...FULL_RECORD, sprk_associationstatus: 100000000 });
+    const props = baseProps({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService });
+    const oldFetch = fetchAnsweringTheFiling();
+    const newFetch = fetchAnsweringTheFiling();
+
+    const { rerender } = render(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={oldFetch} />
+      </FluentProvider>
+    );
+    await screen.findByTestId('association-confirmed');
+
+    // The host swaps its fetch (a re-authenticated client, a new runtime config).
+    rerender(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={newFetch} />
+      </FluentProvider>
+    );
+    fireEvent.click(within(await screen.findByTestId('association-confirmed')).getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(filingCalls(newFetch).length).toBeGreaterThan(0));
+    expect(filingCalls(oldFetch)).toHaveLength(0);
+    jest.restoreAllMocks();
+  });
+});
+
 describe('Submit Invoice entry points (ebilling-r1 task 118)', () => {
   const DOC_ID = 'dddddddd-0000-0000-0000-000000000001';
 
