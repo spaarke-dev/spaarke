@@ -80,8 +80,14 @@ if (-not $SkipBuild) {
         exit 1
     }
     Write-Host "  Bundle size: $([math]::Round($bundleFile.Length / 1KB, 2)) KB ($($bundleFile.Length) bytes)" -ForegroundColor Green
-    if ($bundleFile.Length -gt 256000) {
-        Write-Warning "Bundle exceeds the NFR-02 ceiling of 250 KB (256000 bytes). Do not ship without escalating."
+    # RecordSection budget (ebilling-r1 task 200): 1 MB. It carries the chart library and @spaarke/auth,
+    # 867 KB at 1.0.0. ADR-021 hard cap for any PCF is 5 MB. RecordHeader keeps its own 250 KB ceiling.
+    if ($bundleFile.Length -gt 5242880) {
+        Write-Error "Bundle exceeds the ADR-021 PCF cap of 5 MB. Do not ship."
+        exit 1
+    }
+    if ($bundleFile.Length -gt 1048576) {
+        Write-Warning "Bundle exceeds the RecordSection budget of 1 MB (1048576 bytes). Do not ship without escalating."
     }
 
     # ----- Step 2: Copy build output -----
