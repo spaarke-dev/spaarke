@@ -1023,12 +1023,23 @@ public static class ChildRecordEndpoints
         if (statusOnly)
             return Results.Ok(new CommunicationStatusChanged(outcome.Resolution?.EmailDocumentsNotWritable.Count ?? 0));
 
+        // Task 158 fix round 1 (finding 4e; uac-r2 Undo ruling condition 4): a filing change of a communication that left some of
+        // the email's documents behind (the person may not write them, G5) says how many, in the status change's 200 body, so the
+        // panel's Undo (which clears the filing first) never claims they moved. With none left behind it answers 204, as before.
+        if (filingOnly
+            && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+            && outcome.Resolution?.EmailDocumentsNotWritable.Count is > 0 and var leftBehind)
+        {
+            return Results.Ok(new CommunicationStatusChanged(leftBehind));
+        }
+
         return Results.NoContent();
     }
 
     /// <summary>
     /// Task 158 part 3b: the 200 body of a status-only change on <c>PATCH /api/communications/{id}/filing</c> — the number of the
-    /// email's documents the caller may not write, which therefore did not follow (0 when none, or when nothing moved).
+    /// email's documents the caller may not write, which therefore did not follow (0 when none, or when nothing moved). Fix
+    /// round 1 (finding 4e): also the 200 body of a filing change on that route that left at least one behind.
     /// </summary>
     internal sealed record CommunicationStatusChanged(int DocumentsLeftBehind);
 

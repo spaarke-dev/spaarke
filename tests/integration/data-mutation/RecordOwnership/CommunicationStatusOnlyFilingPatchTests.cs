@@ -258,6 +258,67 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Fix round 1, finding 4(e): the Undo's clear of the filing counts the documents it left behind
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>The Undo's first step, as the panel sends it: C's primary matter and its regarding pair cleared.</summary>
+    private Task<IResult> ClearTheFilingAsync(SecureChildOwnershipAiToolTests.ScriptedUserClient user) =>
+        CommunicationEndpoints.RefileCommunicationAsync(
+            CommunicationId,
+            JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+            {
+                ["sprk_regardingrecordid"] = null,
+                ["sprk_regardingrecordname"] = null,
+                ["sprk_RegardingMatter@odata.bind"] = null,
+            }),
+            user, _world.Resolver, _world.Restamper, _world.Children,
+            new Mock<IGenericEntityService>().AnsweringTheGuardFrom(q => _world.Directory.Answer(q)).Object,
+            signalTrigger: null, CallerContext(), NullLogger<Program>.Instance, CancellationToken.None);
+
+    /// <summary>C (Resolved) filed to the new matter, with its email documents filed with it.</summary>
+    private void ConfirmedWithItsDocumentsFiled()
+    {
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)));
+        _world.EmlArchive(("sprk_matter", MatterRef(NewMatter)));
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", CommunicationRef),
+            ("sprk_matter", MatterRef(NewMatter)));
+        _world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)),
+            ("sprk_matter", MatterRef(NewMatter)));
+    }
+
+    [Fact]
+    public async Task TheUndosClear_LeavingADocumentTheCallerCannotWrite_Is200_AndCountsIt_TheOthersAreUnfiled()
+    {
+        ConfirmedWithItsDocumentsFiled();
+        var user = User();
+        user.GetOverride = path =>
+            path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) && path.Contains(Attachment.ToString(), StringComparison.OrdinalIgnoreCase)
+                ? DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { AccessRights = "ReadAccess,AppendToAccess" }))
+                : null;
+
+        var result = await ClearTheFilingAsync(user);
+
+        // Before the fix: 204, so the panel could not say a document stayed where it was.
+        Status(result).Should().Be(StatusCodes.Status200OK, Body(result));
+        LeftBehind(result).Should().Be(1);
+        Held(_world.Row(Attachment), "sprk_matter").Should().Be(NewMatter, "the document the person cannot Write is left (G5)");
+        Held(_world.Row(Eml), "sprk_matter").Should().BeNull("a document that follows C is un-filed with it");
+        Held(_world.Row(SavedAttachment), "sprk_matter").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheUndosClear_LeavingNothingBehind_Is204_AsBefore()
+    {
+        ConfirmedWithItsDocumentsFiled();
+
+        var result = await ClearTheFilingAsync(User());
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Body(result));
+        foreach (var document in EmailDocuments)
+            Held(_world.Row(document), "sprk_matter").Should().BeNull($"{document} follows C, so it is un-filed with it");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // uac-r2 must-fire: refused, nothing written
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
