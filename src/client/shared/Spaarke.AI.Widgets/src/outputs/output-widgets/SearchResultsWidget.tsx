@@ -35,6 +35,7 @@ import {
   ACCESS_CHECK_UNAVAILABLE_CODE,
   ACCESS_PARTIAL_MESSAGE,
   ACCESS_UNAVAILABLE_MESSAGE,
+  ACCESS_WITHHELD_MESSAGE,
   searchAccessNoticeOf,
   type SearchWarningInput,
 } from './searchAccessNotice';
@@ -242,6 +243,12 @@ export default function SearchResultsWidget({
       {accessNotice === 'partial' && (
         <MessageBar intent="warning" layout="multiline" data-testid="search-access-partial">
           <MessageBarBody>{ACCESS_PARTIAL_MESSAGE}</MessageBarBody>
+        </MessageBar>
+      )}
+
+      {accessNotice === 'withheld' && (
+        <MessageBar intent="info" layout="multiline" data-testid="search-access-withheld">
+          <MessageBarBody>{ACCESS_WITHHELD_MESSAGE}</MessageBarBody>
         </MessageBar>
       )}
 

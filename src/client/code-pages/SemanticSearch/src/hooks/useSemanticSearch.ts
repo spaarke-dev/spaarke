@@ -24,7 +24,13 @@ import type {
   SearchState,
 } from '../types';
 import type { SearchRequestFragment } from '../services/targetEntityNormalize';
-import { accessNoticeOf, isAccessCheckUnavailable, warningCodesOf, type AccessNotice } from '../utils/accessNotice';
+import {
+  accessNoticeOf,
+  isAccessCheckUnavailable,
+  mergeAccessNotice,
+  warningCodesOf,
+  type AccessNotice,
+} from '../utils/accessNotice';
 
 /** Number of results fetched per page */
 const PAGE_SIZE = 20;
@@ -654,7 +660,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
 
         const loaded = results.length + fetched.added.length;
         // A notice already shown stays; a page that reports a withheld row adds one.
-        setAccessNotice(prev => (prev === 'partial' ? prev : accessNoticeOf(fetched.warningCodes, loaded)));
+        setAccessNotice(prev => mergeAccessNotice(prev, accessNoticeOf(fetched.warningCodes, loaded)));
 
         setResults(prev => [...prev, ...fetched.added]);
         // The server's total is a count for the returned page on most paths; the count shown is what is loaded,

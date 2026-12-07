@@ -2,7 +2,8 @@
  * SearchResultsWidget — says so when the server could not confirm which documents the user may open (#3528).
  *
  *   - empty + ACCESS_CHECK_UNAVAILABLE        -> the message (and a Retry when the host supplies one); never "No results found"
- *   - results + ACCESS_CHECK_UNAVAILABLE / PARTIAL_RESULTS -> a banner above the results, results still shown
+ *   - results + ACCESS_CHECK_UNAVAILABLE (with or without PARTIAL_RESULTS) -> a warning banner above the results
+ *   - results + PARTIAL_RESULTS alone         -> an info bar (never `try again`), results still shown
  *   - error with code ACCESS_CHECK_UNAVAILABLE -> the message, not the error text (never a permission error)
  *   - no warning                               -> unchanged
  */
@@ -15,6 +16,7 @@ import { renderWithTheme, webLightTheme, mockSearchResultsProps } from '../../__
 
 const UNAVAILABLE = "We couldn't confirm which documents you can open right now. Try again in a moment.";
 const PARTIAL = "Some results may be missing because we couldn't confirm your access to them. Try again in a moment.";
+const WITHHELD = 'Some results may not be shown. Search within a specific record for a complete list.';
 
 function propsWith(warnings: unknown, results = mockSearchResultsProps().data.results) {
   const base = mockSearchResultsProps();
@@ -69,14 +71,28 @@ describe('SearchResultsWidget — access could not be confirmed (#3528)', () => 
     expect(queryByText(UNAVAILABLE)).toBeNull();
   });
 
-  it('results + PARTIAL_RESULTS: the same banner, results still shown', () => {
-    const { getByText } = renderWithTheme(
-      <SearchResultsWidget {...propsWith([{ code: 'PARTIAL_RESULTS' }])} />,
+  it('results + PARTIAL_RESULTS alone: an info bar, never "try again", results still shown', () => {
+    const { getByText, queryByText, queryByTestId } = renderWithTheme(
+      <SearchResultsWidget {...propsWith([{ code: 'PARTIAL_RESULTS' }])} onRetry={jest.fn()} />,
+      webLightTheme
+    );
+
+    expect(getByText(WITHHELD)).toBeTruthy();
+    expect(queryByTestId('search-access-withheld')).toBeTruthy();
+    expect(getByText('Contract Analysis 2024')).toBeTruthy();
+    expect(queryByText(PARTIAL)).toBeNull();
+    expect(queryByTestId('search-access-retry')).toBeNull();
+    expect(queryByText(/try again|timed out|timeout/i)).toBeNull();
+  });
+
+  it('results + ACCESS_CHECK_UNAVAILABLE and PARTIAL_RESULTS together: the warning copy, not the info copy', () => {
+    const { getByText, queryByText } = renderWithTheme(
+      <SearchResultsWidget {...propsWith([{ code: 'PARTIAL_RESULTS' }, { code: 'ACCESS_CHECK_UNAVAILABLE' }])} />,
       webLightTheme
     );
 
     expect(getByText(PARTIAL)).toBeTruthy();
-    expect(getByText('Contract Analysis 2024')).toBeTruthy();
+    expect(queryByText(WITHHELD)).toBeNull();
   });
 
   it('an error with code ACCESS_CHECK_UNAVAILABLE shows the message, not the error text', () => {
@@ -128,6 +144,7 @@ describe('SearchResultsWidget — access could not be confirmed (#3528)', () => 
       webLightTheme
     );
     expect(partialEmpty.getByText('No results found.')).toBeTruthy();
+    expect(partialEmpty.queryByText(WITHHELD)).toBeNull();
     partialEmpty.unmount();
 
     const other = renderWithTheme(

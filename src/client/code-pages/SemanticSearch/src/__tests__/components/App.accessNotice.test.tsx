@@ -5,7 +5,7 @@
  * showed "No results found" (or nothing at all, for a 503). Here the REAL hooks and grid run against stubbed search
  * services, so the whole path (response -> hook -> App -> grid) is covered for documents and for records:
  *   - empty page + ACCESS_CHECK_UNAVAILABLE      -> the message and a Retry; never "No results found"
- *   - results + ACCESS_CHECK_UNAVAILABLE / PARTIAL_RESULTS -> a banner above the results, results still shown
+ *   - results + ACCESS_CHECK_UNAVAILABLE (with or without PARTIAL_RESULTS) -> a warning banner above the results\n *   - results + PARTIAL_RESULTS alone -> an info bar (no Retry, never 	ry again), results still shown
  *   - 503 with code ACCESS_CHECK_UNAVAILABLE      -> the message, not an error bar and not a permission message
  *   - no warning                                  -> unchanged ("No results found", no banner)
  */
@@ -69,6 +69,7 @@ import { App } from '../../App';
 const UNAVAILABLE_DOCS = "We couldn't confirm which documents you can open right now. Try again in a moment.";
 const UNAVAILABLE_RECORDS = "We couldn't confirm which records you can open right now. Try again in a moment.";
 const PARTIAL = "Some results may be missing because we couldn't confirm your access to them. Try again in a moment.";
+const WITHHELD = 'Some results may not be shown. Search within a specific record for a complete list.';
 
 beforeAll(() => {
   // jsdom has no IntersectionObserver; the grid only needs it to exist.
@@ -170,11 +171,49 @@ describe('App — access could not be confirmed (#3528), documents', () => {
     expect(screen.queryByText(UNAVAILABLE_DOCS)).not.toBeInTheDocument();
   });
 
-  it('results + PARTIAL_RESULTS: the same banner, results still shown', async () => {
+  it('results + PARTIAL_RESULTS alone: an info bar, no Retry, never "try again", results still shown', async () => {
     mockDocumentSearch.mockResolvedValue(docResponse(['Lease.docx'], ['PARTIAL_RESULTS']));
     await runSearch();
 
+    expect(await screen.findByText(WITHHELD)).toBeInTheDocument();
+    expect(screen.getByTestId('access-notice-withheld')).toBeInTheDocument();
+    expect(screen.getByText('Lease.docx')).toBeInTheDocument();
+    expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('access-notice-retry')).not.toBeInTheDocument();
+    expect(screen.queryByText(/try again|timed out|timeout/i)).not.toBeInTheDocument();
+  });
+
+  it('results + ACCESS_CHECK_UNAVAILABLE and PARTIAL_RESULTS together: the warning copy, not the info copy', async () => {
+    mockDocumentSearch.mockResolvedValue(docResponse(['Lease.docx'], ['PARTIAL_RESULTS', 'ACCESS_CHECK_UNAVAILABLE']));
+    await runSearch();
+
     expect(await screen.findByText(PARTIAL)).toBeInTheDocument();
+    expect(screen.getByTestId('access-notice-partial')).toBeInTheDocument();
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
+  });
+
+  it('a 403 still shows its own permission message, not the access notice', async () => {
+    mockDocumentSearch.mockRejectedValue(
+      new ApiError('Forbidden', 403, { title: 'Forbidden', status: 403, detail: 'Not allowed.' })
+    );
+    await runSearch();
+
+    expect(await screen.findByText(/do not have permission/i)).toBeInTheDocument();
+    expect(screen.queryByText(UNAVAILABLE_DOCS)).not.toBeInTheDocument();
+    expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
+  });
+
+  it('the notice is gone after a new search that returns clean results', async () => {
+    mockDocumentSearch.mockResolvedValueOnce(docResponse(['Lease.docx'], ['ACCESS_CHECK_UNAVAILABLE']));
+    mockDocumentSearch.mockResolvedValueOnce(docResponse(['Lease.docx']));
+    await runSearch();
+    expect(await screen.findByText(PARTIAL)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('stub-search'));
+
+    await waitFor(() => expect(mockDocumentSearch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument());
     expect(screen.getByText('Lease.docx')).toBeInTheDocument();
   });
 
@@ -221,6 +260,7 @@ describe('App — access could not be confirmed (#3528), documents', () => {
 
     expect(await screen.findByText('No results found')).toBeInTheDocument();
     expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
   });
 });
 
@@ -239,12 +279,33 @@ describe('App — access could not be confirmed (#3528), records', () => {
     expect(screen.queryByText(/No results/)).not.toBeInTheDocument();
   });
 
-  it('results + PARTIAL_RESULTS: a banner above the results', async () => {
+  it('results + PARTIAL_RESULTS alone: an info bar, no Retry, never "try again"', async () => {
     mockRecordSearch.mockResolvedValue(recordResponse(['Acme v. Beta'], ['PARTIAL_RESULTS']));
     await runSearch('matters');
 
-    expect(await screen.findByText(PARTIAL)).toBeInTheDocument();
+    expect(await screen.findByText(WITHHELD)).toBeInTheDocument();
     expect(screen.getByText('Acme v. Beta')).toBeInTheDocument();
+    expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('access-notice-retry')).not.toBeInTheDocument();
+    expect(screen.queryByText(/try again|timed out|timeout/i)).not.toBeInTheDocument();
+  });
+
+  it('results + ACCESS_CHECK_UNAVAILABLE: the warning copy', async () => {
+    mockRecordSearch.mockResolvedValue(recordResponse(['Acme v. Beta'], ['ACCESS_CHECK_UNAVAILABLE']));
+    await runSearch('matters');
+
+    expect(await screen.findByText(PARTIAL)).toBeInTheDocument();
+    expect(screen.queryByText(WITHHELD)).not.toBeInTheDocument();
+  });
+
+  it('a 403 still shows its own permission message, not the access notice', async () => {
+    mockRecordSearch.mockRejectedValue(
+      new ApiError('Forbidden', 403, { title: 'Forbidden', status: 403, detail: 'Not allowed.' })
+    );
+    await runSearch('matters');
+
+    expect(await screen.findByText(/do not have permission/i)).toBeInTheDocument();
+    expect(screen.queryByText(UNAVAILABLE_RECORDS)).not.toBeInTheDocument();
   });
 
   it('503 ACCESS_CHECK_UNAVAILABLE: the message, not an error bar', async () => {

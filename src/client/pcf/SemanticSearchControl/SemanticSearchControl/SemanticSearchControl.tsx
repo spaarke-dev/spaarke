@@ -1730,10 +1730,13 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     );
   };
 
-  // Rows are shown, but the server could not confirm access to some (ACCESS_CHECK_UNAVAILABLE or PARTIAL_RESULTS,
-  // #3528): a banner above them says some may be missing. Null when there is no such notice.
+  // Rows are shown, but access was not fully confirmed (#3528): a warning banner when a check did not run
+  // (ACCESS_CHECK_UNAVAILABLE), an info banner when some were withheld by access (PARTIAL_RESULTS alone). Null when
+  // there is no such notice.
   const renderPartialAccessNotice = () =>
-    accessNotice === 'partial' ? <AccessNoticeBar notice="partial" onRetry={handleRetry} /> : null;
+    accessNotice === 'partial' || accessNotice === 'withheld' ? (
+      <AccessNoticeBar notice={accessNotice} onRetry={handleRetry} />
+    ) : null;
 
   // A page that failed to load: the rows stay, and this says so at the end of the list with a retry (the same page
   // is asked for again). Null when there is no failure.

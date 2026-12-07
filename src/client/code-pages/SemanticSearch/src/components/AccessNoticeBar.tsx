@@ -3,7 +3,8 @@
  *
  * - `unavailable`: the page is empty because the check did not run, not because nothing matched. Warning bar with a
  *   Retry action that runs the same search again.
- * - `partial`: results are shown, but some may be missing. A small warning bar above them.
+ * - `partial`: results are shown, but a check did not run, so some may be missing. A small warning bar above them.
+ * - `withheld`: results are shown and some were withheld by access (PARTIAL_RESULTS alone). An info bar, no Retry.
  *
  * The text never names a timeout or any other cause, and is never "no results" or a permission error. All colors come
  * from the Fluent v9 MessageBar's own tokens (ADR-021).
@@ -13,6 +14,7 @@ import React from 'react';
 import { MessageBar, MessageBarActions, MessageBarBody, Button, makeStyles, tokens } from '@fluentui/react-components';
 import {
   ACCESS_PARTIAL_MESSAGE,
+  ACCESS_WITHHELD_MESSAGE,
   accessUnavailableMessage,
   type AccessNotice,
   type AccessNoticeNoun,
@@ -48,6 +50,16 @@ export const AccessNoticeBar: React.FC<AccessNoticeBarProps> = ({ notice, noun, 
               Retry
             </Button>
           </MessageBarActions>
+        </MessageBar>
+      </div>
+    );
+  }
+
+  if (notice === 'withheld') {
+    return (
+      <div className={styles.bar}>
+        <MessageBar intent="info" layout="multiline" data-testid="access-notice-withheld">
+          <MessageBarBody>{ACCESS_WITHHELD_MESSAGE}</MessageBarBody>
         </MessageBar>
       </div>
     );

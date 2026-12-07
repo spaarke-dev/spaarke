@@ -28,7 +28,13 @@ import type {
   SearchState,
 } from '../types';
 import type { SearchRequestFragment } from '../services/targetEntityNormalize';
-import { accessNoticeOf, isAccessCheckUnavailable, warningCodesOf, type AccessNotice } from '../utils/accessNotice';
+import {
+  accessNoticeOf,
+  isAccessCheckUnavailable,
+  mergeAccessNotice,
+  warningCodesOf,
+  type AccessNotice,
+} from '../utils/accessNotice';
 
 /** Number of results fetched per page */
 const PAGE_SIZE = 20;
@@ -268,7 +274,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
           // If this request was cancelled, discard the result
           if (controller.signal.aborted) return;
 
-          setAccessNotice(accessNoticeOf(warningCodesOf(response.metadata?.warnings), response.results.length));
+          setAccessNotice(accessNoticeOf(warningCodesOf(response.metadata.warnings), response.results.length));
           setResults(response.results);
           setTotalCount(response.metadata.totalCount);
           setSearchTime(response.metadata.searchTime);
@@ -339,7 +345,7 @@ export function useRecordSearch(): UseRecordSearchReturn {
 
         const loaded = results.length + response.results.length;
         setAccessNotice(prev =>
-          prev === 'partial' ? prev : accessNoticeOf(warningCodesOf(response.metadata?.warnings), loaded)
+          mergeAccessNotice(prev, accessNoticeOf(warningCodesOf(response.metadata.warnings), loaded))
         );
         setResults(prev => [...prev, ...response.results]);
         setTotalCount(response.metadata.totalCount);

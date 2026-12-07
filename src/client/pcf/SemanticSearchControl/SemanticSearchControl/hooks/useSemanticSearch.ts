@@ -18,7 +18,13 @@ import {
   SearchResponse,
 } from '../types';
 import { SemanticSearchApiService } from '../services';
-import { accessNoticeOf, isAccessCheckUnavailable, warningCodesOf, type AccessNotice } from '../services/accessNotice';
+import {
+  accessNoticeOf,
+  isAccessCheckUnavailable,
+  mergeAccessNotice,
+  warningCodesOf,
+  type AccessNotice,
+} from '../services/accessNotice';
 
 /**
  * Default search options.
@@ -344,9 +350,10 @@ export function useSemanticSearch(
       setLoaded([...loaded, ...fresh], settleNextPage(response, fresh.length));
       // A notice already shown stays; a page that reports a withheld row adds one.
       setAccessNotice(prev =>
-        prev === 'partial'
-          ? prev
-          : accessNoticeOf(warningCodesOf(response.metadata?.warnings), loaded.length + fresh.length)
+        mergeAccessNotice(
+          prev,
+          accessNoticeOf(warningCodesOf(response.metadata?.warnings), loaded.length + fresh.length)
+        )
       );
       // The server's total is the whole result set on a search within a record, else the count on the returned
       // page; the count shown is at least what is loaded.
@@ -357,6 +364,14 @@ export function useSemanticSearch(
       // A cursor expires after a while: keep what is shown and load no more, rather than showing an error.
       if (isCursorRefused(err)) {
         setLoaded(loadedRef.current.rows, null);
+        setState('success');
+        return;
+      }
+      // #3528: the check for a further page could not run (503 ACCESS_CHECK_UNAVAILABLE). Keep what is shown, load no
+      // more, and say some may be missing, rather than the generic "temporarily unavailable" line.
+      if (isAccessCheckUnavailable(err)) {
+        setLoaded(loadedRef.current.rows, null);
+        setAccessNotice('partial');
         setState('success');
         return;
       }
