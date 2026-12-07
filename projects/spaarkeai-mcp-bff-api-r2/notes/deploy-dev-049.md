@@ -238,3 +238,18 @@ uac-r2 deployed it with the owner's go: 4890f7f3fb + master 1d8f6e0a59, which ca
 - **Check: PASS.** One MCP session, 1 initialize plus 15 tool calls (19:17:04–19:18:26Z): 16 of 16 request rows and 15 of 15 "MCP tool … completed" log lines recorded; no `microsoft.sample_rate` on rows since the restart.
 - Same run: starts 7.1 / 3.0 / 2.9 s (client), searches 1.4–4.5 s; all runs completed with results `available`. #3716 first-start breakdown posted on the issue.
 - Remove both settings once the request-first sampler (#2158 PR) is live.
+
+## Candidate 65 (b841ac0897) on dev, 2026-12-07: telemetry fixes verified
+Live 05:36:57Z (uac-r2, owner go). It carries #3817, #3825, #3830 (sampler) and #3840 (log defaults). The startup trace "Trace sampling: mode=RequestFirst requestRatio=1 backgroundRatio=0.01" was logged at 05:36:57Z.
+
+First ~5 minutes after 05:38Z, compared with 04:30–05:30Z:
+
+| Signal | Before | After |
+|---|---|---|
+| Requests | 9/min | 9/min; all carry `microsoft.sample_rate`=100 (every request kept) |
+| Dependencies | 967/min | 82/min: 307 rate-100 rows (under requests/consumers), 102 rate-1 rows (1% background) |
+| AppTraces | 2898/min | 1352/min: Azure.Identity Information 1220/min → 0; HttpClient Information 546/min → 0 |
+
+The remaining traces are mostly the dev Debug level, kept by owner choice (2026-12-06).
+
+Next: after uac-r2's GATE PASS and its GoLive restart, remove the dev `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` settings (inert under RequestFirst), with BEFORE/AFTER notices.
