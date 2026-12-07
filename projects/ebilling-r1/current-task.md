@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-06 (task 121 PR #3818 open; 160 PR #3805)
+> **Last Updated:** 2026-12-07 (198 in final re-check; 199/200/201 added; #3818 merged; #3848 auto-merge)
 > History: `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -16,6 +16,26 @@
   - 3.1 task 160 DONE: tests on work 1699a77f26 + 4ad2855c1f (TASK-INDEX ✅, POML completed); **PR #3805** (branch test/ebilling-160-coverage, worktree C:\wt160e, cherry-picked onto master f17c580edf; 744 filtered pass there) — CI pending; merge is the owner's. Do not push to that branch while it waits. NOTE C:\wt160 is ANOTHER project's worktree (task/wai-160-...), never touch it. Remove C:\wt160e with Remove-WorktreeSafe.ps1 after merge.
   - 3.3 = task 163 first half (`notes/uat-script.md`) via task-execute — NOT started.
   - When done: progress note on the status report §11 and tell the owner.
+- **NEXT ACTIONS (checkpoint 2026-12-07 late; SUPERSEDES the older NEXT ACTIONS text further down):**
+  1. **#3848 (task 197):** OPEN, auto-merge on, head 9bfcaba128 (VelocityPercent fix; ontology-r1 PASS). On merge: POML 197 completed with notes and "rework: fix-round-2 task 197"; TASK-INDEX 197 ✅ plus merge SHA; check-task-status-drift (25 older index-only rows 084d..130a already flagged, pre-existing); devops sync; remove C:\wtfix1 via Remove-WorktreeSafe.ps1.
+  2. **#3818 (task 121):** MERGED 1998176b89; provisioning-r1 told; C:\wt121 removed. Live step 5 still pending:
+     - uac-r2 is deploying candidate 65 (b841ac0897) and will say when the gate passes;
+     - then ASK THE OWNER here for the go;
+     - send BEFORE notices to ontology-r1 and uac-r2;
+     - run plain, then -Verify plus Deploy-EbillingProcedureSchema -Verify, then a second run that writes nothing;
+     - send AFTER notices.
+  3. **Task 198 (C:\wtfix2, branch fix/ebilling-finance-summary, LOCAL ONLY, not pushed).**
+     - Commits, oldest first: 6d147f6114 6f10011ab9, merge 62679745a9, fef8282eae dec5e87e79 (logs+guard), e829c89660 407787240c 6e8f71e93b 14653030fa (review round 1), 3a20e847c6 (re-check PASS K1-K4), d3724ddfd1 fd98359a82 (EB-D-275), 65c3697e85 583881fccd (EB-D-277), 8ec11aab78 (velocityBasis).
+     - Tests: 547 unit, 245 Arch, 0 warnings.
+     - Opus adversarial pass done. A scoped Sonnet re-check of rounds 2-4 is RUNNING.
+     - Next, after the re-check: fix any F; once #3848 merges, merge origin/master into the branch; push; open the PR (merge commit) closing #3832; send it to ontology-r1; add a checklist section; report to the owner.
+     - Owner decisions: EB-D-275 (velocity labelled month-to-date; budget-only matter = budget + $0 spend), EB-D-277 (alerts "not available here"; read in 201).
+  4. **New tasks (all 🔲, POMLs pushed):**
+     - 199 (EB-D-274): roll-up refresh after approve/cancel, plus remaining budget 0 when there is no budget row.
+     - 200 (EB-D-276): record-section PCF on the RecordHeader layout (toolbar with AI summary, Notepad, Refresh; layoutJson; title collapses the body; any table). It replaces the SubgridRollup scripts.
+     - 201 (EB-D-277): spend alerts read as the user via SignalReadService. ontology-r1's shape and conditions are in notes/201-finance-alerts.md; send it the design note before code.
+  5. **Filed:** ISS-065 #3859 (month buckets use UTC of a user-local date). ontology-r1: not affecting Signals; ours to own; a Date Only conversion needs the owner's OK. A narrator-prompt line about velocity was not needed (velocityBasis).
+  6. **Then:** task 163 first half (notes/uat-script.md); status report §11 progress note.
 - **NEXT ACTIONS (checkpoint 2026-12-07):** (1) DONE: #3818 MERGED as 1998176b89; provisioning-r1 told; C:\wt121 removed. 121 stays in progress until live step 5 (candidate 65 + owner OK). (1b) #3848: CI full ArchTests failed guard 025b (`* 100m` velocity in FinanceRollupService); fix 9bfcaba128 = `FinanceBaseValues.VelocityPercent` (ontology-r1 PASS); auto-merge re-armed (owner's earlier go). LESSON: finance ArchTest filters include FinanceBaseValuesSingleDefinition. (2) When #3848 merges: POML 197 status completed + notes + rework line ("rework: fix-round-1 task 197"), TASK-INDEX 197 ✅ with merge SHA, check-task-status-drift, devops sync, remove C:\wtfix1 via Remove-WorktreeSafe.ps1. (3) OWNER 2026-12-06 "Yes fix in r1" (EB-D-273): task 198 POML written; implementer (Opus) in C:\wtfix2, branch fix/ebilling-finance-summary from origin/fix/ebilling-fix-r1; implementer is merging 9bfcaba128 in, switching to VelocityPercent, and removing spend amounts from 5 Finance log sites + an ArchTest scan (found in passing, ADR-015, fixed in scope). Owner questions to ask: ActiveSignals (empty / new read / drop) and the no-data rule (see notes/198-finance-summary.md). Then one Opus adversarial pass, PR, ontology-r1 review. (4) Then task 163 first half (notes/uat-script.md). Uncommitted: none.- **ACTIVE 2026-12-06: task 197 (FIX-R1) PR #3848 OPEN** (branch fix/ebilling-fix-r1, worktree C:\wtfix1, head b8e8c83389; 6 commits). Implementer (Opus) + ONE Opus adversarial pass: no F1; F2/F4 fixed in b8e8c83389 (dead FinanceOptions signal props + finance.signal counter removed, doc drift, wording, notes); fix-scope tests 41 Arch + 1020 unit pass. #1957 needs no code (029 ac920d4184 ribbon hide on master); PR closes #2641 #1923 #2274 #1957. Reviews: ontology-r1 PASS part A (2026-12-06; nits N1-N3 folded into ISS-064 #3847); uac-r2 PASS part B (2026-12-06, no findings). Both reviews done; owner go given ("Yes merge both"), auto-merge set. Merge = owner go (merge commit); do not push while waiting. After merge: TASK-INDEX/POML 197 complete, devops sync, remove C:\wtfix1 with Remove-WorktreeSafe.ps1; dev via uac-r2 candidate. Filed: ISS-063 #3832 (summary reads dead snapshots; owner R1-or-later question OPEN; InvalidateSummaryAsync never had a caller - corrected comment on #3832), ISS-064 #3847 (older docs). Checklist AJ. #3818: 1.3.7.0 PUBLISHED (provisioning-r1, run 47706900078). Its old CI run (base before #3810) failed full ArchTests on G5 "no 1.3.7.0 expectations file" as designed; trial merge with master in C:\wt121 (aborted, nothing committed): 72/72 role guards pass. Branch updated from master on GitHub -> head ad9c5b1fa1 (C:\wt121 local branch is behind origin; fetch before any edit), CI re-running. OWNER 2026-12-06 "Yes merge both": auto-merge (merge commit) set on #3818 and #3848. Do NOT push to either branch now.
   - TASK-INDEX/POML stay in progress until LIVE STEP 5: gated on uac-r2 confirming candidate 65 (191e #3786) live on dev AND the owner's OK typed here. Then: BEFORE notices (ontology-r1, uac-r2) → plain run (step P must pass) → -Verify exit 0 + Deploy-EbillingProcedureSchema.ps1 -Verify exit 0 + second run writes nothing → AFTER notices. Then remove C:\wt121 with Remove-WorktreeSafe.ps1 after merge.
 
