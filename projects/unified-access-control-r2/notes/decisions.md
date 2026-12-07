@@ -586,3 +586,8 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **F1 stale C:** C is re-read just before the create. If `BindingOf` has moved by the time the create finishes, C's marker is set (prior = the plan's filing, pending = the document) and the retry re-decides the owner.
   - **Known limits accepted:** (a) a person's file-then-unfile inside one */2 window, filed as an issue; (b) the two-write mirror move, which fails closed through the parent-derived value.
   - **(c) must be fixed:** a create-path entry retries only the documents it names. Moving C's older documents is the backfill's job, which needs the owner's go (condition n).
+- **ebilling task 121 on dev (2026-12-07, ebilling-r1 on its owner's go):** 6 Global privilege adds, matching #3818 and the 2026-12-06 agreement (e876f5b6ff):
+  - Billing Administrator: Create, Read, Write on Procedure; Read on Procedure Version;
+  - Core User: Read on Procedure and Procedure Version.
+  - Nothing was granted on assignments or Stored File. -Verify passed and a second run changed nothing.
+  - Global depth on these user-owned tables is accepted: procedures are firm-wide reference data outside any record family, and matter-specific data stays on `sprk_procedureassignment`.
