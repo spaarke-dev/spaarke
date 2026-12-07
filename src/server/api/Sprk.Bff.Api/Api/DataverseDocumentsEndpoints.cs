@@ -111,6 +111,7 @@ public static class DataverseDocumentsEndpoints
             Spaarke.Core.Auth.AuthorizationService authorization,
             [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
             [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
+            Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver callerResolver,
             ILogger<Program> logger,
             HttpContext context) =>
         {
@@ -175,6 +176,12 @@ public static class DataverseDocumentsEndpoints
                         traceId
                     });
                 }
+
+                // GitHub #3677: this update is a change the signed-in caller made, written app-only (modifiedby is the application
+                // user), so the caller is recorded as the modifier person. [JsonIgnore] on the property means the body cannot name
+                // one; a caller that does not resolve to a systemuser records nobody.
+                request.ModifiedByPersonId = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                    callerResolver, context.User, logger, context.RequestAborted);
 
                 // Task 146 / task 159 (word-add-in-r1; uac-r2 review M2): the update runs through THE document re-file core.
                 // An update that sets or clears a parent lookup (a matter, project, parent document, …) is a reparent —

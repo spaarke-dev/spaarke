@@ -1312,14 +1312,14 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         // every surviving row is also trimmed to documents the CALLER can read (one caller-scoped read per
         // page). Fail closed: a failed check returns no rows.
         //
-        // GitHub #3677: creator names are for internal systemusers only. Who the caller is costs one Dataverse read, so it is asked
-        // only when a row carries a name and the request phase did not already ask (scope=documentIds), and it runs beside the trim
+        // GitHub #3677: creator and modifier names are for internal systemusers only. Who the caller is costs one Dataverse read, so it
+        // is asked only when a row carries a name and the request phase did not already ask (scope=documentIds), and it runs beside the trim
         // rather than after it.
         Task<bool>? namesWithheld = null;
         using var namesRead = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (includeCreatorNames
             && authorization.CallerIsExternalOrUnknown is null
-            && response.Results.Any(r => !string.IsNullOrEmpty(r.CreatedBy)))
+            && response.Results.Any(r => !string.IsNullOrEmpty(r.CreatedBy) || !string.IsNullOrEmpty(r.ModifiedBy)))
         {
             namesWithheld = AreCreatorNamesWithheldAsync(httpContext, logger, namesRead.Token);
         }
@@ -1334,9 +1334,13 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             // (a fault, a timeout) is not internal.
             var withhold = !includeCreatorNames
                 || (authorization.CallerIsExternalOrUnknown ?? (namesWithheld is not null && await namesWithheld));
-            if (withhold && response.Results.Any(r => r.CreatedBy is not null))
+            // Both names go together (ModifiedBy is a person's name from the same two sources as CreatedBy): one lookup, one rule.
+            if (withhold && response.Results.Any(r => r.CreatedBy is not null || r.ModifiedBy is not null))
             {
-                response = response with { Results = response.Results.Select(r => r with { CreatedBy = null }).ToList() };
+                response = response with
+                {
+                    Results = response.Results.Select(r => r with { CreatedBy = null, ModifiedBy = null }).ToList()
+                };
             }
         }
         finally

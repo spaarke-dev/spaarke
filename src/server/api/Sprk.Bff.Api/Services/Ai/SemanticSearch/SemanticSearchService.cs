@@ -899,8 +899,9 @@ public sealed class SemanticSearchService : ISemanticSearchService
                     // FR-BFF-01: ModifiedAt from the Dataverse system field `modifiedon`. Dataverse is authoritative; the
                     // earlier AI-Search-sourced ModifiedAt is overwritten here.
                     ModifiedAt = doc.ModifiedOn,
-                    // ModifiedBy stays empty: modifiedby / modifiedonbehalfby hold the BFF's application user on most documents
-                    // and there is no person source for it (GitHub #3677).
+                    // The modifiedby user when that is a person, else the person in sprk_modifiedbyperson; empty otherwise, never the
+                    // app user (GitHub #3677; the rule is Spaarke.Dataverse's ModifierName).
+                    ModifiedBy = doc.ModifiedBy,
                     // FileSize from sprk_filesize — enables the Documents PCF email wizard's 25 MB attachment-cap warning.
                     FileSize = doc.FileSize,
                     Summary = doc.Summary,
@@ -1173,7 +1174,8 @@ public sealed class SemanticSearchService : ISemanticSearchService
             // FR-BFF-01: associated-only direct path mirrors the AI-Search + Dataverse
             // enrichment shape. Dataverse `modifiedon` is authoritative on this code path too.
             ModifiedAt = doc.ModifiedOn,
-            // ModifiedBy stays empty, as on the enrichment path (GitHub #3677).
+            // As on the enrichment path (GitHub #3677): a person, never the application user.
+            ModifiedBy = doc.ModifiedBy,
             FileSize = doc.FileSize,
             Summary = doc.Summary,
             Tldr = doc.Tldr

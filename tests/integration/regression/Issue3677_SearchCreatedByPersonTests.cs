@@ -3,8 +3,9 @@
 // every document under "Unknown". The system columns createdby / modifiedby are not the fix: the BFF writes documents app-only, so
 // they hold its application user on most rows (96% / 70% of the newest 400 documents on DEV).
 //
-// Now: createdBy is the person in sprk_createdbyperson (empty when that is empty, never the application user), modifiedBy stays
-// empty, and a caller who is not an internal systemuser gets no creator name.
+// Now: createdBy is the person in sprk_createdbyperson (empty when that is empty, never the application user), and a caller who is
+// not an internal systemuser gets no creator name. modifiedBy (a person's modifiedby, else sprk_modifiedbyperson) is pinned in
+// Issue3677_ModifiedByPersonTests; here a row whose modifiedby is the application user with no modifier person stays empty.
 //
 // The route, the authorization filter and the search service are real. Faked at their boundaries: the index's HTTP wire, the
 // Dataverse access data and the caller's lookup, the readable-document trim, and Dataverse's answer to the batched details read. That
@@ -63,8 +64,9 @@ public sealed class Issue3677_SearchCreatedByPersonTests
     private static readonly Guid AppUserId = Guid.Parse("3677aaaa-0000-4000-8000-0000000000b2");
 
     // The row of a document the BFF created for a person: createdby / modifiedby / modifiedonbehalfby are the app user (or a
-    // person on the one the user's own write set), and the person is in sprk_createdbyperson.
-    private static Entity DocumentRow(Guid id, string? person)
+    // person on the one the user's own write set), and the person is in sprk_createdbyperson. modifiedby's linked user is an
+    // application user (it has an applicationid), as the query's left-outer link returns it for these rows.
+    internal static Entity DocumentRow(Guid id, string? person)
     {
         var row = new Entity("sprk_document", id)
         {
@@ -78,6 +80,8 @@ public sealed class Issue3677_SearchCreatedByPersonTests
         row.FormattedValues["createdby"] = AppUserName;
         row.FormattedValues["modifiedby"] = AppUserName;
         row.FormattedValues["modifiedonbehalfby"] = "Someone Else";
+        row[$"{DataverseServiceClientImpl.ModifierLinkAlias}.systemuserid"] = new AliasedValue("systemuser", "systemuserid", AppUserId);
+        row[$"{DataverseServiceClientImpl.ModifierLinkAlias}.applicationid"] = new AliasedValue("systemuser", "applicationid", Guid.NewGuid());
         if (person is not null)
         {
             row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", PersonId) { Name = ReferenceName };
@@ -113,7 +117,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
     }
 
     [Fact]
-    public async Task Search_ModifiedBy_IsEmpty_EvenWhenDataverseHoldsModifiedByColumns()
+    public async Task Search_ModifiedBy_IsEmpty_WhenModifiedByIsTheAppUserAndNoModifierPersonIsStamped()
     {
         await using var host = await SearchHost.StartAsync(NarrowingCallerMode.Internal);
         var id = host.Add(person: PersonName);
@@ -146,7 +150,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
         var query = DataverseServiceClientImpl.BuildDocumentSearchDetailsQuery([Guid.NewGuid(), Guid.NewGuid()]);
 
         query.ColumnSet.Columns.Should().Contain(RecordCreatorPersonColumn.LogicalName);
-        query.ColumnSet.Columns.Should().NotContain(["createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"]);
+        query.ColumnSet.Columns.Should().NotContain(["createdby", "createdonbehalfby", "modifiedonbehalfby"]);
         query.TopCount.Should().Be(2);
     }
 
@@ -156,7 +160,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
         var query = DataverseServiceClientImpl.BuildDocumentsByLookupQuery("sprk_matter", Guid.NewGuid(), excludeDocumentId: null, limit: 50);
 
         query.ColumnSet.Columns.Should().Contain(RecordCreatorPersonColumn.LogicalName);
-        query.ColumnSet.Columns.Should().NotContain(["createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"]);
+        query.ColumnSet.Columns.Should().NotContain(["createdby", "createdonbehalfby", "modifiedonbehalfby"]);
     }
 
     [Fact]
@@ -175,7 +179,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
     /// The document search route over the real filter and service. The index answers with the documents added to the host, Dataverse's
     /// batched details read with their rows, and the caller is the stated one.
     /// </summary>
-    private sealed class SearchHost : IAsyncDisposable
+    internal sealed class SearchHost : IAsyncDisposable
     {
         private readonly NarrowingCallerMode _mode;
         private readonly Dictionary<Guid, Entity> _rows = [];
@@ -197,10 +201,13 @@ public sealed class Issue3677_SearchCreatedByPersonTests
         }
 
         /// <summary>A document the caller may read, indexed and present in Dataverse, created for <paramref name="person"/>.</summary>
-        public Guid Add(string? person)
+        public Guid Add(string? person) => Add(DocumentRow(Guid.NewGuid(), person));
+
+        /// <summary>A document the caller may read, indexed and present in Dataverse as <paramref name="row"/>.</summary>
+        public Guid Add(Entity row)
         {
-            var id = Guid.NewGuid();
-            _rows[id] = DocumentRow(id, person);
+            var id = row.Id;
+            _rows[id] = row;
             _access.Grant("sprk_documents", id, AccessRights.Read);
             _world.Document(id);
             return id;

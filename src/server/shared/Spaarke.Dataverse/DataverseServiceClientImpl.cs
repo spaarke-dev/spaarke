@@ -583,15 +583,34 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     {
         var query = new QueryExpression("sprk_document")
         {
-            // "Created by" is sprk_createdbyperson, never createdby / modifiedby: the BFF writes documents app-only, so those
-            // hold its application user, not a person (GitHub #3677). "Modified by" has no person source, so it is not read.
+            // "Created by" is sprk_createdbyperson, never createdby: the BFF writes documents app-only, so createdby holds its
+            // application user, not a person (GitHub #3677). "Modified by" is modifiedby when that user is a person, else
+            // sprk_modifiedbyperson (see AddModifierLink / ModifierName); never modifiedonbehalfby / createdonbehalfby.
             ColumnSet = new ColumnSet(
                 "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
+                "modifiedby", DocumentModifierPersonColumn.LogicalName,
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
             TopCount = ids.Count,
         };
+        AddModifierLink(query);
         query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
         return query;
+    }
+
+    /// <summary>The alias of the <c>modifiedby</c> user link of <see cref="AddModifierLink"/>.</summary>
+    internal const string ModifierLinkAlias = "modifier";
+
+    /// <summary>
+    /// Joins the <c>modifiedby</c> user (left outer) so the SAME round trip says whether that user is a person: an application
+    /// user has an <c>applicationid</c>, a person has none (GitHub #3677). Dataverse omits a null column from the row, so
+    /// <c>systemuserid</c> is selected too — it is how <see cref="ModifierName"/> tells "joined, applicationid empty" (a person)
+    /// from "no link row".
+    /// </summary>
+    internal static void AddModifierLink(QueryExpression query)
+    {
+        var link = query.AddLink("systemuser", "modifiedby", "systemuserid", JoinOperator.LeftOuter);
+        link.EntityAlias = ModifierLinkAlias;
+        link.Columns = new ColumnSet("systemuserid", "applicationid", "fullname");
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -1394,6 +1413,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (request.SearchIndexCompletedOn.HasValue)
             document["sprk_searchindexcompletedon"] = request.SearchIndexCompletedOn.Value;
 
+        // GitHub #3677: the person whose change this is (modifiedby is the BFF application user for these app-only writes).
+        // Only a caller that writes a change a person made sets it; a system write leaves it null and the column untouched.
+        DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
+
         await _serviceClient.UpdateAsync(document, ct);
         _logger.LogInformation("Document updated: {DocumentId} ({FieldCount} fields)", id, document.Attributes.Count);
     }
@@ -1596,8 +1619,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_graphitemid", "sprk_graphdriveid", "sprk_filepath",
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
-                // "Created by" of an associated-only search row (GitHub #3677).
-                RecordCreatorPersonColumn.LogicalName,
+                // "Created by" and "Modified by" of an associated-only search row (GitHub #3677).
+                RecordCreatorPersonColumn.LogicalName, "modifiedby", DocumentModifierPersonColumn.LogicalName,
                 "statuscode", "statecode", "createdon", "modifiedon"),
             TopCount = limit,
             Criteria = new FilterExpression
@@ -1608,6 +1631,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 }
             }
         };
+        AddModifierLink(query);
 
         if (excludeDocumentId.HasValue)
         {
@@ -2200,6 +2224,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             // Null when the column is empty or was not selected.
             CreatedBy = CreatorPersonName(entity),
 
+            // GitHub #3677: the modifiedby user when that user is a person, else the stamped modifier person, else null — never
+            // the application user. Null when the columns were not selected.
+            ModifiedBy = ModifierName(entity),
+
             // Document Profile fields (task 021 / FR-07). GetAttributeValue<T> returns default(T) for
             // any column not in the caller's ColumnSet, so this is safe to populate unconditionally
             // across every caller of MapToDocumentEntity (list paths included) — callers that didn't
@@ -2245,12 +2273,40 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// lookup, else the reference's own name. Null when the column is empty, was not selected, or the reference carries no name;
     /// never falls back to <c>createdby</c> (GitHub #3677).
     /// </summary>
-    private static string? CreatorPersonName(Entity entity)
+    private static string? CreatorPersonName(Entity entity) => LookupName(entity, RecordCreatorPersonColumn.LogicalName);
+
+    /// <summary>
+    /// The display name of a lookup: the SDK's formatted value, else the reference's own name. Null when the column is empty, was
+    /// not selected, or the reference carries no name.
+    /// </summary>
+    private static string? LookupName(Entity entity, string column)
     {
-        var name = entity.FormattedValues.TryGetValue(RecordCreatorPersonColumn.LogicalName, out var formatted)
+        var name = entity.FormattedValues.TryGetValue(column, out var formatted)
             ? formatted
-            : entity.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName)?.Name;
+            : entity.GetAttributeValue<EntityReference>(column)?.Name;
         return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    /// <summary>
+    /// "Modified by" of a document row (GitHub #3677, owner decision 2026-12-07): (a) the <c>modifiedby</c> user's name when that
+    /// user is a PERSON — the link of <see cref="AddModifierLink"/> matched a user with no <c>applicationid</c> — because a person's
+    /// direct edit (a form, a client write) is then the latest change; (b) otherwise the stamped
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> person's name; (c) otherwise null. Never the application user: a
+    /// <c>modifiedby</c> that is an application user, or a row read without the link, falls through to (b).
+    /// </summary>
+    private static string? ModifierName(Entity entity)
+    {
+        var linked = entity.Contains(ModifierLinkAlias + ".systemuserid");
+        var isApplication = entity.Contains(ModifierLinkAlias + ".applicationid");
+        if (linked && !isApplication)
+        {
+            var person = LookupName(entity, "modifiedby")
+                         ?? (entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".fullname")?.Value as string);
+            if (!string.IsNullOrWhiteSpace(person))
+                return person;
+        }
+
+        return LookupName(entity, DocumentModifierPersonColumn.LogicalName);
     }
 
     // ========================================

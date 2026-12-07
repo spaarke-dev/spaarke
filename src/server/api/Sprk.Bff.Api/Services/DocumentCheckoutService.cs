@@ -1436,6 +1436,11 @@ public class DocumentCheckoutService
         {
             payload["sprk_checkedindate"] = DateTime.UtcNow.ToString("o");
             payload["sprk_CheckedInBy@odata.bind"] = $"/systemusers({checkInUserId.Value})";
+
+            // GitHub #3677: a check-in is a change the person made, and this PATCH is app-side (modifiedby is the application user),
+            // so the person is recorded as the modifier. Only here: a discard, a stale release and a heartbeat pass no user and are
+            // not changes a person made.
+            Spaarke.Dataverse.DocumentModifierPersonColumn.BindIfKnown(payload, checkInUserId);
         }
 
         var response = await _httpClient.PatchAsJsonAsync(
