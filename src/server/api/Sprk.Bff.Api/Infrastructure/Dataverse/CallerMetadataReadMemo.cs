@@ -239,9 +239,9 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
         {
             return (await pending.WaitAsync(waiterToken).ConfigureAwait(false)).Copy();
         }
-        catch (OperationCanceledException) when (waiterToken.IsCancellationRequested && !pending.IsCompleted)
+        catch (OperationCanceledException) when (waiterToken.IsCancellationRequested)
         {
-            // This waiter left. A later fault of the read is observed, never left unobserved.
+            // This waiter left. A fault of the read, now or later, is observed, never left unobserved.
             _ = pending.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             throw;
