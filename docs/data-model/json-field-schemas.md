@@ -256,17 +256,19 @@ Tool-specific configuration passed to the `IAiToolHandler` implementation:
 **Written by**: `FinanceRollupService.RecalculateAsync()`
 **Read by**: Financial dashboard charts, `RecalculateFinanceResponse.MonthlySpendTimeline`
 
-JSON array of monthly spend data points for trend visualization:
+JSON array of monthly spend data points for trend visualization. The keys are `month` (`yyyy-MM`) and `spend` (a number), as `FinanceRollupService` serializes them (`new { month, spend }`):
 
 ```json
 [
-  { "period": "2025-10", "amount": 12500.00 },
-  { "period": "2025-11", "amount": 15000.00 },
-  { "period": "2025-12", "amount": 8750.00 },
-  { "period": "2026-01", "amount": 22000.00 },
-  { "period": "2026-02", "amount": 18500.00 }
+  { "month": "2025-10", "spend": 12500.00 },
+  { "month": "2025-11", "spend": 15000.00 },
+  { "month": "2025-12", "spend": 8750.00 },
+  { "month": "2026-01", "spend": 22000.00 },
+  { "month": "2026-02", "spend": 18500.00 }
 ]
 ```
+
+The RecordHeader control's `timeline` renderer reads this shape by default (`labelKey` `month`, `valueKey` `spend`).
 
 ---
 
