@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="062" project="spaarke-mda-darkmode-theme-r3">
   <metadata>
-    <title>ADR-006 revision 2.3: form-level wizard host</title>
+    <title>ADR-006 revision 2.4: form-level wizard host</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
     <status>not-started</status>
@@ -18,9 +18,9 @@
     <estimated-effort>2-3 hours</estimated-effort>
   </metadata>
 
-  <prompt>Write ADR-006 revision 2.3 (owner-approved, Path B) in its concise and full forms: the form-level wizard host. Record the record-launch outcome in record-modal-selection.md and CAPABILITY-INDEX. It merges in the same PR as task 061. The theme-menu allowance is already revision 2.2 (task 024); leave it as is.</prompt>
+  <prompt>Write ADR-006 revision 2.4 (owner-approved, Path B) in its concise and full forms: the form-level wizard host. Record the record-launch outcome in record-modal-selection.md and CAPABILITY-INDEX. It merges in the same PR as task 061. The theme-menu allowance is already revisions 2.2 (task 024) and 2.3 (dialog resume, PR #3867); leave both as they are.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke ADR authoring and the root CLAUDE.md §6.5 amendment path.</role>
-  <goal>ADR-006 (concise and full) carries a dated revision 2.3 that allows a form-level host mounting the shared InAppWizardHost, called by ribbon scripts that fall back to navigateTo. Revision 2.2 (theme menu) is unchanged; every other ribbon script stays invocation-only. record-modal-selection.md and CAPABILITY-INDEX match.</goal>
+  <goal>ADR-006 (concise and full) carries a dated revision 2.4 that allows a form-level host mounting the shared InAppWizardHost, called by ribbon scripts that fall back to navigateTo. Revisions 2.2 and 2.3 (theme menu) are unchanged; every other ribbon script stays invocation-only. record-modal-selection.md and CAPABILITY-INDEX match.</goal>
 
   <context>
     <background>Spec ADR Tensions row 1 (Path B, owner chose 2026-11-29), FR-20, FR-23; notes/decisions.md#adr-006 (split: row 2 is revision 2.2, task 024); project CLAUDE.md §2. Revision 2.2 (task 024) and the 2026-10-08 amendment (form-event scripts, version 2.1) are the shape to copy: an Exceptions rule with listed limits, a MUST/MUST NOT edit in the concise file, and a Revision History row. ADR-050's launch rule already names PCFs with the component in their bundle as in-app callers; the amendment removes the disagreement on the ADR-006 side.</background>
@@ -41,7 +41,7 @@
   </context>
 
   <constraints>
-    <constraint source="ADR-006">The revision 2.3 text in both files allows exactly the form-host pattern; revision 2.2's theme-menu allowance is not widened or reworded; every other ribbon script stays invocation-only (call navigateTo or the host's opener), with no business logic and no remote calls.</constraint>
+    <constraint source="ADR-006">The revision 2.4 text in both files allows exactly the form-host pattern; the theme-menu allowance (revisions 2.2 and 2.3) is not widened or reworded; every other ribbon script stays invocation-only (call navigateTo or the host's opener), with no business logic and no remote calls.</constraint>
     <constraint source="project">Allowance (1) is limited to: one host per main form that mounts the shared InAppWizardHost (no other UI); ribbon scripts may call its opener and must fall back to navigateTo; the wizard code pages stay deployable for the fallback and other hosts.</constraint>
     <constraint source="ADR-050">The amendment wording does not contradict ADR-050's launch rule; if a contradiction remains, it is reported, not fixed by editing ADR-050 in this task.</constraint>
     <constraint source="project">The repo is public: revision rows name "Spaarke Engineering" and the project, never people; the text states rules, not weaknesses.</constraint>
@@ -68,7 +68,7 @@
 
   <steps mode="directional">
     <step order="1">Read the spike A note. If its verdict is not "pass", STOP. Read task 060's notes for the host and opener names.</step>
-    <step order="2">Full ADR (docs/adr): add Exceptions rules for allowance (1) and allowance (2) with their limits; change rule 1 (ribbon scripts) to "invocation only: navigateTo, or the form host's opener with a navigateTo fallback"; add the host to AI-Directed Coding Guidance; add Revision History 2.3 with the date, Path B, owner-approved, spaarke-mda-darkmode-theme-r3.</step>
+    <step order="2">Full ADR (docs/adr): add Exceptions rules for allowance (1) and allowance (2) with their limits; change rule 1 (ribbon scripts) to "invocation only: navigateTo, or the form host's opener with a navigateTo fallback"; add the host to AI-Directed Coding Guidance; add Revision History 2.4 with the date, Path B, owner-approved, spaarke-mda-darkmode-theme-r3.</step>
     <step order="3">Concise ADR (.claude/adr): update the status line, the ribbon-script table row, the MUST rule on ribbon scripts, and add an amendment paragraph pointing to the full ADR; keep the file around its current length.</step>
     <step order="4">record-modal-selection.md: replace the "navigateTo only from hostless ribbon scripts" rule with the outcome (in-app via the form host when present; navigateTo fallback; home-grid behaviour per task 063's decision or "decided in task 063"); bump Last Reviewed.</step>
     <step order="5">CAPABILITY-INDEX.md: add a row for the in-app wizard host (canonical component, symbols, ADR-050/ADR-006, extension point: add a wizard name to the seam and a branch to the host). Update the ADR-006 cell in .claude/adr/INDEX.md.</step>
@@ -93,7 +93,7 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Both ADR-006 files contain revision 2.3, dated, citing Path B, owner approval and this project, and describe the same form-host allowance with the same limits.</criterion>
+    <criterion testable="true">Both ADR-006 files contain revision 2.4, dated, citing Path B, owner approval and this project, and describe the same form-host allowance with the same limits.</criterion>
     <criterion testable="true">Allowance (1) names the form-level host mounting the shared InAppWizardHost, the ribbon-script call to it, and the navigateTo fallback; it allows no other UI in a PCF and no other ribbon-script behaviour.</criterion>
     <criterion testable="true">Revision 2.2's theme-menu allowance text is unchanged by this task.</criterion>
     <criterion testable="true">Negative: both files still state that every other ribbon script is invocation-only with no business logic and no remote calls.</criterion>

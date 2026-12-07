@@ -39,7 +39,7 @@
 | 052 | r2 status correction (FR-25) | 5 Guards and rules | ✅ [done] | none | Group B | sonnet / medium |
 | 060 | Form-level wizard host (FR-20) | 6 Record launches | 🔲 [open] | 003 (pass), 010, 012 | Group D | opus / high |
 | 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | 🔲 [open] | 060, 030, 033 | serial | opus / high |
-| 062 | ADR-006 revision 2.3: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
+| 062 | ADR-006 revision 2.4: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | 🔲 [open] | 003 | main (owner decision) | sonnet / high |
 | 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🚫 [cancelled] | 001 | Group D | sonnet / high |
 | 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | 🔲 [open] | 060–064 | main (owner go) | sonnet / high |

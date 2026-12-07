@@ -26,6 +26,12 @@ There are two tensions, each resolved by amending ADR-006:
 - revision 2.2 (allowance 2) is task 024. It merges in the same PR as task 020, the first change to that script's behaviour.
 - revision 2.3 (allowance 1) is task 062. It is drafted after spike A passes and merges with task 061. If spike A fails, 2.3 is never written and 2.2 stands alone.
 
+## 2026-12-07 — ADR-006 revision 2.3: theme-menu dialog resume, Path B {#adr-006-dialog-resume}
+Task 041 hand check: switching theme in a record dialog reloads the page and closes the dialog. The fix has `sprk_ThemeMenu.js` write a `sessionStorage` note before the reload and reopen the record once after it. Rule 1a "permits exactly" items (a)-(d), so the note needed an ADR decision. Raised as an ADR conflict; **owner: "Amend ADR-006 in PR"** (Path B).
+- Revision 2.3 adds item (e): one key (`spaarke-theme-resume-record`), one reopen with `navigateTo` in the standard dialog (ADR-050), at most 30 seconds old, same theme only, no remote call, no chrome change. A Code Page reads the same note through `resumeThemeDialogRecord` (`@spaarke/ui-components`).
+- Rejected: a project exception (Path A; later theme-script changes would meet an undocumented exception) and resuming only Console-hosted dialogs (Path C; a dialog opened from a list would still close).
+- Lands in PR #3867 with the Console toggle move. The form host (task 062) takes the next number, revision 2.4; the split timing above is otherwise unchanged.
+
 ## 2026-11-29 — Phase 6 scope {#phase-6}
 Spike and rollout both happen in r3. Home-grid "New" behaviour is decided after spike A.
 
