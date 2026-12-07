@@ -128,10 +128,8 @@ public static class FinanceRollupEndpoints
             var response = await calculate(financeRollupService, entityId, ct);
 
             logger.LogDebug(
-                "Finance rollup calculated. Entity={Entity}, Id={EntityId}, " +
-                "TotalSpend={TotalSpend:C}, Invoices={InvoiceCount}, Utilization={Utilization:F1}%",
-                entityLabel, entityId, response.TotalSpendToDate, response.InvoiceCount,
-                response.BudgetUtilizationPercent);
+                "Finance rollup calculated. Entity={Entity}, Id={EntityId}, Invoices={InvoiceCount}",
+                entityLabel, entityId, response.InvoiceCount); // ADR-015: ids and counts only, never spend (task 198)
 
             return TypedResults.Ok(response);
         }
