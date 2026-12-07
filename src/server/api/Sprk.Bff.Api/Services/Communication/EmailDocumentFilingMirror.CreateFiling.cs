@@ -402,7 +402,8 @@ public sealed partial class EmailDocumentFilingMirror
         /// this one unioned (an overflow marker stays overflow), its <c>since</c> and its "unfiled at create" entries kept. Only a
         /// document created FILED comes here (a copy left as built, an unfiled or a not-confirmed document never does). A marker
         /// this helper cannot read is never overwritten. Never throws. <see langword="true"/> when the document was marked pending
-        /// (C's marker now holds it: round 5d item 5, its sharee sync is then left to the retry's move).
+        /// (C's marker now holds it: round 5d item 5, its sharee sync is then left to the retry's move; round 5e item 3: only a valid,
+        /// non-overflow marker that names the document holds it).
         /// </summary>
         private async Task<bool> MarkIfReFiledMeanwhileAsync(Guid communicationId, Guid documentId, Entity planned)
         {
@@ -441,7 +442,13 @@ public sealed partial class EmailDocumentFilingMirror
                     FilingOfThisWrite = filingNow,
                 };
                 await SetMarkerAsync(_appOnly, _logger, communicationId, pass).ConfigureAwait(false);
-                return pass.MarkerWritten;
+
+                // Round 5e item 3: marked only when C's marker now NAMES the document (valid, not overflow): the retry moves a
+                // named pending document, while an overflow marker names none, so the no-person retry moves nothing and the
+                // document's sharee sync must run now rather than wait for the reconcile.
+                return pass.MarkerWritten
+                    && pass.MarkerLeft is { State: EmailDocumentFilingPendingMarker.MarkerState.Valid, Overflow: false } left
+                    && left.Pending.Contains(documentId);
             }
             catch (Exception ex)
             {

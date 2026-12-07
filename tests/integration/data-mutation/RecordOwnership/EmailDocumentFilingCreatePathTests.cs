@@ -551,6 +551,38 @@ public sealed class EmailDocumentFilingCreatePathTests
             .Should().BeNull("never shared with the people of the secure record C has left");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Round5e_Item3_AReFileOfASecureCDuringTheCreate_OverAnOverflowMarker_StillSharesTheDocumentAtCreate(
+        bool markerRecordsTheSecureRecord)
+    {
+        // Round 5e item 3: C (on the secure matter) already holds an OVERFLOW marker and is re-filed during the create. An overflow
+        // marker names no document, so the no-person retry moves nothing on it: the document is not "marked" by it, and its sharee
+        // sync runs at the create (as for any filed create) instead of waiting for the reconcile. Both shapes: the marker already
+        // records the secure record (left as it is) and it does not (an overflow marker is written again).
+        var world = World(matter: SecureMatter);
+        world.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
+        world.Shares.OrdinaryRoot("sprk_project", Project);
+        world.Shares.OrdinaryRoot("sprk_matter", NewMatter);
+        var since = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+        EntityReference[] prior = markerRecordsTheSecureRecord ? [MatterRef(SecureMatter), ProjectRef(Project)] : [ProjectRef(OtherProject)];
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            [Marker] = EmailDocumentFilingPendingMarker.Serialize(since, prior, pending: null).Value,
+        });
+        StoredMarker(world).Overflow.Should().BeTrue("the setup: C holds an overflow marker");
+        CreateIn(world, NewAttachment, []);
+        ReFiledDuringTheCreate(world, NewMatter);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        StoredMarker(world).Overflow.Should().BeTrue("still overflow: it names no document");
+        world.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
+            .Should().NotBeNull("an overflow marker does not hold the document, so it is shared at create, not left unshared until the reconcile");
+    }
+
     [Fact]
     public async Task Round5e_TheRetryThatCannotTakeAPendingDocumentOffASecureRecord_LeavesIt_AndSaysSoInAWarningWithTheIds()
     {
