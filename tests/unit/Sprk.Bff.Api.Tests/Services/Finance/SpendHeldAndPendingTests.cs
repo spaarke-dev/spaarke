@@ -77,7 +77,7 @@ public class SpendHeldAndPendingTests
         figures.MonthlyBuckets["2026-09"].Should().Be(300m);
         figures.MonthlyBuckets["2026-08"].Should().Be(0m);
         (figures.TotalSpend / figures.InvoiceCount).Should().Be(260m, "the stored average invoice is the total over the count");
-        FinanceRollupService.ComputeVelocityPct(figures.CurrentMonthSpend, figures.PriorMonthSpend)!.Value
+        FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend)!.Value
             .Should().BeApproximately(233.33m, 0.01m, "(1000 - 300) / 300; on billed totals it would be a different number");
     }
 
@@ -87,13 +87,13 @@ public class SpendHeldAndPendingTests
     [InlineData("6000", "4000", "50")]    // an increase
     [InlineData("3000", "5000", "-40")]   // a decrease
     [InlineData("5000", "5000", "0")]     // no change
-    public void ComputeVelocityPct_IsTheChangeOverThePriorMonth(string current, string prior, string expected) =>
-        FinanceRollupService.ComputeVelocityPct(decimal.Parse(current, CultureInfo.InvariantCulture), decimal.Parse(prior, CultureInfo.InvariantCulture))
+    public void VelocityPercent_IsTheChangeOverThePriorMonth(string current, string prior, string expected) =>
+        FinanceBaseValues.VelocityPercent(decimal.Parse(current, CultureInfo.InvariantCulture), decimal.Parse(prior, CultureInfo.InvariantCulture))
             .Should().Be(decimal.Parse(expected, CultureInfo.InvariantCulture));
 
     [Fact(DisplayName = "Task 197: with no prior-month spend the velocity is unknown (null), never a divide by zero; the rollup stores 0")]
-    public void ComputeVelocityPct_ZeroPriorMonth_IsNull() =>
-        FinanceRollupService.ComputeVelocityPct(5000m, 0m).Should().BeNull();
+    public void VelocityPercent_ZeroPriorMonth_IsNull() =>
+        FinanceBaseValues.VelocityPercent(5000m, 0m).Should().BeNull();
 
     // ---- K1 (ontology-r1 re-check, 2026-10-19; task 165b-4): every column a spend or budget query touches is guarded ----
 

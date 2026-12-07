@@ -204,6 +204,11 @@ public static class FinanceBaseValues
     /// column's precision on store).</summary>
     public static decimal? UtilizationPercent(decimal spend, decimal budget) => budget > 0 ? spend / budget * 100m : null;
 
+    /// <summary>Month-over-month velocity, <c>(current - prior) / prior * 100</c>; null when the prior month has no spend. Unrounded:
+    /// this is what <see cref="FinanceRollupService"/> writes. Defined here with the other percent formulas (task 025b); moved from the
+    /// retired spend snapshot service by ebilling-r1 task 197.</summary>
+    public static decimal? VelocityPercent(decimal current, decimal prior) => prior == 0m ? null : (current - prior) / prior * 100m;
+
     /// <summary>The value <c>sprk_budgetutilizationpercent</c> would hold after a recalculation: the percent rounded to the column's
     /// precision (2, live metadata), the way Dataverse stores it. The evaluator compares and states THIS number, so a Signal never
     /// shows a figure the column could not hold.</summary>

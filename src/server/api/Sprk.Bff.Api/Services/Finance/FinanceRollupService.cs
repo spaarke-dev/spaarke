@@ -350,7 +350,7 @@ public class FinanceRollupService
 
         var remainingBudget = totalBudget - totalSpend;
         var utilization = FinanceBaseValues.UtilizationPercent(totalSpend, totalBudget) ?? 0m;
-        var velocity = ComputeVelocityPct(currentMonthSpend, priorMonthSpend);
+        var velocity = FinanceBaseValues.VelocityPercent(currentMonthSpend, priorMonthSpend);
         var averageInvoice = invoiceCount > 0 ? totalSpend / invoiceCount : 0m;
 
         // Build timeline JSON array
@@ -443,19 +443,6 @@ public class FinanceRollupService
         }
 
         return new SpendFigures(FinanceBaseValues.SumSpend(invoices), currentMonthSpend, priorMonthSpend, invoices.Count, monthlyBuckets);
-    }
-
-    /// <summary>
-    /// Compute MoM velocity: (current - prior) / prior * 100.
-    /// Returns null when prior month has zero spend.
-    /// </summary>
-    /// <remarks>Moved here in ebilling-r1 task 197, when the spend snapshot service that held it was retired; this service is its only caller.</remarks>
-    internal static decimal? ComputeVelocityPct(decimal currentAmount, decimal priorAmount)
-    {
-        if (priorAmount == 0m)
-            return null;
-
-        return (currentAmount - priorAmount) / priorAmount * 100m;
     }
 
     /// <summary>
