@@ -5085,8 +5085,38 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// The limits the attachment check step (<see cref="CheckAttachmentSourcesAsync"/>) applies to the source documents a send
+    /// names (messaging-communication-app-r4 task 002). The email send uses <see cref="Email"/>: <see cref="MaxAttachmentCount"/>
+    /// files, <see cref="MaxTotalAttachmentSizeBytes"/> in total, no per-file cap and no content-type check. The Message send
+    /// (task 004) passes its own caps.
+    /// </summary>
+    /// <param name="MaxCount">Most documents one send may name; more is refused before any lookup.</param>
+    /// <param name="MaxTotalBytes">Most bytes the files' reported sizes may add up to.</param>
+    /// <param name="MaxBytesPerFile">Most bytes one file may report; <c>null</c> means no per-file cap.</param>
+    /// <param name="IsContentTypeAllowed">
+    /// Whether a file's content type (inferred from its file name, as the built attachment's is) may be sent; <c>null</c> allows any type.
+    /// </param>
+    internal sealed record AttachmentSourceCaps(
+        int MaxCount, long MaxTotalBytes, long? MaxBytesPerFile = null, Func<string, bool>? IsContentTypeAllowed = null)
+    {
+        /// <summary>The email send's limits, unchanged: 150 files, 35 MB in total, any size per file, any content type.</summary>
+        public static AttachmentSourceCaps Email { get; } = new(MaxAttachmentCount, MaxTotalAttachmentSizeBytes);
+    }
+
+    /// <summary>
+    /// One source document that passed the check step: its <c>sprk_document</c> id, the SPE file its row points at (whose
+    /// container was verified), and the file's name, inferred content type and reported size (0 when SPE reports none).
+    /// <paramref name="Index"/> is its position in the send's document list.
+    /// </summary>
+    internal sealed record CheckedAttachmentSource(
+        int Index, string DocumentId, string DriveId, string ItemId, string FileName, string ContentType, long SizeBytes);
+
+    /// <summary>
     /// Downloads files from SPE, validates attachment count and total size limits,
     /// and builds a list of channel-neutral <see cref="Channels.ChannelAttachment"/> objects for the sender.
+    /// Composition of the check step (<see cref="CheckAttachmentSourcesAsync"/>, with <see cref="AttachmentSourceCaps.Email"/>)
+    /// and the read step (<see cref="ReadAttachmentSourceAsync"/>): each document is read straight after it passes its checks,
+    /// before the next document is checked, which is the order the email send has always had.
     /// </summary>
     /// <exception cref="SdapProblemException">
     /// Thrown when attachment count exceeds 150, total size exceeds 35MB,
@@ -5097,18 +5127,71 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string correlationId,
         CancellationToken ct)
     {
+        var attachments = new List<ChannelAttachment>(attachmentDocumentIds.Length);
+        var sources = new List<OutboundAttachmentSource>(attachmentDocumentIds.Length);
+
+        var checkedSources = await CheckAttachmentSourcesAsync(
+            attachmentDocumentIds,
+            AttachmentSourceCaps.Email,
+            correlationId,
+            ct,
+            onChecked: async (source, speFileStore) =>
+            {
+                var contentBytes = await ReadAttachmentSourceAsync(source, speFileStore, correlationId, ct);
+
+                attachments.Add(new ChannelAttachment
+                {
+                    Name = source.FileName,
+                    ContentType = source.ContentType,
+                    Content = contentBytes
+                });
+                sources.Add(new OutboundAttachmentSource(source.DocumentId, source.DriveId));
+
+                _logger.LogDebug(
+                    "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
+                    source.Index + 1, attachmentDocumentIds.Length, source.FileName, contentBytes.Length, correlationId);
+            });
+
+        _logger.LogInformation(
+            "All attachments prepared | Count: {Count}, TotalSize: {TotalSize} bytes, CorrelationId: {CorrelationId}",
+            attachments.Count, checkedSources.Sum(s => s.SizeBytes), correlationId);
+
+        return new PreparedAttachments(attachments, sources);
+    }
+
+    /// <summary>
+    /// The attachment CHECK step (messaging-communication-app-r4 task 002), shared by the email send and the Message send:
+    /// for the named <c>sprk_document</c> ids, in order, refuses with an <see cref="SdapProblemException"/> unless the count cap
+    /// holds (before any lookup), and then for each document: its row loads and exists, it carries an SPE pointer, the
+    /// pointer's container is one its record may use (<see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync"/>),
+    /// SPE reports the file, the file is within <see cref="AttachmentSourceCaps.MaxBytesPerFile"/> and has an allowed content type
+    /// (both only when set), and the running total of reported sizes stays within <see cref="AttachmentSourceCaps.MaxTotalBytes"/>.
+    /// No file bytes are read here: the size and name come from the SPE metadata read.
+    /// </summary>
+    /// <param name="onChecked">
+    /// Optional. Called for each document as soon as it passes, BEFORE the next document is checked, with the
+    /// <see cref="SpeFileStore"/> of the check's scope (the email send reads each file here, so its refusal order is unchanged).
+    /// </param>
+    /// <returns>One <see cref="CheckedAttachmentSource"/> per document, in request order.</returns>
+    internal async Task<IReadOnlyList<CheckedAttachmentSource>> CheckAttachmentSourcesAsync(
+        string[] attachmentDocumentIds,
+        AttachmentSourceCaps caps,
+        string correlationId,
+        CancellationToken ct,
+        Func<CheckedAttachmentSource, SpeFileStore, Task>? onChecked = null)
+    {
         // Validate count limit
-        if (attachmentDocumentIds.Length > MaxAttachmentCount)
+        if (attachmentDocumentIds.Length > caps.MaxCount)
         {
             throw new SdapProblemException(
                 code: "ATTACHMENT_LIMIT_EXCEEDED",
                 title: "Too Many Attachments",
-                detail: $"Maximum {MaxAttachmentCount} attachments allowed. Received {attachmentDocumentIds.Length}.",
+                detail: $"Maximum {caps.MaxCount} attachments allowed. Received {attachmentDocumentIds.Length}.",
                 statusCode: 400,
                 extensions: new Dictionary<string, object>
                 {
                     ["correlationId"] = correlationId,
-                    ["maxAttachments"] = MaxAttachmentCount,
+                    ["maxAttachments"] = caps.MaxCount,
                     ["requestedAttachments"] = attachmentDocumentIds.Length
                 });
         }
@@ -5118,8 +5201,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // matter), so each document carries its own sprk_graphdriveid (BU's
         // container) and sprk_graphitemid (file in that container).
         // The legacy _options.ArchiveContainerId is no longer used here.
-        var attachments = new List<ChannelAttachment>(attachmentDocumentIds.Length);
-        var sources = new List<OutboundAttachmentSource>(attachmentDocumentIds.Length);
+        var checkedSources = new List<CheckedAttachmentSource>(attachmentDocumentIds.Length);
         long totalSize = 0;
 
         // SpeFileStore is Scoped — resolve once for this whole download operation (R9); the scope
@@ -5256,93 +5338,140 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     });
             }
 
+            var fileName = metadata.Name ?? "attachment";
+            var contentType = InferContentType(fileName);
+            var fileSize = metadata.Size ?? 0;
+
+            // Per-file cap (task 002; set by the Message send, never by the email send). Same code and status as the
+            // materializer's own policy gate (MessageAttachmentMaterializer.EvaluatePolicy), so a file refused here is
+            // refused with the code it would meet there.
+            if (caps.MaxBytesPerFile is { } maxBytesPerFile && fileSize > maxBytesPerFile)
+            {
+                throw new SdapProblemException(
+                    code: "ATTACHMENT_TOO_LARGE",
+                    title: "Attachment too large",
+                    detail: $"Attachment '{fileName}' is {fileSize} bytes, exceeding the " +
+                            $"{maxBytesPerFile}-byte ({maxBytesPerFile / (1024 * 1024)} MB) per-file limit.",
+                    statusCode: 413,
+                    extensions: new Dictionary<string, object>
+                    {
+                        ["correlationId"] = correlationId,
+                        ["failedDocumentId"] = itemId,
+                        ["attachmentIndex"] = i,
+                        ["maxFileSizeBytes"] = maxBytesPerFile,
+                        ["fileSizeBytes"] = fileSize
+                    });
+            }
+
+            // Content-type check (task 002; set by the Message send, never by the email send). Same code and status as the
+            // materializer's policy gate.
+            if (caps.IsContentTypeAllowed is { } isContentTypeAllowed && !isContentTypeAllowed(contentType))
+            {
+                throw new SdapProblemException(
+                    code: "ATTACHMENT_TYPE_NOT_ALLOWED",
+                    title: "Attachment type not allowed",
+                    detail: $"Attachment '{fileName}' has content type '{contentType}', which is not allowed.",
+                    statusCode: 415,
+                    extensions: new Dictionary<string, object>
+                    {
+                        ["correlationId"] = correlationId,
+                        ["failedDocumentId"] = itemId,
+                        ["attachmentIndex"] = i,
+                        ["contentType"] = contentType
+                    });
+            }
+
             // Track total size and validate before downloading content
-            totalSize += metadata.Size ?? 0;
-            if (totalSize > MaxTotalAttachmentSizeBytes)
+            totalSize += fileSize;
+            if (totalSize > caps.MaxTotalBytes)
             {
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LIMIT_EXCEEDED",
                     title: "Attachments Too Large",
-                    detail: $"Total attachment size exceeds {MaxTotalAttachmentSizeBytes / (1024 * 1024)}MB limit. " +
+                    detail: $"Total attachment size exceeds {caps.MaxTotalBytes / (1024 * 1024)}MB limit. " +
                             $"Total size so far: {totalSize} bytes (at attachment {i + 1} of {attachmentDocumentIds.Length}).",
                     statusCode: 400,
                     extensions: new Dictionary<string, object>
                     {
                         ["correlationId"] = correlationId,
-                        ["maxTotalSizeBytes"] = MaxTotalAttachmentSizeBytes,
+                        ["maxTotalSizeBytes"] = caps.MaxTotalBytes,
                         ["currentTotalSizeBytes"] = totalSize,
                         ["failedAtIndex"] = i
                     });
             }
 
-            // Download file content
-            Stream? contentStream;
-            try
+            var source = new CheckedAttachmentSource(i, sprkDocumentId, driveId, itemId, fileName, contentType, fileSize);
+            checkedSources.Add(source);
+
+            if (onChecked is not null)
             {
-                contentStream = await speFileStore.DownloadFileAsync(driveId, itemId, ct);
+                await onChecked(source, speFileStore);
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Failed to download attachment content | ItemId: {ItemId}, CorrelationId: {CorrelationId}",
-                    itemId, correlationId);
-
-                throw new SdapProblemException(
-                    code: "ATTACHMENT_DOWNLOAD_FAILED",
-                    title: "Attachment Download Failed",
-                    detail: $"Failed to download document '{itemId}': {ex.Message}",
-                    statusCode: 502,
-                    extensions: new Dictionary<string, object>
-                    {
-                        ["correlationId"] = correlationId,
-                        ["failedDocumentId"] = itemId,
-                        ["attachmentIndex"] = i
-                    });
-            }
-
-            if (contentStream is null)
-            {
-                throw new SdapProblemException(
-                    code: "ATTACHMENT_DOWNLOAD_FAILED",
-                    title: "Attachment Download Failed",
-                    detail: $"Download returned no content for document '{itemId}'.",
-                    statusCode: 502,
-                    extensions: new Dictionary<string, object>
-                    {
-                        ["correlationId"] = correlationId,
-                        ["failedDocumentId"] = itemId,
-                        ["attachmentIndex"] = i
-                    });
-            }
-
-            // Read stream to byte array for base64 encoding
-            byte[] contentBytes;
-            await using (contentStream)
-            {
-                using var ms = new MemoryStream();
-                await contentStream.CopyToAsync(ms, ct);
-                contentBytes = ms.ToArray();
-            }
-
-            attachments.Add(new ChannelAttachment
-            {
-                Name = metadata.Name ?? "attachment",
-                ContentType = InferContentType(metadata.Name ?? "attachment"),
-                Content = contentBytes
-            });
-            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId));
-
-            _logger.LogDebug(
-                "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
-                i + 1, attachmentDocumentIds.Length, metadata.Name, contentBytes.Length, correlationId);
         }
 
-        _logger.LogInformation(
-            "All attachments prepared | Count: {Count}, TotalSize: {TotalSize} bytes, CorrelationId: {CorrelationId}",
-            attachments.Count, totalSize, correlationId);
+        return checkedSources;
+    }
 
-        return new PreparedAttachments(attachments, sources);
+    /// <summary>
+    /// The attachment READ step (messaging-communication-app-r4 task 002), shared by the email send and the Message send:
+    /// reads the bytes of one source that passed <see cref="CheckAttachmentSourcesAsync"/>, through <see cref="SpeFileStore"/>
+    /// (ADR-007). A fault, or a download that returns no stream, is refused with <c>ATTACHMENT_DOWNLOAD_FAILED</c> (502)
+    /// naming the SPE item id, as the email send always has.
+    /// </summary>
+    internal async Task<byte[]> ReadAttachmentSourceAsync(
+        CheckedAttachmentSource source,
+        SpeFileStore speFileStore,
+        string correlationId,
+        CancellationToken ct)
+    {
+        // Download file content
+        Stream? contentStream;
+        try
+        {
+            contentStream = await speFileStore.DownloadFileAsync(source.DriveId, source.ItemId, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Failed to download attachment content | ItemId: {ItemId}, CorrelationId: {CorrelationId}",
+                source.ItemId, correlationId);
+
+            throw new SdapProblemException(
+                code: "ATTACHMENT_DOWNLOAD_FAILED",
+                title: "Attachment Download Failed",
+                detail: $"Failed to download document '{source.ItemId}': {ex.Message}",
+                statusCode: 502,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId,
+                    ["failedDocumentId"] = source.ItemId,
+                    ["attachmentIndex"] = source.Index
+                });
+        }
+
+        if (contentStream is null)
+        {
+            throw new SdapProblemException(
+                code: "ATTACHMENT_DOWNLOAD_FAILED",
+                title: "Attachment Download Failed",
+                detail: $"Download returned no content for document '{source.ItemId}'.",
+                statusCode: 502,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId,
+                    ["failedDocumentId"] = source.ItemId,
+                    ["attachmentIndex"] = source.Index
+                });
+        }
+
+        // Read stream to byte array for base64 encoding
+        await using (contentStream)
+        {
+            using var ms = new MemoryStream();
+            await contentStream.CopyToAsync(ms, ct);
+            return ms.ToArray();
+        }
     }
 
     /// <summary>

@@ -77,12 +77,12 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </remarks>
 public sealed class MessageAttachmentMaterializer
 {
-    // ===== CHAT-ATTACHMENT-POLICY.md (binding; 2026-05-26) — single source of truth =====
-    // Binary cap: 25 MB per file. The chat policy states the binary cap is enforced client-side (the chat
-    // SERVER gate operates on extracted-text envelopes); THIS materializer is the binary-into-SPE analog the
-    // policy calls out for attachment ingestion — so it enforces the SAME 25 MB cap + the SAME 4-type MIME
-    // allow-list the chat server gate (ChatEndpoints.AllowedAttachmentContentTypes) accepts. Reused — NOT
-    // re-invented; no parallel policy surface.
+    // ===== CHAT-ATTACHMENT-POLICY.md (binding) — single source of truth =====
+    // Binary cap: 25 MB per file (the policy's cap, unchanged). The MIME allow-list is the policy's
+    // COMMUNICATION attachments list (txt, md, pdf, docx + png, jpeg, gif, xlsx, pptx) — NOT the SprkChat
+    // list, which stays txt/md/pdf/docx in ChatEndpoints.AllowedAttachmentContentTypes. The client twin is
+    // EmailComposer.reducer.ts ALLOWED_ATTACHMENT_MIME_TYPES; CommunicationAttachmentAllowListParityGuardTests
+    // fails when the two drift.
     internal const long MaxAttachmentSizeBytes = 25L * 1024 * 1024;
 
     internal static readonly IReadOnlySet<string> AllowedContentTypes =
@@ -92,6 +92,11 @@ public sealed class MessageAttachmentMaterializer
             "text/markdown",
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // DOCX
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", // XLSX
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation", // PPTX
         };
 
     // sprk_communicationattachment.sprk_attachmenttype = File — pre-existing intersection schema
@@ -348,7 +353,7 @@ public sealed class MessageAttachmentMaterializer
                 correlationId: request.CorrelationId);
         }
 
-        // Disallowed MIME — reject BEFORE upload (4-type allow-list, CHAT-ATTACHMENT-POLICY.md).
+        // Disallowed MIME — reject BEFORE upload (Communication allow-list, CHAT-ATTACHMENT-POLICY.md).
         if (request.ContentType is null || !AllowedContentTypes.Contains(request.ContentType))
         {
             return Problem(

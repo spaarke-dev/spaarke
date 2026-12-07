@@ -4,7 +4,7 @@
     <title>Communication attachment allow-list: policy split, client and server lists, parity guard (FR-12)</title>
     <phase>1 BFF attachment foundations</phase>
     <gate>startable; PR waits until spaarkeai-word-add-in-r1 has been told (step 1)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies production code files (.cs in MessageAttachmentMaterializer, .ts in EmailComposer.reducer) and changes a shared policy; tag bff-api.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -144,7 +144,10 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>spec.md FR-12; design.md §4.5. The equality is a set comparison, case-insensitive (the server set uses OrdinalIgnoreCase).</notes>
+  <notes>spec.md FR-12; design.md §4.5. The equality is a set comparison, case-insensitive (the server set uses OrdinalIgnoreCase).
+
+COMPLETED 2026-12-07. Communication allow-list = txt, md, pdf, docx, png, jpeg, gif, xlsx, pptx in EmailComposer.reducer.ts ALLOWED_ATTACHMENT_MIME_TYPES and MessageAttachmentMaterializer.AllowedContentTypes (create block untouched); SprkChat lists unchanged; 25 MB per-file cap unchanged. New ArchTest CommunicationAttachmentAllowListParityGuardTests (5 tests; must-fire proven by removing image/gif from the server list). Materializer tests 14/14; ArchTests 3088/3088; jest 1027 pass; ESLint clean. Package tsc build shows 9 pre-existing errors (no built @spaarke/auth in this worktree), none in changed files. word-add-in-r1 notified 2026-12-07 (queued, session offline); SprkChat owners told via the owner. Open for 004: the 5-file cap exists only for SprkChat; messages use the email limits (150 files, 35 MB) unless the owner asks otherwise. Detail: notes/task-003-notes.md.
+rework: none task 003</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

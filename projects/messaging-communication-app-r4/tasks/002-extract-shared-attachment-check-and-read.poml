@@ -4,7 +4,7 @@
     <title>Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync</title>
     <phase>1 BFF attachment foundations</phase>
     <gate>after 001</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactors production .cs on the email send path (CommunicationService.cs).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -112,7 +112,10 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>spec.md FR-05, FR-06; design.md §4.2, §7. Email caps: MaxAttachmentCount (150) and the 35 MB total constant already in CommunicationService.</notes>
+  <notes>spec.md FR-05, FR-06; design.md §4.2, §7. Email caps: MaxAttachmentCount (150) and the 35 MB total constant already in CommunicationService.
+
+COMPLETED 2026-12-07. Extracted CheckAttachmentSourcesAsync (check, no bytes; size from SPE metadata) + ReadAttachmentSourceAsync, with AttachmentSourceCaps (.Email = 150 files / 36,700,160 bytes) and CheckedAttachmentSource; email path keeps per-document check-then-read via onChecked so codes are identical. Characterization 26/26 unmodified; new CommunicationServiceAttachmentCheckTests 4/4; Services.Communication 2280/2280; ArchTests 3088/3088; build 0/0. Hunks all at line >= 5084 (clear of PR #3907). Publish size ~0 MB (42.10 vs 42.09, drift). Main session accepted reuse of the materializer codes (413 ATTACHMENT_TOO_LARGE, 415 ATTACHMENT_TYPE_NOT_ALLOWED) for the new per-file and type refusals. For task 004: K3 a file with no reported size counts as 0 bytes against the per-file cap; K4 InferContentType has no .md mapping, so a Markdown document would fail the allow-list predicate. K1 raw ex.Message stays with #3903. Detail: notes/task-002-notes.md. Adversarial review deferred to the 002-004 change set PR.
+rework: none task 002</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -9,8 +9,8 @@
 | ID | Title | Phase | Status | Dependencies | Parallel | Rigor | Model / effort |
 |-----|-------|-------|--------|--------------|----------|-------|----------------|
 | 001 | Characterize the Message send and the email attachment read (tests first) | 1 | ✅ [done] | none | Group A | STANDARD | sonnet / high |
-| 002 | Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync | 1 | 🔲 [open] | 001 | — | FULL | opus / high |
-| 003 | Communication attachment allow-list: policy split, client + server lists, parity guard (FR-12) | 1 | 🔲 [open] | none | Group A | FULL | sonnet / high |
+| 002 | Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync | 1 | ✅ [done] | 001 | — | FULL | opus / high |
+| 003 | Communication attachment allow-list: policy split, client + server lists, parity guard (FR-12) | 1 | ✅ [done] | none | Group A | FULL | sonnet / high |
 | 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — MERGE GATE #3880 | 1 | 🔲 [open] | 001, 002, 003 | — | FULL | opus / xhigh |
 | 005 | Secure-source copy rule (FR-09) and NFR-01 access tests | 1 | 🔲 [open] | 004 | Group B | FULL | opus / xhigh |
 | 010 | ConversationComposeBar attach menu reusing the email composer's pieces | 2 | 🔲 [open] | 003, 004 | Group B | FULL | sonnet / high |
