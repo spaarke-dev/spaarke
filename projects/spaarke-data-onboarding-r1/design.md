@@ -12,6 +12,7 @@
 >   - **Keys plus mapping and transformation lineage**, so records can be traced and updated easily (§7.5, D-ON-07).
 >   - **Document and file content moved out to r2.** R1 migrates only what the source database holds about documents (§9.3, D-ON-10).
 >   - D-ON-08, D-ON-09, D-ON-11 and D-ON-14 accepted.
+>   - The other open items follow the recommendations: D-ON-12, D-ON-13, D-ON-15 and the new D-ON-16. D-ON-04 (first source systems) stays open until Phase 4.
 > **Branch / worktree**: `work/spaarke-data-onboarding-r1` · `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`
 > **Origin**: rules engine decision D-DK-26 (owner, 2026-12-07): importing customer records at onboarding is a separate, cross-domain project. The rules engine's docket build starts only after an import batch is loaded (`work/spaarke-rules-engine-r1`, `projects/spaarke-rules-engine-r1/design.md` §8.4, §15.1, D-DK-22, D-DK-26).
 > **Supersedes**: Phase 3 "onboarding" of the Spaarke Data CLI (`spaarke-data-cli` repo, `projects/phase-3-onboarding-distribution/spec.md`; parent design `projects/spaarke-demo-data-setup-r1/design.md` §1.2). Owner decision 2026-12-07 (D-ON-01, §3).
@@ -404,7 +405,7 @@ Spaarke has no plug-ins or flows, so "triggers" are **Spaarke's own reactive con
 **Rules for the repository:**
 - It is **not a system of record**. Dataverse is. The customer has read-only access; changes to Spaarke data still go through the pipeline and its gate.
 - Entra-only authentication: no SQL logins, and no secrets (ADR-028). Customer access is through an Entra group the customer administers.
-- It lives in the customer's stamp and region. It fits Model 2 (the customer's own subscription) naturally. In Model 1 it sits in Spaarke's subscription, per customer, and is billed to that customer `[Open]`.
+- It lives in the customer's stamp and region. It fits Model 2 (the customer's own subscription) naturally. In Model 1 it sits in Spaarke's subscription, per customer, and is billed to that customer (D-ON-16).
 - It is deleted when the customer offboards, or earlier at their request.
 
 **Common rules:**
@@ -630,10 +631,11 @@ Phases 0 and 1 can start before the IP module's schema lands, because the larges
 | D-ON-09 | Performance environment | **Decided (owner, 2026-12-07):** a dev environment sized and licensed like a customer production environment for Phase 0 |
 | D-ON-10 | Documents | **Decided (owner, 2026-12-07):** files and their content are **r2**. R1 migrates what the source database holds about documents: records, links, references, reference data (§9.3) |
 | D-ON-11 | Request entitlement | **Decided (owner, 2026-12-07):** ask Microsoft for a written position before the first customer load (explained in §11). Who contacts the account team is to be named |
-| D-ON-12 | Audit and original dates | Keep audit on unless capacity forbids, decided per customer and recorded; set `overriddencreatedon` only where a view or rule needs it |
-| D-ON-13 | Retention of staged customer data | Blob staging: delete 30 days after the final batch is Released, keeping the summary report on the batch. SQL repository: kept for as long as the customer chooses, and deleted at offboarding |
+| D-ON-12 | Audit and original dates | **Decided (owner, 2026-12-07, per recommendation):** keep audit on unless capacity forbids, decided per customer and recorded; set `overriddencreatedon` only where a view or rule needs it |
+| D-ON-13 | Retention of staged customer data | **Decided (owner, 2026-12-07, per recommendation):** Blob staging deleted 30 days after the final batch is Released, keeping the summary report on the batch; the SQL repository kept for as long as the customer chooses and deleted at offboarding |
+| D-ON-16 | Customer SQL repository in Model 1 | **Decided (owner, 2026-12-07, per recommendation):** in Model 1 the repository is per customer in Spaarke's subscription, billed to that customer; access through an Entra group the customer's named administrator manages |
 | D-ON-14 | Write-path amendment (T1) | **Decided (owner, 2026-12-07):** amend WP-7 and extract the owners' pure checks to `Spaarke.Dataverse`, agreed with the write-path owners and the rules engine |
-| D-ON-15 | Operator experience in R1 | Scripts or CLI plus model-driven views; Console screen later |
+| D-ON-15 | Operator experience in R1 | **Decided (owner, 2026-12-07, per recommendation):** scripts or CLI plus model-driven views; Console screen later |
 
 ## 19. Risks
 
@@ -661,6 +663,6 @@ Phases 0 and 1 can start before the IP module's schema lands, because the larges
 3. How many web servers does a new customer production environment get (DOP hint)?
 4. Does the reserved-character restriction apply to SDK key attributes and to `@odata.id` inside `UpsertMultiple`? `[Research open question 4]`
 5. Which BFF invariant owners need request context and so cannot become pure checks? An inventory is the first Phase 1 task.
-6. In Model 1 (Spaarke's subscription), how is a customer's SQL repository billed and governed? Who in the customer's organisation administers its access group?
+6. Who in each customer's organisation is the named administrator of its SQL repository access group (D-ON-16)? Asked per customer at onboarding.
 7. Who contacts the Microsoft account team about the request entitlement and throughput expectations (D-ON-11, §10.2)?
 8. For r2: what are the SharePoint Embedded migration API's throughput and job limits, and is it generally available? `[Research open question 6]`
