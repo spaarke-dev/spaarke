@@ -616,9 +616,9 @@ public class OutgoingFiledEmailArchiveTests
     }
 
     [Theory]
-    [InlineData(CommunicationDirection.Outgoing, true)]
-    [InlineData(CommunicationDirection.Incoming, true)]
-    public async Task OnDemandArchive_FilesAResolvedEmail_SentOrReceived(CommunicationDirection direction, bool linked)
+    [InlineData(CommunicationDirection.Outgoing)]
+    [InlineData(CommunicationDirection.Incoming)]
+    public async Task OnDemandArchive_FilesAResolvedEmail_SentOrReceived(CommunicationDirection direction)
     {
         var communicationId = Guid.NewGuid();
         var h = Build(sourceCommunication: new Entity("sprk_communication", communicationId)
@@ -636,16 +636,10 @@ public class OutgoingFiledEmailArchiveTests
 
         var eml = h.ArchivedEmls.Should().ContainSingle().Subject;
         result.ArchiveDocumentId.Should().Be(eml.Id);
-        if (linked)
-        {
-            LinkColumnsOn(eml.Entity).Should().Equal(["sprk_matter"],
-                "task 158 round 4a: the on-demand archive of a Resolved email, sent or received, is filed like it");
-            eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
-        }
-        else
-        {
-            LinkColumnsOn(eml.Entity).Should().BeEmpty();
-        }
+        // The must-not-fire (an unresolved email's archive is not filed) lives in OutboundAttachmentArchiveTests.CreateFiling.cs.
+        LinkColumnsOn(eml.Entity).Should().Equal(["sprk_matter"],
+            "task 158 round 4a: the on-demand archive of a Resolved email, sent or received, is filed like it");
+        eml.Entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(MatterId);
     }
 
     [Theory]
@@ -672,28 +666,38 @@ public class OutgoingFiledEmailArchiveTests
     }
 
     [Fact]
-    public void ArchiveCreateFiling_PrimaryWins_WhenTheMapMapsIt()
+    public async Task ArchiveCreateFiling_PrimaryWins_WhenTheMapMapsIt()
     {
         // The primary (a project) is not first in RegardingFieldMap order (the matter is), and still wins.
+        // Task 158 round 5a: driven through the create-time helper itself (CreateFiling.PlanAsync), not a copy of its staging.
         var projectId = Guid.NewGuid();
-        var communication = new Entity("sprk_communication", Guid.NewGuid())
+        var communicationId = Guid.NewGuid();
+        var communication = new Entity("sprk_communication", communicationId)
         {
+            ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
             ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
             ["sprk_regardingproject"] = new EntityReference("sprk_project", projectId),
             ["sprk_regardingrecordid"] = projectId.ToString(),
             ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
         };
-        var document = new Entity("sprk_document");
-
-        // Task 158 round 4a: the create stages exactly what TargetsOf names (EmailDocumentFilingMirror.CreateFiling.PlanAsync).
-        foreach (var (column, target) in EmailDocumentFilingMirror.TargetsOf(communication)!)
+        var document = new Entity("sprk_document", Guid.NewGuid())
         {
-            if (target is not null)
-                document[column] = target;
-        }
+            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", communicationId),
+            ["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment),
+        };
+        var filing = new EmailDocumentFilingMirror.CreateFiling(
+            new RecordOwnershipResolverDouble(), new DocumentRefreshProbe().Resolver, Mock.Of<IGenericEntityService>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
 
-        LinkColumnsOn(document).Should().Equal(["sprk_project"]);
-        document.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(projectId);
+        var plan = await filing.PlanAsync(document, communicationId, communication, null, CancellationToken.None);
+
+        plan.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, plan.ReasonCode);
+        var planned = new Entity("sprk_document");
+        foreach (var (column, value) in plan.Columns)
+            planned[column] = value;
+        LinkColumnsOn(planned).Should().Equal(["sprk_project"]);
+        planned.GetAttributeValue<EntityReference>("sprk_project").Id.Should().Be(projectId);
+        planned.GetAttributeValue<EntityReference>("sprk_relatedmatter").Id.Should().Be(MatterId, "the matter is not governing, so it is related");
     }
 
     /// <summary>The record-association columns a document create may write (DocumentAssociationMap's columns), as written.</summary>

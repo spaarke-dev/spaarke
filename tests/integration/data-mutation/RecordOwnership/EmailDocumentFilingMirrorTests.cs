@@ -100,6 +100,10 @@ public sealed class EmailDocumentFilingMirrorTests
         public HashSet<Guid> OwnerWritesIgnored { get; } = new();
 
         private readonly List<Guid> _documents = new();
+        private readonly IServiceProvider _scopes;
+
+        /// <summary>The mirror as the host composes it (scoped), for the create-time helper (<c>AtCreate</c>).</summary>
+        public EmailDocumentFilingMirror NewMirror() => _scopes.CreateScope().ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
 
         public Rig()
         {
@@ -158,6 +162,7 @@ public sealed class EmailDocumentFilingMirrorTests
             services.AddScoped(_ => new EmailDocumentFilingMirror(
                 new RecordingResolver(resolver!, this), restamper, children, AppOnly.Object, MirrorLog, Indexing.Object));
             var provider = services.BuildServiceProvider();
+            _scopes = provider;
             resolver = new RecordOwnershipResolver(
                 AppOnly.Object, configuration, NullLogger<RecordOwnershipResolver>.Instance,
                 scopes: provider.GetRequiredService<IServiceScopeFactory>());
@@ -605,31 +610,38 @@ public sealed class EmailDocumentFilingMirrorTests
 
     [Theory]
     [MemberData(nameof(RelatedOnlyPrimaries))]
-    public void ArchiveCreate_AnEventOrContactPrimary_LinksThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
+    public async Task ArchiveCreate_AnEventOrContactPrimary_LinksThePrimaryAndTheMatterInTheirRelatedColumns_AndNothingDirect(
         string regardingColumn, string table, Guid primary, string relatedColumn)
     {
         // Review F4: the archive create reads THE same mapping. D-218 linked the event or contact only, in its related column;
         // the matter is added in its related column, never in sprk_matter. Refreshed at once, as D-218 refreshed it.
+        // Task 158 round 5a: driven through the create-time helper itself (EmailDocumentFilingMirror.CreateFiling.PlanAsync), not
+        // a re-implementation of its staging.
+        var rig = new Rig();
+        rig.Directory.WithRecord(table, primary, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam);
+        var standard = ("sprk_accesspermission", (object)new OptionSetValue(InheritedAccessPermission.Standard));
+        rig.Stamps.Add(table, primary, standard).Add("sprk_matter", NewMatter, standard).Add("sprk_communication", Communication, standard);
         var communication = new Entity("sprk_communication", Communication)
         {
+            ["sprk_communicationtype"] = new OptionSetValue(100000000),
             ["sprk_regardingmatter"] = MatterRef(NewMatter),
             [regardingColumn] = new EntityReference(table, primary),
             ["sprk_regardingrecordid"] = primary.ToString(),
             ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved), // task 158 ruling 1: only Resolved links
         };
-        var document = new Entity("sprk_document");
-
-        // Task 158 round 4a: the create stages exactly what TargetsOf names (EmailDocumentFilingMirror.CreateFiling.PlanAsync).
-        foreach (var (column, target) in EmailDocumentFilingMirror.TargetsOf(communication)!)
+        var document = new Entity("sprk_document", Guid.NewGuid())
         {
-            if (target is not null)
-                document[column] = target;
-        }
+            ["sprk_relatedcommunication"] = new EntityReference("sprk_communication", Communication),
+            ["sprk_sourcetype"] = new OptionSetValue(EmailDocumentClassifier.SourceTypeEmailAttachment),
+        };
 
-        Held(document, relatedColumn).Should().Be(primary);
-        Held(document, "sprk_relatedmatter").Should().Be(NewMatter);
+        var plan = await rig.NewMirror().AtCreate.PlanAsync(document, Communication, communication, null, CancellationToken.None);
+
+        plan.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, plan.ReasonCode);
+        plan.Columns.Should().ContainKey(relatedColumn).WhoseValue.Should().BeEquivalentTo(new EntityReference(table, primary));
+        plan.Columns["sprk_relatedmatter"].Should().BeEquivalentTo(MatterRef(NewMatter));
         foreach (var direct in EmailDocumentFilingMap.DirectFields)
-            document.Attributes.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
+            plan.Columns.ContainsKey(direct.LogicalName).Should().BeFalse($"nothing goes direct ({direct.LogicalName})");
     }
 
     private static readonly Guid LateEml = Guid.Parse("15415415-0000-4000-8000-0000000000f2");

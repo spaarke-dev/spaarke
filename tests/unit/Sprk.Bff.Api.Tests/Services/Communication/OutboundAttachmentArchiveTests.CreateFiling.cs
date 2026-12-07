@@ -99,11 +99,16 @@ public partial class OutboundAttachmentArchiveTests
         DocumentQuestions(h).Should().BeEmpty("nothing of C's filing applies, so no document owner question is asked");
     }
 
-    // ── a secure C: the documents are owned by the Secure team the resolver answers for them ───────────────────────────
+    // ── a secure C: the helper asks the resolver about each document with C's secure filing staged ─────────────────────
 
     [Fact]
-    public async Task ResolvedSendToASecureMatter_TheAttachmentIsOwnedByTheSecureTeam_FiledToTheSecureMatter()
+    public async Task ResolvedSendToASecureMatter_TheHelperAsksTheResolverForTheDocumentsWithTheSecureMatterStaged()
     {
+        // The double below answers the Secure team for any document filed to the secure matter, so the owner that lands on the
+        // document would only echo it. What the helper decides is the QUESTION: for each document it asks the resolver as a
+        // child with C's secure filing staged (uac-r2 Q2), and files the document there. The real resolver's answer (the Secure
+        // Record Owners team, secure-if-any) is proved over the real RecordOwnershipResolver in
+        // EmailDocumentFilingCreatePathTests.ASecureEmail_ItsDocumentIsCreatedOwnedByTheSecureTeam.
         var secureMatter = Guid.NewGuid();
         var secureTeam = Guid.NewGuid();
         var exhibit = Doc("drive-bu-north", "item-exhibit", "exhibit.pdf");
@@ -115,7 +120,6 @@ public partial class OutboundAttachmentArchiveTests
                 ["sprk_regardingmatter"] = new EntityReference("sprk_matter", secureMatter),
             };
         }, communicationFromWorld: true);
-        // The resolver's secure-if-any answer for a document filed to the secure matter; any other question the ordinary team.
         h.Ownership.AnswerFor = c => c.ChildEntityLogicalName == "sprk_document" && c.Parents.Any(p => p.RecordId == secureMatter)
             ? RecordOwnerResolution.Owned(secureTeam) with { IsSecureOwner = true }
             : null;
@@ -126,11 +130,12 @@ public partial class OutboundAttachmentArchiveTests
         });
 
         response.ArchivedDocumentId.Should().NotBeNull("(warning: {0})", response.ArchivalWarning);
-        foreach (var (entity, _) in h.ArchivedAttachments.Concat(h.ArchivedEmls))
-        {
-            entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(secureMatter);
-            entity.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(secureTeam, "the Secure Record Owners team");
-        }
+        var documents = h.ArchivedAttachments.Concat(h.ArchivedEmls).ToList();
+        documents.Should().HaveCount(2);
+        DocumentQuestions(h).Should().HaveCount(2, "the owner is asked once for each document, not once for C")
+            .And.OnlyContain(c => c.Parents.Any(p => p.RecordId == secureMatter), "with the secure matter staged as the document's filing");
+        foreach (var (entity, _) in documents)
+            entity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(secureMatter, "filed where the question was asked");
     }
 
     // ── an internal-only C: its documents stay hidden on the external lists (1 hop, derived) ─────────────────────────────
