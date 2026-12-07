@@ -2,80 +2,34 @@
 
 > **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives + gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log + `notes/handoff-history/` (do not load on recovery).
 
-> **Last Updated**: 2026-12-07 ~07:30Z. **ACTIVE: TASK 158 (FULL, Step 9.5: adversarial-review FIX ROUND).** Plan and owner action list: `notes/status-report-2026-12-06.md`.
+> **Last Updated**: 2026-12-07 (evening). **ACTIVE: TASK 158 (FULL, Step 9.5 fix rounds → PR).** Plan and owner action list: `notes/status-report-2026-12-06.md`.
 
 ## Task 158: where it stands
-- **Worktree and branch:** `C:\wt158`, branch `task/wai-158-email-filing-safety-net`. NOT pushed. Master f65b053081 is merged in (a3869b8fe8, 40d5be3554). The branch's own diff is `git -C C:\wt158 diff f65b053081..HEAD`.
-- **Parts done:**
-  - p1, 2A, 2C1a/b, 2C2, 2D, p3: see the git log.
-  - **3b**:
-    - 197e5e1539: only Resolved is confirmed.
-    - f54fc5597b + 9a0b51c53c: the filing PATCH takes a status-only body.
-  - **3c**:
-    - db321be25a: NFR-01. A status-only body answers one 403, never a 404 (uac-r2's corrected condition a).
-    - 89f9a12ba0: the panel's Confirm and Undo go through the BFF.
-    - 446399d8e7: PCF solution.xml set to 1.8.0.
-  - **3d**:
-    - d948e3d7e5: a pair change moves the documents.
-    - da14ca871a: `removePrimary` deps fix.
-  - **3e**:
-    - b9ddf24eb6: `DataverseUpdateHandler`, `UpdateRecordActionCore` and `FieldMappingEndpoints` run the mirror.
-    - a6e2382ea2: skipped owner tests, later un-skipped.
-  - **3f**:
-    - 514bfa344e: the primary-unit owner rule, with the R3-1 amendment.
-    - 20138ada39 + 9a6b5e8e75: defect a. A pair-only plain write goes through `ReparentAsync`; there is a `NeverUnfiles` entry for `ReparentPairMoveAsync`, which review 1 judged sound.
-    - c3d3873a2c: defect b. The pair goes into `restore`.
-- **Gates (after 3f):** BFF tests 9,046 passed, 0 failed; ArchTests 3,096/3,096; uac-r2's three tests unchanged and passing. Publish size +0.06 MB against master.
-- **Rulings (2026-12-06/07):**
-  - Owner: only Resolved counts as confirmed.
-  - Owner: the panel Confirm and Undo go through the filing PATCH.
-  - uac-r2: a status-only body answers as a filing body does (NFR-01).
-  - uac-r2 and ontology-r1: an email is owned by its PRIMARY record's unit (the pair), inquiry replies included (D-216 R3-1 amended by ontology-r1). A Person or Organization primary keeps lineage order.
-  - uac-r2: defects a and b go into 158.
-  - uac-r2: the Undo order stays "clear the filing, then reset the status". The conditions are in `scratchpad\uac-r2-undo-rulings.md`; copied below.
-- **ISS-047 / #3866 (the family view follows the pair):** 158 takes it AFTER field-mapping-r1 merges #3862 and sends the SHA. Do NOT edit `RecordFamilyReader` before then.
+- **Worktree/branch:** `C:\wt158`, `task/wai-158-email-filing-safety-net`. NOT pushed. Master merged in twice (latest 05c8fe5de8, incl. #3862 8ffab01acc). Branch's own diff: compare against the merge base with master.
+- **Parts 3b–3f done** (see git log): Resolved-only, status-only filing PATCH (NFR-01 one 403), panel Confirm/Undo via BFF, pair change moves documents, generic writers run the mirror, primary-unit owner rule (R3-1 amended), defects a/b.
+- **Fix rounds (all committed, gates green):**
+  - R1 (31b6122c8c..d5b93500dc): marker on status change, 409 `refile_unfinished` as "saved, still filing", PCF left-behind count + rollback, Undo conditions (uac-r2), 500→409, pair type read, 409 wording, weak tests.
+  - R2 (2a9fa1bd31..ce65792d91, 8dfc17327e): inbound Error log + real create-path test, K5 disposition mirror as caller, #3876 WritesEnabled fail-closed, status-clear via generic writers, archive-children stamp pinned, K7 non-email tests, #3877 repair script commit check; -Apply only from a commit on origin/master (uac-r2).
+  - Scoped re-check of R1–R2 → R3 (ea23da8fdb..db1d07e246): chip remove reads result, Undo PARKS the marker (not clears), PCF refresh on refusal, 409 mapping on all filing writers incl. RegardingResolver PCF, WritesEnabled-absent log, Pester az cleanup.
+  - R4a (1211ebe831, b2b3361b81): shared create-time helper `EmailDocumentFilingMirror.CreateFiling.cs` (TargetsOf → owner ForChild(document) → access in the create); send .eml/attachments + on-demand archive paths on it; "unfiled at create" marker entries + retry (F1 amendment).
+  - R4b (11442e2b0d, fcc0198714, e15372ea82): inbound steps 5/6 on the helper; only the retry consumes valid entries; hook test.
+  - Latest gates (R4b): BFF filtered 8063 pass/2 skipped; uac-r2 three 3/3; ArchTests 3097/3097; jest Communication.Components 465; tsc 0.
+- **Running now:** #3866 fix (RecordFamilyReader orders a communication by its pair, reusing SubjectColumnOf), sonnet implementer, brief `scratchpad\brief158-3866.md`.
+- **Rulings (2026-12-07), all recorded in scratchpad `uac-r2-undo-rulings.md`, `uac-r2-create-path-conditions.md`:** Undo keeps order with 4 conditions; archive-children stamp limits; K7 all types; K5 fix; -Apply token = 12-char commit + clean tree + on origin/master; file-at-create (option 1) with 8 conditions; Q1 option A (narrow F1 amendment, 6 limits); Q2 owner from the document (ForChild).
+- **Guard-list edits uac-r2 must see in the PR:** `DocumentAccessPermissionWriterGuardTests` (+CreateFiling.PlanAsync writer of sprk_accesspermission), `ExternalDocumentNarrowingGuardTests` (WriteMarkerAtVersionAsync), `InvoiceFamilyCoreLookupWriterGuardTests` (+CreateEmailDocumentAsync), `InboundIngestionCreatorsGuardTests`.
+- **Known limits for the PR:** 42000-char marker overflow (Critical log, backfill); documents hidden externally while an entry is pending (fails closed); field-mapping push cannot clear a status (source null skipped); #3880 message attachments (owner decided: follow; do after 158); #3878 ReconciledEmailFiling; #3879 Office save (field-mapping-r1, DI-062).
+- **Dev counts** (scratchpad `dev-count-unfiled-email-docs.md`): ~46 incoming + 20 outgoing follower docs of Resolved emails unfiled (backfill, owner go); 0 send .eml would change unit.
 
-## NEXT ACTION: one implementer fix round
-Launch one opus implementer in C:\wt158 with all fixes from both reviews. The review outputs are in `C:\Users\RALPHS~1\AppData\Local\Temp\claude\209538ce9c5d7b60\7f04408f-387f-4eed-87c1-8a2e70d5a445\tasks\` (ab87d1ddfbb9e1708 = review 2, a0cdb1513c4d2f143 = review 1). Do not read those files in the main session; put their findings in the brief.
-
-**Fix now:**
-1. **409 that is not a refusal.** A status-only change on a C with a pending marker, where C is now unconfirmed or not an email, answers 409 and never clears the marker. Fix: clear the marker conditionally and treat the alignment as finished. This also fixes retry-job churn.
-2. **Client handling of 409 `refile_unfinished`.** The client must treat it as "saved, documents still catching up": confirmed with a warning, prior status recorded. Applies in `bffChildWriteAdapter` / `EmailConnectionsReview`.
-3. **PCF `CommunicationConnectionsApp.maybeAdvanceStatus`.** Show the left-behind count, and roll back `confirmedFields` on a refusal.
-4. **Undo un-files following documents.** Keep the order. uac-r2's conditions:
-   - refuse before any write when the host has no status function;
-   - un-filing never loosens, so a document keeps its stored `sprk_issecure`/`sprk_accesspermission` and the Secure Record Owners team owner; tests for a secure C and a Restricted C;
-   - if the status reset fails after the un-file, show a defined "filing cleared, status not" with a retry; tested;
-   - fix the copy and comments;
-   - report the left-behind count on the clear.
-5. **`ChildRecordEndpoints.cs:942`.** Wrap `PlainUpdateAsync` in the `RecordOwnerUnsettledException` catch so it answers 409 instead of 500.
-6. **Unchanged pair type plus Resolved aligns nothing.** Add `sprk_regardingrecordtype` to `CommunicationColumns`, and/or count `AssociationStatusSet` in `mirrors`.
-7. **Inbound engine.** A routed move that is refused logs at Error.
-8. **Doc comment and test.** Fix the `ApplyToNewRecordAsync` doc comment, and replace the unreachable-path test `TheEnginesPlainWrite` with the processor's create path.
-9. **409 wording.** Reword the 409 so it does not say "re-filed" for a status-only change.
-10. **Weak test.** Fix `CommunicationStatusOnlyFilingPatchTests.AnUndoValue_*` so it uses a document that only follows C. Add a Suggested → Resolved transition with a marker.
-11. **Archive-children stamp.** `StampArchiveChildrenAsync` stays fill-only, never touches owner, access or record lookups, and stays on the app path. Pin it with a test.
-
-**Ask uac-r2:**
-- K7: the subject-first order applies to ALL communication types, chat/ACS included. Confirm, or gate it on email.
-- K5: two status writers do not use the caller's own PATCH and person:
-  - `ReconciledEmailFiling` writes the status app-only (task 140, owner-ruled);
-  - `InquiryDispositionService`'s mirror runs with no person.
-
-  Correct the brief and notes, or file an issue.
-
-**File as issues:**
-- K9 (task 154): M5 is not re-asked when the targets change mid-pass.
-- K10: `WritesEnabled` does not fail closed.
-- K11: the script's SHA check depends on running from the repo; document it.
-
-**PR deploy checklist:** the committed PCF bundle is the 1.7.9 build. Rebuild with `build:prod` and copy before packing.
-
-**After the fixes:** re-run the gates. Then a fix-diff re-check (scoped, not a full review). Then the PR to uac-r2's gate; also send ontology-r1 the R3-1 test diff and send field-mapping-r1 nothing yet. Then the owner's merge go, the dev deploy via uac-r2, the dry run, the reports to uac-r2 (full) and spa-r4 (counts-only), and Apply on the owner's go in uac-r2's session.
+## NEXT ACTIONS
+1. When #3866 reports: verify commit, then ONE scoped re-check of R4a+R4b+#3866 (sonnet adversarial-reviewer, read-only).
+2. Main session: PCF version bumps (CommunicationConnections beyond 1.8.0 — check dev's version; RegardingResolver) in all version locations + Solution.xml; rebuild with build:prod.
+3. Re-run full gates on the final tree; BFF publish-size delta vs a fresh master build.
+4. Open the PR to uac-r2's gate: R3-1 amendment, F1 amendment, guard-list edits, known limits, issues #3876/#3877 (Fixes), #3866 (Fixes), #3878/#3879/#3880, deploy checklist (PCF build:prod + version; EmailPage, CommunicationReconciliation, LegalWorkspace, SpaarkeAi code pages; `EmailDocumentFilingAlignment__WritesEnabled=true` separate owner go on candidate 66), dev counts. Send ontology-r1 the R3-1 test diff.
+5. After merge: send the merge SHA to provisioning-r1 (H4b app setting) and field-mapping-r1 (#3879 helper name `EmailDocumentFilingMirror.CreateFiling` / `CreateEmailDocumentAsync`); start #3880 follow-up.
 
 ## Other open items
-- **#3136:** both halves are live on dev. Server: candidate 65 b841ac0897, live 05:36:57Z, gate passed. Client: #3856 merged at 8b6fb366de. Waits for the owner's live check of Generate Profile in Word (action list item 14).
-- **#3872:** a flaky `BudgetInquiryComposerAndLinkTests` cancelled-request test, filed. Review 2 says it is not caused by this branch.
-- **Not started:** #3135 (needs a new worktree), then #1505, #2356, #2306, #2307, #2355, #3123, #1504, and the Submit Invoice supporting-files wiring.
-- **ACME import decision:** the owner's (expect 1.3.8.0). Dev L2 Worker is on master b531468657.
+- **#3136:** live on dev; waits for owner's live check of Generate Profile in Word (action list item 14).
+- **#3872:** flaky BudgetInquiry cancelled-request test, filed.
+- **Not started:** #3135 (new worktree), #1505, #2356, #2306, #2307, #2355, #3123, #1504, Submit Invoice supporting-files wiring; tasks 155, 156, 157, 144.
+- **ACME import decision:** the owner's (expect 1.3.8.0).
 - **Researcher memory:** leave the uncommitted `.claude/agent-memory/researcher/*` files in the main worktree alone.
