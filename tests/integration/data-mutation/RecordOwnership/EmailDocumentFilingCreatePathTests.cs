@@ -193,6 +193,28 @@ public sealed class EmailDocumentFilingCreatePathTests
     }
 
     [Fact]
+    public async Task Condition5_AnUnexpectedFaultInThePlan_DoesNotAbortTheCreate_ItIsCreatedUnfiled_Marked_AndLogged()
+    {
+        var world = World();
+        var log = world.MirrorLog;
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        // A malformed row (a lookup column holding text) makes the staging throw: not one of the planned refusals.
+        var row = NewAttachmentRow();
+        row["sprk_matter"] = "not-a-lookup";
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(row, CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        result.ReasonCode.Should().Be(EmailDocumentFilingMirror.CreateFiling.PlanFault);
+        creates.Should().ContainSingle("the document is created, as before");
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment, "C is marked for the retry");
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Error
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString())
+            && e.Message.Contains(EmailDocumentFilingMirror.CreateFiling.PlanFault));
+    }
+
+    [Fact]
     public async Task Q1_MustFire_UnfiledAtCreate_ThenFiledByTheNextRetry_AndTheEntryIsConsumed()
     {
         var world = World();

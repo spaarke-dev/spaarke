@@ -61,6 +61,7 @@ public sealed partial class EmailDocumentFilingMirror
         internal const string OwnerUnreadable = "owner_unreadable";
         internal const string AccessUnreadable = "access_unreadable";
         internal const string AccessUndecided = "access_undecided";
+        internal const string PlanFault = "plan_fault";
 
         private readonly IRecordOwnershipResolver _ownership;
         private readonly CoreAncestorResolver _coreAncestors;
@@ -138,13 +139,31 @@ public sealed partial class EmailDocumentFilingMirror
         /// <summary>
         /// THE decision for one document of C (the create's and the marked retry's; Q1 limit 5): <see cref="Plan.NotConfirmed"/>
         /// when nothing of C's filing applies, a filed plan (the columns, the owner and the Access Permission to write), or an
-        /// undecided one with its reason code. <paramref name="document"/> is not changed. Never throws (cancellation aside).
+        /// undecided one with its reason code. <paramref name="document"/> is not changed. Never throws (cancellation aside): an
+        /// unexpected fault anywhere in the decision (a malformed row, the classifier, the staging) is undecided
+        /// (<see cref="PlanFault"/>, condition 5), so the caller's create is never aborted by it.
         /// </summary>
         internal async Task<Plan> PlanAsync(
             Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(document);
             ArgumentNullException.ThrowIfNull(communication);
+            try
+            {
+                return await DecideAsync(document, communicationId, communication, requestedBy, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Email-document create: the filing of a document of communication {CommunicationId} could not be decided "
+                    + "(unexpected fault).", communicationId);
+                return Plan.Undecided(PlanFault);
+            }
+        }
+
+        private async Task<Plan> DecideAsync(
+            Entity document, Guid communicationId, Entity communication, RecordRequester? requestedBy, CancellationToken ct)
+        {
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets || IsSubmissionDocument(document))
                 return Plan.NotConfirmed;
 
