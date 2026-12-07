@@ -1,31 +1,33 @@
 # Current task — spaarke-ip-module-r1
 
-> State, not history. Last checkpoint: 2026-12-07. Worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`, branch `work/spaarke-ip-module-r1` (from master 7639101098).
+> State, not history. Last checkpoint: 2026-12-07. Worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`, branch `work/spaarke-ip-module-r1` (from master 7639101098). Not pushed.
 
 ## Active work
 
-Design phase: `design.md` v0.1 under owner review. No spec, no tasks. Sibling project `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`); keep the two designs aligned (this design §11, rules engine §5.3).
+Design phase complete: `design.md` v0.3. **The owner decided every §14 item (D-IP-01 to D-IP-12) on 2026-12-07.** No spec, no tasks. Next is `/design-to-spec`. Sibling `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`, design v0.4) must take in this design's §11.1 fact-contract changes; that session edits its own document.
 
 ## Files
 
-- `design.md` v0.1
-- `notes/research-ip-record-architecture-2026-12.md` (vendors, WIPO standards, relationship catalogue, annuities, Dataverse facts, candidate shapes)
-- `notes/codebase-record-structure-inventory.md` (master: matter, requests, regarding, security, Console)
-- `notes/helios-ip-record-structure-inventory.md` (owner's earlier HIPC platform)
+- `design.md` v0.3
+- `notes/phase0-helios-column-inventory.md`: Helios columns mapped onto the design (width test passed)
+- `notes/research-ip-record-architecture-2026-12.md`, `notes/codebase-record-structure-inventory.md`, `notes/helios-ip-record-structure-inventory.md`
 
-## Open owner questions (design.md §14, bold before /design-to-spec)
+## Decisions (all 2026-12-07, owner)
 
-- D-IP-01 **decided 2026-12-07: one `sprk_ipright` table with a type** (+ family, link, class, design item, renewal tables). Phase 0 still checks width and per-type isolation needs.
-- D-IP-02 not a matter type; D-IP-03 family always; D-IP-04 one renewal table; D-IP-05 family as access anchor; D-IP-06 IP-only vs platform party-role table.
+- D-IP-01: one `sprk_ipright` per office with a type. D-IP-02: not a matter type. D-IP-03: family always. D-IP-04: one `sprk_iprenewal`.
+- D-IP-05: the **family is the core record** (access anchor). The right is an intermediate record carrying the `sprk_regardingipfamily` stamp, so the one hop is unchanged.
+- D-IP-06 (revised by owner): **no generic party table**. `sprk_ipinventor` (not a contact), `sprk_ipinventorlink`, `sprk_ipownership`, and organisation lookups for agent, annuity provider and billing party.
+- D-IP-12 (revised by owner after Helios pain): the user picks **type, office and one filing type** (`sprk_ipfilingtype_ref`), which carries hidden route, kind and subtype codes. There are 47 filing types for the US + international routes + generic national entries (§5.5.4), and the status is lifecycle + stage + closed reason (§5.5.5).
+- D-IP-07 to D-IP-11 accepted as recommended.
 
 ## Key facts not to re-derive
 
-- No IP schema on master. No party table; matter has fixed lookup slots. No relationship table for any record.
-- ADR-024 regarding = typed lookup per parent on each child table + `sprk_RecordType_Ref` row; core records pinned in `CoreAncestorResolver` + `PolymorphicResolverService.ts:880` by a test.
-- `sprk_servicerequest` has Invention Submission (100000001) and Trademark Search (100000003); only NDA harness built.
-- Helios used separate tables per type (319/203/167 attributes), separate renewal tables, three apps, plugins.
+- Helios rights: the owner holds them (rules engine D-DK-01). Helios data is draft seed content for the rules engine only. This module uses Helios structure as precedent.
+- Column inventory: 300/182/148 custom attributes. Real type-specific counts are about 25/9/0, so `sprk_ipright` comes to about 95 custom columns.
+- `CoreAncestorResolver` derives a child's stamp in one hop through an intermediate target's own root columns (as todo → communication → matter).
+- No IP schema on master. No party table. No relationship table. ADR-024 typed lookups per parent.
 - Dataverse: no union in views/FetchXML; one hierarchical self-relationship per table; alternate keys break on `/`.
 
 ## Next action
 
-Owner review of the bold §14 items (D-IP-02..06); then `/design-to-spec` and Phase 0 (Helios column inventory onto the chosen shape, Dataverse spike).
+Owner go-ahead for `/design-to-spec` on this design. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
