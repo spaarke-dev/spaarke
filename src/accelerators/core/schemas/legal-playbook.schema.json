@@ -47,6 +47,10 @@
           "fallback": { "type": ["string", "null"] },
           "escalate": { "type": ["string", "null"] },
           "model_language": { "type": ["string", "null"] },
+          "model_language_na": {
+            "const": true,
+            "description": "Present only when the playbook says 'Model language: n/a' on purpose"
+          },
           "rationale": { "type": ["string", "null"] },
           "priority": { "enum": ["High", "Medium", "Low"] }
         }

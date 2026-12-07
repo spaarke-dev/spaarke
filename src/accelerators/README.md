@@ -1,8 +1,7 @@
 # Spaarke legal accelerators
 
 Practice accelerators for Microsoft 365 Copilot Cowork and the Word legal plugin (design:
-`projects/spaarke-legal-ai-accelerator-r1/design.md`). **Status: NDA MVP spike.** Positions are
-test positions, not attorney-approved.
+`projects/spaarke-legal-ai-accelerator-r1/design.md`). **Status: NDA release candidate (1.0.0-rc.1).**
 
 ```
 core/
@@ -25,13 +24,13 @@ core/
 practices/nda/
   accelerator.yaml    what the build assembles
   topics.yaml         topic catalogue: the join key
-  positions/          Spaarke baseline playbook and the library playbook (Spaarke NDA – Mutual v1.2)
+  positions/          the one Spaarke NDA standard (Spaarke NDA – Mutual v1.2): the library playbook and the skills' baseline
   samples/            sample customer playbook
   skills/spaarke-nda-review/
   agent/              Agent Builder instructions (the recipe's text)
   evals/              corpus generator, expected issues, behaviour cases, local e2e runner
   onboarding.md, sources.md
-practices/msa/, services/, licence/, dpa/   contract types (D-A13 Phase 1; TEST content, not attorney-approved)
+practices/msa/, services/, licence/, dpa/   contract types (D-A13 Phase 1; test content until an attorney approves it)
   topics.yaml         topic catalogue with party_sides
   positions/          baseline seed playbook for one side
   key-terms.yaml      default columns for a key-term compare (core/shared-references/key-term-columns.md)
@@ -63,10 +62,10 @@ Outputs in `build/out/nda/`:
 
 | Output | Use |
 |---|---|
-| `t0/spaarke-nda-mvp.zip` | Cowork: Customize › Upload plugin (unified manifest, `agentSkills[]`) |
-| `t0/spaarke-nda-mvp-claude-format.zip` | Claude-format plugin, to test conversion (spike S1) |
+| `t0/spaarke-nda.zip` | Cowork: Customize › Upload plugin (unified manifest, `agentSkills[]`) |
+| `t0/spaarke-nda-claude-format.zip` | Claude-format plugin, to test conversion (spike S1) |
 | `t0/skills/<name>/` and `.zip` | Copy to OneDrive `Documents/Cowork/Skills/`, or upload a single skill |
-| `t0/word-playbooks/*.docx` | Word copy (Microsoft's four columns, checked at build) for the Word legal plugin: Review contract › New playbook › Attach from Cloud. `* (headings).docx` is the transitional heading layout, dropped once the Word tests pass (backlog X3) |
+| `t0/word-playbooks/*.docx` | Word copy (Microsoft's four columns, checked at build) for the Word legal plugin: Review contract › New playbook › Attach from Cloud. |
 | `e2e/` | Local end-to-end outputs on the synthetic corpus |
 | `manifest.json` | Versions, gate results, SHA-256 of every output |
 
@@ -76,8 +75,10 @@ Outputs in `build/out/nda/`:
 ./build/Build-Package.ps1          # nda build, then the package; -SkipNdaBuild when out/nda is current
 ```
 
-Outputs in `build/out/package/`: `Spaarke Legal Accelerator - Individual base v0.1.zip` (extract into
-OneDrive `Documents/`: `Cowork/Skills/...` and `Cowork/Playbooks/...`) and `Spaarke test documents v0.1.zip`.
+Outputs in `build/out/package/`: `Spaarke Legal Accelerator - Individual base v<version>.zip` (extract into
+OneDrive `Documents/`: `Cowork/Skills/...` and `Cowork/Playbooks/...`) and `Spaarke test documents v<version>.zip`.
+`<version>` is the `accelerator.yaml` version (for example `1.0.0-rc.1`), the same one every skill shows; the
+NDA and Legal Hold accelerators must have the same version or the package build fails.
 Gates: unique file names under `Cowork/Playbooks/`, paths of at most 200 characters, a custom
 instruction of at most 1,500 characters, no answer-key material. The test documents come from the
 POC kit (`--kit`, default `projects/spaarke-legal-ai-accelerator-r1/notes/poc-e2e`).
@@ -87,3 +88,18 @@ POC kit (`--kit`, default `projects/spaarke-legal-ai-accelerator-r1/notes/poc-e2
 Engines: stdlib + `lxml`; no network, no secrets, no LLM calls; JSON in/out; `--help`; exit codes
 documented in each file; never `xml.etree` for writing. Each skill carries its own copy of the
 engines it needs and stays within 20 files / 10 MB (gated). Test fixtures never ship.
+
+Release gates (build/gates.py, tests in build/tests):
+- **One version.** `practices/<p>/accelerator.yaml` `version` is the only hand-written version. The build writes it into each
+  built skill (`metadata.version`, the `{{version}}` token in skill text, the `review_visuals.py` footer constant) and the
+  `version-stamp` rule fails on any other value, including a skill naming itself `<skill> v<other>`. The agent recipe
+  instructions take the token too, and the package's number (`build_package.py` `VERSION`, zip names, Read me) is read
+  from accelerator.yaml. The Teams manifest takes numbers only: `1.0.0-rc.N` becomes `0.99.N`, `1.0.0` stays `1.0.0`.
+- **Status.** `status` is one of `mvp-test`, `release-candidate`, `release`; anything else fails the build.
+- **Model language.** Each shipped playbook (a `playbooks:` entry not marked `sample: true`, and the package's library
+  playbooks) must give every non-retired topic model language, or say `Model language: n/a` on purpose. With
+  `status: release` in accelerator.yaml a gap fails the build; with the other statuses it prints a WARNING with the topic ids.
+- **Verbatim wording.** `playbook_parse.py <playbook> --topics ... --check-plan edit-plan.json` fails (exit 4) when a whole
+  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language leaves that
+  wording out (design rule 5.7-14). Party role names adapted to the agreement's defined terms are `warnings`; a whole
+  clause with no or an unknown topic is `unchecked`; with `--profile`, house-position topics are `skipped`.
