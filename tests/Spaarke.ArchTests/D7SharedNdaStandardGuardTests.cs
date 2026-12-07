@@ -44,12 +44,8 @@ public sealed class D7SharedNdaStandardGuardTests
     /// </summary>
     internal static readonly string[] KnownDrift =
     {
-        // accelerator skills ship baseline-mutual.md (v0.1.0) while the BFF pins Mutual v1.2. Fixed by accelerator PR #3839, which
-        // ships the v1.2 file as the skills' baseline copy and deletes baseline-mutual.md: delete these four lines there.
-        "practices/nda/positions/baseline-mutual.md: version 0.1.0, BFF pin 1.2",
-        "practices/nda/positions/baseline-mutual.md: topic nda.compelled-disclosure differs from the BFF pin",
-        "practices/nda/positions/baseline-mutual.md: topic nda.reverse-engineering differs from the BFF pin",
-        "practices/nda/positions/baseline-mutual.md: topic nda.term differs from the BFF pin",
+        // Empty. The drift found on 2026-12-06 (the skills' baseline-mutual.md 0.1.0 against the pin v1.2, three topics) was fixed by
+        // accelerator PR #3839, which ships the v1.2 file as the skills' baseline. Add a line here only with a shared-change notice.
     };
 
     private static readonly Regex PositionsPath = new(
