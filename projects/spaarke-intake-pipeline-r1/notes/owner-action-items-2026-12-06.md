@@ -31,7 +31,8 @@ Work through these in order. Tell the intake session when you finish each one (w
 ## C. Open product decisions
 
 - [ ] **C1. Copilot-door default** for "send email updates" (currently off).
-- [ ] **C2. Accelerator fallback rule** for the agreement edit plan, plus an evals re-run (raised by acclerator-r1).
+- [ ] **C2. Accelerator fallback rule** for the agreement edit plan, plus an evals re-run (raised by acclerator-r1). Rule (#3536): a clause already at the playbook's Fallback gets no edit unless the approach is Aggressive; the server prompt still edits towards Preferred. Also decide whether **house positions** (accelerator #3694, a per-customer positions store) are r2 scope (recommended). consolidation-r1 tracks both as D7-4 gaps.
+- [ ] **C6. Relay the NDA v1.3 notice to specialist-legal-agents-r1.** Its session held our message undelivered (different permission mode), and consolidation-r1 lists it as an owner who must reply before #3857 merges. The notice: the pinned standard moves to v1.3; review_basis becomes `playbook: null, version "1.3", source "spaarke-baseline"`; provenance reads "Spaarke baseline positions (not tailored) v1.3"; `sprk_sourcestandard` becomes "Spaarke NDA – Mutual v1.3"; the plan and replan prompts gain the model-language, n/a, no-disclaimer and If-missing rules.
 - [ ] **C3. Staging retention on customer stamps** (7-day TTL today; confirm or change).
 - [ ] **C4. Threaded-reply test send (task 006):** an address for one live test of the threaded reply from the shared legal mailbox.
 
