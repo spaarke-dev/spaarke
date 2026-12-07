@@ -1,16 +1,18 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-07 (four fix PRs merged)
+> **Last Updated**: 2026-12-07 ~14:25Z (fixes live on dev; A13, A16 done)
 > **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
-## In flight: A13 dev deploy of the merged fixes
-All four merged 2026-12-07 (owner "Merge all four"): #3817 (#3232) d15b24b956, #3825 (#3615/#3178) 8294e19c91, #3830 (sampler, #2158/#3801) 5fc85c5043, #3840 (log-level defaults, #3801) 7682f6e8e0. Master 7682f6e8e0 verified in `C:/wtr2base`: build 0 warnings, fix tests 151/151, ArchTests 3083/3083. Deploy request sent to uac-r2; it needs the owner's go for the SHA in uac-r2's session.
+## State: nothing in flight
+- **Merged 2026-12-07 and live on dev** in candidate 65 (b841ac0897, 05:36:57Z, GATE PASS): #3817 (#3232), #3825 (#3615/#3178), #3830 (sampler, #2158/#3801), #3840 (log defaults, #3801).
+- **Verified on dev:** every request kept (rate 100); dependencies 967 → 82 per minute (1% background); `Azure.Identity` and HttpClient Information lines 1,770/min → 0; traces 2,898 → 1,352 per minute. `notes/deploy-dev-049.md`.
+- **Stopgap A removed:** dev `OTEL_TRACES_SAMPLER*` removed 14:15:51Z (owner go); restart clean, jobs ticking.
 
-Next, once it is live and the gate passes:
-1. Check in App Insights: `traces | where message startswith "Trace sampling"` shows RequestFirst; MCP requests 100% recorded; Azure.Identity Information lines gone; daily volume falls.
-2. Remove dev `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` (now inert); one restart, BEFORE/AFTER notices to uac-r2 and specialist-legal-agents-r1.
-3. Clean up worktrees C:/wt3615, C:/wt3232, C:/wt2158, C:/wtlog, C:/wtr2base with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+Next:
+1. In about a day, confirm the daily ingestion drop (`Usage` by day) and close #3801 if it holds.
+2. Clean up worktrees C:/wt3615, C:/wt3232, C:/wt2158, C:/wtlog, C:/wtr2base with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+3. Remaining owner items: A1 (M365 sign-in in the browser pane), A2 (runbook E1), A11 (run-record retention, #3179), A12.
 
 Dev state: workspace `spe-logs-dev-67e2xz` daily cap 4 GB (set 21:20Z 2026-12-06), retention 90 days. Dev Debug logging app settings stay (owner 2026-12-06: keep unless they hurt performance or outcomes; CPU avg 4.6%). Filed: #3824 (4 ActivitySources never registered), #3833 (Bicep daily cap, provisioning-r1).
 

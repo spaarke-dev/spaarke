@@ -253,3 +253,9 @@ First ~5 minutes after 05:38Z, compared with 04:30–05:30Z:
 The remaining traces are mostly the dev Debug level, kept by owner choice (2026-12-06).
 
 Next: after uac-r2's GATE PASS and its GoLive restart, remove the dev `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` settings (inert under RequestFirst), with BEFORE/AFTER notices.
+
+## Stopgap A removed, 2026-12-07 (owner go "Yes, remove them")
+- Removed `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` from spaarke-bff-dev at 14:15:51Z. Setting names went from 244 to 242; only those two differ.
+- After the restart: the sampler startup line `mode=RequestFirst requestRatio=1 backgroundRatio=0.01` at 14:16:27Z; `/healthz` 200 at 14:17:02Z.
+- First job ticks: record-repair-pass `success=True` at 14:20:06Z. Assigned-access-reconciliation shows the same counts as before the restart (#3391 fail-closed, known).
+- BEFORE/AFTER notices went to uac-r2 and specialist-legal-agents-r1.
