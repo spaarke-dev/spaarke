@@ -655,6 +655,61 @@ public sealed class AccessBatchReadTests
         batch.ReasonCode.Should().Be(expectedCode);
     }
 
+    // Mutation alert #1821: every batch scenario above runs with a narrowing that shows every document, so the batch
+    // path's early return on a root deny (InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync) could be dropped,
+    // inverted or forced without any of them failing. These three tell "root deny", "hidden by the narrowing" and "no
+    // documents" apart on the batch path.
+
+    [Fact]
+    public async Task Narrowing_RootGrantsAllowEveryDocument_ButTheNarrowingHidesOne_TheBatchAnswerIsTheHiddenDenial()
+    {
+        var ids = Documents.Take(3).Select(Guid.Parse).ToList();
+        var source = new ScriptedSource();
+        var narrowing = new HidingNarrowing(hidden: ids[1]);
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(source), Oid, ids, "read", CallerToken, "test", null, CancellationToken.None);
+
+        result.IsAllowed.Should().BeFalse("a document the narrowing hides is never served, whatever the root grants say");
+        result.ReasonCode.Should().Be(InternalPlaneDocumentNarrowing.HiddenReasonCode);
+        result.RuleName.Should().Be(InternalPlaneDocumentNarrowing.HiddenRuleName);
+        source.BatchCalls.Should().Be(1, "the root grants are read as one batch");
+        narrowing.Calls.Should().Be(1, "an allowed batch goes on to the narrowing");
+    }
+
+    [Fact]
+    public async Task Narrowing_ARootDenyOnTheBatchPath_IsAnsweredAsIs_WithoutAskingTheNarrowing()
+    {
+        var ids = Documents.Take(3).Select(Guid.Parse).ToList();
+        var source = new ScriptedSource();
+        source.Rights[Documents[1]] = AccessRights.None;
+        // This narrowing would hide the very document the root grants deny: had it been asked, the answer would be its
+        // hidden denial instead of the root deny.
+        var narrowing = new HidingNarrowing(hidden: ids[1]);
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(source), Oid, ids, "read", CallerToken, "test", null, CancellationToken.None);
+
+        result.IsAllowed.Should().BeFalse();
+        result.ReasonCode.Should().Be($"deny:{Documents[1]}", "the first root deny is the answer, unchanged");
+        narrowing.Calls.Should().Be(0, "a request the root grants deny never reads the narrowing");
+    }
+
+    [Fact]
+    public async Task Narrowing_NoDocumentsOnTheBatchPath_IsAllowed_WithoutAskingTheNarrowing()
+    {
+        var narrowing = new HidingNarrowing(hidden: Guid.Parse(Documents[0]));
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(new ScriptedSource()), Oid, Array.Empty<Guid>(), "read", CallerToken, "test", null,
+            CancellationToken.None);
+
+        result.Should().NotBeNull("an empty list is answered, never left without an answer");
+        result.IsAllowed.Should().BeTrue();
+        result.ReasonCode.Should().Be("sdap.access.allow.no_documents");
+        narrowing.Calls.Should().Be(0);
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
     // SemanticSearchAuthorizationFilter — the scope=documentIds pre-check, end to end over the production stack
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -753,6 +808,32 @@ public sealed class AccessBatchReadTests
         services.AddSingleton<InternalRouteDocumentNarrowing>((ids, _) => Task.FromResult(
             DocumentNarrowingResult.NotNarrowed(ids.Select(id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty)))));
         return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    /// <summary>
+    /// A narrowing that hides one document and shows every other id it is asked about, counting its calls. The request's
+    /// caller cannot be classified (no resolver), so the narrowing applies (fail closed), as in
+    /// <see cref="RequestShowingEveryDocument"/>.
+    /// </summary>
+    private sealed class HidingNarrowing(Guid hidden)
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public HttpContext Request()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<InternalRouteDocumentNarrowing>((ids, _) =>
+            {
+                Interlocked.Increment(ref _calls);
+                var decided = ids.Distinct().ToDictionary(
+                    id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty),
+                    id => id == hidden ? DocumentNarrowingReason.OwnRestricted : DocumentNarrowingReason.Visible);
+                return Task.FromResult(new DocumentNarrowingResult(decided, faulted: false));
+            });
+            return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+        }
     }
 
     /// <summary>Allows a document whose snapshot has Read and denies one without; the reason names the document.</summary>
