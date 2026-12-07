@@ -1,6 +1,8 @@
 # Messaging Communication App R4 — Message Attachments (design)
 
-> **Status**: design draft, 2026-12-07. The owner's decisions in §9 are pending; next step is `/design-to-spec`.
+> **Status**: design draft, 2026-12-07. Owner round 1 answered (§9): Q1–Q3 decided; Q4 (ACS Chat retirement) asked for
+> an explanation and to be handled in this project, so §12 adds a transport workstream and one follow-up decision (Q5).
+> Next step: Q5, then `/design-to-spec`.
 > **Requested by**: the owner, 2026-12-07 (referred here by unified-access-control-r2 as out of its scope).
 > **Predecessors**: `projects/messaging-communication-app-r1`–`r3`. r3 task 042 built email attach-on-compose and the
 > attachment chips this project reuses.
@@ -43,13 +45,17 @@ shared `ConversationView`. A user cannot attach a file to one, and a recipient c
 
 ### In scope
 
-1. **Attach on compose** in `ConversationComposeBar`: an attach button, the shared file gate, chips with remove, upload through a
-   host-supplied `onUploadAttachment` (same contract as the email composer's `onUploadLocalAttachment`), send with
-   `attachmentDocumentIds`. Up to 5 files per message (CHAT-ATTACHMENT-POLICY). An attachment-only message is allowed.
+1. **Attach on compose** in `ConversationComposeBar`, following the email pattern (owner Q2): **files from the computer
+   and/or existing Spaarke documents**, through the email composer's attachment pieces (`AttachmentList` and its sources:
+   local, SPE / related documents, the document wizard), not a second picker. Local files upload through a host-supplied
+   `onUploadAttachment` (same contract as the email composer's `onUploadLocalAttachment`); documents are referenced by id.
+   Send with `attachmentDocumentIds`. Up to 5 files per message. An attachment-only message is allowed.
 2. **BFF Message send honours attachments** (#3881), §4.2.
 3. **Open on receipt**: each of the three hosts wires `onOpenAttachment` to `useAttachmentPreview`, so an attachment opens in
    the shared preview dialog with open-in-desktop and download.
-4. **Tests**: send-path seam tests, access tests (§6), composer and host tests.
+4. **Wider file types for communications** (owner Q3), §4.5: images, xlsx and pptx for messages and email together.
+5. **ACS Chat retirement** (owner Q4): the transport assessment and the decided transport work, §12.
+6. **Tests**: send-path seam tests, access tests (§6), composer and host tests, policy-gate tests.
 
 ### Out of scope
 
@@ -60,7 +66,7 @@ shared `ConversationView`. A user cannot attach a file to one, and a recipient c
 - **Inbound chat files**: ACS-only threads carry no files (§4.1), so there is nothing to materialize on the inbound path.
   The ACS Event Grid path is unchanged.
 - ACS transport changes beyond the message text (§4.1), the live channel, Teams interop (messages-enhancements-r1 MR-3/MR-4).
-- Widening the MIME allow-list, unless the owner chooses it (§9 Q3).
+- Widening the SprkChat (AI chat) allow-list: its gate feeds text extraction for the model and is unchanged (§4.5).
 
 ## 4. Design
 
@@ -114,20 +120,42 @@ A materialize failure never fails the already-sent message (NFR-02 of r1) and is
 
 ### 4.3 Copy, then discard the temporary upload
 
-The materializer writes a **new** `sprk_document` in the message's record-aware container, owned as content of the message.
-The source is the sender's temporary record-less upload. After the send reports a file as attached, the composer calls that
-upload's `discard` (the existing `uploadDiscard.ts` path), so no orphan copy stays in the sender's container. A file reported
-"not attached" is kept. The email composer keeps its uploads after a send; this project does not change email.
+The materializer writes a **new** `sprk_document` in the message's record-aware container, owned as content of the message,
+for both kinds of source:
+- **a local file**: the source is the sender's temporary record-less upload. After the send reports it attached, the composer
+  calls that upload's `discard` (the existing `uploadDiscard.ts` path), so no orphan copy stays in the sender's container.
+  A file reported "not attached" is kept. (The email composer keeps its uploads after a send; this project does not change email.)
+- **an existing Spaarke document**: the source is never touched or moved; the message gets its own copy, as an email's
+  archive gets its own copy (`ArchiveOutboundAttachmentsAsync`). The secure-source rule in §6 decides whether the copy is allowed.
+
+### 4.5 File types for communications (owner Q3: widen now)
+
+`docs/standards/CHAT-ATTACHMENT-POLICY.md` was written for SprkChat, where every file is text-extracted for the model; email
+compose (r3 task 042) and the materializer borrowed its 4-type list, and task 042 flagged that as too narrow for email. The
+amendment gives the policy two named allow-lists, each the single source of truth for its own gates:
+
+| Allow-list | Gates | Types |
+|---|---|---|
+| SprkChat (unchanged) | `useChatFileAttachment.ts`, `ChatEndpoints.AllowedAttachmentContentTypes` | txt, md, pdf, docx |
+| Communication attachments (new, widened) | `validateLocalAttachmentFile` (email and message compose), `MessageAttachmentMaterializer.AllowedContentTypes`, the message pre-flight | txt, md, pdf, docx **+ png, jpeg, gif, xlsx, pptx** |
+
+The 25 MB per-file cap and 5 files per message stay. One shared constant per side (client: the reducer's list; server: the
+materializer's list, which the pre-flight reads) so the gates cannot drift; a test pins client and server lists equal. The
+materializer's list is the one constant this project changes inside that class (agreed with word-add-in-r1 before the edit,
+§5). The SprkChat owners are told before the policy doc changes (shared-file rule), though their list does not move.
 
 ### 4.4 Client
 
-- `ConversationComposeBar`: attach button (Fluent v9), hidden when the host passes no `onUploadAttachment` (ADR-012: the
-  component stays host-agnostic; a host without upload support shows no button). Each pick runs `validateLocalAttachmentFile`,
-  uploads on pick (as the email composer does), shows a chip with progress and remove. Send is enabled when there is text or
-  at least one uploaded file. While any upload is in flight, Send waits.
+- `ConversationComposeBar`: an attach menu (Fluent v9) offering "From this computer" and "Spaarke document", built on the email
+  composer's `AttachmentList` and its document sources rather than a copy of them. If `AttachmentList` is too tied to the email
+  reducer to host in the compact bar, its state and picker are lifted into a shared hook both composers use (an extension,
+  decided in the client task; never a fork). Each local pick runs `validateLocalAttachmentFile`, uploads on pick, and shows a
+  chip with progress and remove. Send is enabled when there is text or at least one ready attachment; while an upload is in
+  flight, Send waits. A source the host does not supply is not offered (ADR-012: the component stays host-agnostic).
 - Hosts (`CommunicationsWorkspaceWidget`, PCF `CommunicationConversationPanel` `ConversationModal`, `sprk_communicationconversationpage`):
-  pass `onUploadAttachment` (the same factory the email composer uses in that host) and `onOpenAttachment` (via
-  `useAttachmentPreview`). The PCF deep-imports `RichFilePreviewDialog`, as the email path already does in PCFs.
+  pass the upload and document-picker handlers (the same factories the email composer uses in that host) and
+  `onOpenAttachment` (via `useAttachmentPreview`). The PCF deep-imports `RichFilePreviewDialog`, as the email path already
+  does in PCFs.
 - External SPA: no change.
 
 ## 5. Filing (#3880): agreed split with spaarkeai-word-add-in-r1 (2026-12-07)
@@ -165,9 +193,13 @@ Rules agreed:
     read, and the document itself is owned like the message.
 - **Contacts** see no attachments (read projection unchanged) and cannot post them (refusal unchanged).
 - **No file data in ACS**: no ids, URLs or SAS links in ACS metadata (§4.1).
-- **Secure source**: "a copy is as protected as its source" (2026-10-06) holds because v1 copies only the sender's own
-  temporary upload, whose container is the sender's business-unit container. If the owner adds "attach an existing
-  Spaarke document" (§9 Q2), copying a document out of a secure record's container into a less protected thread is refused.
+- **Secure source** ("a copy is as protected as its source", 2026-10-06): attaching an existing document copies it to every
+  reader of the message, so the pre-flight refuses, with one neutral message, when
+  - the source is in a secure record's container and the message's destination container (the materializer's record-aware
+    decision) is a different one; or
+  - the source is Restricted, or sits under a Restricted parent, and any message participant is flagged external.
+  A local upload is the sender's own and always passes. This rule is new access logic: unified-access-control-r2 signs off its
+  wording in the spec and reviews its tests.
 
 Tests (must-fire and must-not-fire): recipient opens; non-participant of a Direct thread is denied; a record-thread reader
 who is not a participant can open (record visibility); an unreadable document id refuses the send before ACS; the copy lands in the
@@ -212,12 +244,20 @@ ADR-046 (ACS channel): unchanged; the retirement is a separate platform question
 
 ## 9. Open decisions for the owner (one batched round)
 
+**Round 1 (owner, 2026-12-07)**
+
+| # | Decision | Owner's answer |
+|---|---|---|
+| Q1 | Where this work lives | **New project `messaging-communication-app-r4`.** r3 closes through its own 090; messages-enhancements-r1 gets a cross-reference |
+| Q2 | What can be attached | **Files and/or existing documents, the same pattern as email**, reusing what email already built (§3 item 1, §4.3, §6 secure source) |
+| Q3 | File types | **Widen now**, for messages and email together (§4.5) |
+| Q4 | ACS Chat retirement | **Explain it, and address it in this project** ("did we build to outdated technology?"). Answer and workstream: §12 |
+
+**Round 2 (pending)**
+
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| Q1 | Where this work lives | (a) new project `messaging-communication-app-r4`; (b) follow-up tasks inside `messaging-communication-app-r3` (no live session; its 050 deploy and 090 wrap-up are open); (c) fold into `messages-enhancements-r1` (idea stage, Teams + deferred backlog) | (a): a narrow project that can ship on its own; r3 closes through its own 090; messages-enhancements-r1 gets a cross-reference |
-| Q2 | What can be attached in v1 | (a) files from the computer only; (b) also existing Spaarke documents from the record | (a): matches the request and keeps the secure-source copy rule simple; (b) later |
-| Q3 | File types | (a) the current policy: txt, md, pdf, docx; (b) widen for messages and email together (images, xlsx, pptx) by amending CHAT-ATTACHMENT-POLICY | (a) for v1: one gate shared with email and the materializer; widening is a separate policy change that also touches email |
-| Q4 | ACS Chat retirement (2028-09-30; onboarding limited since 2026-10-23) | (a) build attachments as designed, with Dataverse as the only record, and file an issue for an ADR-046 transport review (new-customer provisioning may be blocked); (b) pause messaging work until the transport is decided | (a): the design keeps nothing in ACS that a transport change would lose |
+| Q5 | Transport direction after ACS Chat (§12.4) | (a) assess, then replace ACS with a Spaarke-native message channel in this project; (b) assess only, decide the transport later; (c) move to Microsoft Graph / Teams chat | (a), confirmed by the task-001 assessment before any ACS code is removed |
 
 Decided in this design without an owner question (say if any should change):
 - The ACS message carries no file reference; it gets a fallback text line (§4.1).
@@ -229,7 +269,6 @@ Decided in this design without an owner question (say if any should change):
 
 - **External contacts** and message attachments (posting from the SPA, seeing internal attachments). Contacts get documents
   only through the BFF broker; any change needs unified-access-control-r2's review and an owner decision.
-- Attaching existing Spaarke documents (Q2 b).
 - A metadata reference in ACS, if a live client ever reads messages from ACS directly.
 
 ## 11. Delivery
@@ -241,3 +280,65 @@ Decided in this design without an owner question (say if any should change):
 - **Rough tasks**: characterize the Message send and the email attachment read (tests first); extract the shared check-and-read;
   BFF pre-flight + materialize + defined outcomes (#3881); composer attach UI; host wiring (upload + open) × 3; access tests;
   deploy request to uac-r2 + UAT; wrap-up.
+
+## 12. ACS Chat retirement and the message transport (owner Q4)
+
+### 12.1 Did we build on outdated technology?
+
+No, not when it was chosen; but nobody noticed the change for ten weeks.
+
+| Date | Event |
+|---|---|
+| 2026-07-16 | messaging-communication-app-r1 researched ACS and accepted ADR-046 (ACS Chat as transport). ACS Chat was current and had no retirement notice |
+| 2026-09-23 | Microsoft announced ACS Chat's retirement (with Teams-interop chat and the UI Library) |
+| 2026-10-23 | Microsoft began limiting new ACS onboarding |
+| 2026-12-07 | Found by this project's research. Nothing in the repo recorded it before today |
+| 2028-09-30 | ACS Chat stops working |
+
+Source: Microsoft Learn, "ACS retirement and breaking changes guide" (updated 2026-11-20), confirmed twice on 2026-12-07.
+Microsoft's suggested replacement is the Graph chat API, which needs Teams licences and Entra identities and is "not a
+drop-in replacement". The gap to close is monitoring: a platform watch for the Microsoft services ADRs depend on is
+recommended as a separate follow-up (not this project).
+
+### 12.2 What ACS does for Spaarke today
+
+ADR-046 made ACS a **transport, not the record**, and R1–R3 never built a live client:
+- Dataverse `sprk_communication` is the only record of a message; every surface reads Dataverse through the BFF.
+- No browser holds an ACS token or SDK. The BFF creates ACS identities, mints tokens server-side, posts each internal message
+  to an ACS thread, and then ingests ACS's echo of its own message (Event Grid → Service Bus job → `MessagingIngestor`) only to
+  dedupe it.
+- New-message awareness comes from the notification spine (badge and toast), not from ACS.
+- External contacts' posts (`ExternalMessageEndpoints`) already write messages without ACS.
+- What ACS was chosen for, the **live channel** (real-time append, typing, read receipts), was deferred and never built; its UI
+  Library is retiring too.
+
+So no user-visible feature depends on ACS today. Footprint: 38 BFF source files (`Services/Communication/Acs/**`, the
+messaging sender and ingestor, Event Grid ingress, membership reconcile, identity mapping, provisioning), 55 test files,
+two packages (`Azure.Communication.Identity` 1.3.1, `Azure.Communication.Chat` 1.4.0), and the per-customer Bicep module
+`infrastructure/bicep/modules/acs-communication.bicep` (`customer.json`).
+
+### 12.3 Exposure
+
+- **Existing environments** keep working until 2028-09-30.
+- **New customers, now**: provisioning creates an ACS resource per customer; with onboarding limited, a new customer's
+  deployment may fail or be refused at that step. customer-provisioning-orchestration-r1 is told.
+- Attachments are not exposed: by §4.1 nothing about a file is stored in ACS.
+
+### 12.4 Options (owner Q5)
+
+| Option | What it means | For | Against |
+|---|---|---|---|
+| **(a) Spaarke-native channel** (recommended) | A message is sent by persisting it, behind the existing ADR-045 channel seam; no external transport. Remove ACS: packages, identities, tokens, Event Grid ingress, echo dedupe, membership reconcile, Bicep module. ADR-046 is amended or superseded (Path B) | No licences; contacts included; matches how external posts already work; smaller BFF and provisioning; nothing user-visible is lost | A future live channel (typing, read receipts) would use Azure Web PubSub/SignalR or the spine rather than ACS |
+| (b) Assess only | This project writes the assessment and ADR proposal; the transport change is a later project | Smaller r4 | New-customer provisioning risk stays open |
+| (c) Graph / Teams chat | Messages become Teams chats | Native Teams presence | Teams licence per user; Entra-only (no contacts); conflicts with ADR-046's "no native Teams chat" and record ownership; Teams belongs to messages-enhancements-r1 MR-3 as a surface |
+
+### 12.5 Workstream in this project (if Q5 = a)
+
+1. **Assessment task first**: confirm the inventory above, list every ACS dependency (including data columns such as
+   `sprk_acsmessageid` / `sprk_acsthreadid` that stay as history), what each removal breaks, and the order. The owner confirms
+   before any ACS code is removed.
+2. **ADR**: amend ADR-046 (Path B), concise + full, merged before the code.
+3. **Native sender**: the Message channel sender persists without ACS; the echo-dedupe and ingest path retire.
+4. **Removal**: ACS services, packages, Event Grid endpoint and job, config, tests (moved per the test-diet rules), the Bicep
+   module (with customer-provisioning-orchestration-r1), and the dev ACS resource (owner's go; deleted, not archived).
+5. Attachments (§3–§6) do not wait for this: they never touch ACS beyond the message text.
