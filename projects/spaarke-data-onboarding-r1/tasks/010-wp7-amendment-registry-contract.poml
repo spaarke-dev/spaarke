@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>WP-7 amendment and invariant registry contract</title>
+    <phase>1 Platform foundation</phase>
+    <gate>owner + write-path owners agree</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>ADR amendment text and a contract note with explicit ADR constraints; no code. Touches `.claude/` and binding architecture text.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>ADR-amendment work (root CLAUDE.md §6.5 Path B) that sets the shape every write-path owner and the rules engine must implement in task 015; needs judgment on which owners can be pure and what stays reconcile-only.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>none</deps>
+    <tags>dataverse</tags>
+    <estimated-effort>3-4 hours plus agreement rounds</estimated-effort>
+  </metadata>
+
+  <prompt>Draft the ADR-002 WP-7 amendment (T1, Path B, owner-approved D-ON-14) in the write-path architecture doc and in both ADR-002 files, and write `notes/invariant-registry-contract.md` defining the code registry's shape: pure row-level checks, an explicit request-context parameter, and the reconcile-only list. Get the wording agreed with `field-mapping-server-write-path-r1` and the rules engine (D-DK-22) before it merges.</prompt>
+  <role>SPAARKE architect. Expert in ADR-002 and the Dataverse write-path architecture (WP-1 to WP-8, the invariant table in §5), the BFF's invariant owners, and writing binding rules for literal executors.</role>
+  <goal>A proposed amendment in `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md` §7, `docs/adr/ADR-002-no-heavy-plugins.md` (rule text and Amendment History) and `.claude/adr/ADR-002-thin-plugins.md`, plus every other place that restates WP-7 or a rule the amendment changes; a registry contract note task 015 can implement literally; and a recorded agreement (or open objections) from both coordinating projects and the owner.</goal>
+
+  <context>
+    <background>Spec FR-15 and "ADR Tensions" row 1 (Path B; "the amendment merges before or with the dependent code"); design §7.2–§7.4 (Option A extract pure checks + Option B reconcile as verify) and §15 T1; project CLAUDE.md §2 ADR tensions and §4 coordination (T1 extraction sequenced after field-mapping-server-write-path-r1's `RecordCreationService` work; agree the registry shape with it and the rules engine first). WP-7 today: "Bulk import via BFF batch path or raw load + server-side reconciliation pass". The amendment also bears on WP-1 (owner = "a server-side component in the BFF write path") and WP-3 (tables with a registered invariant are written "via BFF endpoints", including sanctioned import): the job writes directly through `Spaarke.Dataverse`, so both need an explicit, narrow sanction rather than an implied exception. Note the naming clash: the architecture doc's §5 "Invariant registry" is the documentation table of invariants (I-1 …); the code registry in `Spaarke.Dataverse` is a different thing and the text must keep them apart.</background>
+    <relevant-files>
+      <file role="modify">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md (§7 WP-7 text; a §5 note linking doc rows to code-registry entries; header Last Reviewed)</file>
+      <file role="modify">docs/adr/ADR-002-no-heavy-plugins.md (WP-7 row ~:78; WP-1 ~:72 and WP-3 ~:74 only if the amendment changes them; Amendment History ~:194)</file>
+      <file role="modify">.claude/adr/ADR-002-thin-plugins.md (WP-7 line ~:29; WP-1/WP-3 lines only if changed)</file>
+      <file role="modify">.claude/constraints/plugins.md (~:39, only if its WP-7 line no longer matches)</file>
+      <file role="modify">.claude/skills/code-review/references/technology-checks.md (~:59 WP-7 check line)</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs, RecordTableRules.cs (owner and per-table rules today)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs (derive + check; reconcile job counterpart)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs (already pure, `internal static`)</file>
+      <file role="canonical-reference">docs/adr/ADR-002-no-heavy-plugins.md Amendment History (the 2026-10-03 WP-1 amendment is the format to copy)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No task dependency. External: agreement from field-mapping-server-write-path-r1 (projects/field-mapping-server-write-path-r1/) and spaarke-rules-engine-r1 (C:\code_files\spaarke-wt-spaarke-rules-engine-r1, D-DK-22). Task 015 implements this contract and cannot merge before this amendment.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: the amendment text. It sanctions exactly one new path: a validate-then-bulk-write entry point in `Spaarke.Dataverse` that runs the owners' extracted checks from the code registry for every row before sending, followed by a check-only reconcile run in verify where a correction fails the batch. It keeps: no plugins, one owner per invariant, no bypass parameters by default, never per-row synchronous logic in Dataverse. It does not admit flows, dataflows or ADF as product loaders (design T7).</constraint>
+    <constraint source="project">Scope: `notes/invariant-registry-contract.md`. Defines: the check signature (a row's attribute values plus an explicit request-context parameter, returning accept or reject with a stable code and the column; no I/O except reads from a supplied reference snapshot); how derivations (fill-only values such as ancestor stamps and create-time mappings) differ from checks; the request-context fields (caller identity; for migrated rows the migration identity plus the batch approver, D-ON-08; operation create or update; batch id); registration per table logical name; the parity-test obligation (single and bulk paths accept and reject the same rows, FR-15); and the reconcile-only list with, per owner, why it cannot be pure and which reconcile job covers it.</constraint>
+    <constraint source="project">Scope: owner coverage. The contract lists every invariant owner for the 8 R1 tables (task 012's list) found in `RecordTableRules.cs`, `CoreAncestorResolver.cs`, `CreateTimeFieldMapping.cs`, the write-path doc §5 / §5.2 rows, `RecordOwnershipResolver` and `RecordContainerResolver`, each classified extractable or reconcile-only with file:line evidence. IP tables are listed as "after spaarke-ip-module-r1 (task 070)".</constraint>
+    <constraint source="project">Scope: status and merge. All doc edits are marked "Proposed (T1, D-ON-14) — pending agreement" until both coordinating projects and the owner agree; the Amendment History row is dated on agreement. This task does not merge to master on its own; the PR carrying it is the PR of task 015 or earlier, never later (spec ADR Tensions: "before or with").</constraint>
+    <constraint source="project">Scope: coordination. Questions to the other projects go through the main session and are recorded verbatim with dates in the contract note's "Agreement" section; this task does not edit the other projects' files or their worktrees.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/adr/ADR-002-no-heavy-plugins.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md (the job must not reference Sprk.Bff.Api; shared logic in src/server/shared)</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md (reconcile jobs, check-only scoping)</file>
+      <file>.claude/skills/adr-check/SKILL.md (Path B enforcement points)</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>projects/field-mapping-server-write-path-r1/spec.md</file>
+      <file>projects/field-mapping-server-write-path-r1/current-task.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§7.2–§7.4, §15)</file>
+    </files>
+    <patterns>
+      <pattern name="ADR amendment, concise + full" location="docs/adr/ADR-002-no-heavy-plugins.md">Rule row changed in place; dated row in Amendment History; the concise `.claude/adr` copy restates the rule in one line.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read the write-path doc (§1, §4.1, §5, §5.2, §7), both ADR-002 files and field-mapping-server-write-path-r1's current state; list the owners for the 8 R1 tables with file:line evidence.</step>
+    <step order="2">Write `notes/invariant-registry-contract.md` (constraints 2 and 3), with an "Agreement" section listing the questions for each coordinating project.</step>
+    <step order="3">Draft the amendment text in the write-path doc §7 and, where the amendment changes them, the WP-1 and WP-3 wording; add the §5 note separating the doc table from the code registry. Mark everything Proposed.</step>
+    <step order="4">Apply the same wording to `docs/adr/ADR-002-no-heavy-plugins.md` (rule rows and a pending Amendment History row) and `.claude/adr/ADR-002-thin-plugins.md`; grep `.claude/` and `docs/` for "WP-7" and update every restatement (at least `.claude/skills/code-review/references/technology-checks.md`; `.claude/constraints/plugins.md` only if it no longer matches).</step>
+    <step order="5">Output the 🔔 ADR Conflict block (root CLAUDE.md §6.5: ADR, quoted rule, conflict, Path B, rationale, impact, alternatives rejected — Options B-only and C from design §7.3) and ask the main session to send the contract and amendment to field-mapping-server-write-path-r1 and the rules engine; record their answers in the contract note.</step>
+    <step order="6">Revise until both projects and the owner agree, or record each open objection; on agreement replace "Proposed" with the dated amendment and date the Amendment History row.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="8">Record any deviation (for example an owner made reconcile-only against the design's assumption) in `projects/spaarke-data-onboarding-r1/notes/decisions.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If field-mapping-server-write-path-r1 or the rules engine objects to the registry shape or the amendment wording and one revision does not resolve it, STOP and escalate to the owner (root CLAUDE.md §6.5): do not mark the amendment accepted.</trigger>
+    <trigger>If an owner for an R1 table can neither be made pure nor covered by an existing reconcile job, STOP and escalate: that invariant would be unenforced on the bulk path (ADR-002 violation).</trigger>
+    <trigger>If the amendment would need to weaken a security invariant (WP-4 inline security, WP-6 fail closed) for migrated rows, STOP: security changes need explicit human sign-off (root CLAUDE.md §6.5).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 2 (invariant registry shared by the single and bulk paths): `RecordCreationService.cs:67`, `CoreAncestorResolver` (CAPABILITY-INDEX row 4), the write-path doc — verdict "extend the write-path owners: extract their pure checks (T1, WP-7 amendment). No registry type exists". The architecture doc §5 table is documentation, not code.</existing>
+    <extension>Yes: the existing WP-7 rule and doc are amended in place and the contract extends the owners rather than adding a second implementation. The only new file is the contract note, because no existing document defines a code-level check signature.</extension>
+    <cost-of-doing-nothing>Task 015 has no agreed shape and cannot merge (spec: the amendment merges before or with it); the bulk writer either skips invariants or copies them, which ADR-002 forbids; the rules engine's docket build (D-DK-22) has no sanctioned path.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="grep">Find every WP-7 restatement in `.claude/` and `docs/`</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</output>
+    <output type="docs">docs/adr/ADR-002-no-heavy-plugins.md, .claude/adr/ADR-002-thin-plugins.md, .claude/skills/code-review/references/technology-checks.md (and .claude/constraints/plugins.md if changed)</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The WP-7 text in the architecture doc, the full ADR and the concise ADR say the same thing: the sanctioned validate-then-bulk-write entry in `Spaarke.Dataverse` running the registry's checks, plus a check-only reconcile in verify; `grep -rn "WP-7" .claude docs` finds no restatement with the old wording.</criterion>
+    <criterion testable="true">WP-1 and WP-3 either still read correctly for the bulk path or carry the same amendment; the doc states explicitly which, with one sentence of reasoning.</criterion>
+    <criterion testable="true">The contract note defines the check signature, the derivation rule, the request-context fields, registration, the parity-test obligation and the reconcile-only list, and classifies every owner for the 8 R1 tables with file:line evidence.</criterion>
+    <criterion testable="true">The contract note's Agreement section records the answers of field-mapping-server-write-path-r1, the rules engine and the owner with dates; the amendment is marked accepted only if all three agreed.</criterion>
+    <criterion testable="true">Negative: the amendment admits no plugin, flow, dataflow or bypass parameter, and no security invariant (WP-4, WP-6) is weakened.</criterion>
+    <criterion testable="true">Negative: no file in another project's folder or worktree and no file under `src/` was changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>No tests (documentation). The code registry and its parity tests are task 015; the `MigrationGuard` ArchTest is task 016. Run this in the main session: sub-agents cannot write `.claude/` (root CLAUDE.md §3).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

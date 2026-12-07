@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="063" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Batch signals and contract test</title>
+    <phase>4 Cutover</phase>
+    <gate>startable after 036</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>A new BFF sender and DI registration, a shared contract linked into two hosts, a job-side sender with a new package, an atomic claim helper in `Spaarke.Dataverse`, and a queue with RBAC in Bicep.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-patterned work with canonical references (`IntakeEngineDispatcher`, the intake envelope and queue Bicep); the contract shape and idempotency rule are fixed below.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>036</deps>
+    <tags>backend, worker, bicep, unit-test, integration-test, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define `ImportBatchLoaded`, `ImportBatchReleased` and `ImportBatchRolledBack` as ADR-004 Job Contract messages carrying ids only (FR-18, design §8.3), with a BFF-side and a job-side sender that send only after the status is in Dataverse, a receive-side atomic claim, the queue in Bicep, and a contract test proving no message carries row data.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Service Bus with managed identity, ADR-004 envelopes and Bicep RBAC.</role>
+  <goal>`src/server/shared/Contracts/ImportBatchSignalContract.cs` (linked into the BFF and the job) defines types, payload, idempotency key, envelope builder and validator; `ImportBatchSignalPublisher` (BFF) and `ServiceBusImportBatchSignalSender` (job) send it; `ImportBatchSignalClaim` gives consumers an atomic claim; the `onboarding-batch-signals` queue and sender roles are in `onboarding-job.bicep`. Callers are wired by 061 and 062.</goal>
+
+  <context>
+    <background>ADR-004 A2: an outside consumer accepts the JSON envelope (no BFF reference) and claims idempotency atomically; `IIdempotencyService` is check-then-set and `MessageId` de-dup is off. Project ADR tension (ADR-004, Path C): atomic conditional write on batch id plus signal type. Emitters: Loaded by the job's verify (061), Released by the BFF (062), Rolled back by the job's rollback (062). Consumer: the rules engine docket build (not built; 071 proves it). 056 adds a crosswalk reference to Loaded. `src/server/shared/Contracts/` has no csproj; files are linked by `Compile Include` (`src/server/shared/CLAUDE.md`). `sprk_processingjob.sprk_idempotencykey` is text 64 (011).</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Contracts/ImportBatchSignalContract.cs (types, queue name, payload record, `IdempotencyKey`, deterministic `jobId`, `BuildEnvelopeJson`, `Validate` with codes, `PayloadFields` allowlist)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj (one `Compile Include` link)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/Signals/ImportBatchSignalPublisher.cs and OnboardingSignalOptions.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs (036)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Signals/ServiceBusImportBatchSignalSender.cs and SignalServiceCollectionExtensions.cs (`AddOnboardingSignals()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj (link; `Azure.Messaging.ServiceBus` 7.20.2, the repo pin) and OnboardingJobModule.cs</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchSignalClaim.cs (`TryClaimAsync(consumer, batchId, signalType)`)</file>
+      <file role="modify">infrastructure/bicep/modules/onboarding-job.bicep (018: queue, queue-scope Data Sender for job and BFF identities), infrastructure/bicep/customer.bicep and customer.json (recompiled)</file>
+      <file role="new">tests/unit/domain/Onboarding/ImportBatchSignalContractTests.cs, ImportBatchSignalPublisherTests.cs, ImportBatchSignalClaimTests.cs; tests/unit/Sprk.Onboarding.Job.Tests/Signals/ServiceBusImportBatchSignalSenderTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/Engine/IntakeEngineDispatcher.cs (`JobSubmissionService.SubmitToNamedQueueAsync`); Services/Jobs/JobContract.cs (field names)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Intake.EngineJob/entrypoint/envelope.py (closed fields, correlation-id pattern, body cap, codes)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/intake-engine-job.bicep (queues at :183, :200; Data Sender at queue scope)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">Batch store; `OnboardingAdminModule`.</dependency>
+      <dependency task="018" status="pending">`onboarding-job.bicep` and the job identity.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004">Scope: the envelope. Exactly the Job Contract fields (`jobId`, `jobType`, `subjectId` = batch id, `correlationId`, `idempotencyKey`, `attempt`, `maxAttempts`, `payload`, `createdAt`). Key `onb-sig:{batchId:N}:{loaded|released|rolledback}` (≤ 64 characters); `jobId` a deterministic GUID from the key.</constraint>
+    <constraint source="project">Scope: the payload (ids only, NFR-07). `contractVersion` (1), `batchId`, `customerId`, `cutoverDate` (date), `signalType`. `Validate` rejects a field outside `PayloadFields`, a string over 64 characters, a correlation id outside `^[A-Za-z0-9._:|-]{1,128}$`, a body over 4 KB, each with a code. Extension rule (056): a new field is one property, one allowlist entry and one rule, must be an id, hash, version or date, and is enumerated by the contract test.</constraint>
+    <constraint source="ADR-017">Scope: both senders. Read the batch first; refuse `ONBOARDING_SIGNAL_STATUS_NOT_WRITTEN` unless its status matches (Verified, Released, Rolled back). A send failure goes to the caller and never changes the status.</constraint>
+    <constraint source="ADR-004">Scope: receive-side claim. `TryClaimAsync` creates one `sprk_processingjob` (job type 8, the batch, key = signal key) with a deterministic primary id from consumer name plus key; a duplicate-id fault returns false. No read-then-write; not `IIdempotencyService`.</constraint>
+    <constraint source="ADR-052">Scope: the job sender. No reference to `Sprk.Bff.Api`; contract linked; Service Bus via the job's managed identity like its other clients.</constraint>
+    <constraint source="ADR-028">Scope: Bicep. Queue-scope Data Sender only, for job and BFF identities; no namespace role, shared key or connection-string output. With `deployOnboardingJob` false the template is unchanged.</constraint>
+    <constraint source="ADR-010">Scope: DI. The publisher is a concrete in `OnboardingAdminModule`; `OnboardingSignalOptions` (`QueueName`) with `ValidateOnStart()`.</constraint>
+    <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (the BFF sends Released because release is a BFF action; the job sends its own stages' signals; one shared contract) and the publish-size delta against a fresh master build (≤ 60 MB). No new BFF package.</constraint>
+    <constraint source="ADR-015">Scope: logs. Batch id, signal type, key and codes only.</constraint>
+    <constraint source="ADR-038">Scope: tests. Pure contract tests; fake `ServiceBusSender`, `JobSubmissionService` and an entity service that faults on a duplicate id; no live Service Bus.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>docs/adr/ADR-004-async-job-contract.md (Amendment A2 §2)</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-18, ADR Tensions)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§8.3)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the canonical references and 036's store; check open PRs on `Sprk.Bff.Api.csproj` and `customer.bicep`.</step>
+    <step order="2">Write the contract and its tests first.</step>
+    <step order="3">Write `ImportBatchSignalClaim` and tests.</step>
+    <step order="4">Write the publisher, options, job sender and tests; link the contract into both projects.</step>
+    <step order="5">Add the queue and roles, wire `customer.bicep`, recompile; `az bicep build` and what-if against the dev stamp with the flag on and off (no deploy).</step>
+    <step order="6">Run the BFF and job builds, tests, ArchTests (incl. `CustomerStampKeylessTemplateTests`) and the size measurement.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record envelope, key format, extension rule and size delta in `notes/063-batch-signals.md` for 056, 061, 062, 071.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The rules engine asks for a topic instead of a queue: STOP and agree the shape before the Bicep; do not create both.</trigger>
+    <trigger>A duplicate create with a fixed primary id does not fail atomically (confirm with the `researcher` agent, or on DEV with owner OK): STOP.</trigger>
+    <trigger>`customer.bicep` has an open PR from another project: STOP and coordinate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 12 (Service Bus contracts: `JobSubmissionService.cs`, `IntakeEngineContract.cs`; "Extend the ADR-004 Job Contract"). CAPABILITY-INDEX row 6 (queue). `IIdempotencyService` is check-then-set, so the claim reuses `sprk_processingjob`.</existing>
+    <extension>Yes for transport and storage (`JobContract`, `JobSubmissionService`, `sprk_processingjob`, the intake queue Bicep). New: one shared contract (both hosts send the same envelope; the job cannot reference the BFF), a sender per host, a claim helper, one queue.</extension>
+    <cost-of-doing-nothing>FR-18 fails: the rules engine has no signal to start the docket build, cannot tell a released or rolled-back batch, and a redelivery could start the build twice.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, tests, size measurement</tool>
+    <tool name="az">`az bicep build`; what-if (read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Contracts/ImportBatchSignalContract.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/Signals/; src/server/services/Sprk.Onboarding.Job/Signals/</output>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchSignalClaim.cs</output>
+    <output type="code">infrastructure/bicep/modules/onboarding-job.bicep, customer.bicep, customer.json</output>
+    <output type="test">the test files listed above</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/063-batch-signals.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">FR-18: for each type, the envelope passes `Validate`, has exactly the Job Contract fields, and the payload has exactly `contractVersion`, `batchId`, `customerId`, `cutoverDate`, `signalType`.</criterion>
+    <criterion testable="true">FR-18 (no row data): the contract test fails when a payload property is not in `PayloadFields`; `Validate` rejects an extra field, a long string, a bad correlation id and a body over 4 KB, each with its code.</criterion>
+    <criterion testable="true">The same signal built twice gives the same `jobId` and key; the key is ≤ 64 characters.</criterion>
+    <criterion testable="true">Negative (status first): both senders refuse with `ONBOARDING_SIGNAL_STATUS_NOT_WRITTEN` and send nothing on a status mismatch; on a match, exactly one message goes to the queue with the batch's correlation id.</criterion>
+    <criterion testable="true">`TryClaimAsync` returns true, then false for the same consumer and key (duplicate-id fault), one create each, no read.</criterion>
+    <criterion testable="true">Authorization (Bicep): flag off → no what-if change; flag on → the queue and exactly two queue-scope Data Sender assignments, no namespace-scope role or key; `CustomerStampKeylessTemplateTests` passes.</criterion>
+    <criterion testable="true">The job's BFF-reference ArchTest stays green; the PR states placement and size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (the allowlist test is itself the guard). No caller is wired here: 061 sends Loaded, 062 Released and RolledBack; 056 extends the payload; 071 proves the consumer. TTL and DLQ settings copy the intake request queue.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

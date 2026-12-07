@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Code-list translation and load order</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after 032</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (code-list translator, unmapped-value check, load-order planner) and tests in the job project.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Two well-specified components with a complete contract (FR-07, FR-08) against the 030 descriptor and 032 definition models; a topological sort with deferred edges is a known algorithm.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>032</deps>
+    <tags>backend, worker, unit-test, testing</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Apply the mapping definition's `codeLists` section (spec FR-07): translate source values to Spaarke choice values or reference rows, with each list's explicit default or "unmapped" handling, and report unmapped values with counts. Derive the load order from the descriptors' parent lookups (FR-08), loading self-references and cycles in two passes.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10, graph algorithms (topological order, strongly connected components) and Dataverse choice and lookup semantics.</role>
+  <goal>`Mapping/CodeLists/` holds `CodeListTranslator`, the `code_list` field-rule function and `UnmappedCodeValuesCheck` (an `IValidationCheck` that task 034 runs). `Mapping/LoadOrder/` holds `LoadOrderPlanner` producing an ordered plan of load steps with second-pass columns. Unit tests cover each acceptance criterion.</goal>
+
+  <context>
+    <background>FR-07 acceptance: the validation report lists every unmapped value with its count; a batch with unmapped values and no default cannot reach Validated. FR-08: the order is derived from descriptor parent lookups (reference data → users map → organisations → contacts → core records → children → history → document records → old docket); self-references and cycles load in two passes (create without the reference, then update it; design §6.2). The `codeLists` section shape is fixed by task 032 (target `choice` or `reference`, `values`, exactly one of `default` or `unmapped: reject`); this task adds behaviour only. Stages 1–4 may read reference data from Dataverse but never write (FR-01). The docket crosswalk (050) is a richer code list built beside this one, not on top of it. History and old-docket rows are both `sprk_event`; they are separate mapping entities, and within one table the mapping's entity order decides.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/CodeListTranslator.cs (per list: source value → target; reference targets resolved by one read per list per batch)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/CodeListFunction.cs (`code_list(listName)`, registered in 030's `TransformFunctionRegistry`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/UnmappedCodeValuesCheck.cs (`IValidationCheck`; per list, every unmapped value and its count; blocking when the list is `unmapped: reject`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/LoadOrder/LoadOrderPlanner.cs and LoadPlan.cs (`LoadStep { Table, MappingEntity, Pass, DeferredColumns }`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/CodeListServiceCollectionExtensions.cs (`AddOnboardingCodeListsAndLoadOrder()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingCodeListsAndLoadOrder()` call)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/CodeLists/ and tests/unit/Sprk.Onboarding.Job.Tests/Mapping/LoadOrder/</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Transforms/ (task 032: function shape and registration)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Registry/TableDescriptor.cs (task 030: `ParentLookups`)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs (`GetColumnMetadataAsync` → `ColumnMetadata.OptionValues`, `RetrieveMultipleAsync`; read-only use)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/RateCardWorkbook.cs (`TimekeeperClassifications.TryParse`: label-or-code choice translation)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="032" status="pending">Definition model with the parsed `codeLists` section; transform seam.</dependency>
+      <dependency task="030" status="pending">Descriptor registry and `IValidationCheck`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `CodeListTranslator`. A value in `values` translates; a value not in `values` gets the list's `default` when one is set, otherwise it is unmapped and the row's field carries no value plus an unmapped marker. Matching is exact after trimming; case-insensitive only when the list sets `ignoreCase: true` (add it to the parsed model only if 032 did not; it is a boolean, not a new section).</constraint>
+    <constraint source="project">Scope: target validation. A `choice` target value must be one of the column's option values (`ColumnMetadata.OptionValues`, read once per batch); a `reference` target must match exactly one row on the match column (read once per list). A target that does not exist, or a reference matching zero or several rows, is a definition error reported before any row is translated.</constraint>
+    <constraint source="project">Scope: Dataverse access in this task. Reads only (`GetColumnMetadataAsync`, `RetrieveMultipleAsync`); no create, update, upsert or delete call exists in these files (FR-01).</constraint>
+    <constraint source="project">Scope: `LoadOrderPlanner`. Input is the descriptors of the tables present in the batch plus the mapping's entity order; output is deterministic. A lookup to a table outside the batch is not an edge (the row must already exist; referential checking is task 034). Self-reference lookups and every edge needed to break a cycle become `DeferredColumns` of a second-pass step for that table; the planner breaks cycles at the fewest edges and never defers an edge it does not need to.</constraint>
+    <constraint source="project">Scope: the whole task. No branch on a table or domain name; the order comes from the descriptors only (FR-11, 030 ArchTest).</constraint>
+    <constraint source="ADR-015">Scope: logs from these components. Counts and list names only; unmapped values appear in the report (staging), never in logs or telemetry (NFR-07).</constraint>
+    <constraint source="ADR-038">Scope: tests added by this task. Synthetic descriptors and values only; Dataverse reads via a fake `IGenericEntityService`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-01, FR-07, FR-08)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.1, §6.2, §6.3)</file>
+    </files>
+    <patterns>
+      <pattern name="Choice translation by label or code" location="src/server/api/Sprk.Bff.Api/Services/Finance/RateCardWorkbook.cs">A closed list mapping either form to the option value, refusing anything else.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 032's model for `codeLists` and its transform registration, 030's descriptor model, and `ColumnMetadata` in `src/server/shared/Spaarke.Dataverse/Models.cs`.</step>
+    <step order="2">Write `CodeListTranslator`, the `code_list` function and its target validation.</step>
+    <step order="3">Write `UnmappedCodeValuesCheck` emitting, per list, each unmapped value with its count, blocking when the list is `unmapped: reject`.</step>
+    <step order="4">Write `LoadOrderPlanner` (graph from parent lookups among batch tables, strongly connected components, minimal deferred edges, deterministic tie-break by mapping entity order).</step>
+    <step order="5">Write the unit tests named in the acceptance criteria; register the components.</step>
+    <step order="6">Run `dotnet build` and `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record deviations in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the descriptor parent graph of the five generic R1 tables does not reproduce the FR-08 class order (organisations before contacts before core records before history before document records), STOP and report the computed order rather than adding a hard-coded order or a table-name rule.</trigger>
+    <trigger>If a reference code-list target table has no stable match column (only a GUID), STOP and escalate; do not match reference rows by display name.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping engine, reference data loaders): "partial reuse … the source→target mapping engine itself is new"; row 2 of "Plan-level duplication": the crosswalk is kept inside the mapping engine beside code lists. CAPABILITY-INDEX: no row for code-list translation or load ordering (searched "code list", "load order", "topological").</existing>
+    <extension>Yes, extended where possible: the translator is a function in 032's closed registry and the check is an `IValidationCheck` in 030's registry; no new seam is added. The planner is new because no component orders Dataverse writes by lookup.</extension>
+    <cost-of-doing-nothing>FR-07 and FR-08 fail: unmapped source codes reach Dataverse as empty or wrong choice values with no report, and children load before their parents, leaving unresolved lookups that the bulk writer rejects row by row.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/LoadOrder/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/CodeLists/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/LoadOrder/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A mapped value translates to its choice value and to its reference row id; an unlisted value takes the list's default when set.</criterion>
+    <criterion testable="true">With `unmapped: reject`, unlisted values produce an `UnmappedCodeValuesCheck` result listing every distinct unmapped value with its count, marked blocking (FR-07: "cannot reach Validated"); with a default, the same input produces no blocking result.</criterion>
+    <criterion testable="true">Negative: a choice target value not in the column's option values, and a reference target matching zero or two rows, each fail as definition errors naming the list and value before any row is translated.</criterion>
+    <criterion testable="true">The five generic descriptors produce the order `sprk_organization`, `contact`, `sprk_matter`, then `sprk_event` and `sprk_document` after their parents; any second-pass column among the five exists only because the descriptor graph has a self-reference or cycle there, and it is listed in the task notes.</criterion>
+    <criterion testable="true">Test descriptors with a self-referencing parent lookup, a parent/child pair and a two-table cycle produce a plan where each self-reference and exactly one edge of the cycle are second-pass `DeferredColumns`, and every first-pass step's remaining lookups point to tables earlier in the plan (FR-08 "no unresolved lookups").</criterion>
+    <criterion testable="true">The fake `IGenericEntityService` records zero create, update, upsert or delete calls across all tests (FR-01).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof requested. The live FR-08 proof (a synthetic data set loading with no unresolved lookups) is in task 039. Task 037 executes the plan; the second-pass update is a normal keyed upsert through `IBulkRecordWriter`.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

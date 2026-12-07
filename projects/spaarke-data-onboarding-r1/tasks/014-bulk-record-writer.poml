@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>`IBulkRecordWriter` with ledger and resume</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 013</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New shared C# service in `Spaarke.Dataverse` ("create service"), more than 6 steps, and data-loss risks: duplicate or missing rows on resume, and invariants skipped on the bulk path (ADR-002).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern authoring: the first validate-then-bulk-write path, shared with the rules engine docket build (D-DK-22). It needs judgment on concurrency (a DOP-bounded pool re-reading the hint), split-and-retry, and a resumable ledger. Flagged high-risk in plan R1.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>013</deps>
+    <tags>dataverse, backend, di, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build `IBulkRecordWriter` in `Spaarke.Dataverse` (FR-14, design §7.2). `WriteAsync(BulkWriteRequest)` validates rows through the invariant registry, then writes chunks over 013's primitives: parallel at the DOP hint, honouring Retry-After, split-and-retry ending in `ExecuteMultiple` continue-on-error, a resumable ledger, and landing columns stamped by the writer.</prompt>
+  <role>SPAARKE platform developer. Expert in high-throughput Dataverse SDK clients, bounded parallelism and resumable batch processing. Follow ADRs strictly.</role>
+  <goal>`Spaarke.Dataverse/Bulk/` holds the writer, its request, result and options types, and the `IBulkWriteLedger` seam. `Spaarke.Dataverse/Invariants/` holds a minimal `IRecordInvariantRegistry`. `DataverseServiceClientImpl` gains an opt-in affinity-cookie switch. Unit tests against a fake entity service prove every FR-14 acceptance item.</goal>
+
+  <context>
+    <background>Spec FR-13, FR-14, FR-17, NFR-05, NFR-09; design §7.1–§7.2, §9.4; research note §1–§3. The ledger lives in staging, not Dataverse. Task 037 implements `IBulkWriteLedger` over `IStagingStore`. The registry contract is task 010's `notes/invariant-registry-contract.md`, and task 015 implements it. The `Migration` choice value comes from task 012.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Bulk/: IBulkRecordWriter.cs, BulkRecordWriter.cs, BulkWriteRequest.cs (table, rows, mode Create or Upsert, batchId, source system, identity profile, options), BulkWriteResult.cs (per-row Created, Updated, Rejected, Failed, Skipped; metrics), BulkWriterOptions.cs, IBulkWriteLedger.cs (plus InMemoryBulkWriteLedger), SourceKey.cs</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Invariants/IRecordInvariantRegistry.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs (constructor: opt-in `Dataverse:EnableAffinityCookie` setting, default true)</file>
+      <file role="new">tests/unit/domain/Dataverse/Bulk/BulkRecordWriterTests.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs and BulkMessageResult.cs (task 013 primitives and outcomes)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/RateCardImportService.cs (validate-then-chunk shape; serial and domain-specific, so copy the shape, not the code)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md (task 010; may not exist yet)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">The three bulk primitives and `BulkMessageResult`.</dependency>
+      <dependency task="010" status="pending">Registry contract (soft; see step 1).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `WriteAsync`. Every row passes `IRecordInvariantRegistry` before any send; rejected rows are returned and never sent. A table the registry does not know fails the whole request with a stable code before any I/O (fail closed). The writer takes the registry through its constructor with no null default, and this task registers no pass-through registry in production code.</constraint>
+    <constraint source="project">Scope: the landing stamps. The writer sets `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag` (SHA-256 over the mapped attribute names and values), `sprk_sourceasof`, the `sprk_importbatch` lookup, and `sprk_source` = Migration wherever `GetColumnMetadataAsync` shows a `sprk_source` column. Caller values are overwritten. No branch on a table name (FR-11).</constraint>
+    <constraint source="project">Scope: `SourceKey`. A `sprk_sourceid` that is empty, longer than 100 characters, or contains any of `/ &lt; &gt; * % &amp; : \ ? +` is Rejected with code `sourceid-reserved-character` (or `sourceid-invalid`) and never sent. The `sprk_sourcesystem` value is validated the same way, at 50 characters.</constraint>
+    <constraint source="project">Scope: chunking and duplicates. The default chunk size is 500, configurable 100–1,000 (other values fail options validation). Rows that repeat a landing key within one `WriteAsync` call keep the last occurrence in input order; the earlier ones are returned as Skipped(duplicate-key), so two parallel chunks never write the same key. Chunk identity is deterministic: an index over the deduplicated, key-sorted rows plus a hash of the chunk's keys.</constraint>
+    <constraint source="project">Scope: concurrency and throttling. The pool is capped at the primitives' `RecommendedDegreesOfParallelism`: options may lower the cap but never raise it. The hint is re-read every `DopRefreshInterval` (default 5 min). On a throttle fault the writer waits the Retry-After before resending, and the wait is counted in the metrics.</constraint>
+    <constraint source="project">Scope: failure handling. A failed chunk is halved and retried. A chunk still failing at `MinSplitSize` (default 25) goes through `ExecuteMultipleContinueOnErrorAsync`, so its bad rows are named and the rest load. An unsupported-message fault makes the table fall back to `ExecuteMultiple`, recorded in the metrics.</constraint>
+    <constraint source="project">Scope: the ledger. A chunk's outcome is recorded in `IBulkWriteLedger` (keyed by batch, table, chunk id and chunk hash) only after Dataverse confirms it. On start, chunks the ledger already holds as completed are not resent. If a ledger entry's chunk hash differs from the recomputed one, the call fails with `ledger-input-mismatch` and nothing is sent.</constraint>
+    <constraint source="project">Scope: the affinity cookie. `DataverseServiceClientImpl` reads `Dataverse:EnableAffinityCookie` (default true) for its own `ServiceClient` only. The BFF sets nothing; the bulk caller builds its own instance with false.</constraint>
+    <constraint source="ADR-002">Scope: every request the writer sends. No bypass parameters, and no copy of any invariant check (FR-15).</constraint>
+    <constraint source="ADR-010">Scope: DI. An `AddBulkRecordWriter` extension in `Spaarke.Dataverse` registers the concrete writer and binds options with `ValidateOnStart()`. The caller supplies the ledger and the registry. The BFF does not call it in this task.</constraint>
+    <constraint source="project">Scope: writer logs and metrics. Ids, counts, codes, durations, DOP hint, 429 count and Retry-After total only; no column values (NFR-07, NFR-09).</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (`Spaarke.Dataverse`, shared by the job, the BFF and the docket build host; design §14) and measure the BFF publish-size delta against a fresh master build (total ≤ 60 MB). No new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. A hand-written fake `IGenericEntityService` that injects faults, throttles and a mid-run stop; no `ServiceClient` mock (B2).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="Validate then chunk" location="src/server/api/Sprk.Bff.Api/Services/Finance/RateCardImportService.cs">Validate every row, write the valid ones in chunks, report the rejects.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read `notes/invariant-registry-contract.md`. If it is missing, define `IRecordInvariantRegistry` as the narrowest chunk-level async check (`table`, rows, context holding identity profile and approver), plus `IsRegistered(table)`. Record that in the task notes for 010 and 015.</step>
+    <step order="2">Write the Bulk/ types, the ledger seam, the writer and `AddBulkRecordWriter`. Add the affinity-cookie switch.</step>
+    <step order="3">Write `BulkRecordWriterTests.cs`. Seeding proof: remove the reserved-character check, confirm its test fails, restore.</step>
+    <step order="4">Build the BFF and the solution; run the BFF unit tests and the ArchTests. Measure the publish-size delta.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the 010 contract conflicts with what the writer needs (chunk-level lookups, identity-profile context, fail-closed on an unregistered table), STOP and escalate rather than diverging.</trigger>
+    <trigger>If NFR-05 ("a re-run changes 0 rows") needs a Dataverse read of existing `sprk_sourceetag` values rather than the ledger, STOP and escalate (design change with throughput cost).</trigger>
+    <trigger>If the affinity cookie cannot be turned off per `ServiceClient` instance without affecting the BFF singleton, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 1. Verdict: owner question unanswered; assumed "primitives on the entity service, writer on top in `Spaarke.Dataverse`". Candidates: `RateCardImportService.cs:129` (BFF, serial) and `BulkUpdateAsync`. Row 2: no registry type exists. CAPABILITY-INDEX row 4 points at the BFF write-path owners, which a job cannot call (ADR-052).</existing>
+    <extension>No. `RateCardImportService` is BFF-only, serial and domain-specific (moving it onto this writer is a follow-up). The 013 primitives send one request each, by design.</extension>
+    <cost-of-doing-nothing>2.4M rows cannot load inside NFR-01's 8 hours, a killed run cannot resume without duplicates (FR-14), and the bulk path would skip or copy the write-path invariants (ADR-002 violation).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Bulk/, Invariants/IRecordInvariantRegistry.cs, DataverseServiceClientImpl.cs</output>
+    <output type="test">tests/unit/domain/Dataverse/Bulk/BulkRecordWriterTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given 1,200 valid rows and chunk size 500, when written in Upsert mode, then three chunks are sent, every row is Created or Updated, and every sent row carries the five landing columns and the batch lookup.</criterion>
+    <criterion testable="true">Given a run stopped after chunk 2 of 5 and restarted with the same input and ledger, chunks 3–5 are sent once each, chunks 1–2 are not resent, and the written keys equal the input keys (no duplicates, no gaps).</criterion>
+    <criterion testable="true">Given a batch whose ledger shows every chunk complete, when re-run, then no request is sent and the result reports 0 changed rows.</criterion>
+    <criterion testable="true">Given one row the fake rejects inside a 500-row chunk, then the chunk is split down to `ExecuteMultiple` continue-on-error, that row is Failed with its source id and code, and the other 499 load.</criterion>
+    <criterion testable="true">Negative: a row whose `sprk_sourceid` contains any one of the 11 reserved characters is Rejected with `sourceid-reserved-character` and is never in a sent payload (one case per character). Seeding proof run and recorded in the task notes.</criterion>
+    <criterion testable="true">Negative: a row the registry rejects is Rejected with the registry's reason and never sent. A table the registry does not know fails the request before any send.</criterion>
+    <criterion testable="true">Negative: caller values for `sprk_importbatch`, `sprk_sourcesystem` or `sprk_source` are replaced with the writer's. A row without a source id is Rejected. Of two rows with the same key, one is sent and the other is Skipped(duplicate-key).</criterion>
+    <criterion testable="true">Given a DOP hint of 4 that changes to 2 after the refresh interval, then concurrent in-flight requests never exceed the current hint. Given a throttle fault with Retry-After 2 s, then the chunk is resent after at least 2 s and the metrics record one 429 and 2 s of waiting.</criterion>
+    <criterion testable="true">Negative: a ledger entry whose chunk hash differs from the recomputed one fails with `ledger-input-mismatch`, and nothing is sent.</criterion>
+    <criterion testable="true">Negative: chunk size 50 or 1,001 fails options validation at start. Without `Dataverse:EnableAffinityCookie` the cookie stays on (the BFF is unchanged); with false it is off for that instance only.</criterion>
+    <criterion testable="true">No log line from the writer contains a column value (asserted on captured logs). The PR states the Placement Justification and the publish-size delta (total ≤ 60 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof: the reserved-character refusal only. Real throughput: 003/004 and 066. Moving `RateCardImportService` onto this writer is an assumed follow-up (reuse scan row 1); file via `/project-defer-issue-tracking` if not filed.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

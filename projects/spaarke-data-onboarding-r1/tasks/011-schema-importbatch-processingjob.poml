@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Schema: `sprk_importbatch` and `sprk_processingjob` additions</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable (live apply in DEV needs the owner's OK)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new schema script and data-model doc with explicit ADR constraints; no BFF or PCF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Schema authoring with named reference scripts to copy (Create-BackgroundJobEntity.ps1, Add-ProcessingJobIntakeRunColumns.ps1); the column contract is fixed below.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, fields, solution</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the idempotent script `scripts/dataverse/Setup-OnboardingBatchSchema.ps1` (with `-DryRun`) that creates the `sprk_importbatch` table, adds an "Onboarding stage" job type and a `sprk_importbatch` lookup to `sprk_processingjob`, and adds a batch parent lookup and an "Onboarding validation report" purpose to `sprk_storedfile`; document it in `docs/data-model/sprk_importbatch.md` and the two existing data-model docs; apply it in DEV only with the owner's OK.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse metadata via the Web API (EntityMetadata, RelationshipDefinitions, InsertOptionValue, PublishXml) and idempotent PowerShell 7 schema scripts.</role>
+  <goal>The script exists, a dry run lists every change, a live DEV run creates them, a second live run changes nothing, and the data-model docs and `scripts/README.md` describe the result.</goal>
+
+  <context>
+    <background>Spec FR-02 (batch fields, status machine, stage runs as `sprk_processingjob` rows), FR-03 (approved mapping version and report hash), FR-09 (report stored as a `sprk_storedfile` on the batch), FR-22 (crosswalk sign-off separate from approval), NFR-09 (run metrics on the batch). Plan "Dataverse schema findings": `sprk_importbatch` missing; `sprk_processingjob.sprk_jobtype` has options 0–7 (`docs/data-model/sprk_processingjob.md` "Job types"; 7 = Intake run). Project gotcha 1: do not create a parallel run table. Reuse-scan row 4 (assumed: new batch table, runs as processingjob rows). `sprk_storedfile` belongs to ebilling-r1 (`scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1`, field-secured columns, only `StoredFileService` writes it). The column names below were agreed with the Phase 2 and Phase 3 task authors (tasks 034, 036–038, 054) on 2026-12-07; do not rename them.</background>
+    <relevant-files>
+      <file role="new">scripts/dataverse/Setup-OnboardingBatchSchema.ps1</file>
+      <file role="new">docs/data-model/sprk_importbatch.md</file>
+      <file role="modify">docs/data-model/sprk_processingjob.md ("Job types" table: value 8; new lookup row)</file>
+      <file role="modify">docs/data-model/sprk_storedfile.md (purpose value, parent lookup, relationship row)</file>
+      <file role="modify">docs/data-model/INDEX.md (one row for sprk_importbatch.md)</file>
+      <file role="modify">scripts/README.md (one entry near `Setup-InsightsEngineSchema.ps1`)</file>
+      <file role="canonical-reference">scripts/Create-BackgroundJobEntity.ps1 (new entity, columns, choices, -DryRun, publish)</file>
+      <file role="canonical-reference">scripts/Add-ProcessingJobIntakeRunColumns.ps1 (adds the 7 = Intake run option and lookups to sprk_processingjob; copy its check-then-act and option-value guard)</file>
+      <file role="canonical-reference">scripts/Setup-InsightsEngineSchema.ps1 (header, -DataverseUrl / -DryRun parameters, LIVE vs DRY-RUN banner)</file>
+      <file role="canonical-reference">scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1 (how sprk_storedfile parents and field security were added)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent. 012 adds the `sprk_importbatch` lookup to the target tables; 016, 021 and 036 read this schema.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `sprk_importbatch` columns (fixed contract): `sprk_name` (primary, text 200); `sprk_customerid` (text 8, the customerId standard in `docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md`); `sprk_sourcesystem` (text 50, same meaning as the landing column); `sprk_batchkind` (local choice: 100000000 Pre-load, 100000001 Main, 100000002 Delta, 100000003 Correction); `sprk_batchstatus` (local choice: 100000000 Draft, 100000001 Staged, 100000002 Validated, 100000003 Approved, 100000004 Loading, 100000005 Loaded, 100000006 Verified, 100000007 Released, 100000008 Failed, 100000009 Rolled back); `sprk_statuschangedon` (date-time); `sprk_failurecode` (text 100, stable code, ADR-019); `sprk_cutoverdate` (date only); `sprk_extractasof` (date-time); `sprk_mappingversion` (whole number); `sprk_reporthash` (text 64); `sprk_approvedmappingversion` (whole number); `sprk_approvedreporthash` (text 64); `sprk_approval` (lookup → `sprk_decisionrecord`); `sprk_crosswalkversion` (whole number); `sprk_crosswalkhash` (text 64); `sprk_crosswalksignedhash` (text 64); `sprk_crosswalksignoff` (lookup → `sprk_decisionrecord`); `sprk_crosswalkopenuncovered` (whole number: open docket rows not Confirmed or Custom, written by the job at validate; null = no docket rows); `sprk_tablecounts` (multiline text 100,000: JSON per table of in / rejected / created / updated); `sprk_runmetrics` (multiline text 100,000: JSON of rows/s, 429 count, Retry-After total, DOP hint, chunk failures, NFR-09).</constraint>
+    <constraint source="project">Scope: `sprk_processingjob`. Add option value 8 "Onboarding stage" to `sprk_jobtype` (refuse, exit 2, if 8 exists with another label) and a lookup `sprk_importbatch` → `sprk_importbatch` (RemoveLink). No other change to that table; the C# mirror `ProcessingJobType` is NOT edited here (task 036 owns code).</constraint>
+    <constraint source="project">Scope: `sprk_storedfile`. Add purpose value 100000004 "Onboarding validation report" to the global choice `sprk_storedfilepurpose` (refuse if taken) and a parent lookup `sprk_importbatch` (RemoveLink, like the other parents), with field security on the new lookup following the existing parents' pattern in `Deploy-EbillingStoredFileSchema.ps1`. No code change (`StoredFileSchema.ContainerOf` and the purpose enum are task 036).</constraint>
+    <constraint source="ADR-002">Scope: every column added. Written only by the BFF or the onboarding job through the server write path; no plugin, business rule, workflow or calculated column is created. The data-model doc names each column's writer (job: kind, counts, metrics, hashes, versions at validate; BFF: approval, sign-off, signed hash, status at approve, release and rollback).</constraint>
+    <constraint source="ADR-015">Scope: every text and multiline column. Ids, codes, hashes, counts and metrics only; never customer row data, labels from the source or file names. The doc says so.</constraint>
+    <constraint source="project">Scope: the script. Idempotent check-then-create; `-DryRun` makes only read calls and prints WOULD lines; `-DataverseUrl` parameter; DEV only for this project; unmanaged, no new solution; entity-scoped publish. Ownership type matches `sprk_processingjob` (read it with the Dataverse MCP `describe` before writing). Auditing on for `sprk_importbatch`.</constraint>
+    <constraint source="project">Scope: live changes. The DEV apply needs the owner's OK in chat (project CLAUDE.md §5). Before the live run, tell the ebilling-r1 stored-file owner (through the main session) that `sprk_storedfile` gains a parent and a purpose value (memory: shared files — notify consumers first).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>docs/data-model/sprk_processingjob.md</file>
+      <file>docs/data-model/sprk_storedfile.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+      <file>.claude/skills/dataverse-mcp-usage/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Idempotent schema script" location="scripts/Add-ProcessingJobIntakeRunColumns.ps1">Check each column and option before creating; refuse a taken option value; read-only preview mode.</pattern>
+      <pattern name="Lookup via RelationshipDefinitions" location=".claude/skills/dataverse-create-schema/SKILL.md">Lookups are created through RelationshipDefinitions, never as plain AttributeMetadata.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read the live state with the Dataverse MCP `describe`: `sprk_processingjob` (ownership, `sprk_jobtype` options), `sprk_storedfile` (parents, purpose values, field security), `sprk_decisionrecord` exists, and `sprk_importbatch` absent. Record the findings in the task notes.</step>
+    <step order="2">Write `scripts/dataverse/Setup-OnboardingBatchSchema.ps1` copying the canonical references: create `sprk_importbatch` with the columns in constraint 1; add the processingjob option and lookup; add the stored-file purpose value and parent lookup with field security; publish the three tables.</step>
+    <step order="3">Run the script with `-DryRun` against DEV and keep its output in the task notes.</step>
+    <step order="4">Write `docs/data-model/sprk_importbatch.md` (fields, choices with values, status transitions from FR-02, writers per column, relationships, no-content rule); update `sprk_processingjob.md`, `sprk_storedfile.md`, `docs/data-model/INDEX.md` and `scripts/README.md`.</step>
+    <step order="5">Ask the main session to send the before-notice to the stored-file owner, then ask the owner for OK to apply in DEV; on yes, run the script live, then run it a second time and confirm it reports nothing to do.</step>
+    <step order="6">Verify with `describe` that every column, option and lookup exists with the stated type and length.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="8">Record the dry-run and live outputs and any deviation in `projects/spaarke-data-onboarding-r1/notes/011-batch-schema.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If option value 8 on `sprk_jobtype` or 100000004 on `sprk_storedfilepurpose` already exists with a different label, STOP and escalate; do not pick another value silently (other code mirrors these values).</trigger>
+    <trigger>If the stored-file owner objects, or the field-security pattern for the new parent cannot be copied as is, STOP and escalate: leave `sprk_storedfile` unchanged and ship the rest.</trigger>
+    <trigger>Before the live DEV run, STOP for the owner's OK. Never apply to any environment other than DEV.</trigger>
+    <trigger>If a column name in constraint 1 collides with an existing column or relationship, STOP and escalate: tasks 034–038 and 054 cite these names.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 4 (import batch record): `sprk_processingjob` (`Models/ProcessingJob.cs`), `IntakeRunStore`, `PlaybookRunRecordStore` (CAPABILITY-INDEX row 36) — 2+ candidates; spec Assumption "Reuse: batch record" chose a new `sprk_importbatch` with stage runs as processingjob rows. Spec New Components row "`sprk_importbatch` table". `sprk_storedfile` (ebilling-r1) is the existing file store FR-09 names; it is extended, not duplicated.</existing>
+    <extension>Partly: `sprk_processingjob` and `sprk_storedfile` are extended (one option and one lookup each). The batch itself cannot be a processingjob row: it needs a cutover date, approvals, crosswalk sign-off, per-table counts and a Released state, and it outlives its stage runs.</extension>
+    <cost-of-doing-nothing>No batch exists to approve (FR-03), roll back by (FR-05), signal from (FR-18) or suppress on (FR-19); the validation report has nowhere to be stored (FR-09); stage runs cannot be told apart from Office and intake runs.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="pwsh">The schema script (-DryRun first); az login for the token</tool>
+    <tool name="dataverse-mcp">describe, before and after</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/dataverse/Setup-OnboardingBatchSchema.ps1</output>
+    <output type="docs">docs/data-model/sprk_importbatch.md</output>
+    <output type="docs">docs/data-model/sprk_processingjob.md, docs/data-model/sprk_storedfile.md, docs/data-model/INDEX.md, scripts/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`-DryRun` against DEV makes no write call and lists every table, column, option, lookup and field-security change in constraint 1–3.</criterion>
+    <criterion testable="true">After the live run, `describe` shows `sprk_importbatch` with every column in constraint 1 at the stated type, length and choice values; `sprk_processingjob.sprk_jobtype` has 8 = Onboarding stage and 0–7 unchanged; `sprk_processingjob.sprk_importbatch` and `sprk_storedfile.sprk_importbatch` exist with RemoveLink; `sprk_storedfilepurpose` has 100000004 and 100000000–100000003 unchanged.</criterion>
+    <criterion testable="true">A second live run reports nothing to create or change and exits 0.</criterion>
+    <criterion testable="true">Negative: if value 8 or 100000004 is pre-seeded with another label (shown in a dry run against a stub or by reading the guard code path), the script exits 2 before writing anything.</criterion>
+    <criterion testable="true">Negative: no plugin, workflow, business rule, form or view is created, no environment other than DEV was touched, and no file outside &lt;outputs&gt; and TASK-INDEX.md changed.</criterion>
+    <criterion testable="true">`docs/data-model/sprk_importbatch.md` lists every column with its writer, the status transitions of FR-02, and the no-content rule; INDEX.md and scripts/README.md have their entries.</criterion>
+  </acceptance-criteria>
+
+  <notes>No automated tests: schema script verified by dry run, live run and re-run (the precedent `Add-ProcessingJobIntakeRunColumns.ps1` is verified the same way). The status machine itself (illegal transitions refused) is enforced in code by task 036, not by the schema.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

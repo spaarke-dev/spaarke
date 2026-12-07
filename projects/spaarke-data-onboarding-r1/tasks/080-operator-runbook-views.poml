@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="080" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Operator runbook, scripts and batch views</title>
+    <phase>6 Sources and operators</phase>
+    <gate>startable after 065</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Operator scripts, model-driven views and a guide over already-built stages and routes; Pester tests are added, so code-review and adr-check run.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Thin wrappers and documentation with named reference scripts to copy; no new mechanism.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>K</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>065</deps>
+    <tags>devops, dataverse, backend, testing, unit-test</tags>
+    <estimated-effort>2 days</estimated-effort>
+  </metadata>
+
+  <prompt>FR-30: give the onboarding operator a runbook and thin PowerShell scripts to start each stage for a batch, read the reports, iterate on the mapping and crosswalk, and request approvals, plus model-driven views of `sprk_importbatch` (status and counts). Add `scripts/README.md` entries.</prompt>
+  <role>SPAARKE platform developer and technical writer. Experienced with PowerShell 7, Pester, `az containerapp job`, Dataverse savedquery metadata and the docs-guide skill. Follow ADRs strictly.</role>
+  <goal>`docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md` walks an operator from a source extract to a Released batch (and to rollback) using only the scripts in `scripts/onboarding/` and the model-driven views; the scripts start job executions with stage arguments and call the admin routes; the views list batches with status, kind, cutover date and counts.</goal>
+
+  <context>
+    <background>Spec FR-30 and the assumption "PowerShell scripts start job executions with stage arguments, plus model-driven views; no new CLI package". Stage names are fixed by task 017's dispatcher (`--stage {name} --batch {id}`; extract, profile, map, validate, load, correct, explain, crosswalk-suggest, crosswalk-ai-suggest, crosswalk-promote, verify, rollback) and 060's `--kind`. Admin routes under `/api/admin/onboarding` (036 approve, 054 crosswalk sign-off, 061 reconcile-check, 062 release and rollback). Operator flow recorded live in `notes/phase4-dev-deploy.md` (065). Retention and repository scripts are 064's. `sprk_tablecounts` is multiline JSON (011) and cannot be shown as numbers in a grid. `docs/guides/CUSTOMER-ONBOARDING-RUNBOOK.md` is a retired stub about customer provisioning; the new guide must not reuse that name.</background>
+    <relevant-files>
+      <file role="new">docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md</file>
+      <file role="new">scripts/onboarding/Start-OnboardingStage.ps1 (`-Environment -BatchId -Stage [-Kind] [-WhatIf]`; `az containerapp job start` with args; prints the execution name)</file>
+      <file role="new">scripts/onboarding/Get-OnboardingBatch.ps1 (read-only: status, kind, failure code, counts JSON, stage runs, stored report paths)</file>
+      <file role="new">scripts/onboarding/Invoke-OnboardingBatchAction.ps1 (`-Action Approve|SignCrosswalk|ReconcileCheck|Release|RequestRollback`; calls the admin route with the operator's own token; prints the ProblemDetails code on refusal)</file>
+      <file role="new">scripts/onboarding/OnboardingOperator.psm1 (shared: environment config, stage-name allow-list, token and job-name lookup)</file>
+      <file role="new">scripts/onboarding/Deploy-ImportBatchViews.ps1 (idempotent savedquery create or update for `sprk_importbatch`)</file>
+      <file role="new">tests/scripts/OnboardingOperator.Tests.ps1 (Pester)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs (task 036: also write the two total columns when it writes `sprk_tablecounts`)</file>
+      <file role="modify">scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (task 011; add `sprk_rowsloaded`, `sprk_rowsrejected`, whole number)</file>
+      <file role="modify">docs/data-model/sprk_importbatch.md (task 011: the two total columns)</file>
+      <file role="modify">scripts/README.md (entries for every `scripts/onboarding/` script, including 021, 057, 062 and 064's)</file>
+      <file role="canonical-reference">scripts/Deploy-PrecedentViewsAndForm.ps1 (savedquery pattern)</file>
+      <file role="canonical-reference">scripts/Decommission-Customer.ps1 (lines ~350: BFF token through `az account get-access-token`)</file>
+      <file role="canonical-reference">scripts/onboarding/Deploy-OnboardingMigrationRole.ps1 and OnboardingMigrationRole.psm1 (task 021: module plus thin script, `-WhatIf`)</file>
+      <file role="canonical-reference">docs/guides/BACKGROUND-JOBS-ADMIN-GUIDE.md (operator guide style)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="065" status="pending">Phase 4 on DEV and the recorded operator flow.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: scripts. Thin: no pipeline logic, no Dataverse writes except the view deploy; stage names come from an allow-list matching 017's dispatcher and an unknown stage is refused before any call; every script supports `-WhatIf`.</constraint>
+    <constraint source="ADR-028">Scope: `Invoke-OnboardingBatchAction.ps1`. Uses the operator's own delegated token; no secret, no app-only token, no stored credential. The route's filter decides; the script never pre-checks team membership as a substitute.</constraint>
+    <constraint source="ADR-015">Scope: script output and the runbook. Ids, codes, counts and file paths only; no row values printed or logged.</constraint>
+    <constraint source="ADR-002">Scope: the total columns. Written by the job through `ImportBatchStore` with `sprk_tablecounts`; no plugin, rollup or calculated column.</constraint>
+    <constraint source="project">Scope: `Spaarke.Dataverse` change. The PR states the Placement Justification and the BFF publish-size delta against a fresh master build (≤ 60 MB total).</constraint>
+    <constraint source="project">Scope: live changes. The view and column deploy to DEV each need the owner's OK.</constraint>
+    <constraint source="ADR-038">Scope: tests. Pester with mocked `az` and HTTP calls for the scripts; one unit test for the totals next to 036's `tests/unit/domain/Dataverse/` tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/docs-guide/SKILL.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-30)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 065's operator flow and every `scripts/onboarding/` script from 021, 057, 062 and 064; list the operator actions that have no script yet.</step>
+    <step order="2">Write `OnboardingOperator.psm1` and the three operator scripts by copying 021's module-plus-script shape; Pester tests first for the allow-list, `-WhatIf`, refusal codes printed, and no-token behaviour.</step>
+    <step order="3">Add the two total columns to the schema script and the totals write to `ImportBatchStore` with its unit test; owner OK: deploy the columns to DEV.</step>
+    <step order="4">Write `Deploy-ImportBatchViews.ps1`: views "Open import batches" (Draft–Verified), "Awaiting approval" (Validated), "Failed or rolled back", "Released"; columns name, customer, source system, kind, status, status changed on, cutover date, rows loaded, rows rejected, failure code, crosswalk open uncovered. Owner OK: deploy to DEV and check them in the app.</step>
+    <step order="5">Write the runbook with the docs-guide skill: prerequisites and roles, each stage with its script line, reading the reports, iterating on mapping and crosswalk, approvals, Pre-load/Main/Delta at cutover, verify and release, correction, rollback (Decision Record when Released), retention, troubleshooting by error code.</step>
+    <step order="6">Add `scripts/README.md` entries; add a pointer to the runbook from `docs/guides/BACKGROUND-JOBS-ADMIN-GUIDE.md` only if that guide lists job operators.</step>
+    <step order="7">Run Pester, `dotnet build` and the `Spaarke.Dataverse` tests; measure the BFF publish-size delta.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record decisions (view set, the totals columns) in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>`az account get-access-token` for the BFF audience is refused for operator accounts, or the route's OBO rejects that token: STOP and escalate (auth; ADR-028) instead of adding an app-only path.</trigger>
+    <trigger>The owner prefers no new columns: drop step 3 and show counts on the form only; record the decision.</trigger>
+    <trigger>Before each DEV deploy (columns, views), STOP for the owner's OK.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 4 (batch record) and row 6 (job host); CAPABILITY-INDEX row 22 (grid/list view: model-driven savedqueries are the standard); `docs/guides/CUSTOMER-ONBOARDING-RUNBOOK.md` is a retired provisioning stub, not an import runbook; Grep `scripts/onboarding/`: 021, 057, 062, 064 scripts only, none starts a stage.</existing>
+    <extension>Scripts extend 021's module pattern; views use the existing savedquery pattern; totals are written by 036's existing store. A new guide is needed because no guide covers data import.</extension>
+    <cost-of-doing-nothing>FR-30's acceptance (a second person runs the runbook end to end, task 081) cannot be met; operators would need raw `az` commands and Web API calls, and the views could not show counts because `sprk_tablecounts` is JSON text.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="pwsh">Pester; scripts</tool>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md</output>
+    <output type="code">scripts/onboarding/*.ps1, scripts/onboarding/OnboardingOperator.psm1</output>
+    <output type="test">tests/scripts/OnboardingOperator.Tests.ps1</output>
+    <output type="docs">scripts/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`Start-OnboardingStage.ps1` starts one job execution with `--stage` and `--batch` (and `--kind` when given) and prints the execution name; `-WhatIf` prints the command without starting it.</criterion>
+    <criterion testable="true">Negative: an unknown stage name, a non-GUID batch id or a missing environment config is refused before any `az` or HTTP call (Pester asserts no call).</criterion>
+    <criterion testable="true">`Invoke-OnboardingBatchAction.ps1` calls the matching admin route and prints the ProblemDetails code on refusal; Negative (auth): with no token it stops with a clear message, and a 403 prints `ONBOARDING_CAPABILITY_REQUIRED` without retrying.</criterion>
+    <criterion testable="true">`ImportBatchStore` writes `sprk_rowsloaded` and `sprk_rowsrejected` equal to the sums in `sprk_tablecounts` (unit test).</criterion>
+    <criterion testable="true">The four views exist on DEV with the listed columns and filters; re-running the deploy script changes nothing.</criterion>
+    <criterion testable="true">The runbook covers every step in step 5 and names only scripts that exist; `scripts/README.md` lists every `scripts/onboarding/` script.</criterion>
+    <criterion testable="true">The PR states the Placement Justification and the publish-size delta; no secret or row value appears in scripts, output or docs.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof requested. Task 081 tests the runbook with a second person; 083 links to it from the architecture doc.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

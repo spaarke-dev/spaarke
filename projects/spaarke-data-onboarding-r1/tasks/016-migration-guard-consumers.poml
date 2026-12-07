@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="016" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>`MigrationGuard`, consumer checks and ArchTest</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 011</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies bff-api code across many reactive consumers and adds a shared helper plus an ArchTest guard. A consumer without the guard fires live work (notifications, To Do items, AI profiling) for imported history (plan R5).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change touching 10+ existing consumers in different subsystems (Communication, Notifications, To Do, document profile, reconcile jobs, Signals). Each needs judgment on where the row is read and how skipping affects that consumer's own state.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011</deps>
+    <tags>bff-api, dataverse, backend, job, unit-test, testing</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a single `MigrationGuard` helper to `Spaarke.Dataverse` that answers "is this row suppressed?": the row belongs to an `sprk_importbatch` that is not Released, or it is a migrated history event. Call it from every reactive consumer, found by Grep and listed in the task notes, so each consumer skips suppressed rows. Add an ArchTest with a ratchet baseline that fails when a listed consumer lacks the guard or a new consumer is not classified (FR-19).</prompt>
+  <role>SPAARKE platform developer. Expert in BFF background jobs and ArchTests. Follow ADRs strictly.</role>
+  <goal>`src/server/shared/Spaarke.Dataverse/Onboarding/MigrationGuard.cs` exists, with a cached batch-status read. Each consumer listed in `notes/migration-guard-consumers.md` calls it and skips suppressed rows. `tests/Spaarke.ArchTests/MigrationGuardConsumerGuardTests.cs` and its baseline file enforce the list, with must-fire and must-not-fire controls and a recorded seeding proof.</goal>
+
+  <context>
+    <background>Spec FR-19 and its acceptance items; design §8.4 (the consumer table); plan R5. Suppressed means: `sprk_importbatch` lookup set and that batch's status is not Released, or the row is a migrated event (`sprk_event.sprk_source` = Migration). A migrated event never fires, even after release: the rules engine's docket build creates open work. Task 011 creates `sprk_importbatch` and its status. Task 012 creates the landing lookup, the `Migration` value and the document "content not migrated" state. Task 061's check-only verify bypasses the guard explicitly.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/MigrationGuard.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/GraphModule.cs (register `MigrationGuard` next to the Dataverse services)</file>
+      <file role="modify">Candidates under src/server/api/Sprk.Bff.Api/Services/ (verified 2026-12-07; the Grep in step 1 decides). Communication: Communication/IncomingCommunicationProcessor.cs, CommunicationJobProcessor.cs. Notifications: NotificationService.cs, Notifications/OutboxService.cs. To Do: Todo/, Signals/TodoAssigneeOwnerReconciliationJob.cs. Profile and index: Ai/AppOnlyAnalysisService.cs, Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs, Ai/PostUploadIndexingEnqueuer.cs, Jobs/Handlers/RagIndexingJobHandler.cs. Reconcile: Communication/Membership/MembershipReconcileJob.cs, Dataverse/CoreAncestorStampReconciliationJob.cs, Access/SecureChild*ReconciliationJob.cs, Ai/Membership/MembershipReconciliationJob.cs, ExternalAccess/*ReconciliationJob.cs. Signals and rules: Signals/SignalEvaluator.cs, SignalEvaluationTriggerHandler.cs, SignalReevaluationJob.cs, Ai/EventRules/EventRulesService.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/MigrationGuardConsumerGuardTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/MigrationGuardConsumers.baseline.txt</file>
+      <file role="new">tests/unit/domain/Dataverse/MigrationGuardTests.cs</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/migration-guard-consumers.md</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ReferenceRowIdLiteralGuardTests.cs and ReferenceRowIdLiteral.baseline.txt (ratchet baseline that only shrinks)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ActionSeamUpdateRecordCallerGuardTests.cs (a named consumer list with must-fire controls)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`sprk_importbatch` table and its status choice (logical names come from 011's script).</dependency>
+      <dependency task="012" status="pending">Soft: the landing lookup column name, the `Migration` choice value and the "content not migrated" value. Use 012's constants once its script exists; until then take them from the 012 POML and record that in notes.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `MigrationGuard`. A concrete class (ADR-010). `IsSuppressedAsync(Entity row)` and a batch-level overload read the batch status through `IGenericEntityService`. An unreleased status is cached at most 60 s; Released is cached for the life of the process. An unreadable status counts as suppressed and is logged with a stable code: fail closed. A row with no `sprk_importbatch` lookup is never suppressed by the batch rule.</constraint>
+    <constraint source="project">Scope: discovery. Grep, not only the candidates above: `IJobHandler`, `IScheduledJob` and Service Bus processors that read or react to `sprk_event`, `sprk_document`, `sprk_communication` or any R1 table, plus the FR-19 subsystems. Record each in `notes/migration-guard-consumers.md`: file, entry method, table and verdict.</constraint>
+    <constraint source="project">Scope: each guarded consumer. The guard runs where the consumer first has the row, before any side effect (send, notify, create To Do, enqueue a profile or index job, correct a field). Skips are logged with ids and a reason code, never values. Add the landing lookup to the consumer's selected columns rather than filtering it out in the query text.</constraint>
+    <constraint source="project">Scope: reconcile jobs. Skip suppressed rows normally; add only a parameter seam for task 061's one-batch check-only bypass.</constraint>
+    <constraint source="project">Scope: the document pipeline. A "content not migrated" `sprk_document` is never profiled, indexed or opened by a job, even once Released (design §9.3).</constraint>
+    <constraint source="project">Scope: the ArchTest. Rule 1: every listed consumer type depends on `MigrationGuard` (NetArchTest or a source scan). Rule 2: every `IJobHandler`, `IScheduledJob` and Service Bus processor in `Sprk.Bff.Api` is listed, or is in `MigrationGuardConsumers.baseline.txt` as not-a-consumer with a reason. An unclassified type fails, and so does a stale entry. Each rule has a must-fire and a must-not-fire control.</constraint>
+    <constraint source="ADR-052">Scope: background work. No new `BackgroundService`; the guard runs in existing handlers.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (helper in `Spaarke.Dataverse` for the job, the BFF and the docket build host; checks in each BFF consumer, B2) and the BFF publish-size delta against fresh master (total ≤ 60 MB).</constraint>
+    <constraint source="project">Scope: deployment order. A consumer that selects the landing lookup fails where 012's columns are absent. Either state in notes that this BFF deploys only after 011 and 012 are applied (022 assumes this), or make the read tolerant; record which.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/architecture/DOCUMENT-PROFILE-AND-AI-EXECUTION-MODELS.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Ratchet baseline" location="tests/Spaarke.ArchTests/ReferenceRowIdLiteralGuardTests.cs">Known entries live in a baseline file that only shrinks; a new violation fails; a stale entry fails.</pattern>
+      <pattern name="Named caller list guard" location="tests/Spaarke.ArchTests/ActionSeamUpdateRecordCallerGuardTests.cs">A dictionary of permitted or required callers with reasons, checked over the compiled BFF.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the discovery Grep and write `notes/migration-guard-consumers.md`. If the list differs materially from the candidates above (more than 25 consumers, or a subsystem named in FR-19 that has no consumer), report it in the notes before coding.</step>
+    <step order="2">Write `MigrationGuard` and `MigrationGuardTests.cs`. Register the guard in `GraphModule.cs`.</step>
+    <step order="3">Add the guard to each consumer, with a unit test per subsystem showing that a suppressed row has no side effect and a released, non-migrated row behaves as before.</step>
+    <step order="4">Write the ArchTest and its baseline, with controls. Run the seeding proof: remove the guard call from one listed consumer, confirm rule 1 fails naming it, restore. Record the result in the task notes.</step>
+    <step order="5">Build the BFF; run the BFF unit tests and the ArchTests. Measure the publish-size delta.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a consumer cannot see the row's batch without an extra Dataverse read per row on a hot interactive path (BFF p95, NFR-04), STOP and escalate with the measured cost rather than adding the read.</trigger>
+    <trigger>If a consumer is owned by an active project with an open PR on the same file (check `gh pr list` for Communication, Signals and Notifications files), STOP and coordinate before editing it.</trigger>
+    <trigger>If the Signals or rules evaluation readers belong to spaarke-ontology-platform-r1 or spaarke-rules-engine-r1 code that is not yet on master, list them as pending in the baseline with that reason and escalate. Do not guard code that does not exist.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 5 (migration or suppression guard). Verdict: none found (search partial). `EventRulesService.cs:274` has a local `isBulk` flag, and Signals suppression is per policy (`tests/unit/domain/Signals/SignalSuppressionTests.cs`); both are consumers to wire, not reusable guards. CAPABILITY-INDEX: no row (searched rows 1–60 for "suppress", "migration", "guard").</existing>
+    <extension>No: no existing record-level guard exists to extend. The consumers themselves are extended with one call each.</extension>
+    <cost-of-doing-nothing>Loading a Mid batch fires notifications, reminders, To Do items and AI profile jobs for every imported historical row (the "onboarding storm", FR-19 acceptance: zero of each), and profiling tries to open files that were never migrated.</cost-of-doing-nothing>
+  </justification>
+
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Onboarding/MigrationGuard.cs</output>
+    <output type="code">The consumer files listed in notes/migration-guard-consumers.md; src/server/api/Sprk.Bff.Api/Infrastructure/DI/GraphModule.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/MigrationGuardConsumerGuardTests.cs, tests/Spaarke.ArchTests/MigrationGuardConsumers.baseline.txt</output>
+    <output type="test">tests/unit/domain/Dataverse/MigrationGuardTests.cs and one consumer test per subsystem</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/migration-guard-consumers.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a row whose batch is Approved, Loading, Loaded or Verified, then `IsSuppressedAsync` is true. Given a Released batch, it is false, except for an `sprk_event` with `sprk_source` = Migration, which stays suppressed.</criterion>
+    <criterion testable="true">Given a row with no `sprk_importbatch` lookup, the guard returns false and makes no Dataverse read.</criterion>
+    <criterion testable="true">Negative: when the batch status read throws, the guard returns suppressed and logs a stable code (fail closed).</criterion>
+    <criterion testable="true">For each subsystem (Communication, notifications and reminders, To Do, document profile and index, reconcile jobs, Signals and rules evaluation), a test shows that a suppressed row produces no side effect and an unsuppressed row behaves exactly as before.</criterion>
+    <criterion testable="true">Negative: a `sprk_document` marked "content not migrated" in a Released batch is not profiled or indexed.</criterion>
+    <criterion testable="true">The ArchTest fails when a listed consumer lacks the guard (seeding proof recorded) and when a new `IJobHandler` or `IScheduledJob` is unclassified. Both controls are in the test file.</criterion>
+    <criterion testable="true">`notes/migration-guard-consumers.md` lists every consumer found, with file, entry method, table and verdict, and it matches the ArchTest list exactly.</criterion>
+    <criterion testable="true">No skip log contains a column value. The PR states the Placement Justification and the publish-size delta (total ≤ 60 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof: ArchTest rule 1 only. Live check: 039, 066. Async name deviates from design §8.4: the batch read is I/O.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

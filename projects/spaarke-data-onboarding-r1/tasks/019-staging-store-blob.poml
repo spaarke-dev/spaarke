@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="019" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>`IStagingStore` and Blob implementation</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 017</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (an interface, a Blob implementation and a DI registration) in the job. The store holds customer data, so path and overwrite rules are data-protection and data-loss risks (NFR-07).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single component with an explicit reference to copy (`IntakeEngineStaging.cs` path rules and conditional writes) and a closed method list.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>backend, worker, di, azure, unit-test, integration-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define `IStagingStore` in the onboarding job and implement it over Blob storage, following `IntakeEngineStaging.cs`. Each batch prefix holds four areas: raw extracts, mapped rows, reports and the run ledger. Register the store in `OnboardingJobModule` and select it by configuration, so task 020's SQL store can replace it with no pipeline change (FR-25).</prompt>
+  <role>SPAARKE platform developer. Expert in `Azure.Storage.Blobs` with managed identity, conditional writes (`If-None-Match`), streaming row formats and contract tests. Follow ADRs strictly.</role>
+  <goal>`src/server/services/Sprk.Onboarding.Job/Staging/` contains `IStagingStore`, `StagingPaths` (pure), `BlobStagingStore` and `StagingOptions`. An abstract contract test suite runs against `BlobStagingStore` (on Azurite) and an in-memory store, and task 020 reuses it for SQL. `OnboardingJobModule` selects the store by `Staging:Kind`.</goal>
+
+  <context>
+    <background>Spec FR-25 (two `IStagingStore` implementations running the same pipeline code; store chosen per customer), FR-26 (SQL holds raw, mapped, lineage, ledger and reports in separate schemas, so the interface's areas must map onto schemas), FR-27 (lineage, written by task 038), NFR-07 (no customer data outside the stamp; ids-only logs). Design §9.2. `IntakeEngineStaging.cs` is in the BFF and the job cannot reference it (ADR-052), and `BlobGateway` is BFF-only too, so copy its rules (names built from ids only, conditional create) and use `Azure.Storage.Blobs` directly at the version the BFF pins (12.29.1). The container comes from task 018 (`onboarding-staging`). Lineage gets its own area in task 038; this task leaves room for it but does not implement it. The writer's ledger seam (`IBulkWriteLedger`, task 014) is adapted onto this store's ledger area in task 037.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/IStagingStore.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/StagingPaths.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/BlobStagingStore.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/StagingOptions.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/StagingModule.cs (`AddStagingStore` extension called from `OnboardingJobModule`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (one call to `AddStagingStore`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj (add `Azure.Storage.Blobs` 12.29.1, `Azure.Identity` at the shared pin)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Staging/StagingStoreContractTests.cs (abstract), BlobStagingStoreTests.cs, InMemoryStagingStore.cs, StagingPathsTests.cs</file>
+      <file role="modify">.github/workflows/build-onboarding-job-image.yml (Azurite service for the Blob contract tests)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/Engine/IntakeEngineStaging.cs (ids-only names, `If-None-Match: *`, lazy client on first use; copy the rules, do not reference it)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Storage/BlobGateway.cs (blob calls with a managed identity)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">The job project, `OnboardingJobModule` and the test project.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `IStagingStore`. These members and no others: write and read rows for (batch, area, table, part), where area is Raw or Mapped and rows are streamed as `IAsyncEnumerable` of column-to-value records; put and get a report by (batch, report name); append and read ledger entries by (batch, table, chunk id); list the tables in an area. The interface names no Blob or SQL type. Raw rows keep unmapped columns (FR-26).</constraint>
+    <constraint source="project">Scope: `StagingPaths`. Every blob name is built from the batch id (a guid), an area enum, a table logical name validated against `^[a-z][a-z0-9_]{0,63}$`, a part number, a report name from a closed enum, and a chunk id. Any other input is refused with `ArgumentException`; no caller string is used as a raw path. Layout: `{batchId}/raw/{table}/{part:D5}.ndjson.gz`, `{batchId}/mapped/...`, `{batchId}/reports/{name}.json`, `{batchId}/ledger/{table}/{chunkId}.json`.</constraint>
+    <constraint source="project">Scope: overwrite rules. Ledger entries and report files are create-only (`If-None-Match: *`). A second write of the same ledger entry with identical content is a no-op success; with different content it fails with `staging-ledger-conflict`. Row parts may be overwritten only by a re-run of the same stage (an explicit `overwrite` argument). The default refuses.</constraint>
+    <constraint source="ADR-028">Scope: Blob access. `BlobServiceClient` is built with the job's `ManagedIdentityCredential` and the configured endpoint. No key, SAS or connection string, and no account-key fallback.</constraint>
+    <constraint source="ADR-010">Scope: DI. `AddStagingStore` reads `Staging:Kind` (`Blob` now; `Sql` throws "not available" until task 020) and registers the concrete store with `StagingOptions` validated at start. `IStagingStore` is a real seam (two implementations), so the interface is justified.</constraint>
+    <constraint source="ADR-015">Scope: logs from the store. Batch id, area, table, part, counts, bytes and codes only, never row values or report contents (NFR-07).</constraint>
+    <constraint source="project">Scope: the row file format. Gzip NDJSON is the R1 default. If task 004's `notes/volume-test.md` already chose a columnar format, follow it, and say so in the task notes.</constraint>
+    <constraint source="ADR-038">Scope: tests. The abstract contract suite is the behaviour spec. It runs against the in-memory store and `BlobStagingStore` on Azurite. Locally, the Azurite tests skip with a stated reason when Azurite is unreachable; in CI they are required. No mocks of Azure SDK clients.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Deterministic staging paths" location="src/server/api/Sprk.Bff.Api/Services/Intake/Engine/IntakeEngineStaging.cs">Names built only from run ids; staged inputs written with `If-None-Match: *` so a repeat never rewrites them.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write `StagingPaths` and `StagingPathsTests`.</step>
+    <step order="2">Write `IStagingStore`, `StagingOptions`, `InMemoryStagingStore` (test project) and the abstract `StagingStoreContractTests`.</step>
+    <step order="3">Write `BlobStagingStore` and `StagingModule`, and call it from `OnboardingJobModule`.</step>
+    <step order="4">Add Azurite to the workflow; run the contract suite locally against Azurite and the in-memory store.</step>
+    <step order="5">Build the solution; run the job tests and the ArchTests.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an interface member cannot be mapped onto the SQL schemas FR-26 names (raw, mapped, lineage, ledger, reports), STOP and escalate before task 020 inherits the shape.</trigger>
+    <trigger>If the job needs a BFF type (`BlobGateway`, `IntakeEngineStaging`), STOP. Copy the rule, or propose moving the type to `src/server/shared/*` as a separate justified change; never reference the BFF.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 7 (staging store, Blob). Verdict: extend the intake staging shape: `intake-staging-storage.bicep` and `Services/Intake/Engine/IntakeEngineStaging.cs`. CAPABILITY-INDEX: no row for staging stores (searched rows 1–60 for "staging", "blob", "storage"; row 13 is SPE only).</existing>
+    <extension>No: `IntakeEngineStaging` lives in `Sprk.Bff.Api`, which the job may not reference (ADR-052, FR-29), and it holds one run's .docx paths rather than row sets, reports and a ledger. Its rules are copied.</extension>
+    <cost-of-doing-nothing>Stages 1–4 have nowhere to put extracts and mapped rows outside Dataverse, so validation runs at Dataverse API cost (FR-01, NFR-03 "zero Dataverse writes"), and the writer's ledger has no durable store, so a killed run cannot resume (FR-14).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+    <tool name="docker">Run Azurite locally</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Staging/ (IStagingStore.cs, StagingPaths.cs, BlobStagingStore.cs, StagingOptions.cs, StagingModule.cs)</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs, Sprk.Onboarding.Job.csproj</output>
+    <output type="config">.github/workflows/build-onboarding-job-image.yml</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Staging/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given 10,000 raw rows written in 3 parts for one table, when read back, then the same rows come back in part order with every column, including columns that no mapping uses.</criterion>
+    <criterion testable="true">Two batches' data never mix: reading batch B's areas returns nothing written for batch A.</criterion>
+    <criterion testable="true">A ledger entry written twice with identical content succeeds both times and is stored once. Negative: a second write with different content fails with `staging-ledger-conflict`, and the first entry is unchanged.</criterion>
+    <criterion testable="true">Negative: writing an existing row part without `overwrite` fails, and the part is unchanged. A report file is create-only.</criterion>
+    <criterion testable="true">Negative: a table name with a slash, `..`, uppercase letters or 65+ characters, an empty guid, or a report name outside the enum throws `ArgumentException` before any I/O.</criterion>
+    <criterion testable="true">With `Staging:Kind=Sql` (before task 020), startup fails with a clear "not available" message. With a missing endpoint, options validation fails at start.</criterion>
+    <criterion testable="true">The contract suite passes against the in-memory store and `BlobStagingStore` on Azurite in CI.</criterion>
+    <criterion testable="true">No log line from the store contains a row value (asserted on captured logs). No key, SAS or connection string exists in the code.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (not on the brief's list). The interface file path was confirmed to the crosswalk POML writer as `Staging/IStagingStore.cs`. Retention: the lifecycle rule is task 064. The ledger adapter for `IBulkWriteLedger` is task 037.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

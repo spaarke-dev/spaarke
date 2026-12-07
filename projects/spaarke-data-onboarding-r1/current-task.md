@@ -1,27 +1,34 @@
-# Current task — spaarke-data-onboarding-r1
+# Current Task State
 
-> Updated 2026-12-07. This file is state, not history.
+> **Last Updated**: 2026-12-07
+> **Format**: CURRENT state only; rewritten at each checkpoint.
 
-## Active work
-- `/design-to-spec` done through Step 4: `spec.md` (FR-01 to FR-32, NFR-01 to NFR-11) and `notes/reuse-scan.md` are written and committed.
-- **Waiting on the owner at Step 5**: review the spec, then choose `Y` (run `/project-pipeline spaarke-data-onboarding-r1`), `edit` or `done`. Never run `/project-setup` or `/task-create` directly.
+## Quick Recovery (READ THIS FIRST)
 
-## Branch state
-- Branch `work/spaarke-data-onboarding-r1`, worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`. **Not pushed.**
-- Commits: 571696c83a (design v0.1 + research), 538372d0fa (design v0.2), 6c78219f76 (remaining decisions), then the spec commit.
+| Field | Value |
+|-------|-------|
+| **Task** | none (project initialized; execution not started) |
+| **Step** | — |
+| **Status** | none |
+| **Next Action** | When the owner says "continue": run Wave 1 from `tasks/TASK-INDEX.md` (001, 002, 003, 011, 013, 017 in parallel; 010 in the main session) through task-execute |
 
-## Owner decisions
-- D-ON-01 to D-ON-16 are in design.md §18. Only D-ON-04 (first source systems) is open, until Phase 4.
-- 2026-12-07: the **old docket import is in onboarding R1**. Translating legacy docket action and task naming is a first-class workstream: spec FR-20 to FR-24 and NFR-11 (crosswalk, profiling, suggestions, a separate sign-off gate with 100% open-task coverage, preserved legacy labels, reuse across customers).
-- Three reuse and scope questions went unanswered and follow the recommendations; they are recorded as spec Assumptions:
-  - Bulk writer built on an extended `IGenericEntityService`, with rate cards moved later.
-  - A new `sprk_importbatch`, with stage runs as `sprk_processingjob` rows.
-  - Invariant extraction limited to the tables R1 writes.
+### Critical Context
+- `/project-pipeline` ran on 2026-12-07 and stopped after registration by owner decision ("Initialize only").
+- 50 POMLs were written; `Validate-TaskPoml.ps1` reports 50 clean.
+- The project sits under Epic **#1300** (INTEGRATION AND DATA MANAGEMENT).
 
-## Known gaps to raise at review
-- design.md `<hot-path-declaration>` does not name the crosswalk sign-off endpoint. It is within the bff-api line, but should be added at the next design revision. design.md was deliberately left unchanged by design-to-spec.
+## Open items for the owner (raised at initialization)
+- Task 054 goes beyond FR-22 in two ways. It gates Correction batches too, and lets a later batch inherit a sign-off when the crosswalk hash is the same. Confirm or trim at task start.
+- Task 053 stops for the owner to pick where the AI crosswalk pass runs. The author recommends the BFF AI route, with the operator relaying labels only.
+- Task 062 lists the rows a batch only updated, and does not reset them. Rollback runs in the job under a time-boxed Delete-only role, separate from the migration role, which has no Delete.
+- Task 080 adds two total-row columns to `sprk_importbatch` (owner OK).
+- Task 036 adds an `onboarding-reports` container to `ebilling-file-store.bicep`, and 011 touches `sprk_storedfile`. Both are owned by ebilling-r1, so coordinate first.
+- Twelve POMLs are 15.0–16.7 KB, slightly over the 15 KB target. Accepted; trim if a task grows.
+- Tasks 070, 071 and 082 are externally gated: IP schema, a rules engine consumer, and D-ON-04 respectively.
 
-## Coordination
-- Hand-over note: `C:\Users\RalphSchroeder\AppData\Roaming\Claude\side-session-notes\local_d24ab78c-7dc7-438c-94c1-d400b75359c8\data-onboarding-r1-handover-2026-12-07.md`.
-- Pending, needs the owner's OK: a superseded notice in the `spaarke-data-cli` repo's `projects/phase-3-onboarding-distribution/spec.md`.
-- The rules engine project needs to know: it consumes `ImportBatchLoaded` plus the crosswalk, and it no longer owns the old docket import.
+## Blockers
+**Status**: None for Wave 1. Each live change (DEV schema, deploys, loads) still needs the owner's OK.
+
+## Quick Reference
+- Project CLAUDE.md: `CLAUDE.md` · Task index: `tasks/TASK-INDEX.md` · Spec: `spec.md` · Plan: `plan.md`
+- Hand-over note: `C:\Users\RalphSchroeder\AppData\Roaming\Claude\side-session-notes\local_d24ab78c-7dc7-438c-94c1-d400b75359c8\data-onboarding-r1-handover-2026-12-07.md`

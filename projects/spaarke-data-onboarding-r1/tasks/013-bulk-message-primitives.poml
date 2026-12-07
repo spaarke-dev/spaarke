@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Bulk-message primitives on `IGenericEntityService`</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies shared C# code in `Spaarke.Dataverse` (an interface with 13 test fakes plus one production implementer, and the 4,500-line ServiceClient implementation); a defect in per-row outcome reporting is a silent data-loss path for every bulk caller.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Interface change with a high blast radius: every implementer and fake of `IGenericEntityService` must still compile, and the per-row outcome, throttling and server-hint contract it defines is consumed by the writer (014) and the rules engine docket build (D-DK-22).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse, backend, refactoring, unit-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend `IGenericEntityService` and `DataverseServiceClientImpl` with three bulk primitives: `CreateMultiple`, `UpsertMultiple` keyed on an alternate key, and `ExecuteMultiple` with continue-on-error. Each returns a per-row outcome and surfaces Retry-After waits and the server's recommended degree of parallelism (DOP). Rebase on master first: open PR #3874 edits `DataverseServiceClientImpl.cs`.</prompt>
+  <role>SPAARKE platform developer. Expert in the Dataverse SDK bulk messages (`CreateMultipleRequest`, `UpsertMultipleRequest`, `ExecuteMultipleRequest`) and C# default interface members. Follow ADRs strictly.</role>
+  <goal>`IGenericEntityService` declares `CreateMultipleAsync`, `UpsertMultipleAsync` and `ExecuteMultipleContinueOnErrorAsync`, each with a throwing default body. `DataverseServiceClientImpl` implements all three and returns a `BulkMessageResult` holding per-row outcomes, the Retry-After waits observed and the DOP hint. Unit tests cover the pure request builders and the outcome mapping. The BFF, `Spaarke.Dataverse` and every test project build with no fake edited.</goal>
+
+  <context>
+    <background>Spec FR-14 (the writer sends `UpsertMultiple` keyed on the landing key, or `CreateMultiple`, and ends a split retry in `ExecuteMultiple` continue-on-error), NFR-09 (record 429 counts, Retry-After totals and the DOP hint). Research note `notes/research-dataverse-bulk-load-2026-12.md` §1–§5. Bulk messages on a standard table roll back entirely on one bad row. `UpsertMultiple` faults when two targets in one payload share a key. Some core tables (Account, Contact) may not support `CreateMultiple`/`UpdateMultiple`. The SDK resends after `Retry-After` by itself. The DOP hint is `ServiceClient.RecommendedDegreesOfParallelism`. Design §7.2. Reuse scan row 1: extend the entity service, not a new client. This task adds primitives only. Chunking, the parallel pool, split-and-retry, the ledger and the affinity cookie belong to task 014.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs (add next to `BulkUpdateAsync`, about line 3349)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/BulkMessageResult.cs (result and per-row outcome types)</file>
+      <file role="new">tests/unit/domain/Dataverse/BulkMessagePrimitivesTests.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs `BulkUpdateIfRowVersionsMatchAsync` / `ExecuteTransactionAsync` (default interface body that throws `NotSupportedException`, so fakes compile unchanged)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs pure builder for `BulkUpdateAsync` (about line 3621) and `DescribeBulkUpdateFailure` (about line 3689): pure builder plus I/O wrapper split</file>
+      <file role="canonical-reference">tests/unit/domain/Dataverse/BulkUpdateTransactionTests.cs and ExecuteTransactionTests.cs (test the builders without a ServiceClient)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No task dependency. External: open PR #3874 (`fix/search-3677-created-by-person`) changes `DataverseServiceClientImpl.cs` and `Models.cs`. PR #3873 has merged and touched `DataverseAccessDataSource.cs` only.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `IGenericEntityService`. Every new member has a default body that throws `NotSupportedException` naming `DataverseServiceClientImpl`, as `ExecuteTransactionAsync` does. No existing implementer or fake is edited to make the build pass. These are the implementers found on 2026-12-07; re-run the grep in step 1: `WriteRefusingEntityService` (src), plus the test fakes in `ExternalAccessReconciliationTests`, `PlaybookRunPersistenceTests`, `PromoteDurableFkVisibilityTests`, `OutboxServiceSeamTests`, `PendingPollFallbackSeamTests`, `SignalRDeliverySeamTests`, `DecisionRecordWriterSeamTests`, `SignalWriterSeamTests`, `PlaybookSchedulerJobTests`, `SignalEvaluationTriggerHandlerTests`, `SignalReevaluationJobTests` and `SignalWriterTests`.</constraint>
+    <constraint source="project">Scope: `WriteRefusingEntityService` (Finance procedures). It must refuse the three new write primitives the way it refuses its other writes. A throwing default would hide that refusal behind a `NotSupportedException`. Add explicit refusing overrides there; this is the one implementer edit allowed.</constraint>
+    <constraint source="project">Scope: the three primitives. They send one request each. No chunking, no retry loop of their own (beyond the SDK's built-in throttle retry), no parallelism and no affinity-cookie change; those are 014's. A payload over 1,000 rows, an empty payload or a mixed-table payload throws `ArgumentException` before any I/O. `UpsertMultipleAsync` takes key attributes per row (`Entity(logicalName, KeyAttributeCollection)`) and refuses a payload with a duplicate key before sending.</constraint>
+    <constraint source="project">Scope: `BulkMessageResult`. It returns one outcome per input row in input order: Created, Updated, Failed(code, message) or NotSent. It also carries the request's server duration, the Retry-After waits observed and `RecommendedDegreesOfParallelism`. A standard-table bulk fault maps every row to Failed with the fault, and the result says the whole request rolled back. A "message not supported for this table" fault has its own stable code so 014 can fall back to `ExecuteMultiple`. Never report a row Created or Updated that Dataverse did not confirm.</constraint>
+    <constraint source="ADR-002">Scope: all three primitives. No `BypassBusinessLogicExecution`, `BypassCustomPluginExecution` or `SuppressDuplicateDetection` parameter is sent by default. An optional bypass flag on the request is out of scope.</constraint>
+    <constraint source="ADR-044">Scope: ids returned in outcomes. Canonicalise GUIDs as the existing create path does.</constraint>
+    <constraint source="project">Scope: logs from the new code. Ids, counts, codes and durations only, never column values (NFR-07).</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (shared library `Spaarke.Dataverse`; the job, the BFF and the docket build call it) and measure the BFF publish-size delta against a fresh master build (total ≤ 60 MB; ≥ +5 MB needs a justification). No new package.</constraint>
+    <constraint source="ADR-038">Scope: tests. Test the pure request builders and the outcome mapping from constructed SDK responses and faults. Do not mock `IServiceClient` or `ServiceClient` (B2).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/dataverse/entity-operations.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="Throwing default interface member" location="src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs">`ExecuteTransactionAsync`: the default throws, and only the ServiceClient implementation sends the message.</pattern>
+      <pattern name="Pure builder plus wrapper" location="src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs">`BulkUpdateAsync` builds its request in a pure internal static method that tests call directly.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Rebase: fetch, merge master into the branch, and check whether #3874 has merged. If it is still open, keep the new code in a contiguous region next to `BulkUpdateAsync` so the later merge is trivial. Re-run the implementer grep: `grep -rnE "(class|record) [^{]*:[^{]*\bIGenericEntityService\b" --include=*.cs src tests`. Record the list in the task notes.</step>
+    <step order="2">Write `BulkMessageResult.cs` (result, row outcome, outcome kind, stable fault codes).</step>
+    <step order="3">Add the three members to `IGenericEntityService`, each with XML docs stating the contract, limits and failure behaviour, and a throwing default body.</step>
+    <step order="4">Implement them in `DataverseServiceClientImpl` as pure builders and mappers (internal static) plus a thin I/O wrapper. The wrapper reads `RecommendedDegreesOfParallelism` and records throttle waits.</step>
+    <step order="5">Add refusing overrides to `WriteRefusingEntityService`.</step>
+    <step order="6">Write `BulkMessagePrimitivesTests.cs`. Build the BFF and the solution; run `dotnet test` for the BFF unit tests and the ArchTests.</step>
+    <step order="7">Measure the publish-size delta and record it with the Placement Justification for the PR.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="9">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a fake or implementer fails to compile in a way a default interface body cannot fix, STOP and escalate (root CLAUDE.md §6) rather than editing fakes in bulk.</trigger>
+    <trigger>If the SDK does not expose per-row results for `UpsertMultiple` (created versus updated) or the DOP hint on this SDK version (1.2.26), STOP and report what it exposes. Do not infer outcomes.</trigger>
+    <trigger>If merging master produces conflicts in `DataverseServiceClientImpl.cs` outside the new region, STOP and coordinate with the PR #3874 owner (search r1 session) before resolving.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 1 (bulk record writer). Verdict: extend the entity service. Closest member: `IGenericEntityService.BulkUpdateAsync` (`DataverseServiceClientImpl.cs:3349`), which is transactional, ≤ 1,000 rows, update only, with no per-row outcome and no DOP hint. CAPABILITY-INDEX: no row for Dataverse bulk writes (searched rows 1–60 for "bulk", "entity", "Dataverse").</existing>
+    <extension>Yes: this task IS the extension. The three members are added to the existing interface and implementation; only the result type is a new file.</extension>
+    <cost-of-doing-nothing>No primitive can create or upsert more than one row per request without a transaction, so the 014 writer cannot load 2.4M rows inside NFR-01's 8 hours. A failed chunk cannot name its bad rows (FR-14 "one invalid row is reported by name").</cost-of-doing-nothing>
+  </justification>
+
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs</output>
+    <output type="code">src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs</output>
+    <output type="code">src/server/shared/Spaarke.Dataverse/BulkMessageResult.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Finance/Procedures/WriteRefusingEntityService.cs</output>
+    <output type="test">tests/unit/domain/Dataverse/BulkMessagePrimitivesTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given 3 new rows, when the `CreateMultiple` builder and mapper run on a constructed success response, then the result has 3 Created outcomes in input order, each with its id.</criterion>
+    <criterion testable="true">Given an `UpsertMultipleResponse` with `RecordCreated` true for row 1 and false for row 2, then the outcomes are Created and Updated.</criterion>
+    <criterion testable="true">Negative: an upsert payload with two rows sharing a key throws `ArgumentException` before any I/O. An empty payload, a payload over 1,000 rows or rows from two tables also throw before any I/O.</criterion>
+    <criterion testable="true">Negative: a fault on a standard-table bulk request maps every row to Failed, none to Created or Updated, and the result says the request rolled back. An unsupported-message fault yields its own stable code.</criterion>
+    <criterion testable="true">Given an `ExecuteMultipleResponse` with `ContinueOnError` where row 2 of 3 faults, then rows 1 and 3 are Created or Updated and row 2 is Failed with the fault code and message.</criterion>
+    <criterion testable="true">The result carries `RecommendedDegreesOfParallelism` and the observed Retry-After total; no row values appear in any log line from the new code.</criterion>
+    <criterion testable="true">Negative: calling a new member on a fake that does not override it throws `NotSupportedException`. `WriteRefusingEntityService` refuses all three the same way it refuses `CreateAsync`.</criterion>
+    <criterion testable="true">The solution builds with no edit to any test fake. Existing `BulkUpdateTransactionTests` and `ExecuteTransactionTests` pass unchanged.</criterion>
+    <criterion testable="true">The PR states the Placement Justification and the measured publish-size delta (total ≤ 60 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (builders and mappers). Live rows/s and hint values: tasks 003/004.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

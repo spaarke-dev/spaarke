@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="038" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Lineage store and Correction batches</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after 037</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (lineage store, capture hook, re-map diff, Correction batch builder, conflict detection, operator query) that decides which Dataverse rows are overwritten; 6+ steps.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern authoring with data-loss risk: the diff and user-edit conflict rules decide whether a customer's post-load edits survive a correction (owner requirement D-ON-07), and the builder is reused by the crosswalk (056).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>H</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>037</deps>
+    <tags>backend, worker, dataverse, unit-test, integration-test, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build lineage and corrections (spec FR-27, design §7.5): a lineage record per loaded row in the staging store; Correction batches built from a re-map diff against lineage, containing only changed rows and fields; user-edit conflict detection that lists, and does not overwrite, fields changed since load unless the operator forces them with a reason; and an operator query that answers "where did this value come from".</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in data lineage, deterministic hashing and diffing, and Dataverse read-before-write conflict detection.</role>
+  <goal>`Lineage/` in the job holds `ILineageStore` with its staging implementation, `LineageCapture` (hooked into the load stage), `CorrectionBatchBuilder`, `UserEditConflictDetector` and `LineageQuery`, plus the `correct` and `explain` stages (`IOnboardingStage`, run as `--stage correct|explain --batch {id}`). Tests prove the FR-27 acceptance on synthetic data.</goal>
+
+  <context>
+    <background>FR-27: per loaded row record the target table and key, batch, mapping version, source row hash, the values sent, and per field the rule and source columns; a mapping or source change re-runs stages 3–4 on staged data and diffs against lineage, producing a Correction batch of only the changed rows; a field a user changed since load is listed as a conflict, not overwritten, unless the operator forces it with a reason; an operator query answers "where did this value come from". Acceptance: changing one code-list value touching about 5% of rows corrects exactly those rows; a user-edited field on one of them is reported, not overwritten. Design §7.5: lineage lives in the staging store (the customer SQL repository when present), never in Dataverse (it would double the load); every update goes through the same pipeline, gate and writer as the first load. Spec Assumption: corrections skip user-changed fields by default and list them. Inputs available: task 034's map stage keeps per-field rule and source columns beside each mapped row; task 037's load stage and the writer's per-row outcomes; task 032's version store and diff; task 036's batch model (`sprk_batchkind` 100000003 Correction, from task 011). Naming follows `ExtractionProvenance.cs` where it fits (reuse-scan row 9). Task 056 calls `CorrectionBatchBuilder.BuildAsync` with the keys a crosswalk change affects (agreed signature below). Release, rollback and delta are later tasks (060, 062).</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/LineageRecord.cs and ILineageStore.cs (`WriteAsync` per chunk, `GetAsync(table, sourceSystem, sourceId)`, `QueryAsync` by batch, rule, source column or sent value)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/StagingLineageStore.cs (over `IStagingStore`; append-only, newest record per key wins)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/LineageCapture.cs (called by the load stage for each row the writer reports Created or Updated)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/CorrectionBatchBuilder.cs (`BuildAsync(sourceBatchId, IReadOnlyCollection&lt;LineageKey&gt;? affectedKeys, string reason, ct)`; null keys = full re-map diff)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/UserEditConflictDetector.cs (current Dataverse value vs lineage's sent value, in sets per chunk)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Lineage/LineageQuery.cs and LineageServiceCollectionExtensions.cs</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Stages/Load/LoadStage.cs (task 037: call `LineageCapture` after each chunk; force-list handling for Correction batches)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingLineage()` call registering the `correct` and `explain` stages as `IOnboardingStage`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Lineage/</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Submission/ExtractionProvenance.cs (field naming for rule, source and version)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Versioning/MappingDiff.cs (task 032)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadStageIntegrationTests.cs (task 037: fake entity service setup to copy)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="037" status="pending">Load stage and the writer's per-row outcomes.</dependency>
+      <dependency task="034" status="pending">Per-field provenance from the map stage; stages 3–4 to re-run.</dependency>
+      <dependency task="036" status="pending">Batch model for the Correction batch row.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: lineage storage. Staging store only (Blob, or the SQL repository through the same `IStagingStore` contract); no lineage column or table is added to Dataverse; records are append-only and never edited.</constraint>
+    <constraint source="project">Scope: the diff. A row is in the Correction batch only when at least one mapped value differs from lineage's last sent value for that key; the Correction batch carries only the changed fields of those rows; an unchanged row produces nothing.</constraint>
+    <constraint source="project">Scope: user-edit conflicts. Before a Correction batch is staged, each changed field's current Dataverse value is read; if it differs from lineage's sent value the field is a conflict: listed in the Correction batch's report with table, source key, field, sent value hash and current value hash, and dropped from the write set. A force needs an operator reason per batch; forced fields and the reason are recorded in the report and in lineage. The default never overwrites (spec Assumption).</constraint>
+    <constraint source="project">Scope: the Correction batch. It is an ordinary batch (`sprk_batchkind` Correction) that passes stages 3–4, the approval gate (036) and the load gate (037); this task adds no second write path and no bypass of the gate (design §7.5 "no separate fix-up script path").</constraint>
+    <constraint source="project">Scope: Dataverse access in building a Correction batch. Reads only (conflict detection), in sets per chunk; writes happen only in the load stage through `IBulkRecordWriter` (FR-01).</constraint>
+    <constraint source="ADR-015">Scope: logs and telemetry. Keys, counts and field names only; values live only in staging (NFR-07). The `explain` output goes to the operator's console and staging, never to telemetry.</constraint>
+    <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; `ExtractionProvenance` naming is copied, not referenced.</constraint>
+    <constraint source="ADR-038">Scope: tests. Synthetic rows; fake staging and entity service.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-27, NFR-06, Assumptions)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§7.5, §9.2)</file>
+    </files>
+    <patterns>
+      <pattern name="Provenance naming" location="src/server/api/Sprk.Bff.Api/Services/Finance/Submission/ExtractionProvenance.cs">Names for the rule, source and version of a derived value.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 034's map-stage provenance, 037's load stage and writer outcomes, 032's diff and `ExtractionProvenance.cs`.</step>
+    <step order="2">Write `LineageRecord`, `ILineageStore`, `StagingLineageStore` and `LineageCapture`; hook capture into the load stage.</step>
+    <step order="3">Write `CorrectionBatchBuilder` (new mapping version or patched staged rows → re-run stages 3–4 → diff against lineage → changed rows and fields → `UserEditConflictDetector` → stage the Correction batch and create its batch row as Staged).</step>
+    <step order="4">Write `LineageQuery` and the `correct` and `explain` stages (`IOnboardingStage` from task 017's `Stages/IOnboardingStage.cs`).</step>
+    <step order="5">Write the tests named in the acceptance criteria.</step>
+    <step order="6">Run `dotnet build` and `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the lineage record layout and the builder signature in `projects/spaarke-data-onboarding-r1/notes/` for tasks 056, 060 and 062.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a field's current Dataverse value cannot be compared reliably with the sent value (for example a column the platform rewrites on save: rich text, rounding of decimals, time-zone conversion of date-only columns), STOP and list the columns; do not treat them as user edits or as unchanged without an owner decision.</trigger>
+    <trigger>If the lineage volume for the Mid synthetic batch in tests extrapolates beyond what the staging store can hold per the plan (design §7.5 "a few GB"), STOP and report the figure before choosing a compaction scheme.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 9 (lineage / provenance): `Services/Finance/Submission/ExtractionProvenance.cs:29`, `RungProvenanceFormat.cs:26`, `ParentLineage.cs:40`; verdict "None reusable for source-row lineage … New lineage store in staging; follow `ExtractionProvenance`'s field naming". CAPABILITY-INDEX: no row for row lineage or corrections (searched "lineage", "provenance", "correction").</existing>
+    <extension>No: the candidates stamp one value inside one feature (an extraction, a communication rung) or describe Dataverse parent chains; none records per-row source, rule and sent values outside Dataverse.</extension>
+    <cost-of-doing-nothing>Owner requirement D-ON-07 and FR-27 fail: a wrong code-list value means a full reload or hand edits, customers' post-load edits are overwritten by any reload, and nobody can say where a migrated value came from.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Lineage/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Lineage/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">After a load, every Created or Updated row has one lineage record with table, source system and id, batch, mapping version, source row hash, sent values, and per field the rule and source columns; rejected rows have none.</criterion>
+    <criterion testable="true">Changing one code-list value that touches about 5% of a synthetic batch's rows produces a Correction batch containing exactly those rows and only the changed field; every other row is absent (FR-27).</criterion>
+    <criterion testable="true">Negative: one of those rows whose field a user changed since load (fake entity service returns a different current value) is listed as a conflict and is not in the write set; the other rows are (FR-27).</criterion>
+    <criterion testable="true">With a force and a reason, the conflicting field is in the write set and the reason is recorded in the report and lineage; a force without a reason is refused.</criterion>
+    <criterion testable="true">A re-map with no value change produces no Correction batch; `BuildAsync` with an explicit key set considers only those keys.</criterion>
+    <criterion testable="true">The Correction batch row is created with kind Correction in Staged, and loading it is refused by the load gate until it is approved (no gate bypass).</criterion>
+    <criterion testable="true">`explain` for a migrated record and column returns its source row hash, rule, source columns, mapping version and batch; for an unknown key it returns "no lineage" rather than an error.</criterion>
+    <criterion testable="true">Building a Correction batch makes zero Dataverse writes; conflict reads are one per table per chunk.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof requested (the conflict rule is covered by its negative test; the gate it relies on is seeded in 036 and 037). NFR-06 timing (re-map and diff ≤ 1 h for Mid) is measured in task 066. The live one-value correction is in task 039.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

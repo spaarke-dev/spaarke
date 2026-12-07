@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Deploy Phase 1 to DEV</title>
+    <phase>1 Platform foundation</phase>
+    <gate>owner OK per live change; BFF via uac-r2 gate</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and integration verification (phase 1 deploy, explicit constraints). No new code; it creates a deployment record in notes.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment steps through existing skills (`dataverse-create-schema` scripts, `azure-deploy`, the uac-r2 BFF gate) with a fixed order and checks.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live, ordered DEV changes (schema, then BFF, then stamp, then identity). It must run alone after the Phase 1 build waves, and each step waits for the owner's OK.</parallel-reason>
+    <deps>012, 016, 018, 021</deps>
+    <tags>deploy, azure, bicep, dataverse, bff-api, auth, integration-test</tags>
+    <estimated-effort>4-6 hours plus owner wait time</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy Phase 1 to DEV in the fixed order below, asking the owner for an explicit yes before each live change. First apply the 011 and 012 schema scripts and confirm the alternate keys are Active. Then have the uac-r2 gate session deploy the BFF that carries the 016 `MigrationGuard` checks (never deploy it directly), and deploy the job Bicep and image to the dev stamp through `/azure-deploy`. Then run the 021 role and user scripts. Finish by checking that the job runs its no-op stage and that the guard is live.</prompt>
+  <role>SPAARKE platform developer. Expert in the Spaarke deploy procedures (Dataverse schema scripts, Bicep through `azure-deploy`, the BFF gate run by unified-access-control-r2) and in live verification. Follow ADRs strictly.</role>
+  <goal>On DEV: `sprk_importbatch`, the `sprk_processingjob` additions, the landing columns and keys (Active), and the choice values exist. The BFF with the guard is live through the uac-r2 gate. The onboarding identity, environment, staging container and Job exist on the dev stamp. The migration role and application user are applied and pass `-Verify`. A `noop` execution succeeded. A synthetic migrated event was suppressed. Every step is recorded in `notes/deploy-phase1-dev.md`.</goal>
+
+  <context>
+    <background>Project CLAUDE.md §5: DEV Dataverse is `spaarkedev1`, and schema changes need the owner's OK for each live change. DEV BFF deploys go through the uac-r2 gate session, never directly (memory `feedback_bff-deployment-safety`): send the request to that session, and the owner gives "BFF deploy {sha}" there. Synthetic data only. Spec FR-13 (keys created on empty tables and confirmed Active), FR-19, FR-29. Task 016's notes say whether the BFF with the guard may deploy before the schema; this task assumes it may not, so schema goes first. Intake precedent for the stamp (`projects/spaarke-intake-pipeline-r1/tasks/008-phase0-deploy-spike-report.poml`, constraint on the three-step engine deploy): infrastructure without an image, then the AcrPull grant by the owner, then a redeploy with the digest-pinned image.</background>
+    <relevant-files>
+      <file role="canonical-reference">The 011 and 012 schema scripts (paths in those tasks' &lt;outputs&gt;)</file>
+      <file role="canonical-reference">scripts/onboarding/Deploy-OnboardingMigrationRole.ps1, scripts/onboarding/Set-OnboardingMigrationUser.ps1 (task 021)</file>
+      <file role="canonical-reference">infrastructure/bicep/customer.bicep (`deployOnboardingJob`, task 018)</file>
+      <file role="canonical-reference">provisioning-artifacts/onboarding-job/latest.json (image digest from the task 017 workflow)</file>
+      <file role="canonical-reference">projects/spaarke-intake-pipeline-r1/tasks/008-phase0-deploy-spike-report.poml (dev stamp deploy precedent)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`sprk_importbatch` and `sprk_processingjob` schema script.</dependency>
+      <dependency task="012" status="pending">Landing columns, alternate keys, choice values and labels script.</dependency>
+      <dependency task="016" status="pending">BFF with `MigrationGuard`, merged to master.</dependency>
+      <dependency task="017" status="pending">Job image built on master, with its digest manifest.</dependency>
+      <dependency task="018" status="pending">Job and staging Bicep wired into `customer.bicep`, merged to master.</dependency>
+      <dependency task="021" status="pending">Role and user scripts.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every live change in this task (each schema script run, the BFF deploy request, each Bicep deployment, the AcrPull grant, each role or user script `-Apply`, the job execution and the synthetic records). Ask the owner in chat, naming the change, the environment and the command, and wait for an explicit yes before each one. One yes covers one step only.</constraint>
+    <constraint source="project">Scope: environment. DEV only (`spaarkedev1` and the dev stamp resource group). No other environment, and no customer data. The guard check uses synthetic records named with a `ZZ-ONB-SYNTH-` prefix, which are deleted afterwards with the owner's OK.</constraint>
+    <constraint source="project">Scope: the BFF. Never run `/bff-deploy`, `scripts/Deploy-BffApi.ps1` or `az webapp deploy` from this session. Send the uac-r2 gate session the master SHA that contains task 016 and the 011/012 schema prerequisite, then wait for its confirmation and gate result. The owner gives "BFF deploy {sha}" in that session.</constraint>
+    <constraint source="azure-deployment.md">Scope: Bicep. Deploy through `/azure-deploy` only, with a what-if shown to the owner before each deployment. Flag `deployOnboardingJob=true`; `deployOnboardingSqlRepository` stays false (task 020 is gated).</constraint>
+    <constraint source="ADR-028">Scope: identity. The application user is created for the onboarding identity's client id (the stamp output), never the BFF's. No secret is created or stored anywhere. Read `.claude/constraints/provisioning.md` "KV credential lifecycle" first; this task touches no Key Vault secret.</constraint>
+    <constraint source="project">Scope: order. Schema 011, then schema 012 with the key status check, then the BFF, then stamp infrastructure without the image, then the owner's AcrPull grant, then the stamp with the image, then the role and the user, then the noop run, then the guard check. A failed step stops the sequence; it is not skipped.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/context-handoff/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Three-step job deploy" location="projects/spaarke-intake-pipeline-r1/tasks/008-phase0-deploy-spike-report.poml">Infrastructure without the image, then the owner grants AcrPull on the platform ACR, then a redeploy with the digest-pinned image.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Precheck: tasks 011, 012, 016, 017, 018 and 021 are ✅ and merged to master; the 017 workflow has published `onboarding-job/latest.json`. Record the master SHA. If any item fails, stop.</step>
+    <step order="2">Owner OK → run the 011 schema script on DEV, then its verify mode. Record the output.</step>
+    <step order="3">Owner OK → run the 012 schema script on DEV, then its verify mode. Query each R1 table's alternate key and confirm `EntityKeyIndexStatus` = Active. If a key is Pending, wait and re-check; if it is Failed, stop and escalate.</step>
+    <step order="4">Send the uac-r2 gate session the BFF deploy request: the master SHA, the 016 PR number, and a note that the 011/012 schema is live on DEV. Wait for its confirmation, readback and gate result, then record them.</step>
+    <step order="5">Owner OK → `/azure-deploy` `customer.bicep` on the dev stamp with `deployOnboardingJob=true` and an empty image (what-if shown first). Record the outputs: identity object id and client id, environment, container.</step>
+    <step order="6">Ask the owner to grant AcrPull on the platform ACR to the onboarding identity object id. Wait for confirmation.</step>
+    <step order="7">Owner OK → `/azure-deploy` again with `onboardingJobImage` = the digest from `latest.json` and the platform ACR login server (what-if shown first). Confirm the Job exists with a Manual trigger.</step>
+    <step order="8">Owner OK → `Deploy-OnboardingMigrationRole.ps1 -Apply`, then `-Verify`. Owner OK → `Set-OnboardingMigrationUser.ps1 -Apply` with the identity client id, then `-Verify`. Record both outputs.</step>
+    <step order="9">Owner OK → start one Job execution with `--stage noop`; confirm it succeeded (execution status and the start and end log lines with the correlation id in App Insights).</step>
+    <step order="10">Owner OK → guard check: create a synthetic `ZZ-ONB-SYNTH-` `sprk_importbatch` (status not Released) and one `sprk_event` linked to it with `sprk_source` = Migration. Confirm that no reminder, To Do item or notification appears for it after the consumers' polling interval, and that the BFF logged the guard's skip code. Then, with owner OK, delete both synthetic records.</step>
+    <step order="11">Write `notes/deploy-phase1-dev.md`: the SHA, each step's command, output summary, owner OK time and result; rollback notes for each step. Run `/context-handoff` (checkpoint after deployment).</step>
+    <step order="12">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="13">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any alternate key ends in Failed status, or stays Pending for more than 60 minutes on the empty tables, STOP and escalate. Do not load and do not recreate keys without the owner.</trigger>
+    <trigger>If the uac-r2 gate session reports a failed gate or declines the candidate, STOP; do not deploy the BFF any other way.</trigger>
+    <trigger>If any what-if shows a change to a resource other than the onboarding ones, STOP and escalate before deploying.</trigger>
+    <trigger>If `-Verify` for the role reports any privilege outside `notes/migration-role-privileges.md`, STOP and escalate.</trigger>
+    <trigger>If the synthetic migrated event produces any reminder, To Do item or notification, STOP, leave the evidence in place, and escalate. The guard is not live.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Schema and role scripts</tool>
+    <tool name="az">`azure-deploy` (Bicep), Container Apps job start, App Insights queries (PowerShell, single-quoted KQL, `--offset`)</tool>
+    <tool name="SendMessage">BFF deploy request to the uac-r2 gate session</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/deploy-phase1-dev.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">On DEV, `sprk_importbatch` and the `sprk_processingjob` additions exist, and every R1 table's landing alternate key reports Active (query output in notes).</criterion>
+    <criterion testable="true">The uac-r2 gate session confirms the BFF at a master SHA containing task 016 is live and its gate passed. No BFF deploy command was run from this session.</criterion>
+    <criterion testable="true">On the dev stamp, the onboarding identity, managed environment, `onboarding-staging` container and a Manual-trigger Job running the digest-pinned image exist. `deployOnboardingSqlRepository` was not set.</criterion>
+    <criterion testable="true">`Deploy-OnboardingMigrationRole.ps1 -Verify` and `Set-OnboardingMigrationUser.ps1 -Verify` both exit 0. The user holds only the migration role, and the role holds no bypass privilege.</criterion>
+    <criterion testable="true">A `noop` Job execution succeeded, and its start and end log lines with the correlation id are in App Insights.</criterion>
+    <criterion testable="true">The synthetic migrated event produced no reminder, To Do item or notification; the guard's skip code is logged; both synthetic records were then deleted.</criterion>
+    <criterion testable="true">Negative: every live step in `notes/deploy-phase1-dev.md` has a recorded owner OK. A step without one was not run.</criterion>
+  </acceptance-criteria>
+
+  <notes>No justification block: this task adds no surface. It deploys what 011–021 built. Rollback per step: schema columns are additive (leave them); the BFF rolls back through the uac-r2 gate's recorded rollback SHA; the stamp does not roll back by redeploying with `deployOnboardingJob=false`, because an incremental deployment deletes nothing. Instead, the onboarding resources are deleted by name, with the owner's OK; the user and role by `-Remove`. Record which ones were not needed.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="056" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Crosswalk templates, corrections and rules-engine handover</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code across the job, a shared contract linked into the BFF, and a cross-project contract test; depends on 3 tasks.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Three well-specified pieces with canonical references (038 `CorrectionBatchBuilder`, 063 signal contract, 032 `SourceTemplateLoader`); hard depth, low ambiguity, hence xhigh.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>I</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>038, 052, 054</deps>
+    <tags>backend, worker, bff-api, testing, unit-test, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the crosswalk loop. First, promote Confirmed system-generic entries into the source template. Second, turn a crosswalk change after load into a Correction batch that re-maps exactly the affected events. Third, hand the signed crosswalk to the rules engine with `ImportBatchLoaded`, with a contract test it can reuse. Spec FR-24.</prompt>
+  <role>SPAARKE platform developer. Expert in C# data diffing and ADR-004 message contracts. Follow ADRs strictly.</role>
+  <goal>The `crosswalk-promote` stage writes a reviewable template candidate. `CrosswalkChangeDetector` feeds 038's `CorrectionBatchBuilder` with exactly the affected event keys. A shared `DocketCrosswalkSnapshot` contract is written at Verified, and its id and hash travel in `ImportBatchLoaded`. Unit, integration and contract tests pass.</goal>
+
+  <context>
+    <background>FR-24 has three parts:
+      - Confirmed entries are promoted into the source template for that system; customer-specific entries stay with the customer.
+      - A changed entry produces a Correction batch through lineage (FR-27).
+      - The crosswalk travels with `ImportBatchLoaded`, so the rules engine's reconciliation diff (its design §8.4 step 5) can classify Custom and HistoryOnly rows as "old-system-only" and explain matches.
+      Signals carry ids only (FR-18, ADR-004), so the message carries the snapshot's stored-file id and hash, not entries. Templates live at `src/server/services/Sprk.Onboarding.Job/SourceTemplates/{sourceSystem}/docket-crosswalk.yaml`; R1 has no real system (D-ON-04), so tests use 032's fixture template `tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Fixtures/SourceTemplates/sample-system/`. 055's transforms (done in Wave 7) record `docket_crosswalk:{entry key hash}` per event field.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Templates/CrosswalkPromoteStage.cs (`IOnboardingStage`, Name `crosswalk-promote`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Templates/CrosswalkChangeDetector.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Templates/CrosswalkSnapshotWriter.cs</file>
+      <file role="new">src/server/shared/Contracts/DocketCrosswalkSnapshot.cs (records, `SchemaVersion = 1`, `Parse`, `ClassifyForReconciliation`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj and src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj (one `Compile Include … Link="Shared\…"` each)</file>
+      <file role="modify">the `ImportBatchLoaded` payload type from task 063 (add `crosswalkVersion`, `crosswalkHash`, `crosswalkSnapshotFileId`, all nullable)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkServiceCollectionExtensions.cs</file>
+      <file role="new">tests/fixtures/onboarding/docket-crosswalk-snapshot.v1.json (synthetic golden file)</file>
+      <file role="new">tests/integration/contract/Onboarding/DocketCrosswalkSnapshotContractTests.cs (the reusable rules-engine test)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Templates/</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Lineage/CorrectionBatchBuilder.cs (task 038: `BuildAsync(batchId, affectedKeys, …)`)</file>
+      <file role="canonical-reference">src/server/shared/Contracts/SpeContainerBusinessUnitBinding.cs (shared contract style and csproj linking)</file>
+      <file role="canonical-reference">the 034 stored-file writer that attaches the report to the batch (reuse it for the snapshot)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="038" status="pending">Lineage store and `CorrectionBatchBuilder`.</dependency>
+      <dependency task="052" status="pending">Template consumption (method 3) defines the template format promoted into.</dependency>
+      <dependency task="054" status="pending">Signed hash on the batch; the gate also blocks a Correction batch until the new crosswalk version is signed.</dependency>
+      <dependency task="063" status="pending">`ImportBatchLoaded` contract and contract test (Wave 6; complete before this wave).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-24">Scope: promotion. Only entries with status `Confirmed` and `scope: system` are candidates; `Custom` entries and `scope: customer` entries are never promoted. A candidate carries only key, target and `{ method: SourceTemplate, detail: "promoted" }`, with no counts, examples, source ids, confidence history, AI rationale or customer name. The stage writes a candidate file and a diff against the current template to staging. It never writes into the repository: a template change reaches the repo only through a PR the owner approves. A template entry with the same key and a different target is listed as a conflict and not changed.</constraint>
+    <constraint source="FR-24">Scope: `CrosswalkChangeDetector`. It is given the crosswalk version that produced the loaded events (the batch's `sprk_crosswalksignedhash`) and the new version. It resolves every staged docket row of the loaded batches under both. A row is affected if and only if its event-type code, `sprk_legacytypelabel` value or entry key hash differs. It passes exactly those rows' target keys (`sprk_event` + `sprk_sourcesystem` + `sprk_sourceid`) to `CorrectionBatchBuilder.BuildAsync`. Unaffected rows are never passed. User-edit conflicts follow 038 (FR-27).</constraint>
+    <constraint source="FR-18">Scope: the handover. At Verified, for a batch with docket rows, `CrosswalkSnapshotWriter` attaches `DocketCrosswalkSnapshot` JSON to the batch as a `sprk_storedfile`. The snapshot holds schema version, crosswalk version and hash, and per entry: entry key hash, key, target and status. It has no evidence, counts or examples. The `ImportBatchLoaded` payload gains the three nullable fields (null when there are no docket rows) and no entry data. The status is written before the message (063's order).</constraint>
+    <constraint source="project">Scope: `DocketCrosswalkSnapshot`. Plain records plus `Parse(string)`, which rejects an unknown `SchemaVersion` with a typed error, and `ClassifyForReconciliation(entryKeyHash)`, which returns `Mapped(eventTypeCode)` for Confirmed EventType entries and `OldSystemOnly` for Custom and HistoryOnly. It has no dependency beyond the BCL (it is linked into several projects), and no project file.</constraint>
+    <constraint source="bff-extensions">Scope: the PR. The BFF csproj gains one linked contract file, so the PR states the Placement Justification (shared contract for the rules-engine consumer) and the publish-size delta against a fresh master build (≤ 60 MB).</constraint>
+    <constraint source="NFR-07">Scope: logs and the message: ids, hashes and counts only. Labels exist only in the snapshot file on the batch and in staging.</constraint>
+    <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; shared code goes only in `src/server/shared/Contracts/`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>C:/code_files/spaarke-wt-spaarke-rules-engine-r1/projects/spaarke-rules-engine-r1/design.md (§8.4 step 5; read only)</file>
+    </files>
+    <patterns>
+      <pattern name="Shared contract file" location="src/server/shared/Contracts/SpeContainerBusinessUnitBinding.cs">No csproj; linked per file with `Compile Include … Link`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 038's `CorrectionBatchBuilder`, 063's payload and contract test, 034's stored-file writer and 032's template loader. Confirm 055 is complete.</step>
+    <step order="2">Implement `DocketCrosswalkSnapshot` and link it into the job and BFF csproj; write the golden fixture and the contract test.</step>
+    <step order="3">Implement `CrosswalkSnapshotWriter` and the three payload fields; extend 063's contract test for them.</step>
+    <step order="4">Implement `CrosswalkChangeDetector` and its hand-off to `CorrectionBatchBuilder`.</step>
+    <step order="5">Implement `CrosswalkPromoteStage` using 032's fixture template.</step>
+    <step order="6">Build the job and the BFF; run the job tests, the BFF tests and ArchTests; measure the publish size.</step>
+    <step order="7">Send the contract test's path and the snapshot schema to the `spaarke-rules-engine-r1` session for its reuse (SendMessage, ids and paths only), and record it in notes.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="9">Record deviations and the publish size in `projects/spaarke-data-onboarding-r1/notes/056-crosswalk-handover.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 063's payload cannot take the three fields without a breaking change for an existing consumer, STOP and escalate (root CLAUDE.md §6, API contract).</trigger>
+    <trigger>If 038's builder cannot take an affected-key set from a caller, STOP and agree the seam with the 038 owner; do not write a second correction path.</trigger>
+    <trigger>If the rules engine asks for a different snapshot shape, record it and ask the owner before changing `SchemaVersion` 1.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 12 (extend the ADR-004 Job Contract for batch signals) and row 9 (lineage new: 038). CAPABILITY-INDEX: no row (Grep: snapshot, crosswalk, template promote). Nearest: 038's correction path (computes value diffs but not which rows a crosswalk change touches) and `src/server/shared/Contracts/` (the shared-contract home).</existing>
+    <extension>Yes, extended: 063's payload gains fields, 038's builder is reused, and 034's stored-file writer is reused. The new pieces are the crosswalk-specific detector, the promotion stage and the snapshot contract, which no existing type covers.</extension>
+    <cost-of-doing-nothing>A crosswalk fix after load means a full reload, or a hand edit that leaves lineage wrong. The rules engine cannot classify Custom or HistoryOnly rows, so its reconciliation reports them as missing rules. Every customer on a known system starts from zero. FR-24's acceptance fails.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, test, publish (size)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Templates/*.cs</output>
+    <output type="code">src/server/shared/Contracts/DocketCrosswalkSnapshot.cs</output>
+    <output type="test">tests/integration/contract/Onboarding/DocketCrosswalkSnapshotContractTests.cs, tests/fixtures/onboarding/docket-crosswalk-snapshot.v1.json</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Templates/</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/056-crosswalk-handover.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Correction (FR-24 acceptance): given 10 loaded docket events of which 3 resolve to entry E, changing E's target passes exactly those 3 keys to `CorrectionBatchBuilder`. Changing an entry no loaded row resolves to passes none.</criterion>
+    <criterion testable="true">Correction negative: a change to an entry's evidence or confidence only passes no keys. A label-only change on a Custom entry that alters `sprk_legacytypelabel` passes its rows.</criterion>
+    <criterion testable="true">Handover: for a batch with docket rows, the snapshot file is attached at Verified and the `ImportBatchLoaded` payload has the three fields. For a batch without docket rows all three are null. The serialised message contains no entry, label or row data (extending 063's contract test).</criterion>
+    <criterion testable="true">Contract test: `DocketCrosswalkSnapshot.Parse` reads the golden file; `ClassifyForReconciliation` returns `OldSystemOnly` for its Custom and HistoryOnly entries and `Mapped(code)` for a Confirmed EventType entry; an unknown `SchemaVersion` fails with the typed error. The job writer's output for the fixture crosswalk is byte-identical to the golden file.</criterion>
+    <criterion testable="true">Promotion: from a crosswalk with Confirmed system, Confirmed customer, Custom and Proposed entries, only the Confirmed system entry is a candidate. The candidate carries no counts, examples or rationale. A conflicting template entry is listed and unchanged. Nothing under `src/` is written by the stage.</criterion>
+    <criterion testable="true">The PR states the Placement Justification and the publish-size delta (≤ 60 MB); logs carry no label text.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Real source-system crosswalk templates are task 082 (blocked by D-ON-04). 057 proves the correction end to end on synthetic data. 071 uses this contract for the docket-build test.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

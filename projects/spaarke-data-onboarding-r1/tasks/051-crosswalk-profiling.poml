@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Crosswalk profiling</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code in `Sprk.Onboarding.Job` (a profile contributor and a crosswalk skeleton merger) that streams every staged docket row.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single component with an explicit plug-in point (`IProfileContributor`, task 030/031) and the 050 model as the contract.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>031, 050</deps>
+    <tags>backend, worker, testing, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In stage 2, profile the staged docket. List every distinct legacy code and label in its context, with counts, the open/completed split, examples and the distribution of due date minus trigger date. Add every newly observed key to the working crosswalk as Unmapped. Spec FR-21 part 1 and FR-20 acceptance.</prompt>
+  <role>SPAARKE platform developer. Expert in C# streaming data processing. Follow ADRs strictly.</role>
+  <goal>`DocketCrosswalkProfileContributor` writes the section `docketCrosswalk` into `profile/summary.json`. `CrosswalkSkeletonMerger` writes the working crosswalk to staging with every observed key present. Unit tests prove counts, splits, offsets, determinism and the merge rules.</goal>
+
+  <context>
+    <background>FR-21 part 1: the profile is the docketing lead's evidence. FR-20 acceptance: every distinct legacy code and context in a staged source appears in the crosswalk with a status. 031's `ProfileStage` runs every registered `IProfileContributor` over the raw rows and writes `profile/summary.json` as `sections.{name}`; 034 copies each section into the validation report under `profile.{name}`, so no stage or report change is needed. The crosswalk header (050) names the docket table, code, label, context, due-date and trigger-date columns and the open rule.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Profiling/DocketCrosswalkProfileContributor.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Profiling/OffsetHistogram.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Profiling/CrosswalkSkeletonMerger.cs</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkServiceCollectionExtensions.cs (task 050: register the contributor and merger)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Profiling/</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Stages/Profile/GenericProfileContributor.cs (task 031: copy the contributor shape)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Registry/IProfileContributor.cs (task 030)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkResolver.cs and CrosswalkCoverageCalculator.cs (task 050: key normalisation and the open rule; reuse, never copy)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">`ProfileStage`, `GenericProfileContributor`, the raw-row reader.</dependency>
+      <dependency task="050" status="pending">Crosswalk model, header, label normalisation, open rule, `IStagingStore` working-state convention.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-21">Scope: the `docketCrosswalk` section. It has one item per distinct key, where the key is the code, the normalised label and the context per 050 (all context fields as observed). Each item has:
+      - the code;
+      - every distinct raw label seen, with its count;
+      - the context;
+      - `rowCount`, `openCount` and `completedCount`, using 050's open rule and fail-closed status handling;
+      - up to 3 example source ids;
+      - `distinctLabelsForCode`, the number of normalised labels sharing this code (a merged-code signal for 052);
+      - the offset distribution.
+      Items are sorted by key, and the section is byte-identical for identical input.</constraint>
+    <constraint source="FR-21">Scope: the offset distribution. It is in whole days: due date minus trigger date, parsed with the source date formats from 032's mapping definition. It records `withBothDates`, `missingDate`, `unparseable`, `min`, `p10`, `median`, `p90`, `max`, and the 5 most frequent values with their counts (ties broken by lower value). Quantiles are exact (nearest-rank) from an integer histogram, so memory is bounded by distinct offsets, not rows.</constraint>
+    <constraint source="FR-20">Scope: `CrosswalkSkeletonMerger`. It reads the current working crosswalk, or the mapping definition's crosswalk when no working copy exists. It appends each observed key with no entry as `Unmapped` (null target, empty evidence, `scope: customer`). It never changes or removes an existing entry. An entry with zero observed rows is listed in the section's `unusedEntries` and kept. It writes the result through `IStagingStore` only.</constraint>
+    <constraint source="NFR-07">Scope: logs and telemetry. They carry the batch id, counts and durations only. Labels, codes, examples and offsets go only into the staging profile and the working crosswalk.</constraint>
+    <constraint source="FR-11">Scope: all code here. Column names come from the crosswalk header; no table logical name literal outside descriptors.</constraint>
+    <constraint source="NFR-03">Scope: performance. A single streaming pass over the docket rows; memory O(distinct keys + distinct offsets). A unit test profiles 200,000 synthetic rows within the default test timeout.</constraint>
+    <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; registration through the crosswalk extension method.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Profile contributor" location="src/server/services/Sprk.Onboarding.Job/Stages/Profile/GenericProfileContributor.cs">One named section per contributor, streamed over raw rows.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 031's `ProfileStage` and `GenericProfileContributor`, and 050's model, normaliser, open rule and staging convention.</step>
+    <step order="2">Implement `OffsetHistogram` and `DocketCrosswalkProfileContributor` (section name `docketCrosswalk`).</step>
+    <step order="3">Implement `CrosswalkSkeletonMerger`, run after the contributor in stage 2. Register both.</step>
+    <step order="4">Write the unit tests in the acceptance criteria, using synthetic rows built in the tests.</step>
+    <step order="5">Build; run the job tests and `dotnet test tests/Spaarke.ArchTests`.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="7">Record deviations in `projects/spaarke-data-onboarding-r1/notes/051-crosswalk-profiling.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 031's `ProfileStage` cannot run a second pass or a post-step for the merger without changing its contract, STOP and agree the hook with the 031 owner; do not fork the stage.</trigger>
+    <trigger>If the source has no trigger-date column for docket rows, record offsets as unavailable for that source and raise it in notes; do not substitute another date.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping engine new; crosswalk inside it). CAPABILITY-INDEX: no row (Grep: profile, histogram, crosswalk). Nearest: 031's `GenericProfileContributor` (column-level counts and value lists, not keyed by code + label + context, with no open split or offsets).</existing>
+    <extension>No. It is a second `IProfileContributor`, which is the extension point 030/031 built for this. The generic contributor has no notion of a crosswalk key.</extension>
+    <cost-of-doing-nothing>The docketing lead has no evidence (counts, open split, offsets) to confirm entries. Observed codes with no entry never appear, so FR-20's "every distinct code appears with a status" fails and 052 has nothing to suggest for.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Profiling/*.cs</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Profiling/</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/051-crosswalk-profiling.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given rows for code `RSP` with labels "Response to OA" and "response  to oa" in office US, and "Response to OA" in office EP, the section has two items (US and EP). The US item lists both raw labels with their counts, and `rowCount` equals the sum.</criterion>
+    <criterion testable="true">Open/completed: rows with an open status and an empty completed date count as open; a completed status counts as completed; an unknown status counts as open.</criterion>
+    <criterion testable="true">Offsets: for offsets {30, 30, 60, 90, 91}, the item reports min 30, median 60, max 91 and a top value of 30 (count 2). A row with an unparseable due date counts in `unparseable` and in no quantile.</criterion>
+    <criterion testable="true">A code with two normalised labels reports `distinctLabelsForCode` = 2 on both items.</criterion>
+    <criterion testable="true">Merge: given a crosswalk with one Confirmed entry and one entry for an unseen code, the working crosswalk keeps the Confirmed entry unchanged, adds every new observed key as Unmapped, and lists the unseen entry in `unusedEntries`. Every observed key appears in the working crosswalk with a status (FR-20 acceptance).</criterion>
+    <criterion testable="true">Determinism: two runs over the same rows in different input orders produce a byte-identical section and working crosswalk.</criterion>
+    <criterion testable="true">Volume: 200,000 synthetic rows across 500 keys profile in one pass within the default test timeout.</criterion>
+    <criterion testable="true">Negative: no docket rows gives an empty section and an unchanged crosswalk. A missing header column fails stage 2 with an error naming the column and no partial write.</criterion>
+    <criterion testable="true">Captured logs contain no label, code or example value from the fixtures.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Variant grouping and suggestions are 052. 057 runs this on the Data CLI `fixture` profile (`answer-key/docket-variants.json`).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

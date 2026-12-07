@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="070" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>IP table descriptors and invariants</title>
+    <phase>5 IP records</phase>
+    <gate>blocked: ip-module schema stable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds registry content and invariant registrations in `Spaarke.Dataverse` that the write path and the load share; tests are added, so code-review and adr-check run.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Registry entries against two fixed contracts (030's descriptor format, 015's invariant registry) and the IP module's published schema; no new mechanism.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>K</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>015, 030</deps>
+    <tags>dataverse, backend, testing, unit-test</tags>
+    <estimated-effort>1-2 days</estimated-effort>
+  </metadata>
+
+  <prompt>Once the `spaarke-ip-module-r1` schema is stable and in DEV, add the IP tables to the onboarding pipeline the way design §6.6 says a domain is added: table descriptors in the registry (030) and the IP invariants registered in the invariant registry (015), with no pipeline code change. GATE: before any work, verify the schema exists in DEV with the Dataverse MCP; if it does not, stop.</prompt>
+  <role>SPAARKE platform developer. Experienced with Dataverse metadata and the onboarding registries. Follow ADRs strictly.</role>
+  <goal>Descriptor JSON files for the IP tables load in the registry; `TableDescriptorMetadataTests` passes for them; the IP invariants (classification combination D-IP-12, identity by office + normalised application number + IP type) resolve by name from 015's registry and run in validation; the no-table-name ArchTest still passes with no change to pipeline code.</goal>
+
+  <context>
+    <background>Design §6.2 load order (families, then rights by depth, then children), §6.4 invariants and duplicates against Dataverse, §6.6 domains, §7.3 invariant registry, §12 Phase 3/5. The IP module owns its descriptors and invariants (design §6.6 "Ownership"); this task writes them with the IP module session's agreement, in this project's registries. IP module spec: FR-10 (normalised numbers, alternate keys, one shared normalisation function) and D-IP-12 (classification). IP tables named in its spec: `sprk_ipfamily`, `sprk_ipright`, `sprk_iprightlink`, `sprk_iplinktype_ref`, `sprk_iptrademarkclass`, `sprk_ipdesignitem`, `sprk_ipinventor`, `sprk_ipinventorlink`, `sprk_ipownership`, `sprk_iprenewal`, `sprk_ipfilingtype_ref`. Official numbers such as `PCT/US2020/012345` are never `sprk_sourceid` (design §7.1). Landing columns on IP tables are the IP module's schema change, requested in step 2, not made here.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/Descriptors/sprk_ipfamily.json, sprk_ipright.json and one file per IP child table the IP module confirms is importable</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Registry/IpDescriptorTests.cs (load order: family → right by depth → children; parent graph has no cycle except the right → right depth ordering)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Invariants/RecordInvariantRegistry.cs (register the IP invariants by name; the checks themselves are the IP module's code)</file>
+      <file role="modify">tests/unit/domain/Dataverse/Invariants/InvariantParityTests.cs (add the IP invariants to the parity set)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Registry/Descriptors/sprk_matter.json (task 030: descriptor shape to copy)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Invariants/ (task 015: how a table owner registers invariants)</file>
+      <file role="canonical-reference">C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\spec.md (read-only: tables, FR-10, D-IP-12)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="015" status="pending">Invariant registry.</dependency>
+      <dependency task="030" status="pending">Descriptor model, registry, metadata test, no-table-name ArchTest.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the gate. Before step 2, query DEV (`spaarkedev1`) with the Dataverse MCP (`describe` or `read_query` on the entity definitions) for every IP table and column the descriptors will name; record the result. Missing table, column or alternate key → stop and escalate.</constraint>
+    <constraint source="project">Scope: `src/server/services/Sprk.Onboarding.Job/**`. No `.cs` change other than tests: IP support is descriptors only (FR-11, D-ON-02). If a descriptor field cannot express an IP need, STOP and escalate rather than adding an IP branch.</constraint>
+    <constraint source="ADR-002">Scope: invariants. The load runs the same checks as the write path, by registry name; no copy of the IP module's classification or normalisation logic in this project.</constraint>
+    <constraint source="design §7.1">Scope: keys. `sprk_sourceid` on IP rows is the source system's record id; official numbers stay in the IP module's normalised columns and identity checks.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests over the registry with the committed metadata (`Entity.xml`); parity tests extended, not duplicated; no live Dataverse call in tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-mcp-usage/SKILL.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.2, §6.4, §6.6, §7.1, §7.3)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check the gate: the IP module's schema is marked stable in its project (its §12.4) and every table, column and alternate key is in DEV (constraint 1). Record the check in task notes. If not met, stop.</step>
+    <step order="2">Agree with the IP module session which tables are importable and which invariants apply; confirm the IP tables carry the landing columns and the alternate key (design §7.1). If they do not, ask that session to add them; do not add them from here.</step>
+    <step order="3">Write the descriptors by copying `sprk_matter.json`: parent lookups give family → right → children; right → right links use the depth ordering the load order already supports (033).</step>
+    <step order="4">Register the IP invariants by name in `RecordInvariantRegistry`, pointing at the IP module's checks; extend the parity tests.</step>
+    <step order="5">Write `IpDescriptorTests`; run the metadata test, parity tests and ArchTests.</step>
+    <step order="6">Run `dotnet build` and the job and domain test projects; record results.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record decisions (importable tables, invariants registered, anything the IP module changed) in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The IP schema is not in DEV or not marked stable: STOP; the task stays blocked.</trigger>
+    <trigger>An IP need cannot be expressed in a descriptor (for example right → right ordering beyond depth): STOP and ask whether to extend 030's descriptor model (a pipeline change) or narrow the scope.</trigger>
+    <trigger>The IP module has no invariant check in code to register (only a design): STOP and ask the IP module session; do not write the check here.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping, registries; descriptor format from 030) and the invariant registry of task 015 (reuse-scan row 4 "write path"). CAPABILITY-INDEX row 4 (write path invariants); Grep `sprk_ipright` in `src/`: no existing import of IP rows.</existing>
+    <extension>Yes: this only adds registry entries to 030's and 015's registries, as design §6.6 requires; no new type or service.</extension>
+    <cost-of-doing-nothing>The Mid IP portfolio (138k rights, task 072) cannot load, and the rules engine has no IP rows to build a docket from; spec Phase 5 and the IP module's onboarding dependency fail.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dataverse-mcp">Read-only entity and attribute checks in DEV</tool>
+    <tool name="dotnet">Build and tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Registry/Descriptors/sprk_ip*.json</output>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Invariants/RecordInvariantRegistry.cs (registrations)</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Registry/IpDescriptorTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The gate check (DEV tables, columns, alternate keys) is recorded before any code change.</criterion>
+    <criterion testable="true">`TableDescriptorMetadataTests` passes for every IP descriptor; a descriptor naming a missing column fails it (existing test behaviour, shown once with a temporary bad descriptor).</criterion>
+    <criterion testable="true">The load plan orders `sprk_ipfamily` before `sprk_ipright`, parent rights before child rights, and child tables after their right.</criterion>
+    <criterion testable="true">Each IP invariant named in a descriptor resolves from the registry; an unknown name fails registry start-up.</criterion>
+    <criterion testable="true">Negative: a synthetic right with an invalid classification combination, or with a duplicate office + normalised application number + IP type, is rejected in validation with the invariant's own message and is not loaded.</criterion>
+    <criterion testable="true">Negative: no `.cs` file under `src/server/services/Sprk.Onboarding.Job/` other than tests changed; the no-table-name ArchTest passes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof: the metadata test and the no-table-name ArchTest were seeding-proven in 030. The rules engine's IP docket vocabulary is task 071's concern.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

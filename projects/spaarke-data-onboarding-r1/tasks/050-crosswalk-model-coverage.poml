@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="050" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Crosswalk model and coverage</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after 032</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code and schema in `Sprk.Onboarding.Job`; the coverage result is the NFR-11 gate's evidence, so a wrong count fails open.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern authoring: the key, resolution and coverage rules are the contract 051–057 and the rules engine build on; plan risk R2 (High/High).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>032</deps>
+    <tags>backend, worker, migration, testing, unit-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define the legacy docket crosswalk as a versioned section of the mapping definition. Give it its own JSON Schema next to 032's. Build a pure resolver that finds the entry for a staged docket row, and a coverage computation that decides whether every OPEN task is Confirmed or Custom. Spec FR-20 and NFR-11.</prompt>
+  <role>SPAARKE platform developer. Expert in C# (.NET 10), JSON Schema and deterministic data-mapping design. Follow ADRs strictly.</role>
+  <goal>`Mapping/Crosswalk/` holds the model, loader and validator, `CrosswalkResolver`, `CrosswalkCoverageCalculator` and the canonical hash; `Mapping/Schema/docket-crosswalk.schema.json` validates the section; unit tests prove the rules below.</goal>
+
+  <context>
+    <background>Owner flag: legacy docket naming "is always a very significant challenge". Spec FR-20, NFR-11, Assumption "Crosswalk storage". The rules engine owns the target vocabulary, identified by code never label (its design §6.7). The only target published in this repo is `sprk_eventtype_ref.sprk_eventtypecode` (`scripts/seed-data/reference/sprk_eventtype_ref.json`: TASK, DDLN, FLNG, ACTN, …). Deadline family, outcome, task kind and closure group stay optional until the rules engine publishes them.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Schema/docket-crosswalk.schema.json</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/DocketCrosswalk.cs (model records)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/DocketCrosswalkLoader.cs (YAML → model, schema and semantic validation, canonical JSON + SHA-256)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkResolver.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkCoverageCalculator.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/ITargetVocabulary.cs (event type codes; the rules-engine catalog as "unpublished" until it exists)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkServiceCollectionExtensions.cs (called from `OnboardingJobModule.cs`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/ (resolver, validator, coverage tests + YAML fixtures)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (one call to the crosswalk extension)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/MappingDefinitionLoader.cs and Mapping/Schema/mapping-definition.schema.json (task 032: YAML load, schema validation with line and reason, versioning, diff — copy its shape)</file>
+      <file role="canonical-reference">scripts/seed-data/reference/sprk_eventtype_ref.json (the event-type code vocabulary)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="032" status="pending">Mapping definition schema, loader, versioning and diff; the crosswalk is one section of that definition.</dependency>
+      <dependency task="017" status="pending">Job project, `OnboardingJobModule.cs`, `tests/unit/Sprk.Onboarding.Job.Tests/`.</dependency>
+      <dependency task="019" status="pending">`Staging/IStagingStore.cs`: the crosswalk working state lives there.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the crosswalk key = `legacyCode` (required, exact after trim) + `legacyLabel` (normalised: NFKC, case-folded, whitespace collapsed, punctuation except `/` `-` removed; null = any) + `context` {`office`, `jurisdiction`, `ipType`, `matterType`, `legacyRuleRef`} (each nullable; null = any). Identical keys fail `CROSSWALK_DUPLICATE_KEY`.</constraint>
+    <constraint source="project">Scope: `CrosswalkResolver`. A row matches when the code is equal and every non-null key field is equal; the entry with the most non-null fields wins. A tie resolves to nothing (`AMBIGUOUS`); no match is `NO_ENTRY`. Never pick by file order.</constraint>
+    <constraint source="project">Scope: target and status. `target.kind` ∈ `EventType | Custom | HistoryOnly`; `EventType` requires `eventTypeCode`; optional `deadlineFamily`, `outcome`, `taskKind`, `closureGroup` only on `EventType`. Status `Custom` ⇔ kind `Custom`; `Unmapped` ⇒ null target; `Confirmed` ⇒ `EventType` or `HistoryOnly`; `Proposed` ⇒ non-null target. `confidence` in [0,1]. `evidence` = list of `{ method, detail }`, method ∈ `ExactLabel | NormalisedLabel | Synonym | Typo | OffsetPattern | SourceTemplate | AI | Manual`. Violations are validation errors naming the entry key.</constraint>
+    <constraint source="project">Scope: target vocabulary. Every `eventTypeCode` and the header's `customEventTypeCode` / `historyOnlyEventTypeCode` must exist in `sprk_eventtype_ref.sprk_eventtypecode` via `ITargetVocabulary`, else `CROSSWALK_UNKNOWN_EVENT_TYPE`. Its R1 rules-engine part reports the catalog unpublished, so any non-null rules-engine field fails `CROSSWALK_RULES_VOCABULARY_UNPUBLISHED`. Never hard-code or invent rules-engine ids.</constraint>
+    <constraint source="project">Scope: coverage (NFR-11). A row is open when its status is in `openRule.openValues` and its completed date is empty; a status missing or in neither `openValues` nor `completedValues` counts as open (fail closed). An open row is covered only by a `Confirmed` `EventType` entry or a `Custom` entry; a completed row by any `Confirmed` (incl. `HistoryOnly`) or `Custom` entry. `IsComplete` ⇔ every open row covered. Each uncovered open row is blocking with its source id and one reason: `NO_ENTRY`, `AMBIGUOUS`, `STATUS_PROPOSED`, `STATUS_UNMAPPED`, `OPEN_ROW_HISTORY_ONLY`. Zero docket rows = complete.</constraint>
+    <constraint source="project">Scope: version identity. Version = 032's mapping definition version. Hash = lowercase hex SHA-256 of canonical JSON (sorted keys, entries sorted by key, nulls written, no whitespace), stable across runs and machines. 034/054 read both from the report summary and `sprk_importbatch.sprk_crosswalkversion` / `sprk_crosswalkhash` (task 011).</constraint>
+    <constraint source="NFR-07">Scope: logs from every class here: ids, reason codes, counts and the hash only, never a label or customer value. Working state goes only through `IStagingStore`.</constraint>
+    <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; registrations via the crosswalk extension `OnboardingJobModule` calls (ADR-010: concretes; `ITargetVocabulary` is the only interface).</constraint>
+    <constraint source="FR-11">Scope: all code in this task. No branch on a table logical name. The docket table and its columns come from the crosswalk header (`docketTable`, `codeColumn`, `labelColumn`, `context` column map, `openRule`), which names the source columns.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>C:/code_files/spaarke-wt-spaarke-rules-engine-r1/projects/spaarke-rules-engine-r1/design.md (§6.2, §6.7, §8.4; read only)</file>
+    </files>
+    <patterns>
+      <pattern name="Mapping definition loader" location="src/server/services/Sprk.Onboarding.Job/Mapping/MappingDefinitionLoader.cs">Copy its YAML-to-model load, schema validation with line and reason, and version handling (task 032).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 032's loader, schema, versioning and include mechanism, and 019's `IStagingStore`. Reference the crosswalk as a sibling `docket-crosswalk.yaml` unless 032 has an include mechanism; record the choice.</step>
+    <step order="2">Write the schema: header (`docketTable`, `codeColumn`, `labelColumn`, context column map, `dueDateColumn`, `triggerDateColumn`, `openRule`, `customEventTypeCode`, `historyOnlyEventTypeCode`) and entries (key, target, status, confidence, evidence, `scope: customer | system`).</step>
+    <step order="3">Implement the model, loader, semantic validation (all constraint error codes), canonical JSON and hash.</step>
+    <step order="4">Implement `ITargetVocabulary`. The event-type part reads `sprk_eventtype_ref` codes; the rules-engine part reports "unpublished". Implement `CrosswalkResolver` and `CrosswalkCoverageCalculator`, with a result type of counts, a blocking list (source id, code, context key, reason) and `IsComplete`.</step>
+    <step order="5">Write the unit tests and YAML fixtures named in the acceptance criteria, with synthetic codes and labels only.</step>
+    <step order="6">Build; run the job tests and `dotnet test tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="8">Record the reference choice (step 1), the error-code list and any deviation in `projects/spaarke-data-onboarding-r1/notes/050-crosswalk-model.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rules engine has published a catalog (Action/Task type codes, rule keys, closure groups) by the time this runs, STOP and ask the owner whether to bind to it now. Do not copy codes from its design document into code or fixtures.</trigger>
+    <trigger>If 032's versioning cannot carry a section with its own schema without changing 032's contract, STOP and escalate (root CLAUDE.md §6); never fork a second versioning scheme.</trigger>
+    <trigger>If no event-type code fits a needed target (e.g. Custom), STOP and raise an owner question; never add `sprk_eventtype_ref` rows.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 and its plan-level note (crosswalk = new mapping kind kept inside the mapping engine); spec New Components "Docket crosswalk". CAPABILITY-INDEX: no row (Grep: crosswalk, code list, eventtypecode). Nearest: 033 `Mapping/CodeLists/` (value→value, no context, status or coverage).</existing>
+    <extension>Partly: it lives in the mapping engine and reuses 032's versioning, loader and diff. A code list cannot hold a context key, per-entry status and evidence, or open-task coverage (FR-20, NFR-11).</extension>
+    <cost-of-doing-nothing>Legacy docket names cannot be mapped with reviewable evidence and nothing proves 100% open-task coverage, so NFR-11/FR-22 are unenforceable and mis-mapped deadlines reach users (plan R2).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the job and its tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Schema/docket-crosswalk.schema.json</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/*.cs (the six files above)</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/050-crosswalk-model.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A crosswalk with entries of each kind (EventType, Custom, HistoryOnly, Unmapped) loads; its hash is identical across two loads and after entries are reordered.</criterion>
+    <criterion testable="true">Negative: each fails at load with its code and entry key: duplicate key; `Custom` status on an `EventType` target; `Confirmed` without target; `Unmapped` with target; confidence 1.2; unknown evidence method; unknown `eventTypeCode`; non-null `deadlineFamily`.</criterion>
+    <criterion testable="true">Resolver: given entries for code `RSP` with no context, with office `US` and with office `US` + ipType `PAT`, a US patent row resolves to the most specific entry, a US trademark row to the office entry, and a DE row to the general entry.</criterion>
+    <criterion testable="true">Resolver negative: two matching entries with equal specificity resolve to nothing with reason `AMBIGUOUS`; a code with no entry gives `NO_ENTRY`; a row whose label differs only in case and spacing matches the labelled entry.</criterion>
+    <criterion testable="true">Coverage: with every open row on Confirmed EventType or Custom entries and history rows on Confirmed HistoryOnly entries, `IsComplete` is true and the counts match the fixture.</criterion>
+    <criterion testable="true">Coverage negative: one open row each on Proposed, Unmapped, Confirmed HistoryOnly, no entry and an ambiguous pair gives `IsComplete` false and exactly five blocking items with the five reasons and the right source ids.</criterion>
+    <criterion testable="true">Coverage fail-closed: a row whose status value is not listed in `openValues` or `completedValues` is treated as open, and blocks when its entry is Proposed. A source with zero docket rows is complete.</criterion>
+    <criterion testable="true">Captured logs from loader, resolver and calculator contain no fixture label text. The job builds without `Sprk.Bff.Api`; ArchTests pass.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof here (054 seeds the gate). Split:051 profiling, 052/053 suggestions, 054 gate, 055 row-to-event transforms (`sprk_legacytypelabel`, task 012), 056 templates and handover.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

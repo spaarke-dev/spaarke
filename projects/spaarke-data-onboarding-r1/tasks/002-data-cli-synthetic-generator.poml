@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Source-shaped synthetic generator in SPAARKE-DATA-CLI</title>
+    <phase>0 Research and measure</phase>
+    <gate>startable (commit in the other repo needs the owner's OK)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new TypeScript code files (.ts) and tests in another repo; 6+ steps; its known-answer files are the oracle for tasks 004, 034, 039, 057 and 066.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component code with a closed spec (profiles, defect list, variant kinds, output layout fixed below) and no cross-cutting consumers in this repo.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>typescript, testing, unit-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a `generate-source` command to the Data CLI (`C:\code_files\SPAARKE-DATA-CLI`) that writes source-shaped legacy exports (what a legacy practice / IP management system hands over, not Spaarke rows) as one CSV per legacy table plus a manifest, in Fixture, Small, Mid and Large profiles, with planted data defects and planted docket naming variants, and machine-readable answer keys. Synthetic only.</prompt>
+  <role>SPAARKE platform developer. Expert in TypeScript (Node 18+, strict), streaming file output, deterministic generation and Jest with ts-jest.</role>
+  <goal>`spaarke-data generate-source --profile {fixture|small|mid|large} --seed N --out DIR` writes `DIR/{profile}/manifest.json`, `DIR/{profile}/tables/*.csv`, `DIR/{profile}/answer-key/known-answers.json` and `DIR/{profile}/answer-key/docket-variants.json`; the same seed gives byte-identical output; Jest tests prove every planted defect and variant is present and listed. Nothing is committed in the Data CLI repo until the owner says so.</goal>
+
+  <context>
+    <background>Spec FR-32, FR-09 (the checks the defects must trip), FR-20/FR-21 (crosswalk key; date-offset patterns), FR-12 Assumption (CSV per table plus a JSON manifest). Design §10.1 (Mid composition) and §10.3 (defect list). D-ON-01: the CLI keeps demo data and generates test data. The CLI's TypeScript side is a scaffold (`src/cli/index.ts` Commander stubs print "not yet implemented"; no Jest config, no `node_modules`). The repo is on `work/phase-0-data-in-dataverse` with someone's uncommitted work (`scripts/setup/Load-AppNotifications.ps1` modified, `.claude/` untracked).</background>
+    <relevant-files>
+      <!-- {cli} = C:\code_files\SPAARKE-DATA-CLI (the Data CLI repo; in practice its task worktree, step 1) -->
+      <file role="modify">{cli}\src\cli\index.ts (add `generate-source` only; other stubs, incl. `onboard`, unchanged)</file>
+      <file role="new">{cli}\src\generators\source-shaped\profiles.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\rng.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\legacyTables.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\defects.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\docketVariants.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\csvWriter.ts</file>
+      <file role="new">{cli}\src\generators\source-shaped\index.ts</file>
+      <file role="new">{cli}\tests\generators\sourceShaped.test.ts</file>
+      <file role="new">{cli}\jest.config.js (ts-jest preset; none exists)</file>
+      <file role="modify">{cli}\README.md (Commands list: one line for `generate-source`)</file>
+      <file role="canonical-reference">{cli}\src\cli\index.ts (Commander shape to copy)</file>
+      <file role="canonical-reference">{cli}\src\types\entity.ts (reuse `FieldType` names for manifest column types)</file>
+      <file role="canonical-reference">{cli}\docs\DATA-PROVENANCE.md (provenance statement to follow)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent. 004 uses Mid; 034, 039, 057, 066 use the answer keys and fixture.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the Data CLI repo. Work in a separate git worktree of that repo on a new branch (recommended `work/source-shaped-generator` from `origin/master`), created only after the owner confirms the location. Never touch, stage, commit, stash or revert `scripts/setup/Load-AppNotifications.ps1`, `.claude/`, or any file not listed in &lt;relevant-files&gt;. No commit, push or PR in that repo until the owner says yes (project CLAUDE.md §4).</constraint>
+    <constraint source="project">Scope: every generated value. Synthetic only (NFR-07): names, organisations, addresses and numbers come from built-in synthetic lists and patterns; no real people, firms, clients, registration numbers or copied datasets. The manifest states `"synthetic": true` and the generator version and seed.</constraint>
+    <constraint source="project">Scope: package.json. No new runtime dependency: the PRNG, CSV quoting and JSON output are written in the repo. Dev dependencies already listed (jest, ts-jest, typescript) may be installed; adding any other package needs the owner's OK.</constraint>
+    <constraint source="project">Scope: output size. Rows are streamed to disk per table (bounded memory); Mid must complete on a developer machine without holding a table in memory. The Large profile is 5× Mid and is generated on demand only, never committed. Only the fixture profile may be committed as test data, and only if under 1 MB.</constraint>
+    <constraint source="project">Scope: output layout (fixed; tasks 004, 039, 057 cite it). `DIR/{profile}/manifest.json` (profile, seed, generator version, synthetic flag, per table: file, row count, columns with types, primary source-id column, parent references); `tables/{legacyTable}.csv` (UTF-8, header row, RFC 4180 quoting); `answer-key/known-answers.json` (one entry per planted defect: id, kind, expectedCheck as one of schema | code-list | referential | invariant | dedupe | plausibility | volume, table, sourceIds, column, note); `answer-key/docket-variants.json` (one entry per variant: variantKind as one of abbreviation | typo | per-office | merged | split, legacyCode, legacyLabel, context {office, jurisdiction, ipType, matterType}, intendedTarget as an event type code or `Custom` / `HistoryOnly`, canonicalGroupId, offsetPattern {triggerColumn, medianDays, spreadDays}, sourceIds).</constraint>
+    <constraint source="project">Scope: planted defects. Each profile plants every kind at least once (fixture) and at a stated rate (small, mid, large): unmapped code values; orphans (child pointing at a missing parent); duplicate contacts (exact and near-duplicate); source ids containing each of `/ &lt; &gt; * % &amp; : \ ? +` (FR-13); impossible date orders (due before trigger, closed before opened); over-length text for a column; a missing required value; an old docket with known misses (an open deadline absent from the docket export but implied by history) and wrong dates (due date off its offset pattern). Every planted row is listed in `known-answers.json`; no unlisted defect exists.</constraint>
+    <constraint source="project">Scope: docket naming variants. For each canonical docket action, the generator emits variants of each kind (abbreviation, typo, per-office label or code, two codes merged into one, one code split into two by context) and a date-offset pattern (due minus trigger) per canonical action, so offset-based grouping (FR-21 method 2) can recover the group. Open and completed tasks are both generated per variant (FR-22 coverage counts open tasks).</constraint>
+  </constraints>
+
+  <knowledge>
+    <!-- {cli} = C:\code_files\SPAARKE-DATA-CLI -->
+    <files>
+      <file>{cli}\README.md</file>
+      <file>{cli}\package.json</file>
+      <file>{cli}\projects\phase-3-onboarding-distribution\spec.md (superseded, D-ON-01; read only)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/FAILURE-MODES.md (G-18: never stash)</file>
+    </files>
+    <patterns>
+      <pattern name="Commander command" location="{cli}\src\cli\index.ts">`program.command(...).description(...).requiredOption(...).option(...).action(async (options) => …)`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Ask the owner to confirm the working location in the Data CLI repo (recommended: `git -C C:\code_files\SPAARKE-DATA-CLI worktree add ..\SPAARKE-DATA-CLI-wt-source-gen -b work/source-shaped-generator origin/master`). Do not change the main checkout's branch or files.</step>
+    <step order="2">In the worktree, `npm install`, add `jest.config.js` (ts-jest preset, roots `tests`), and confirm `npm run build` and `npx jest` run on the empty test set.</step>
+    <step order="3">Write `profiles.ts` (fixture ≤ 2,000 rows, every kind at least once; small ~15k IP assets; mid per design §10.1, ~2.4–2.8M rows incl. ~1.4M history; large = 5× mid), `rng.ts` (seeded, e.g. mulberry32) and `legacyTables.ts` (users, organisations, contacts, matters, IP families and rights, parties, classes, links, renewals, actions/history, docket deadlines, document records (metadata only), code lists).</step>
+    <step order="4">Write `defects.ts` and `docketVariants.ts` per the constraints, each returning both the rows to plant and their answer-key entries from the same source of truth.</step>
+    <step order="5">Write `csvWriter.ts` (streaming, RFC 4180, UTF-8) and `index.ts` (orchestration, manifest), and add the `generate-source` command to `src/cli/index.ts`; add one README Commands line.</step>
+    <step order="6">Write `tests/generators/sourceShaped.test.ts` against the fixture profile; run `npm run build`, `npx jest`, then generate small and mid once and record durations, file sizes and row counts in the task notes.</step>
+    <step order="7">Show the owner `git status` and the diff summary and ask for the OK to commit and push; commit only &lt;relevant-files&gt; (plus `package-lock.json` if the owner agrees).</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="9">Record commands, row counts, durations, worktree path, branch and deviations in `projects/spaarke-data-onboarding-r1/notes/002-synthetic-generator.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before any commit, push or PR in the Data CLI repo, and before creating its worktree or branch, STOP and get the owner's OK (project CLAUDE.md §4: that repo has someone's uncommitted work).</trigger>
+    <trigger>If the Mid profile cannot be generated within the stated row range without changing design §10.1's composition, STOP and report the numbers rather than changing the composition.</trigger>
+    <trigger>Editing the Data CLI Phase 3 spec (superseded notice) or implementing the `onboard` stub is out of scope: STOP if the work seems to need either.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md: no row for synthetic data (rows 1–13 cover the server side); spec "New Components" last row: Data CLI demo generator → extend (other repo). CAPABILITY-INDEX: no row (grep "synthetic|seed data|test data" returned nothing). In the CLI, `generate` is a stub and the only working generators (`scripts/setup/Generators/Templates-*.ps1`) emit Spaarke-shaped demo documents, not legacy exports.</existing>
+    <extension>Yes: the Data CLI gains one command and one module folder. The demo `generate` contract (scenario to Spaarke rows) is the opposite shape, so it is not overloaded.</extension>
+    <cost-of-doing-nothing>FR-32 and FR-21 acceptance cannot run: there is no volume data for task 004, and no planted defects or naming variants with known answers for the validation-report test (task 034) or the crosswalk known-answer test (task 057).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="npm">npm install, npm run build, npx jest (in the Data CLI worktree)</tool>
+    <tool name="git">worktree add / status / diff in the Data CLI repo only after the owner's OK; never stash</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">{cli}\src\generators\source-shaped\ (7 files above, in the worktree)</output>
+    <output type="code">{cli}\src\cli\index.ts</output>
+    <output type="test">{cli}\tests\generators\sourceShaped.test.ts</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/002-synthetic-generator.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given profile fixture and seed 20261207, when generated twice, then every output file is byte-identical across the two runs; with a different seed, at least one table differs.</criterion>
+    <criterion testable="true">The fixture output contains every defect kind listed in the constraints and every docket variant kind at least once, and each planted row's source id appears in the matching answer-key entry; a test fails if a planted row has no entry or an entry points at no row.</criterion>
+    <criterion testable="true">Every source id containing a reserved character `/ &lt; &gt; * % &amp; : \ ? +` is listed in `known-answers.json` with expectedCheck `schema`; no other source id contains one.</criterion>
+    <criterion testable="true">For each canonical docket action, the generated due-minus-trigger offsets of its variants fall within the answer key's `offsetPattern` (median ± spread); merged and split variants map one code to two targets, or two codes to one, as the kind requires.</criterion>
+    <criterion testable="true">The manifest's per-table row counts equal the CSV row counts (header excluded); the mid profile's total is between 2.4M and 2.8M rows with ~1.4M history rows (recorded in the notes from one real run).</criterion>
+    <criterion testable="true">Negative: an unknown `--profile` value or a missing `--out` exits non-zero with a usage message and writes no files.</criterion>
+    <criterion testable="true">Negative: `git status` in the Data CLI main checkout is unchanged by the task, and nothing was committed without the owner's OK.</criterion>
+    <criterion testable="true">`npm run build` exits 0 and `npx jest` passes. Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Answer-key layout and the fixture profile were agreed with the crosswalk task author (057) on 2026-12-07; do not rename the files or fields. This is deliberately NOT the canonical import format (FR-12, task 031 maps from it). No seeding proof (no guard).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

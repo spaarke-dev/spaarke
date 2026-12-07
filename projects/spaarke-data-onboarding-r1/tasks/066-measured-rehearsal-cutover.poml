@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="066" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Measured rehearsal cutover (M-ON-1 to M-ON-12)</title>
+    <phase>4 Cutover</phase>
+    <gate>owner OK: customer-sized env</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>A live measured rehearsal (tags volume-test, integration-test) using already-built stages and scripts; no new product code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Interpreting measurements against NFR targets, deciding when a miss needs escalation, and attributing throttling, search lag and interference to causes takes judgment beyond a fixed procedure.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Uses the whole customer-sized environment; any parallel load would distort throughput and interference measures.</parallel-reason>
+    <deps>057, 065</deps>
+    <tags>integration-test, dataverse, worker, deploy</tags>
+    <estimated-effort>3-5 days elapsed (Mid run ≤ 8 h, optional Large ≤ 48 h, owner OK windows)</estimated-effort>
+  </metadata>
+
+  <prompt>Rehearse a full cutover of the Mid synthetic profile (Large too if the owner approves capacity) on the customer-sized dev environment: Pre-load → Main → Delta → verify → release. Record M-ON-1 to M-ON-12 (design §10.4) in `notes/volume-test.md` against NFR-01 to NFR-06, including interference, idempotent re-run, kill-and-resume, correction and rollback timing, and Blob vs SQL parity (FR-25) if task 020 is done. Escalate any missed target. Clean up the synthetic data afterwards.</prompt>
+  <role>SPAARKE platform developer and performance engineer. Experienced with Dataverse service protection limits, Container Apps Jobs, App Insights KQL and load measurement. Follow ADRs strictly.</role>
+  <goal>`notes/volume-test.md` has a "Rehearsal (task 066)" section: per measure M-ON-1 to M-ON-12 a value, method and source; each NFR-01 to NFR-06 marked met or missed with evidence; the success-criteria rows (spec §Success criteria 1, 2, 6, 9) verified or escalated; and the cleanup recorded with before and after counts.</goal>
+
+  <context>
+    <background>Design §10.4 defines M-ON-1 to M-ON-12; spec NFR-01 to NFR-06, FR-25 and FR-32. Task 004 already wrote `volume-test.md` with Phase 0 measures, the chosen defaults (batch size, DOP, key strategy, staging default, second identity) and the measures it deferred to this task. Task 065 put Phase 4 on DEV and recorded the operator flow; this task repeats it on the customer-sized environment named in 004 (D-ON-09). Task 057 provides `Compare-CrosswalkKnownAnswers.ps1`, which this task runs on the Mid profile. The rollback role (062) is assigned only for M-ON-12. Rules: synthetic data only; owner OK per live change; any BFF deploy to that environment goes through the uac-r2 gate session.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/volume-test.md (task 004: plan, defaults, deferred measures; this task appends)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/phase4-dev-deploy.md (task 065: operator flow, codes, cleanup)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/ (task 003 harness: interference probe and result CSV layout to reuse)</file>
+      <file role="canonical-reference">scripts/onboarding/ (Compare-CrosswalkKnownAnswers.ps1 from 057; rollback role from 062; retention scripts from 064)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI (task 002 Mid and Large profiles; read-only here)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="057" status="pending">Crosswalk known-answer script and the fixture contract.</dependency>
+      <dependency task="065" status="pending">Phase 4 proven on DEV.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every live change (each deploy to the measurement environment, each stage run, approval, release, rollback role assignment and removal, the forced kill, each cleanup delete). Ask the owner in chat naming the change, the environment and the expected capacity use, and wait for a clear yes; record the OK. A Large run needs its own OK on capacity.</constraint>
+    <constraint source="ADR-015">Scope: data and records. Synthetic data from task 002 only; `volume-test.md` and the result CSVs hold counts, timings, codes and ids, never row values.</constraint>
+    <constraint source="project">Scope: method. Measures use the defaults recorded by task 004; a change of default during the run is a deviation, recorded with its reason. Every number cites its source (result CSV, App Insights query with offset, or stage-run metrics on `sprk_importbatch.sprk_runmetrics`).</constraint>
+    <constraint source="project">Scope: interference (NFR-04, M-ON-8). Take the baseline and the during-load p95 with the same scripted user session against the BFF, and count 429s on user-facing calls separately from the job's own 429s.</constraint>
+    <constraint source="project">Scope: cleanup. Remove only this task's synthetic batches (by rollback, which is M-ON-12 for one batch), staging prefixes and SQL schemas' rows for those batches, stored reports, queue messages and the rollback role; keep the result CSVs and Decision Records unless the owner decides otherwise.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md (deploy-tag mapping; no PCF in this task)</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§10.2, §10.4)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (NFR-01 to NFR-06, FR-25, FR-32, success criteria)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 057 and 065 are done; read 004's defaults and deferred measures and 065's notes. Ask the owner to confirm the environment, capacity (database and log, design §11) and whether Large is in scope; record M-ON-1 environment facts.</step>
+    <step order="2">Owner OK: deploy the Phase 4 build to the measurement environment with the same procedure as 065 (BFF via the uac-r2 gate).</step>
+    <step order="3">Generate Mid; run a Pre-load batch and record elapsed time against NFR-02's pre-load window.</step>
+    <step order="4">Run stages 2–4 for the Main batch on the default staging store, and (if 020 is done) on the other store with the same inputs; record M-ON-6 for both and compare the validation report hashes and counts (FR-25 parity). Run `Compare-CrosswalkKnownAnswers.ps1` on the Mid output.</step>
+    <step order="5">Start the scripted user session for the baseline p95; approve and load the Main batch while it runs; force-kill the job once mid-load (owner OK) and resume; record M-ON-2, 3, 4, 5, 7, 8, 9 and 11 and the kill-and-resume result (no duplicate, no gap by key count).</step>
+    <step order="6">Reconcile-check and verify; record approved → Verified time against NFR-01 and the search lag (M-ON-9).</step>
+    <step order="7">Re-run the Main load; record rows changed (expect 0) and time against NFR-05.</step>
+    <step order="8">Change one code-list value touching about 5% of rows, after editing a few synthetic rows as a user; run the Correction batch; record M-ON-10 against NFR-06 and confirm the edited fields were left alone and listed.</step>
+    <step order="9">Apply a synthetic delta at the cutover date; run the Delta batch; record time against NFR-02; release and record the signal.</step>
+    <step order="10">If Large is in scope: repeat steps 3, 5 and 6 for Large and record against NFR-01.</step>
+    <step order="11">Owner OK: assign the rollback role, roll back one Mid batch, record M-ON-12, confirm zero rows and no recycle-bin entries, remove the role.</step>
+    <step order="12">For each missed NFR target, stop and escalate (escalation trigger 2) before continuing.</step>
+    <step order="13">Owner OK: clean up per the cleanup constraint; record before and after counts.</step>
+    <step order="14">Write the "Rehearsal (task 066)" section of `volume-test.md`; file every defect found through `/project-defer-issue-tracking` unless fixed in scope.</step>
+    <step order="15">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="16">Record deviations (skipped measures, changed defaults, capacity limits) in `notes/volume-test.md` under "Deviations".</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before every live change named in the constraints, STOP and ask the owner.</trigger>
+    <trigger>If any NFR-01 to NFR-06 target is missed, or user-facing 429s appear during a load, STOP the next step and escalate with the measurement, a likely cause and options (tune DOP or batch size, second identity, revisit the target with the owner per NFR-01's condition).</trigger>
+    <trigger>If a re-run changes rows, kill-and-resume leaves a duplicate or gap, rollback leaves a row, or Blob and SQL validation reports differ, STOP and escalate: these are correctness failures, not performance misses.</trigger>
+    <trigger>If capacity reaches 90% of the environment's database or log allowance, STOP before the next load.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="az">Container Apps job start, stop and logs; App Insights queries from PowerShell with `--offset`</tool>
+    <tool name="pwsh">Dataverse counts; onboarding scripts; the interference probe</tool>
+    <tool name="node">The SPAARKE-DATA-CLI generator</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/volume-test.md (appended section)</output>
+    <output type="data">projects/spaarke-data-onboarding-r1/notes/spikes/rehearsal/results/*.csv (counts and timings only)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">M-ON-1 to M-ON-12 each have a value, method and source in the rehearsal section, or a recorded reason with the owner's agreement for not measuring.</criterion>
+    <criterion testable="true">NFR-01 to NFR-06 are each marked met or missed with evidence; every miss has an escalation record and the owner's decision.</criterion>
+    <criterion testable="true">Negative (correctness): the re-run changes 0 rows; kill-and-resume leaves no duplicate or gap by key count; the correction leaves user-edited fields unchanged and lists them; rollback leaves zero rows with the batch id and none in the recycle bin.</criterion>
+    <criterion testable="true">Negative (interference): no 429 on user-facing calls during the Main load, or an escalation record if one occurred.</criterion>
+    <criterion testable="true">If 020 is done, Blob and SQL validation for the same inputs give the same counts and codes (FR-25); otherwise the section says "not measured: 020 not done".</criterion>
+    <criterion testable="true">The crosswalk known-answer comparison on Mid is recorded with its coverage.</criterion>
+    <criterion testable="true">Authorization: the rollback role was assigned only for M-ON-12 and is removed; every live change has a recorded owner OK.</criterion>
+    <criterion testable="true">Cleanup: no synthetic batch rows, staging data, stored reports or queue messages from this task remain except what the owner kept; no row value appears in the notes or CSVs.</criterion>
+  </acceptance-criteria>
+
+  <notes>Success criteria 1, 2, 6 and 9 in the spec are verified here. Results feed task 083 (architecture doc) and 081 (rehearsal kit). The rules engine reuses M-ON-2 to M-ON-5 (design §10.4); share the CSV paths with it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

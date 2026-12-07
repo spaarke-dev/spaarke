@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Mapping definition schema, versioning and transforms</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after 030</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (definition model, loader, schema, transform functions, version store, diff) in the job project; 6+ steps.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern authoring: the mapping-definition format and the closed transform list are a contract every customer, source template, the crosswalk (050–057) and lineage (038) build on; it needs judgment on shape, versioning and error reporting.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>030</deps>
+    <tags>backend, worker, unit-test, testing</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define the versioned YAML mapping definition (spec FR-06, design §6.1) with a JSON Schema adopted from the Data CLI mapping YAML, the closed list of named transform functions, load-time validation that reports line and reason, a version store that makes a new version on every change, a readable diff between two versions, and the source-template loader (FR-12 bullet 3).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in YamlDotNet (parser events and marks), JSON Schema 2020-12 with JsonSchema.Net, and designing closed, typed configuration languages.</role>
+  <goal>`Mapping/` in the job holds `MappingDefinition` (model), `Schema/mapping-definition.schema.json`, `MappingDefinitionLoader` (YAML → validated model, errors with line and reason), `Transforms/` (the closed function set registered in 030's `TransformFunctionRegistry`), `Versioning/MappingVersionStore` and `MappingDiff`, and `SourceTemplates/SourceTemplateLoader`. Unit tests cover each acceptance criterion.</goal>
+
+  <context>
+    <background>Spec FR-06 acceptance: an invalid definition or an unknown function fails at load time with the line and reason; two versions produce a readable diff. Design §6.1 lists the parts (source, entities, field rules, code lists, relationships, users, quality rules) and requires expressions to be a closed set of named functions, not free code (the rules engine's "no expression language" stance). Start shape: `C:\code_files\SPAARKE-DATA-CLI\mappings\_template.yaml` (`mapping.entities.&lt;table&gt;.columns`, `transforms.&lt;field&gt;.type: option_set_map`). Code lists and load order are task 033, users task 035, the docket crosswalk section task 050 (it adds `Mapping/Schema/docket-crosswalk.schema.json` beside this schema). Versions live with the batch in staging (design §6.1); customer definitions never enter this repository; only source templates do (`src/server/services/Sprk.Onboarding.Job/SourceTemplates/{sourceSystem}/mapping.yaml`, none real in R1 because D-ON-04 is open). Package survey: `YamlDotNet` 18.1.0 is used by `Sprk.Provisioning.ControlPlane.Core`; `JsonSchema.Net` 7.3.4 by the BFF (`Services/Ai/Draft202012MetaSchemaValidator.cs`).</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/MappingDefinition.cs (source, entities with per-field rules, codeLists and users sections parsed but not applied, relationships, qualityRules)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Schema/mapping-definition.schema.json (JSON Schema 2020-12; `additionalProperties: false` throughout)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/MappingDefinitionLoader.cs (YAML parse keeping marks → schema validation → semantic checks: target table and column exist in the descriptor registry, function names exist and arities match)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Transforms/ (one class per function, each an `ITransformFunction` from 030)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Versioning/MappingVersionStore.cs and MappingDiff.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/SourceTemplates/SourceTemplateLoader.cs (`LoadAsync(sourceSystem)` → `SourceTemplate`: starter definition plus named companion files; null when none)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/MappingServiceCollectionExtensions.cs (`AddOnboardingMapping()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingMapping()` call)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj (YamlDotNet 18.1.0, JsonSchema.Net 7.3.4; `SourceTemplates/**` as content)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/ (loader, transforms, version store, diff, template loader; fixtures under `Mapping/Fixtures/`, including `SourceTemplates/sample-system/mapping.yaml`)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI\mappings\_template.yaml (the shape adopted; read-only, other repository)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AiSeedChain/YamlSeedManifestEngine.cs (YamlDotNet usage and manifest validation errors)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Draft202012MetaSchemaValidator.cs (JsonSchema.Net evaluation and error reporting)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Registry/ITransformFunction.cs and TransformFunctionRegistry.cs (task 030)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Descriptor registry (target validation) and the transform-function seam.</dependency>
+      <dependency task="019" status="pending">`IStagingStore`, where the version store keeps versions per customer and source system.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the transform list. Closed and named; R1 ships exactly: `copy`, `constant`, `concat`, `split`, `trim`, `upper`, `lower`, `parse_date` (explicit format and source time zone), `parse_number` (explicit culture), `parse_bool` (explicit true/false sets), `normalise_identifier` (upper-case, whitespace removed: the `sprk_externalidentifier` rule in `docs/data-model/sprk_externalidentifier.md`), `source_key` (derives a URL-safe `sprk_sourceid` from source columns: the value if it contains none of `/ &lt; &gt; * % &amp; : \ ? +`, else a SHA-256 hex of it) and `parent_key` (a parent's source key for relationship resolution). Domain functions such as `normalise_st13` come with their domain (Phase 5). No expression language, regex-from-config or scripting.</constraint>
+    <constraint source="project">Scope: the loader. Every error carries the YAML line (1-based) and a reason: schema violations, unknown function, wrong argument count, unknown target table or column (checked against 030's descriptor registry). A definition with any error does not load; all errors are reported, not only the first.</constraint>
+    <constraint source="project">Scope: `MappingVersionStore`. A save whose canonical content hash differs from the latest version creates version N+1 (monotonic per customer and source system) with its hash and the diff from N; a save with an identical hash creates nothing. Versions are immutable once written. Storage is `IStagingStore` only, never Dataverse and never this repository (NFR-07).</constraint>
+    <constraint source="project">Scope: `MappingDiff`. Structural, not textual: lists entities, field rules, code-list entries and quality rules added, removed or changed, each with the path and old and new value, in a stable order; whitespace, comment and key-order changes produce no diff entry.</constraint>
+    <constraint source="project">Scope: the schema and `MappingDefinition`. They define the `codeLists` and `users` sections in full now, because tasks 033 and 035 run in parallel and must not both edit these files. `codeLists.&lt;name&gt;`: `target` (`kind: choice` with table and column, or `kind: reference` with table and match column), `values` (source → target), and exactly one of `default` or `unmapped: reject`. `users`: `map` (source user → `{ kind: systemuser, upn }` or `{ kind: contact, sourceKey }`), `departedPolicy` (`contact` or `placeholder` with the placeholder's UPN), `defaultPersonField` per table. Behaviour for both sections is 033's and 035's; this task only parses and schema-validates them.</constraint>
+    <constraint source="project">Scope: package references. Reuse YamlDotNet 18.1.0 and JsonSchema.Net 7.3.4 (already in the repo); add no other package (root CLAUDE.md §10/§11).</constraint>
+    <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; the schema file is not shared with the BFF.</constraint>
+    <constraint source="ADR-038">Scope: tests added by this task. Synthetic definitions and data only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/data-model/sprk_externalidentifier.md (Normalization)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-06, FR-12, FR-13)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.1, §6.5, §7.5)</file>
+    </files>
+    <patterns>
+      <pattern name="YAML manifest validation" location="src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AiSeedChain/YamlSeedManifestEngine.cs">YamlDotNet parse with explicit validation errors.</pattern>
+      <pattern name="JSON Schema evaluation" location="src/server/api/Sprk.Bff.Api/Services/Ai/Draft202012MetaSchemaValidator.cs">JsonSchema.Net 2020-12 evaluation with hierarchical results.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the Data CLI template, 030's registries and the two canonical references. Draft the YAML shape: keep `mapping.entities.&lt;table&gt;` and source-column → field, and extend each field to a rule `{ fn, args }` per design §6.1; replace the template's `option_set_map` with the `codeLists` section (shape in constraints).</step>
+    <step order="2">Write the JSON Schema, the model and `MappingDefinitionLoader` (YamlDotNet representation model keeping start marks; map schema-error instance locations back to marks).</step>
+    <step order="3">Write the 13 transform functions and register them; each validates its arguments at load time and is pure at run time.</step>
+    <step order="4">Write `MappingVersionStore` over `IStagingStore` and `MappingDiff`; write `SourceTemplateLoader` reading `SourceTemplates/{sourceSystem}/mapping.yaml` through the same loader and exposing companion files by name.</step>
+    <step order="5">Write the unit tests named by the acceptance criteria.</step>
+    <step order="6">Run `dotnet build` and `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the final YAML shape (one annotated example) and any deviation in `projects/spaarke-data-onboarding-r1/notes/` for tasks 033, 035, 038 and 050.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a field rule that design §6.1 names (split/merge, date parse with time zone, relationship by parent source key) cannot be expressed with the 13 functions, STOP and propose the added function with its test, rather than adding an expression language or a free-form argument.</trigger>
+    <trigger>If YAML line numbers cannot be recovered for schema errors with YamlDotNet's representation model, STOP and escalate rather than reporting errors without a line (FR-06 acceptance).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping engine): Field Mapping Framework (`Api/FieldMappings/FieldMappingEndpoints.cs:29`, CAPABILITY-INDEX row 5) is record → record; verdict "the source→target mapping engine itself is new (no existing engine maps external columns)". Design §6.1 "Why not the Field Mapping Framework for this". Shape source: `SPAARKE-DATA-CLI/mappings/_template.yaml`.</existing>
+    <extension>No: the Field Mapping Framework reads one Dataverse record by id and keeps its rules as Dataverse rows, with no external-file source, code lists or staging (design §6.1); create-time derivations stay with it and run in the bulk write path, not here.</extension>
+    <cost-of-doing-nothing>FR-06 fails: each customer needs hand-coded transforms, a mapping error is found at load time in Dataverse instead of at definition load, and lineage (FR-27) and Correction batches have no version to pin or diff.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Schema/mapping-definition.schema.json</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A valid synthetic definition covering every part of design §6.1 (source, entities, field rules, code lists, relationships, users, quality rules) loads into the model; a code list with both `default` and `unmapped: reject`, or neither, fails with its line.</criterion>
+    <criterion testable="true">Negative: a definition with an unknown function, a wrong argument count, an unknown target column and a schema violation fails to load and reports all four, each with its YAML line and reason (FR-06).</criterion>
+    <criterion testable="true">Each of the 13 functions has its stated behaviour tested, including: `parse_date` with a time zone and an invalid date (row-level error, not an exception); `source_key` returns the value unchanged when URL-safe and a 64-character hex hash when it contains any reserved character; `normalise_identifier("abc 123")` equals `normalise_identifier("ABC123")`.</criterion>
+    <criterion testable="true">Saving a changed definition creates version N+1 with a diff; saving an unchanged one (including reordered keys and changed comments) creates no version.</criterion>
+    <criterion testable="true">`MappingDiff` between two versions lists exactly the added, removed and changed rules with path, old and new value, in a stable order (FR-06 "readable diff").</criterion>
+    <criterion testable="true">`SourceTemplateLoader` returns the fixture template with its companion files by name, returns null for an unknown source system, and reports line and reason for a fixture template whose `mapping.yaml` is invalid.</criterion>
+    <criterion testable="true">No test writes outside the fake staging store; the 030 no-table-name ArchTest stays green (table names appear only in YAML fixtures and descriptors).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof requested. Paths agreed with the crosswalk tasks (050–057): the schema at `Mapping/Schema/mapping-definition.schema.json`, the crosswalk schema beside it, and the template loader at `Mapping/SourceTemplates/SourceTemplateLoader.cs`. Template promotion (056) writes templates through a PR; this task's loader only reads.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

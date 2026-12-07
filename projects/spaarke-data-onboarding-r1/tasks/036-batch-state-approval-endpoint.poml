@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="036" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Batch state machine and approval endpoint</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after 011</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: a new BFF endpoint group with an authorization filter, a new Decision Record entry and a shared state model in `Spaarke.Dataverse`.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive (fail-closed approval filter) and a new shared contract (batch state machine) used by the job, the BFF and the rules engine; it also extends `DecisionRecordWriter`, a high-blast-radius file.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011</deps>
+    <tags>bff-api, auth, unit-test, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the batch state machine (spec FR-02) as a shared model in `Spaarke.Dataverse`, with stage runs as `sprk_processingjob` rows linked to the batch and illegal transitions refused with stable codes. Add the BFF onboarding admin group with an approve endpoint (FR-03) that attaches the validation report as a `sprk_storedfile`, records a Decision Record entry (approver, time, report hash, mapping version) and moves the batch to Approved, authorized by an endpoint filter on the batch.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, endpoint filters, Dataverse conditional updates and the Spaarke Decision Record and Stored File writers.</role>
+  <goal>`Spaarke.Dataverse/Onboarding/` holds `ImportBatchStatus`, `ImportBatchStateMachine`, `ImportBatchStore` and `ImportBatchStageRuns`; `POST /api/admin/onboarding/batches/{batchId:guid}/approve` exists behind `ImportBatchAuthorizationFilter`; `DecisionRecordWriter` gains `WriteImportBatchDecisionAsync`; unit, contract and auth tests cover the criteria below.</goal>
+
+  <context>
+    <background>FR-02 statuses: Draft → Staged → Validated → Approved → Loading → Loaded → Verified → Released, or Failed / Rolled back; every transition persisted (ADR-017). FR-03: a BFF admin endpoint approves a Validated batch with a Decision Record entry; the load (037) refuses a batch whose mapping version or report hash differs from the approved ones. Column names are task 011's (its constraint 1): `sprk_batchstatus` (100000000 Draft … 100000009 Rolled back), `sprk_statuschangedon`, `sprk_failurecode`, `sprk_mappingversion`, `sprk_reporthash`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_approval`; `sprk_processingjob` job type 8 plus lookup `sprk_importbatch`; `sprk_storedfile` purpose 100000004 plus parent `sprk_importbatch`. Writer split (011): the job writes its stage statuses, counts and hashes; the BFF writes approval and the approve/release/rollback statuses and is the only `sprk_storedfile` writer. Task 054 reuses this filter with capability `SignCrosswalk`; release and rollback are task 062.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStatus.cs, ImportBatchStateMachine.cs, ImportBatchStore.cs, ImportBatchStageRuns.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Filters/ImportBatchAuthorizationFilter.cs (`OnboardingCapability.ApproveBatch`)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/OnboardingApprovalService.cs, OnboardingAdminOptions.cs (`BatchApproverTeamName`, `StagingContainer`)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (`ImportBatchDecisionRecordRequest`, `ImportBatchDecisionKey` prefix `onboarding-dr-`, `WriteImportBatchDecisionAsync`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionCatalog.cs (code `onboarding.batch.approve`, `TryGetOnboarding`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Finance/Files/StoredFileContracts.cs (purpose 100000004, parent kind `ImportBatch`, container `onboarding-reports`)</file>
+      <file role="modify">infrastructure/bicep/modules/ebilling-file-store.bicep (container list at :50) and infrastructure/bicep/customer.json (regenerate)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Models/ProcessingJob.cs (job type 8 = Onboarding stage)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/EndpointMappingExtensions.cs (map beside `MapAdminIntakeRunsEndpoints` at :531)</file>
+      <file role="new">tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingAdminEndpointsContractTests.cs, tests/integration/auth/Admin/OnboardingApproveAuthTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs (group, ProblemDetails with `errorCode` and `correlationId`)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/ExternalAccessAdministratorAuthorizationFilter.cs (WhoAmI over the caller's OBO token, membership read app-only, uniform 403)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (`BillingDecisionRecordRequest`, `BillingDecisionKey`, `WriteBillingDecisionAsync` at :1510)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/Files/StoredFileService.cs (`CreateForAppAsync` at :490)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Admin/IntakeAdminHostFixture.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`sprk_importbatch` and the `sprk_processingjob` and `sprk_storedfile` additions.</dependency>
+      <dependency task="018" status="pending">Staging container and the BFF identity's read role on it.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">Scope: every route in the onboarding group. The group calls `.RequireAuthorization()`; each route adds `ImportBatchAuthorizationFilter` with its capability, admitting members of the Dataverse team the options name for it. It fails closed: not a member, unresolved caller, missing or ambiguous team, fault or timeout all give one 403 `ONBOARDING_CAPABILITY_REQUIRED`; the reason is logged for operators only.</constraint>
+    <constraint source="ADR-019">Scope: every non-2xx from the group. ProblemDetails with `errorCode` and `correlationId`: 400 `ONBOARDING_INVALID_REQUEST`, 403 `ONBOARDING_CAPABILITY_REQUIRED`, 404 `ONBOARDING_BATCH_NOT_FOUND`, 409 `ONBOARDING_BATCH_WRONG_STATE`, 409 `ONBOARDING_BATCH_CHANGED` (request hash or version, or the staged report's SHA-256, differs from the batch). 401 comes from authentication.</constraint>
+    <constraint source="ADR-017">Scope: `ImportBatchStore`. Each transition is one conditional update on the row version setting status and `sprk_statuschangedon` (and `sprk_failurecode` on Failed); a lost race returns `ONBOARDING_BATCH_CHANGED`; repeating a completed transition with the same inputs is a no-op success. Stage runs use idempotency key batch + stage + attempt.</constraint>
+    <constraint source="project">Scope: approve order. (1) filter; (2) batch Validated and request `reportHash`/`mappingVersion` equal `sprk_reporthash`/`sprk_mappingversion`; (3) staged `report/summary.json` SHA-256 equals `sprk_reporthash`; (4) attach it with `CreateForAppAsync` (purpose 100000004, parent the batch, deterministic file id) and flip it Servable; (5) `WriteImportBatchDecisionAsync` (key from batch id and hash); (6) transition to Approved setting `sprk_approvedreporthash`, `sprk_approvedmappingversion`, `sprk_approval`. A retry after any step converges.</constraint>
+    <constraint source="ADR-002">Scope: `DecisionRecordWriter`. The new entry reuses the shared create, owner resolution and refusal type; no second create path. Facts: batch id, report hash, mapping version, approver `systemuserid`, decided-on.</constraint>
+    <constraint source="ADR-010">Scope: DI. One `AddOnboardingAdminModule()` registering concretes; options with `ValidateOnStart()`.</constraint>
+    <constraint source="bff-extensions">Scope: this task's PR. It states the Placement Justification (approval in the BFF because the approver's identity goes into the Decision Record, B1; state model in `Spaarke.Dataverse` because job and BFF share it) and the publish-size delta against a fresh master build (≤ +5 MB without justification; ≤ 60 MB total). No new package.</constraint>
+    <constraint source="ADR-028">Scope: filter and service. Caller identity from the caller's own token; Dataverse writes app-only; no secret.</constraint>
+    <constraint source="ADR-038">Scope: tests. State tests in `tests/unit/domain/Dataverse/`; route tests in `tests/integration/contract` and `tests/integration/auth`; no live Dataverse.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/data-model/sprk_storedfile.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the references; confirm task 011's schema is on DEV and in the repo; rebase over open PRs touching `Api/Admin/**`, `DecisionRecordWriter.cs` or `StoredFileContracts.cs`.</step>
+    <step order="2">Write the state types. Allowed: Draft→Staged; Staged→Staged, Staged→Validated; Validated→Staged, Validated→Validated, Validated→Approved; Approved→Staged (re-map voids approval), Approved→Loading; Loading→Loaded; Failed→Loading only when the approved fields still match; Loaded→Verified; Verified→Released; Staged, Validated, Approved, Loading, Loaded, Verified→Failed; Loaded, Verified, Released→Rolled back. Anything else is `ONBOARDING_BATCH_WRONG_STATE`.</step>
+    <step order="3">Write the stored-file additions, the Decision Record entry and catalog code, and the Bicep container; regenerate `customer.json`.</step>
+    <step order="4">Write the filter, `OnboardingApprovalService`, endpoints and DI module; map the group.</step>
+    <step order="5">Write the tests named in the acceptance criteria.</step>
+    <step order="6">Seeding proof (approval refusal): skip the Validated check, confirm the wrong-state contract test fails, restore, confirm green; record it in notes.</step>
+    <step order="7">Run `dotnet build src/server/api/Sprk.Bff.Api/`, the new tests, `tests/Spaarke.ArchTests`, and the publish-size measurement.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the transition table, error codes and publish-size delta in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the Decision Record shared create cannot file a record whose subject is `sprk_importbatch` (no subject lookup or regarding pair on `sprk_decisionrecord`, or the owner rule refuses a no-core subject), STOP and escalate; do not store the approval elsewhere.</trigger>
+    <trigger>If the BFF identity cannot read the onboarding staging container (task 018), STOP and escalate; do not accept report bytes in the request body.</trigger>
+    <trigger>If the owner wants approvers limited to the SystemAdmin app role instead of a Dataverse team, STOP and confirm first (it changes 054 too).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 11: `Api/Admin/IntakeRunsAdminEndpoints.cs:151`, `Services/Signals/DecisionRecordWriter.cs:576`, verdict "Extend: a new admin group following `IntakeRunsAdminEndpoints`; approvals through `DecisionRecordWriter`"; row 4: new `sprk_importbatch`, stage runs as `sprk_processingjob`. CAPABILITY-INDEX rows 9 (endpoint filter) and 6 (job contract).</existing>
+    <extension>Extended where possible (Decision Record, Stored File, `sprk_processingjob`, admin-group pattern). New: the onboarding group (intake's is SystemAdmin-only redrive for another resource) and the batch state model, which no status model carries (approval, cutover, release).</extension>
+    <cost-of-doing-nothing>FR-02 and FR-03 fail: no identity-bound approval, no record of which report and mapping version were approved, and nothing to refuse a load of an unapproved or edited batch.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="az">`az bicep build` for customer.json</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Onboarding/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Filters/ImportBatchAuthorizationFilter.cs</output>
+    <output type="test">tests/unit/domain/Dataverse/ImportBatchStateMachineTests.cs</output>
+    <output type="test">tests/integration/contract/Api/Admin/OnboardingAdminEndpointsContractTests.cs</output>
+    <output type="test">tests/integration/auth/Admin/OnboardingApproveAuthTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every allowed transition in step 2 persists status and `sprk_statuschangedon`; every other pair, including Draft→Loading and Validated→Loading, is refused with `ONBOARDING_BATCH_WRONG_STATE` (FR-02).</criterion>
+    <criterion testable="true">A stage run creates one `sprk_processingjob` row (job type 8, batch set); the same start repeated creates no second row.</criterion>
+    <criterion testable="true">Given a Validated batch, an approver-team member and matching hash and version, approve returns 200: the batch is Approved with the approved fields and `sprk_approval` set; one Decision Record holds approver, time, report hash and mapping version; one Servable `sprk_storedfile` (purpose 100000004) hangs under the batch. A repeat creates no second record or file.</criterion>
+    <criterion testable="true">Negative: no token → 401; a non-member, or a faulting membership read → 403 `ONBOARDING_CAPABILITY_REQUIRED`, nothing written.</criterion>
+    <criterion testable="true">Negative: Staged, Approved or Loading → 409 `ONBOARDING_BATCH_WRONG_STATE`; a differing request hash or version, or staged report SHA-256 → 409 `ONBOARDING_BATCH_CHANGED`; unknown id → 404; nothing written in any case.</criterion>
+    <criterion testable="true">A row-version change between read and write returns `ONBOARDING_BATCH_CHANGED`, not an overwrite.</criterion>
+    <criterion testable="true">The seeding proof is recorded; existing ArchTests stay green; the PR states the Placement Justification and publish-size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the approval refusal (a fail-open gate is a data-loss outcome). The load-time refusal is task 037; 054 adds `SignCrosswalk` and `CrosswalkSignerTeamName`.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

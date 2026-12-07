@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="017" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>`Sprk.Onboarding.Job` skeleton and CI workflow</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (a new host project, Program, options, DI module), a Dockerfile, a CI workflow and an ArchTest; 6+ steps.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-patterned scaffolding with explicit references to copy: the intake job's container and workflow, the control plane's .NET host and `LayerDependencyTests` for the reference guard.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>backend, worker, job, di, ci-cd, azure, unit-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the .NET 10 console host `src/server/services/Sprk.Onboarding.Job/`. It dispatches a pipeline stage chosen by command-line argument (only a `noop` stage works in this task), runs as its user-assigned managed identity, and registers services through an `OnboardingJobModule` DI extension. Add its Dockerfile, a unit-test project, an ArchTest proving it never references `Sprk.Bff.Api`, and a CI build/test/image workflow copied from the intake engine image workflow.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10 console hosts, containers and GitHub Actions. Follow ADRs strictly.</role>
+  <goal>The job project, Dockerfile, test project and workflow exist. `dotnet run -- --stage noop --batch {guid}` exits 0 and logs start and end with a correlation id. An unknown stage exits 2. Both projects are in `Spaarke.sln`. The ArchTest fails if the job references the BFF. The workflow builds, tests, Trivy-scans and (on master only) pushes the image.</goal>
+
+  <context>
+    <background>Spec FR-29 (Container Apps Job per stamp with its own user-assigned identity, app-only; never references `Sprk.Bff.Api`), FR-01 (separate, re-runnable stages), design §9.1 and §9.4. ADR-052 placement: Path C, approved (D-ON-05). FACT CHECK 2026-12-07: `src/server/services/Sprk.Intake.EngineJob/` is a **Python** job (Dockerfile + `entrypoint/*.py`). Copy its container, identity and workflow shape, not its code. The C# host shape comes from `Sprk.Provisioning.ControlPlane.Worker` (Program.cs, net10 linux-x64 csproj, no BFF reference). Stage implementations come later: staging 019/020, registries 030, stages 034/037/061. Each later task adds its own registration extension that `OnboardingJobModule` calls, so tasks never edit the same registration lines.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Program.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/OnboardingJobOptions.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/IOnboardingStage.cs, Stages/StageDispatcher.cs, Stages/NoopStage.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Dockerfile (+ Dockerfile.dockerignore)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Sprk.Onboarding.Job.Tests.csproj, StageDispatcherTests.cs, OnboardingJobOptionsTests.cs</file>
+      <file role="new">.github/workflows/build-onboarding-job-image.yml</file>
+      <file role="modify">Spaarke.sln (add both projects)</file>
+      <file role="modify">tests/Spaarke.ArchTests/LayerDependencyTests.cs (add the job csproj to the "does not reference the BFF" rule)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Worker/Program.cs and .csproj (C# host, header block, no BFF reference)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Intake.EngineJob/Dockerfile and src/server/services/Sprk.Provisioning.ControlPlane.Sidecar/Dockerfile (header, digest-pinned base, non-root user, size ceiling)</file>
+      <file role="canonical-reference">.github/workflows/build-intake-engine-image.yml (build, in-image tests, Trivy fixable HIGH/CRITICAL gate, master-only push, digest manifest)</file>
+      <file role="canonical-reference">tests/unit/Spaarke.Core.Tests/Spaarke.Core.Tests.csproj (unit-test project layout)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No task dependency. Tasks 018 (Bicep), 019 (staging) and 030 (registries) build on this host.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-052">Scope: `Sprk.Onboarding.Job.csproj` and every file in the folder. No ProjectReference to `Sprk.Bff.Api`, and no `using Sprk.Bff.Api`. Allowed references are `src/server/shared/*` only (`Spaarke.Dataverse` now). No hand-rolled timer `BackgroundService`; the process runs one stage and exits.</constraint>
+    <constraint source="ADR-028">Scope: all Azure and Dataverse access. Use `ManagedIdentityCredential` with the client id from `AZURE_CLIENT_ID` (the job's user-assigned identity, set by task 018), and no secret, connection string, key or SAS anywhere in code, config or image. The Dataverse client is `DataverseServiceClientImpl` constructed with that credential (ADR-028 A4: credential passed in).</constraint>
+    <constraint source="ADR-010">Scope: DI. `OnboardingJobModule.AddOnboardingJob(services, configuration)` registers concretes and binds `OnboardingJobOptions` with `ValidateOnStart()`. Stage contract (agreed with the Phase 2 and 3 POML writers, who plug stages into it): `Stages/IOnboardingStage.cs` declares `string Name { get; }` and `Task RunAsync(Guid batchId, CancellationToken ct)`. Each stage is registered in DI as `IOnboardingStage` (several registrations) by its own task's extension method. `StageDispatcher` resolves the stage by `Name`. An unknown name fails at start, naming it (exit 2), and two stages with the same name fail at start. This task registers only `noop`, which receives `Guid.Empty` when no batch is given. Later stage names: extract, profile (031); map, validate (034); load (037); correct, explain (038); crosswalk-suggest (052); crosswalk-ai-suggest (053); crosswalk-promote (056).</constraint>
+    <constraint source="project">Scope: `Program.cs`. Arguments: `--stage {name}` (required), `--batch {guid}` (required for every stage except `noop`) and `--correlation-id` (optional; generated when absent). Exit codes: 0 success, 1 stage failure, 2 usage error (missing or unknown stage, malformed guid). The stage name and batch id are logged; nothing else from the arguments is.</constraint>
+    <constraint source="ADR-015">Scope: logs and telemetry. Ids, stage names, counts, durations and codes only. No customer values (NFR-07). Telemetry goes through the Azure Monitor OpenTelemetry package at the version the control plane already pins, with `APPLICATIONINSIGHTS_CONNECTION_STRING` from configuration.</constraint>
+    <constraint source="project">Scope: the Dockerfile. Repo-root build context, multi-stage: an SDK stage publishes linux-x64, then a .NET 10 runtime base pinned by digest, a non-root user, and a header stating purpose, runtime model, attack surface and an image-size ceiling. The CI size step enforces the ceiling.</constraint>
+    <constraint source="project">Scope: the workflow. Triggers: push to master and pull requests on `src/server/services/Sprk.Onboarding.Job/**`, `src/server/shared/Spaarke.Dataverse/**`, the test project and the workflow file, plus `workflow_dispatch`. Steps: `dotnet test` of the job test project, image build, the `noop` stage run inside the image, the Trivy fixable HIGH/CRITICAL gate with SARIF upload, the size ceiling, then push and a digest manifest (`provisioning-artifacts/onboarding-job/latest.json`, same shape as the intake manifest) on master only. ACR login server from a repo variable `ONBOARDING_JOB_ACR_LOGIN_SERVER`, falling back to the variable the intake workflow uses.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests for argument parsing and dispatch and for options validation. The ArchTest addition has a negative control: a fixture csproj text with the BFF reference fails the detector.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Peer host with no BFF reference" location="src/server/services/Sprk.Provisioning.ControlPlane.Worker/Sprk.Provisioning.ControlPlane.Worker.csproj">net10, linux-x64 framework-dependent, header comment with placement, no BFF reference.</pattern>
+      <pattern name="Container image build workflow" location=".github/workflows/build-intake-engine-image.yml">Build, test in image, Trivy gate, master-only push, digest manifest.</pattern>
+      <pattern name="Project reference guard" location="tests/Spaarke.ArchTests/LayerDependencyTests.cs">Reads csproj ProjectReferences and fails on a forbidden one, with a negative control.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Create the csproj (copy the Worker csproj's properties; `Microsoft.NET.Sdk`, an `Exe` output type, no Web SDK), the options, the module, the stage interface and dispatcher, `NoopStage` and Program.</step>
+    <step order="2">Create the test project and the tests; add both projects to `Spaarke.sln`.</step>
+    <step order="3">Extend `LayerDependencyTests.cs` with the job csproj and its negative control.</step>
+    <step order="4">Write the Dockerfile; build the image locally and run `--stage noop` in it.</step>
+    <step order="5">Write the workflow from the intake workflow; check it with `actionlint` and a draft-PR run.</step>
+    <step order="6">Run `dotnet build Spaarke.sln`, the job tests and the ArchTests.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the job needs a type that only exists in `Sprk.Bff.Api`, STOP and escalate. Moving it to `src/server/shared/*` is a separate, justified change, never a BFF reference.</trigger>
+    <trigger>If the Trivy gate reports a fixable HIGH or CRITICAL finding that no pinned base digest resolves, STOP and escalate with the scan output; do not suppress it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 6 (Container Apps Job host). Verdict: copy the template: `Sprk.Intake.EngineJob` (Python), `intake-engine-job.bicep`, `IntakeEngineDispatcher.cs`. CAPABILITY-INDEX row 6 (queue background work) and row 7 (schedule) cover in-BFF work only, which ADR-052 rules out here (F2, F4 signals).</existing>
+    <extension>No. The intake job is a Python image for the NDA engines with a different identity and queue, and the BFF cannot host hours of bulk load without breaking NFR-04. Its container, identity and workflow shape is copied, as the spec's component table says.</extension>
+    <cost-of-doing-nothing>No host exists to run stages 1–6, so the load runs in the interactive BFF and breaks NFR-04 (p95 rises ≤ 10%, no user 429s), or it cannot run at all. FR-29 (own identity, no BFF reference) is unmet.</cost-of-doing-nothing>
+  </justification>
+
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/ (csproj, Program.cs, OnboardingJobModule.cs, OnboardingJobOptions.cs, Stages/, Dockerfile)</output>
+    <output type="config">.github/workflows/build-onboarding-job-image.yml</output>
+    <output type="config">Spaarke.sln</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/</output>
+    <output type="test">tests/Spaarke.ArchTests/LayerDependencyTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given `--stage noop --batch {guid}`, the job exits 0 and logs start and end with the correlation id. With `--stage noop` alone, it also exits 0.</criterion>
+    <criterion testable="true">Negative: a missing `--stage`, an unknown stage name, or `--batch` with a malformed guid exits 2 with a usage message, and no stage runs.</criterion>
+    <criterion testable="true">Negative: two `IOnboardingStage` registrations with the same `Name` (a test fixture) fail at start with a message naming the duplicate.</criterion>
+    <criterion testable="true">Negative: options missing a required value fail at start (`ValidateOnStart`) with a non-zero exit, before any stage runs.</criterion>
+    <criterion testable="true">The ArchTest fails when the job csproj references `Sprk.Bff.Api` (negative control in the test) and passes on the real csproj.</criterion>
+    <criterion testable="true">`dotnet build Spaarke.sln` succeeds with both new projects, and the job tests and ArchTests pass.</criterion>
+    <criterion testable="true">The image builds from the repo root, runs as a non-root user, runs `--stage noop` successfully inside the image, and a local Trivy scan has no fixable HIGH or CRITICAL finding.</criterion>
+    <criterion testable="true">The workflow pushes only on master. On a pull request it builds, tests, runs the noop stage and scans, but does not push.</criterion>
+    <criterion testable="true">No secret, key, connection string or SAS appears in the code, config, Dockerfile or workflow (grep check recorded in the task notes).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>The workflow stays advisory until its first green master run. Paths and stage contract agreed with tasks 030+.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

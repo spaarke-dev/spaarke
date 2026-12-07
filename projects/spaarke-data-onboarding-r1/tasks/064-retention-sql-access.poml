@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="064" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Retention lifecycle and SQL repository access</title>
+    <phase>4 Cutover</phase>
+    <gate>startable after deps (what-if only; no deploy)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new Bicep and operator scripts with explicit ADR constraints and a template test; no BFF or job C# code; nothing is deployed.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Infrastructure and scripts with named references; the rule and access model are fixed below.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>J</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>018, 020</deps>
+    <tags>bicep, azure, infrastructure, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the FR-28 retention rule: Blob staging (including the ledger and row-level reports) is deleted 30 days after the customer's final batch is Released, through a storage lifecycle rule on the onboarding container prefix, while the summary report stays on the batch. Add the FR-26 access model for the customer SQL repository: a read-only Entra group owned by the customer's named administrator, Entra-only authentication, and a read-only check script. What-if only; no deploy.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Storage lifecycle rules, Bicep, Entra-only Azure SQL and Pester.</role>
+  <goal>One stamp lifecycle module owns the storage account's single management policy and holds both the unchanged intake rule and a new onboarding rule. `Set-OnboardingStagingRetention.ps1` starts a customer's 30-day clock after the final release. `Test-OnboardingRepositoryAccess.ps1` checks the repository's access model read-only. A template test, Pester tests and a what-if prove them.</goal>
+
+  <context>
+    <background>A lifecycle rule counts days from creation, modification or access, not from a release, so the operator starts the clock after the final release: the script tags the customer's staging blobs `sprkRetention=released` and writes one metadata key (updating Last-Modified); the rule deletes tagged blobs 30 days later. Untagged blobs are never deleted. The summary report lives in the `onboarding-reports` container (036), outside the rule. Singleton trap: `managementPolicies/default` is one per account and `intake-staging-storage.bicep` owns it today; 018 added none. FR-26 (D-ON-13, D-ON-16): Entra-only, customer group managed by their named administrator, kept until offboarding; 020 built the server, five schemas and the group's SELECT; `scripts/Decommission-Customer.ps1` deletes the stamp. Staging paths: 019; container `onboarding-staging`: 018.</background>
+    <relevant-files>
+      <file role="new">infrastructure/bicep/modules/stamp-blob-lifecycle.bicep (owns `managementPolicies/default`; takes a rules array)</file>
+      <file role="modify">infrastructure/bicep/modules/intake-staging-storage.bicep (its policy moves to the new module; the header warning points there)</file>
+      <file role="modify">infrastructure/bicep/customer.bicep and customer.json (compose the rules from `deployIntakeEngine` and `deployOnboardingJob`; one module call; recompile)</file>
+      <file role="new">scripts/onboarding/OnboardingRetention.psm1 (pure: which batches block retention; the blob plan) and scripts/onboarding/Set-OnboardingStagingRetention.ps1 (dry run by default; `-Apply`)</file>
+      <file role="new">scripts/onboarding/Test-OnboardingRepositoryAccess.ps1 (read-only checks of FR-26)</file>
+      <file role="new">tests/scripts/OnboardingRetention.Tests.ps1</file>
+      <file role="new">tests/Spaarke.ArchTests/StampBlobLifecycleTemplateTests.cs (compiled `customer.json`: one policy per account; the onboarding rule's prefix, tag filter and 30 days; the intake rule unchanged)</file>
+      <file role="modify">scripts/README.md (two entries beside task 021's onboarding scripts)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/intake-staging-storage.bicep (the existing rule at :79 and the singleton warning)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs (reading the compiled template in a test)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/onboarding-sql-repository.bicep and src/server/services/Sprk.Onboarding.Job/Staging/Sql/onboarding-repository-schema.sql (task 020)</file>
+      <file role="canonical-reference">scripts/onboarding/Deploy-OnboardingMigrationRole.ps1 and tests/scripts/OnboardingMigrationRole.Tests.ps1 (task 021: dry run by default, pure module, Pester)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="018" status="pending">Onboarding staging container and `deployOnboardingJob` wiring.</dependency>
+      <dependency task="020" status="pending">SQL repository module, schemas and reader grant (gated on the owner's D-ON-06 approval).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the lifecycle module. Exactly one `managementPolicies/default` resource per stamp account in the compiled template, deployed when either flag is on. The intake rule keeps its name and definition byte for byte (what-if shows no change to it with intake on and onboarding off). The onboarding rule: name `delete-onboarding-staging-released`, blockBlob, `prefixMatch` `{onboarding container}/`, `blobIndexMatch` `sprkRetention == released`, delete `daysAfterModificationGreaterThan: 30`.</constraint>
+    <constraint source="project">Scope: `Set-OnboardingStagingRetention.ps1`. Parameters: customer id, Dataverse URL, storage account, `-Apply` (default dry run). It reads the customer's `sprk_importbatch` rows and refuses (exit 2, listing the batch ids) while any batch is Draft, Staged, Validated, Approved, Loading, Loaded or Verified; Released, Rolled back and Failed do not block. It then tags and stamps only blobs under those batches' prefixes, idempotently, and prints counts per batch. It deletes nothing.</constraint>
+    <constraint source="project">Scope: the SQL repository (FR-26). Its retention is the customer's: no lifecycle or purge is added for it, and it is removed with the stamp at offboarding. `Test-OnboardingRepositoryAccess.ps1` checks read-only: Entra-only authentication on; no SQL-authenticated principal in the database; the customer group has SELECT on the five schemas and no other permission; the group's Entra owners are the customer's named administrators and include no Spaarke identity (Microsoft Graph read). It reports pass or each failure with a code and changes nothing.</constraint>
+    <constraint source="ADR-028">Scope: both scripts. The caller's own Entra sign-in (`az` / managed identity); no key, SAS, connection string or SQL password; Spaarke never adds members to the customer group.</constraint>
+    <constraint source="azure-deployment.md">Scope: this task. `az bicep build` and `az deployment group what-if` against the dev stamp only; no resource is created or changed, and neither script runs with `-Apply` against any environment here (the live run is task 065, with the owner's OK).</constraint>
+    <constraint source="ADR-015">Scope: script output and notes. Batch ids, blob counts and codes; never blob names derived from customer data or row values.</constraint>
+    <constraint source="project">Scope: coordination. `intake-staging-storage.bicep` belongs to spaarke-intake-pipeline-r1 and `customer.bicep` wiring to customer-provisioning-orchestration-r1: tell both (through the main session) before the PR merges, and check `gh pr list` for open PRs on those files first.</constraint>
+    <constraint source="ADR-038">Scope: tests. The template test reads the compiled `customer.json`, with a must-fire control (a template carrying two policies fails) and a must-not-fire control (the real template passes); Pester covers the refusal rules and the blob plan with fakes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-26, FR-28, NFR-07)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§9.2)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm with the `researcher` agent (Microsoft Learn) that a blob metadata write updates Last-Modified, that lifecycle filters combine `prefixMatch` and `blobIndexMatch`, and which data role sets blob index tags; confirm the stamp account has no hierarchical namespace. Record the evidence in the task notes.</step>
+    <step order="2">Check `gh pr list` for `intake-staging-storage.bicep` and `customer.bicep`; ask the main session to notify spaarke-intake-pipeline-r1 and customer-provisioning-orchestration-r1 of the policy move.</step>
+    <step order="3">Write `stamp-blob-lifecycle.bicep`, move the intake rule into it unchanged, add the onboarding rule, wire `customer.bicep`, recompile `customer.json`.</step>
+    <step order="4">Write `StampBlobLifecycleTemplateTests` with its controls; run `tests/Spaarke.ArchTests`.</step>
+    <step order="5">Run what-if against the dev stamp for (intake on, onboarding off), (both on) and (both off); keep the outputs in notes.</step>
+    <step order="6">Write `OnboardingRetention.psm1`, `Set-OnboardingStagingRetention.ps1` and `Test-OnboardingRepositoryAccess.ps1` with Pester tests; run both scripts dry against nothing live (fakes only).</step>
+    <step order="7">Update `scripts/README.md`.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record the evidence, what-if outputs and the operator steps for task 080 in `projects/spaarke-data-onboarding-r1/notes/064-retention-sql-access.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If step 1 shows a metadata write does not reset Last-Modified, or tags cannot be filtered with a prefix, STOP and escalate with the evidence; do not fall back to copying blobs or to a hand-rolled timer job (ADR-052).</trigger>
+    <trigger>If the intake owner objects to moving the policy, STOP: do not add a second policy resource under any condition.</trigger>
+    <trigger>If the owner expects FR-28 to also purge the ledger and reports from the SQL repository, STOP and confirm: FR-26 keeps the repository until offboarding.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 7: `intake-staging-storage.bicep` (lifecycle delete), verdict "Blob: extend the intake module; SQL: new (D-ON-06)". `modules/temp-blob-lifecycle.bicep` is a test-document policy unused by the stamp. CAPABILITY-INDEX: no row (searched lifecycle, retention, managementPolicies, sql).</existing>
+    <extension>Yes: the intake rule moves unchanged into one shared policy module (a second policy would replace the first). New: the onboarding rule, a retention script (a rule cannot see a release), a read-only access check.</extension>
+    <cost-of-doing-nothing>FR-28 and NFR-07 fail: customer extracts and row-level reports stay indefinitely, or a naive second policy silently stops the intake 7-day TTL; FR-26 has no operator check.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">`az bicep build`; `az deployment group what-if` (read-only)</tool>
+    <tool name="pwsh">Scripts (dry run) and Pester</tool>
+    <tool name="dotnet">ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">infrastructure/bicep/modules/stamp-blob-lifecycle.bicep, infrastructure/bicep/modules/intake-staging-storage.bicep, infrastructure/bicep/customer.bicep, infrastructure/bicep/customer.json</output>
+    <output type="code">scripts/onboarding/OnboardingRetention.psm1, scripts/onboarding/Set-OnboardingStagingRetention.ps1, scripts/onboarding/Test-OnboardingRepositoryAccess.ps1</output>
+    <output type="test">tests/scripts/OnboardingRetention.Tests.ps1, tests/Spaarke.ArchTests/StampBlobLifecycleTemplateTests.cs</output>
+    <output type="docs">scripts/README.md, projects/spaarke-data-onboarding-r1/notes/064-retention-sql-access.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">FR-28: the compiled template has exactly one management policy for the stamp account; with onboarding on it contains `delete-onboarding-staging-released` with the onboarding container prefix, the `sprkRetention == released` tag filter and 30 days after modification; the template test proves it with both controls.</criterion>
+    <criterion testable="true">The intake rule is unchanged: what-if with intake on and onboarding off shows no change to the policy; with both off no policy is deployed by the new module; with both on the policy holds both rules.</criterion>
+    <criterion testable="true">Negative: `Set-OnboardingStagingRetention.ps1` exits 2 and tags nothing while any of the customer's batches is in Draft to Verified (Pester); with all batches Released, Rolled back or Failed its dry run lists the blob counts per batch and changes nothing.</criterion>
+    <criterion testable="true">The script never tags a blob outside the customer's batch prefixes and never deletes a blob (Pester over a fake listing that mixes two customers).</criterion>
+    <criterion testable="true">FR-26: `Test-OnboardingRepositoryAccess.ps1` reports each failure code for a fake server with SQL authentication enabled, a SQL-authenticated user, an extra permission for the group, and a Spaarke identity among the group's owners; it reports pass for a compliant fake; it issues no write.</criterion>
+    <criterion testable="true">No resource was deployed and no script ran with `-Apply`; the step 1 evidence and the three what-if outputs are in the notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (the template test has must-fire and must-not-fire controls). The 30 days keep lineage for a post-release rollback (062). The reader grant is 020's; this task adds the check.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

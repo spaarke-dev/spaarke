@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Schema: landing columns, alternate keys, choice values, labels</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 011 (live apply in DEV needs the owner's OK)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new schema script and data-model doc with explicit ADR constraints; no BFF or PCF code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Repetitive schema authoring over a fixed table list with named reference scripts (alternate-key creation and Active check already exist in the repo).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011</deps>
+    <tags>dataverse, fields, solution</tags>
+    <estimated-effort>4-6 hours (plus key build waits)</estimated-effort>
+  </metadata>
+
+  <prompt>Write the idempotent script `scripts/dataverse/Setup-OnboardingLandingSchema.ps1` (with `-DryRun`) that adds the FR-13 landing columns, the `sprk_importbatch` lookup and the source-key alternate key to each R1 target table, adds `Migration` to `sprk_event.sprk_source`, a legacy type label column on `sprk_event` (FR-23) and a "content not migrated" flag on `sprk_document` (FR-19); update the data-model docs; apply it in DEV only with the owner's OK and wait for every key to be Active.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse metadata via the Web API (attributes, EntityKeyMetadata and `EntityKeyIndexStatus`, RelationshipDefinitions, InsertOptionValue) and idempotent PowerShell 7 schema scripts.</role>
+  <goal>Every R1 target table carries `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof`, a `sprk_importbatch` lookup and an Active alternate key on `sprk_sourcesystem` + `sprk_sourceid`; `sprk_event` has `Migration` and `sprk_legacytypelabel`; `sprk_document` has `sprk_contentnotmigrated`; a second run changes nothing; the docs describe it.</goal>
+
+  <context>
+    <background>Spec FR-13 (landing contract and key; keys Active before the first load), FR-17 (Migration on `sprk_event.sprk_source`), FR-19 ("content not migrated" on document records), FR-23 (legacy label visible on the event), spec Assumption "Legacy label column" (one text column holding "legacy code - label"). Design §6.2 (load order) and §7.1 (column table, reserved characters, key on empty tables). R1 target tables, decided from spec scope and §6.2 with IP tables excluded (Phase 5, task 070, after `spaarke-ip-module-r1`'s schema) and `_ref` reference tables excluded (loaded by the reference-pack seeder by natural key): `sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event` (history and the old docket), `sprk_communication` (communications metadata), `sprk_document` (records only), `sprk_externalidentifier`. The Spaarke organisation table is `sprk_organization` (`CoreAncestorResolver.cs:318`); `account` is excluded (`RecordTableRules.cs:489`: a chat-platform table). `sprk_event.sprk_source` today holds 0 User, 1 System, 2 Workflow, 3 External (`docs/data-model/sprk_event-related-tables.md:115`). Project gotcha 2: a key built on a populated table can take hours. The landing column names come from the ontology landing contract (ISS-007 / #1381, `projects/spaarke-ontology-platform-r1/notes/defer-issues.md` ISS-007); the legacy label name was agreed with task 055's author on 2026-12-07.</background>
+    <relevant-files>
+      <file role="new">scripts/dataverse/Setup-OnboardingLandingSchema.ps1</file>
+      <file role="new">docs/data-model/onboarding-landing-contract.md (columns, keys, tables, reserved-character rule, writers)</file>
+      <file role="modify">docs/data-model/schema-additions-alternate-keys.md (one row per new key)</file>
+      <file role="modify">docs/data-model/sprk_event-related-tables.md (sprk_source value 4; sprk_legacytypelabel)</file>
+      <file role="modify">docs/data-model/sprk_externalidentifier.md (landing columns and key)</file>
+      <file role="modify">docs/data-model/INDEX.md (one row for onboarding-landing-contract.md)</file>
+      <file role="modify">scripts/README.md (one entry beside the 011 entry)</file>
+      <file role="canonical-reference">scripts/ebilling/Deploy-EbillingExternalIdentifierSchema.ps1 (alternate key creation and the `EntityKeyIndexStatus` Active check, ~:267)</file>
+      <file role="canonical-reference">scripts/Set-ContactIdentityBindingSchema.ps1 (key on `contact`, InsertOptionValue with a taken-value guard, dry-run vs apply)</file>
+      <file role="canonical-reference">scripts/dataverse/Setup-OnboardingBatchSchema.ps1 (task 011: header, parameters, lookup to `sprk_importbatch`)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`sprk_importbatch` must exist before the lookups are created.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: each of the 8 R1 tables in &lt;background&gt;. Add exactly: `sprk_sourcesystem` (text 50), `sprk_sourceid` (text 100), `sprk_sourceetag` (text 100), `sprk_sourceasof` (date-time, user local), lookup `sprk_importbatch` → `sprk_importbatch` (RemoveLink), and alternate key `sprk_{table}_sourcekey` (for `contact`: `sprk_contact_sourcekey`) on `sprk_sourcesystem` + `sprk_sourceid`. No other column on these tables.</constraint>
+    <constraint source="project">Scope: `sprk_event`. Add option 4 "Migration" to `sprk_source` (exit 2 if 4 exists with another label; values 0–3 unchanged) and `sprk_legacytypelabel` (text 250, "legacy code - label"). Scope: `sprk_document`. Add `sprk_contentnotmigrated` (two options, default No). No form or view change here (task 055 adds the label to the event form and grid).</constraint>
+    <constraint source="project">Scope: alternate keys (FR-13, project gotcha 2). Create each key, then poll `EntityKeyIndexStatus` until Active, with a reported elapsed time per table; on a populated DEV table wait (bounded by a `-KeyWaitMinutes` parameter, default 180) and never drop and recreate a key that is Pending or InProgress. A key reported Failed stops the script with exit 3 and the table name.</constraint>
+    <constraint source="ADR-002">Scope: every column added. Written only by the onboarding writer (task 014) and later Connect feeds through the server write path; no plugin, business rule, calculated or rollup column. The doc names the writer and states that callers cannot omit the landing columns (FR-14).</constraint>
+    <constraint source="ADR-015">Scope: landing and label columns. `sprk_sourceid` holds the source's internal key or a hash of it, never an official number or a name (design §7.1); the doc states the reserved-character rule `/ &lt; &gt; * % &amp; : \ ? +` with a pointer to task 003's results.</constraint>
+    <constraint source="project">Scope: the script. Idempotent check-then-create; `-DryRun` makes only read calls; `-DataverseUrl` parameter; DEV only; unmanaged; entity-scoped publish; run order follows design §6.2 so parents get keys first. Before writing, confirm each table exists with the Dataverse MCP `describe` and that none of the new names collides.</constraint>
+    <constraint source="project">Scope: live changes and coordination. The DEV apply needs the owner's OK (project CLAUDE.md §5). Before it, the main session tells `spaarke-ontology-platform-r1` the landing column names (ISS-007 / #1381) and records its answer in `notes/decisions.md`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>docs/data-model/schema-additions-alternate-keys.md</file>
+      <file>docs/data-model/sprk_externalidentifier.md (normalisation rule; alternate-key addressing)</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md (§5 alternate keys)</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-mcp-usage/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Key Active check" location="scripts/ebilling/Deploy-EbillingExternalIdentifierSchema.ps1">Read the table's Keys and refuse unless `EntityKeyIndexStatus` is Active.</pattern>
+      <pattern name="Taken option-value guard" location="scripts/Set-ContactIdentityBindingSchema.ps1">InsertOptionValue only after checking the value and label.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm task 011 is applied in DEV. With `describe`, confirm the 8 tables exist, read their row counts and existing keys (Dataverse allows a limited number of keys per table), `sprk_event.sprk_source` options and type (local or global choice), and check for name collisions; record the findings.</step>
+    <step order="2">Write `scripts/dataverse/Setup-OnboardingLandingSchema.ps1` per the constraints, tables in design §6.2 order, with `-DryRun`, `-DataverseUrl` and `-KeyWaitMinutes`.</step>
+    <step order="3">Run `-DryRun` against DEV and keep the output.</step>
+    <step order="4">Write `docs/data-model/onboarding-landing-contract.md` and update the four existing docs, INDEX.md and scripts/README.md.</step>
+    <step order="5">Ask the main session to confirm the column names with the ontology project; record the answer. Then ask the owner for OK to apply in DEV.</step>
+    <step order="6">On yes, run live; wait for every key to report Active and record each build time and row count (useful evidence for M-ON-5). Run the script a second time and confirm nothing to do.</step>
+    <step order="7">Verify with `describe` that every column, option, lookup and key exists as stated.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="9">Record the outputs, key build times and any deviation in `projects/spaarke-data-onboarding-r1/notes/012-landing-schema.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the ontology project wants different landing column names, STOP and escalate to the owner before applying: one landing contract, not one per integration (design §7.1).</trigger>
+    <trigger>If a table is missing, already has a column with one of these names, or has no free key slot, STOP and escalate rather than renaming or skipping the table.</trigger>
+    <trigger>If a key build fails on a populated DEV table (for example rows with duplicate non-null values) or exceeds `-KeyWaitMinutes`, STOP and report; do not delete rows or the key to make it pass.</trigger>
+    <trigger>If an existing `sprk_document` column already expresses "content not migrated", or `sprk_source` option 4 is taken, STOP and escalate; tasks 016 and 055 cite these names.</trigger>
+    <trigger>Before the live DEV run, STOP for the owner's OK. Never apply to any environment other than DEV.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 3 (landing contract and source-key alternate keys): `RetrieveByAlternateKeyAsync` (`InsightsActionRouter.cs:275`) and `IdentityNormalizationService.cs:43` — verdict "extend `IGenericEntityService`; the columns are the ontology's deferred landing contract (ISS-007); no column convention exists today". `sprk_externalidentifier` cannot be an upsert key on the target row (spec New Components). `sprk_event.sprk_source` is an existing choice, extended. CAPABILITY-INDEX: no row for landing columns (grep "landing|sourceid" returned nothing); row 4 covers the write path that will set them.</existing>
+    <extension>Yes where possible: `sprk_source` gets one option and the ontology contract is built rather than a new one. The columns, keys, label and flag are new because no existing column carries a source key, a batch, a legacy label or a missing-content state.</extension>
+    <cost-of-doing-nothing>Re-runs duplicate rows (no upsert key), rollback and suppression cannot find a batch's rows, migrated events look live (no Migration value), users cannot recognise legacy docket names (FR-23), and the document pipeline tries to open files that were never migrated (FR-19).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="pwsh">The schema script (-DryRun first); az login for the token</tool>
+    <tool name="dataverse-mcp">describe, before and after</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/dataverse/Setup-OnboardingLandingSchema.ps1</output>
+    <output type="docs">docs/data-model/onboarding-landing-contract.md</output>
+    <output type="docs">docs/data-model/schema-additions-alternate-keys.md, sprk_event-related-tables.md, sprk_externalidentifier.md, INDEX.md; scripts/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`-DryRun` makes no write call and lists, per table, the four columns, the lookup and the key, plus the `sprk_event` option and label column and the `sprk_document` flag.</criterion>
+    <criterion testable="true">After the live run, `describe` shows on each of the 8 tables the four landing columns at the stated types and lengths, `sprk_importbatch` (RemoveLink), and `sprk_{table}_sourcekey` with `EntityKeyIndexStatus` Active.</criterion>
+    <criterion testable="true">`sprk_event.sprk_source` has 4 = Migration with 0–3 unchanged; `sprk_event.sprk_legacytypelabel` is text 250; `sprk_document.sprk_contentnotmigrated` is two options defaulting to No.</criterion>
+    <criterion testable="true">A second live run reports nothing to create and exits 0; the notes record each key's build time and the table's row count.</criterion>
+    <criterion testable="true">Negative: a pre-existing option 4 with another label makes the script exit 2 before any write; a Failed key makes it exit 3 naming the table; no IP table, `_ref` table or `account` is changed.</criterion>
+    <criterion testable="true">Negative: no plugin, workflow, business rule, form or view is created, no environment other than DEV was touched, and the ontology answer on the column names is recorded in `notes/decisions.md`.</criterion>
+  </acceptance-criteria>
+
+  <notes>No automated tests: schema script verified by dry run, live run and re-run. The pre-load "key is Active" check in code is task 014's (FR-13 acceptance 2), as is the writer's reserved-character refusal. Whether multiple rows with null key columns coexist under the new keys on populated tables is confirmed by the live run (existing rows have nulls); record what Dataverse did.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Invariant registry and extraction with parity tests</title>
+    <phase>1 Platform foundation</phase>
+    <gate>field-mapping-server-write-path-r1 `RecordCreationService` landed</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Refactors the BFF write-path owners (bff-api code in `RecordCreation/` and `Services/Dataverse/`) and moves checks into `Spaarke.Dataverse`. Depends on 010 and 014, is flagged high-risk (T1, plan R3), and a missed check means an invariant silently skipped on one path.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting refactor of 3+ write-path owners plus an ADR-002 / WP-7 Path B amendment (T1). It needs judgment on which checks are pure, and it must not collide with field-mapping-server-write-path-r1.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010, 014</deps>
+    <tags>bff-api, dataverse, refactoring, unit-test, integration-test</tags>
+    <estimated-effort>10-14 hours</estimated-effort>
+  </metadata>
+
+  <prompt>For every table R1 writes, move the pure row-level checks of the write-path owners into an invariant registry in `Spaarke.Dataverse` that implements 014's `IRecordInvariantRegistry`. Make the BFF single-record path call the same registry, and prove with parity tests that both paths accept and reject the same rows (FR-15, T1). List every owner check that cannot be made pure as reconcile-only.</prompt>
+  <role>SPAARKE platform developer. Expert in the Dataverse write path and parity-tested refactoring. Follow ADRs strictly.</role>
+  <goal>`src/server/shared/Spaarke.Dataverse/Invariants/` holds the registry and the extracted pure checks for the R1 tables. `RecordCreationService` and the other owners call the registry instead of their own copies. A parity test per extracted check shows the single and bulk paths agree. `notes/invariant-extraction.md` lists each check as extracted or reconcile-only, with the reason. Every existing BFF write-path test passes unchanged.</goal>
+
+  <context>
+    <background>Spec FR-15 and the ADR Tensions row ADR-002 / WP-7 (Path B, owner-approved D-ON-14). Design §7.3: option A (extract pure checks), with B's reconcile as the verify step. Checks that need request context take it as an explicit parameter; for migrated rows that is the migration identity plus the batch approver (D-ON-08). The R1 tables are the closed list in task 012's landing-column script. Task 010 holds the WP-7 amendment and `notes/invariant-registry-contract.md`. The amendment merges first or with this code. field-mapping-server-write-path-r1 is unifying `RecordCreationService` (PR #3328, #3329). The rules engine consumes the registry for its docket build (D-DK-22).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs (and its partials `.Mapping.cs`, `.RouteAuthorized.cs`, `.SecureFromCreation.cs`, `.Repair.cs` where they hold row checks)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (per-table pre-write rules; candidate source of pure checks)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs (static ancestry tables are pure; reads are not)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs (`internal static`, pure apply functions)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OfficeModule.cs (registers `RecordCreationService`; register the registry here)</file>
+      <file role="modify">src/server/shared/Spaarke.Dataverse/Invariants/IRecordInvariantRegistry.cs (task 014)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Invariants/RecordInvariantRegistry.cs</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Invariants/{Table}Invariants.cs (one file per R1 table or owner, moved code)</file>
+      <file role="new">tests/unit/domain/Dataverse/Invariants/InvariantParityTests.cs</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/invariant-extraction.md</file>
+      <file role="canonical-reference">tests/unit/domain/Dataverse/RegardingPairResolverParityTests.cs (parity-test shape)</file>
+      <file role="canonical-reference">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md (§4.1 owners, §5.2 per-table registry, WP-7)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">WP-7 amendment agreed (Path B) and the registry contract note.</dependency>
+      <dependency task="014" status="pending">`IRecordInvariantRegistry` and the writer that calls it.</dependency>
+      <dependency task="012" status="pending">The closed list of R1 tables (landing-column script).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">GATE. Scope: starting the task. Start only when (a) field-mapping-server-write-path-r1's `RecordCreationService` work is on master (check that project's current-task.md and `git log origin/master -- src/server/api/Sprk.Bff.Api/Services/RecordCreation/`), and (b) task 010's WP-7 amendment is agreed by the owner and the write-path owners. If either is not met, set the POML status to blocked and stop.</constraint>
+    <constraint source="ADR-002">Scope: every extracted check. It exists once, in `Spaarke.Dataverse/Invariants/`. The BFF owner calls it, and no copy stays in the BFF. No bypass parameter, flag or "skip invariants" option is added to either path.</constraint>
+    <constraint source="project">Scope: what moves. Only pure row-level checks move: no I/O except set lookups that the registry receives as an explicit, chunk-level lookup delegate, and request context only as an explicit parameter. A check that needs an OBO token, the caller's HTTP context or a per-row Dataverse read stays in the BFF and is listed as reconcile-only, with its reconcile job named (e.g. `CoreAncestorStampReconciliationJob`).</constraint>
+    <constraint source="project">Scope: tables. Only task 012's R1 tables get registry entries; other tables' checks stay.</constraint>
+    <constraint source="project">Scope: existing tests. The existing BFF write-path tests (tests/unit/domain/RecordCreation/, tests/unit/domain/Dataverse/FieldMapping/, tests/integration/data-mutation/CoreAncestorStamping/ and the rest of tests/integration/data-mutation/) pass with no edits to their assertions. Moving a namespace or `using` line is allowed; any other test edit needs escalation.</constraint>
+    <constraint source="ADR-010">Scope: DI. Register the concrete `RecordInvariantRegistry` once in `OfficeModule.cs` next to `RecordCreationService`. Expose an `AddRecordInvariants` extension in `Spaarke.Dataverse` so the job can register the same registry without referencing the BFF.</constraint>
+    <constraint source="ADR-024">Scope: ancestry and regarding checks moved from `CoreAncestorResolver`. The polymorphic regarding rules keep exactly the same accepted pairs; the parity test enumerates them.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR. State the Placement Justification (pure checks in `Spaarke.Dataverse`, shared by the BFF, the job and the docket build) and measure the BFF publish-size delta against a fresh master build (total ≤ 60 MB).</constraint>
+    <constraint source="project">Scope: the PR. Cite the WP-7 amendment (task 010) and the ADR Tension row (Path B). The amendment is merged before this PR, or rides in it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md</file>
+      <file>projects/field-mapping-server-write-path-r1/current-task.md</file>
+    </files>
+    <patterns>
+      <pattern name="Parity test" location="tests/unit/domain/Dataverse/RegardingPairResolverParityTests.cs">The same inputs go through two paths, and the assertion is that both give equal outcomes.</pattern>
+      <pattern name="Pure static mapping" location="src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs">An internal static pure function with no I/O. The shape to move as is.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check the gate (both conditions). If it is not met, mark the POML blocked and stop.</step>
+    <step order="2">Inventory: for each R1 table, list every row-level check in the three owners and in `RecordTableRules.cs`, classify each as pure or not pure, and write `notes/invariant-extraction.md` (check, owner file:line, verdict, reason, reconcile job for non-pure). Get the owner's OK on the list before moving code if any check is borderline.</step>
+    <step order="3">Implement `RecordInvariantRegistry` and move the pure checks into `Spaarke.Dataverse/Invariants/`. Make the owners call the registry and delete the BFF copies.</step>
+    <step order="4">Register the registry (OfficeModule plus the `AddRecordInvariants` extension).</step>
+    <step order="5">Write `InvariantParityTests.cs`: for each extracted check, a set of accepted and rejected rows goes through the single-record path (`RecordCreationService` with the existing test seams) and through `BulkRecordWriter` with a fake entity service. Assert the same accept or reject per row and the same reason code.</step>
+    <step order="6">Run every existing write-path test unchanged, then the BFF unit tests, the integration tests that run locally and the ArchTests. Measure the publish-size delta.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the 010 contract or the field-mapping-server-write-path-r1 shape conflicts with the registry shape (014's interface), STOP and escalate with an 🔔 ADR Conflict block (root CLAUDE.md §6.5) rather than choosing.</trigger>
+    <trigger>If an existing write-path test fails after the move and passing it would need an assertion change, STOP and escalate. A behaviour change is out of scope.</trigger>
+    <trigger>If most of an R1 table's checks are non-pure, STOP and ask the owner whether it goes reconcile-only (plan R3 fallback).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 2 (invariant registry). Verdict: extend the write-path owners by extracting their pure checks; no registry type exists. CAPABILITY-INDEX row 4 (record that must satisfy a rule on save) points at `CoreAncestorResolver` and the write-path owners named here.</existing>
+    <extension>Yes, and this task does it: the owners' checks move rather than being rewritten. The only new types are the registry and its per-table files. The BFF owners cannot be called from `Spaarke.Dataverse` or the job (layer rule `LayerDependencyTests`, ADR-052).</extension>
+    <cost-of-doing-nothing>The bulk writer (014) refuses every R1 table as unregistered, or the loader must copy the owners' checks, which is a second implementation that ADR-002 forbids and that drifts from the single-record path.</cost-of-doing-nothing>
+  </justification>
+
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Invariants/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/RecordCreation/, Services/Dataverse/CoreAncestorResolver.cs, Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs, Infrastructure/DI/OfficeModule.cs</output>
+    <output type="test">tests/unit/domain/Dataverse/Invariants/InvariantParityTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/invariant-extraction.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every R1 table from task 012 is registered. For each one, `notes/invariant-extraction.md` lists every owner check as extracted or reconcile-only, with a reason, and names the reconcile job for each reconcile-only check.</criterion>
+    <criterion testable="true">For each extracted check, the parity test sends at least one accepted and one rejected row through both the single-record path and the bulk writer, and both give the same outcome and reason code.</criterion>
+    <criterion testable="true">Negative: a row that violates an extracted check is rejected by the bulk writer and never sent, and the single-record path refuses it with the same code it used before extraction (unchanged ProblemDetails or refusal).</criterion>
+    <criterion testable="true">Negative: a check that needs request context, called without the context parameter, fails closed with a stable code. It does not pass the row.</criterion>
+    <criterion testable="true">No copy of an extracted check remains in `Sprk.Bff.Api` (each moved method is deleted, and its callers call the registry).</criterion>
+    <criterion testable="true">All existing write-path unit and integration tests named in the constraints pass, with no assertion edits.</criterion>
+    <criterion testable="true">`LayerDependencyTests` and the other ArchTests pass (no `Spaarke.Dataverse` reference to the BFF).</criterion>
+    <criterion testable="true">The PR cites the WP-7 amendment and states the Placement Justification and the publish-size delta (total ≤ 60 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof; the parity tests fail directly on a broken extraction. IP tables: task 070. Check-only reconcile: task 061.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

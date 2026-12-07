@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="054" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Crosswalk sign-off endpoint and coverage gate</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds an authorised BFF admin endpoint (bff-api, auth) and a fail-closed validation gate in the job. Depends on 3 tasks.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive authorisation plus a gate whose silent failure lets an unmapped open deadline reach users; two hosts share state.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>034, 036, 050</deps>
+    <tags>bff-api, api, endpoints, backend, testing, integration-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Let the customer's docketing lead sign off a crosswalk version through the onboarding admin group, recorded as a Decision Record. Make the validation stage refuse Validated for a batch with docket rows while its crosswalk is unsigned or below coverage, naming every blocking open task. Spec FR-22, NFR-11.</prompt>
+  <role>SPAARKE platform developer. Expert in ASP.NET Core Minimal APIs and endpoint-filter authorisation. Follow ADRs strictly.</role>
+  <goal>`POST /api/admin/onboarding/batches/{batchId:guid}/crosswalk-signoff` writes a Decision Record and stamps the batch; `CrosswalkSignOffCheck` blocks Validated when unsigned or below coverage; tests pass; one seeding proof.</goal>
+
+  <context>
+    <background>FR-22: sign-off is separate from batch approval. State is shared only through 011's `sprk_importbatch` columns. The job writes `sprk_crosswalkversion`, `sprk_crosswalkhash` and `sprk_crosswalkopenuncovered` at validate (null = no docket rows). The BFF writes `sprk_crosswalksignedhash` and `sprk_crosswalksignoff` (lookup `sprk_decisionrecord`). The job never reads `sprk_decisionrecord`; the BFF never reads staging. Authorisation follows 036: `.RequireAuthorization()` on the group plus `ImportBatchAuthorizationFilter` team membership per `OnboardingCapability`.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs (task 036: new route, `CrosswalkBelowCoverageCode` constant)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Filters/ImportBatchAuthorizationFilter.cs (task 036: `OnboardingCapability.SignCrosswalk`)</file>
+      <file role="modify">the Options class 036 adds (`OnboardingAdminOptions`): `CrosswalkSignerTeamName`, validated at start</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs (reuse 036's `ImportBatchDecisionRecordRequest`, `ImportBatchDecisionKey`, `WriteImportBatchDecisionAsync`)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionCatalog.cs (action code `onboarding.crosswalk.signoff`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Validate/CrosswalkSignOffCheck.cs (an `IValidationCheck`, task 030/034)</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingCrosswalkSignOffContractTests.cs</file>
+      <file role="new">tests/integration/auth/Admin/OnboardingCrosswalkSignOffAuthTests.cs</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/CrosswalkSignOffCheckTests.cs</file>
+      <file role="canonical-reference">the batch-approval route and its tests from task 036 in `OnboardingAdminEndpoints.cs` (copy them exactly)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/ExternalAccessAdministratorAuthorizationFilter.cs</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Admin/IntakeRunsAdminEndpointsContractTests.cs</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/CrosswalkCoverageCalculator.cs (task 050)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="036" status="pending">Admin group, filter, `OnboardingCapability`, Options, error codes, the batch Decision Record method.</dependency>
+      <dependency task="034" status="pending">`Stages/Validate/`, the `IValidationCheck` registration, the report and its hash.</dependency>
+      <dependency task="050" status="pending">Resolver, coverage, crosswalk version and hash.</dependency>
+      <dependency task="011" status="complete">The five `sprk_importbatch` crosswalk columns.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-008">Scope: the new route. It is added only with `.AddImportBatchAuthorizationFilter(OnboardingCapability.SignCrosswalk)`. The filter reads the caller from WhoAmI over their own OBO token and requires membership of the team named by `CrosswalkSignerTeamName`. Every refusal (not a member, caller unresolved, team missing or ambiguous, fault, timeout) is one uniform 403 `ONBOARDING_CAPABILITY_REQUIRED` (fail closed); the reason is logged for operators only. Batch approvers get no sign-off right from `ApproveBatch`.</constraint>
+    <constraint source="ADR-019">Scope: the new route's responses, as ProblemDetails with these `errorCode` values:
+      - 400 `ONBOARDING_INVALID_REQUEST`: `crosswalkVersion` &lt; 1, or a hash that is not 64 lowercase hex characters.
+      - 404 `ONBOARDING_BATCH_NOT_FOUND`.
+      - 409 `ONBOARDING_BATCH_WRONG_STATE`: status not Staged, or no docket rows (`sprk_crosswalkhash` null).
+      - 409 `ONBOARDING_BATCH_CHANGED`: request version, crosswalk hash or report hash differs from the batch.
+      - 409 `ONBOARDING_CROSSWALK_BELOW_COVERAGE`: `sprk_crosswalkopenuncovered` &gt; 0.
+      Every non-2xx carries `correlationId`.</constraint>
+    <constraint source="project">Scope: the success path. Write order:
+      1. Write the Decision Record through `WriteImportBatchDecisionAsync` with action `onboarding.crosswalk.signoff`. The decision id is derived deterministically from (batch id, `crosswalk-signoff`, crosswalk hash). The `sprk_steps` entry records the signer (`sprk_confirmedby`), time, version, hash and coverage counts.
+      2. Set `sprk_crosswalksignedhash` and `sprk_crosswalksignoff`.
+      A repeat with the same hash returns 200 with `alreadyRecorded: true` and writes no second Decision Record; a retry after a failed stamp re-stamps. The batch status does not change here.</constraint>
+    <constraint source="project">Scope: `CrosswalkSignOffCheck`. It runs for every batch with docket rows:
+      - It computes coverage (050), writes the three job-owned columns, and adds one report line per blocking open task (source id, legacy code, context key, reason).
+      - It blocks Validated for Main, Delta and Correction batches when coverage is incomplete, or when the crosswalk is unsigned (`CROSSWALK_UNSIGNED`). Unsigned means `sprk_crosswalksignedhash` differs from the current hash and no earlier non-rolled-back batch for the same customer and source system carries a signed hash equal to it.
+      - An inherited sign-off copies that batch's signed hash and lookup and names the batch in the report.
+      - Pre-load batches get the coverage lines as warnings only.
+      - A failure to read the batch or compute coverage blocks Validated (fail closed).</constraint>
+    <constraint source="NFR-07">Scope: logs from both hosts: ids, codes, counts and hashes only. Legacy labels appear only in the staging report, never in logs, ProblemDetails or the Decision Record.</constraint>
+    <constraint source="bff-extensions">Scope: the PR. It states the Placement Justification (`.claude/constraints/bff-extensions.md` §A: B1, the signer's identity goes into the Decision Record). It reports the BFF publish-size delta against a fresh master build (≤ +5 MB without justification; ≤ 60 MB total; `.claude/rules/bff-hygiene.md` item 4). No new package.</constraint>
+    <constraint source="ADR-052">Scope: the job check. No reference to `Sprk.Bff.Api`; it reads and writes `sprk_importbatch` through `Spaarke.Dataverse` as the migration identity.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Capability filter" location="src/server/api/Sprk.Bff.Api/Api/Filters/ImportBatchAuthorizationFilter.cs">036's filter: WhoAmI over OBO, team membership, uniform 403.</pattern>
+      </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 036's route, filter, Options and Decision Record method and 034's `IValidationCheck`; where names differ from above, use theirs and note it.</step>
+    <step order="2">Add `SignCrosswalk`, `CrosswalkSignerTeamName` (ValidateOnStart), the action code, and the route with the 400/404/409 checks and the success path.</step>
+    <step order="3">Add `CrosswalkSignOffCheck` and register it through 034's mechanism.</step>
+    <step order="4">Write the contract, auth and gate tests, using synthetic batches and team names only.</step>
+    <step order="5">Seeding proof (one, for the gate): make `CrosswalkSignOffCheck` treat an unsigned crosswalk as signed, confirm the unsigned-blocks test fails, restore it and re-run. Record this in notes.</step>
+    <step order="6">Build the BFF and the job; run the BFF tests, the job tests and ArchTests; measure the publish-size delta.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="8">Record deviations, the publish-size figure and the seeding result in `projects/spaarke-data-onboarding-r1/notes/054-crosswalk-signoff.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 036's filter cannot take a second capability without changing its authority model, STOP and escalate (root CLAUDE.md §6, auth): do not add a parallel filter or fall back to SystemAdmin.</trigger>
+    <trigger>Gating Correction batches and inheriting sign-off by hash go beyond FR-22's "Main or Delta": before merging, confirm both with the owner (🔔 Human Input Required) and apply the answer.</trigger>
+    <trigger>Creating the signer team in DEV is a live change (task 065); not here.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 11 (extend: a new admin group following `IntakeRunsAdminEndpoints`, approvals through `DecisionRecordWriter`); spec New Components "Onboarding admin endpoint group". CAPABILITY-INDEX: no row for admin sign-off (Grep: signoff, DecisionRecord, AdminEndpoints). Nearest: 036's approval route in the same group, which is extended here.</existing>
+    <extension>Yes, and done here: one route, one capability value, one action code and one validation check in 036's and 034's existing components. No new filter, request type, service or package.</extension>
+    <cost-of-doing-nothing>A Main batch reaches Validated with an open deadline on an Unmapped or Proposed code, and nobody's acceptance is recorded (FR-22, NFR-11 fail).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, test and `dotnet publish` (size)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Validate/CrosswalkSignOffCheck.cs</output>
+    <output type="test">tests/integration/contract/Api/Admin/OnboardingCrosswalkSignOffContractTests.cs</output>
+    <output type="test">tests/integration/auth/Admin/OnboardingCrosswalkSignOffAuthTests.cs</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/CrosswalkSignOffCheckTests.cs</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/054-crosswalk-signoff.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a Staged batch with coverage complete and a matching version and hashes, a signer-team member's POST returns 200; one Decision Record with action `onboarding.crosswalk.signoff` names the caller, and the batch's signed hash and lookup are set.</criterion>
+    <criterion testable="true">Repeating the same POST returns 200 with `alreadyRecorded: true`, and the Decision Record count is unchanged.</criterion>
+    <criterion testable="true">Negative (auth): no token gives 401. A caller outside the signer team gives 403 `ONBOARDING_CAPABILITY_REQUIRED`, including a member of the batch-approver team only. A team-lookup fault gives the same 403, with no record written.</criterion>
+    <criterion testable="true">Negative (contract): a malformed hash gives 400; an unknown batch gives 404; a batch not Staged or without docket rows gives 409 `ONBOARDING_BATCH_WRONG_STATE`; a stale crosswalk or report hash gives 409 `ONBOARDING_BATCH_CHANGED`; `sprk_crosswalkopenuncovered` = 1 gives 409 `ONBOARDING_CROSSWALK_BELOW_COVERAGE`. None of them writes anything.</criterion>
+    <criterion testable="true">Gate (spec FR-22 acceptance): a Main batch with one open task on an Unmapped code stays not Validated; the report names that task's source id, legacy code and reason `STATUS_UNMAPPED`, and `sprk_crosswalkopenuncovered` = 1.</criterion>
+    <criterion testable="true">Gate: a Main batch with full coverage but no sign-off is blocked with `CROSSWALK_UNSIGNED`. After sign-off of the same hash, a re-run of validate passes the check. After a crosswalk edit (new hash), it is blocked again.</criterion>
+    <criterion testable="true">Gate: a Delta batch whose hash equals an earlier signed batch's inherits the sign-off and names that batch; a Pre-load batch with an uncovered open row passes with a warning; a Dataverse read fault blocks Validated.</criterion>
+    <criterion testable="true">The seeding proof is recorded: the unsigned-blocks test fails with the gate broken and passes once it is restored.</criterion>
+    <criterion testable="true">No log or ProblemDetails contains a fixture label. The PR states the Placement Justification and publish-size delta (≤ 60 MB).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Signer team membership is managed by the customer's administrator (036's model). BFF DEV deploy: task 065 via the uac-r2 gate session. 057 runs the gate end to end.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

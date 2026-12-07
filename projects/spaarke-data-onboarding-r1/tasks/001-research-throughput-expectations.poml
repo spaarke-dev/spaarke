@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Research Dataverse throughput expectations and draft Microsoft request</title>
+    <phase>0 Research and measure</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates two new notes files with explicit spec acceptance (FR-31); no code. Phase-0 research that sets the NFR-01 evidence base.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation research with a named method (researcher agent approach, Microsoft Learn first) and an existing research note to extend; no design judgment beyond recording sources.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Research what Dataverse bulk-load throughput Spaarke can expect for a customer onboarding, and write `notes/dataverse-throughput-expectations.md` (documented limits, Microsoft reference figures, published cases, what is unknown) plus a draft request the OWNER sends to the Microsoft account team (`notes/drafts/microsoft-entitlement-request.md`). Owner: "we need to do research to understand dataverse expectations". This task never contacts anyone.</prompt>
+  <role>SPAARKE platform developer acting as a researcher. Expert in Dataverse service protection limits, Power Platform request entitlements, bulk messages (CreateMultiple / UpsertMultiple) and Microsoft Learn sources.</role>
+  <goal>Two files exist: the expectations note, with every figure carrying a source tag and date and a clear "unknown — measured by task 004" list; and an owner-ready draft request asking Microsoft (a) for a written position on the request entitlement for a one-off multi-million-row load by an application user (D-ON-11) and (b) for reference throughput figures for bulk messages on custom tables.</goal>
+
+  <context>
+    <background>Spec FR-31, NFR-01 (targets conditional on this research and task 004's measurement), D-ON-03, D-ON-11; design §10.2 (arithmetic: 4 server-seconds per second per user per web server; ~66 rows/s needed for Mid in 8 h) and §11 (licensing and the 25,000 requests/24 h pool). The existing research note already covers §1–§13 with Learn citations; this task extends it with what it could not find (per-row server cost, web-server count, published cases, Microsoft's position) and must not re-derive what it already states. Who contacts the account team is an open owner question (spec Unresolved Questions; design §20 Q7).</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/dataverse-throughput-expectations.md</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/drafts/microsoft-entitlement-request.md</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md (structure, source-tag style `[Learn Ln]`, §3 limits, §12 arithmetic, §13 measures, "Open questions" 1–3)</file>
+      <file role="canonical-reference">.claude/agents/researcher.md (method: `knowledge/` first, then Microsoft Learn, then official repos and blogs)</file>
+      <file role="canonical-reference">knowledge/README.md (index of the local knowledge folders; `knowledge/dataverse-sync/`, `knowledge/dataverse-mcp/`)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent. Task 004 reads the "unknown" list to decide what to measure and compares its results against this note.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: both output files. Every number (limit, rate, pool size, case figure) carries a source tag in the research note's style (`[Learn …]`, `[Blog …]`, `[Community …]`, `[Release plan]`) with the URL in a Sources list and the retrieval date 2026-12 or later. A number without a source is written as an open question, never as a fact.</constraint>
+    <constraint source="project">Scope: the expectations note. Separate three classes in their own sections: documented limits (Microsoft Learn), Microsoft-supplied reference figures (none until the account team answers; leave the section with a placeholder table the owner fills from Microsoft's reply), and published cases (customer or partner figures, each with the environment, table type and message used where the source states them).</constraint>
+    <constraint source="project">Scope: the draft request. It is written for the owner to send; it names no Spaarke customer, contains no customer data and no secrets, and states the Mid and Large volumes from design §10.1 (~2.4–2.8M rows; ~5×) as estimates. The task sends nothing, opens no support case and emails no one (spec Unresolved Questions: the contact person is not yet named).</constraint>
+    <constraint source="ADR-015">Scope: both files. No customer data, tenant ids, environment URLs other than the dev environment name, or personal names other than placeholders like `{account-team-contact}`.</constraint>
+    <constraint source="project">Scope: `knowledge/`. Read only. If a `knowledge/` folder is stale or missing for this topic, record it in the note's "Check of knowledge/" section; do not edit `knowledge/` in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md</file>
+      <file>.claude/agents/researcher.md</file>
+      <file>knowledge/README.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Research note with source tags" location="projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md">Headline, sections with `[Learn Ln]` tags, Summary table, Open questions, numbered Sources list.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the research note in full and list which of its Open questions 1–3 and §12 unknowns this task can narrow from public sources; record that list as the note's scope section.</step>
+    <step order="2">Search Microsoft Learn (microsoft_docs_search, then microsoft_docs_fetch) for: service protection limits for bulk messages, `x-ms-dop-hint` / `RecommendedDegreesOfParallelism`, Power Platform request limits and allocations (non-licensed and application-user pools, enforcement status), capacity add-ons, and any documented reference throughput for CreateMultiple / UpsertMultiple on standard tables. Re-fetch rather than copying the research note's figures, and note any change since that note.</step>
+    <step order="3">Search for published cases (Microsoft blogs, FastTrack material, partner write-ups, community) giving rows/hour or rows/second for bulk loads into Dataverse; record each with source, date, message, table kind and environment where stated, and mark how comparable it is to Spaarke's custom tables with alternate keys.</step>
+    <step order="4">Write `notes/dataverse-throughput-expectations.md`: headline; documented limits; Microsoft-supplied figures (placeholder table); published cases; arithmetic restated against NFR-01 (cite design §10.2, do not recompute differently without saying why); "Unknown — to be measured by task 004" (per-row server ms, web-server count, key-index build time, CreateMultiple id ordering); Sources.</step>
+    <step order="5">Write `notes/drafts/microsoft-entitlement-request.md`: purpose; the volumes; question 1 (written position on the request entitlement for a one-off onboarding load by an application user, and what capacity to buy if it is enforced); question 2 (reference throughput figures and the web-server count for a production-sized environment); question 3 (any recommendation on CreateMultiple vs UpsertMultiple with alternate keys at this scale); what Spaarke will measure itself; placeholders for the sender and the account-team contact.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="7">If any finding contradicts the research note or the design arithmetic, record it in `projects/spaarke-data-onboarding-r1/notes/` (in the new note's "Changes since the research note" section) and tell the operator.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a current Microsoft Learn page states that the request entitlement IS now enforced for Dataverse calls, or gives a limit that makes NFR-01 (Mid ≤ 8 h, Large ≤ 48 h) impossible on paper, STOP and escalate to the owner (root CLAUDE.md §6): the targets are reconfirmed with the owner (FR-31, NFR-01).</trigger>
+    <trigger>If completing the task appears to need contacting Microsoft, opening a support case or sending any message, STOP: that is the owner's action (D-ON-11).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Two project notes files only, no product surface. Nearest neighbour: `notes/research-dataverse-bulk-load-2026-12.md` (reuse-scan.md has no row for research notes; CAPABILITY-INDEX: no row — grep "research" returned nothing).</existing>
+    <extension>No: spec FR-31 names `notes/dataverse-throughput-expectations.md` as its deliverable, and the research note is a dated snapshot that the new note cites and corrects rather than rewrites. The request draft is a separate document because the owner sends it.</extension>
+    <cost-of-doing-nothing>FR-31 acceptance fails (nothing filed), task 004 has no expectations to measure against, and the owner has no request to send to Microsoft before the first customer load (D-ON-11).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="microsoft-learn">microsoft_docs_search, microsoft_docs_fetch</tool>
+    <tool name="web">WebSearch / WebFetch for published cases (public pages only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/dataverse-throughput-expectations.md</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/drafts/microsoft-entitlement-request.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The expectations note exists with the sections: documented limits, Microsoft-supplied figures (placeholder), published cases, arithmetic against NFR-01, unknowns for task 004, changes since the research note, sources.</criterion>
+    <criterion testable="true">Every numeric figure in the note has a source tag that resolves to an entry in its Sources list; a figure with no public source appears only under unknowns.</criterion>
+    <criterion testable="true">The unknowns list names at least: server ms per row for a Spaarke-shaped custom table, the web-server count (DOP hint) of a production-sized environment, alternate-key index build time, and whether CreateMultiple returns ids in target order — each mapped to the M-ON measure task 004 records (design §10.4).</criterion>
+    <criterion testable="true">The draft request asks for a written entitlement position and reference figures, uses placeholders for every person, and contains no customer name, customer data, tenant id or secret.</criterion>
+    <criterion testable="true">Negative: no message was sent, no case opened, and no file outside the two outputs and TASK-INDEX.md was changed by this task (git diff shows only those three paths).</criterion>
+    <criterion testable="true">If the research found evidence that contradicts NFR-01, the note says so in its headline and the owner was told (escalation trigger 1); if not, the headline says the targets stand pending task 004.</criterion>
+  </acceptance-criteria>
+
+  <notes>FR-31 acceptance ("Microsoft's written position … filed before the first customer load") is completed later by the owner; this task files the request draft and the research. Throughput figures from trial environments (one web server) are not comparable to a production-sized one (research §3, §13); label them.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Registries and table descriptors</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after 017</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (registries, descriptor model, ArchTest) in the job project; the descriptor contract is consumed by every later Phase 2–5 task.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern and abstraction authoring: the extensibility contract (D-ON-02) that every later stage, adapter, transform and domain (IP module) plugs into; getting its shape wrong costs every later task.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>backend, worker, unit-test, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the job's registries (spec FR-11, design §6.6): table descriptors as data, the `ISourceAdapter` contract, the transform-function, quality-rule and validation-check registration seams, and the eight R1 descriptors (one per task-012 table). Prove them with a unit test that validates every descriptor against the solution's table metadata and an ArchTest that fails on any table logical-name literal in the job outside descriptors.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 class libraries, System.Text.Json, DI registration and xUnit architecture tests over source files.</role>
+  <goal>`src/server/services/Sprk.Onboarding.Job/Registry/` holds the descriptor model, eight descriptor JSON files (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`, `sprk_externalidentifier`), the registries and their DI extension; `TableDescriptorMetadataTests` passes against the repo's `Entity.xml` files; `OnboardingJobNoTableNameLiteralGuardTests` passes and is seeding-proven.</goal>
+
+  <context>
+    <background>Owner D-ON-02: adding a table, domain, source, transform or rule must be easy, so nothing that varies by customer or domain is written into the pipeline. Spec FR-11 acceptance (all three bullets) is this task's contract. Design §6.6 lists what a descriptor carries. The row shape is borrowed from the reference packs (`table`, `entitySet`, `primaryKey`, `match`, `lookups[]`, `columns[]`). Record invariants live in `Spaarke.Dataverse` (task 015); a descriptor names them, it does not implement them. Source adapters (031), transforms (032), quality rules and validation checks (034) are implemented later against the seams defined here. Folder names agreed with tasks 031–038 and 050–057: `Registry/`, `Sources/`, `Mapping/`, `Stages/`, `Lineage/`.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/TableDescriptor.cs (record: Table, EntitySet, PrimaryKey, Columns, ParentLookups[{Column, NavigationProperty, TargetTable, TargetEntitySet}], AlternateKeyName, Invariants (registry names), OverriddenCreatedOn, HasSourceChoice)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/TableDescriptorRegistry.cs (loads embedded `Descriptors/*.json`; lookup by table; refuses duplicates and unknown parent targets at start)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/Descriptors/sprk_organization.json, contact.json, sprk_matter.json, sprk_project.json, sprk_event.json, sprk_communication.json, sprk_document.json, sprk_externalidentifier.json</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/ISourceAdapter.cs (interface only: ReadSchemaAsync, StreamRowsAsync; adapters are task 031)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/ITransformFunction.cs and TransformFunctionRegistry.cs (closed set by name; functions are task 032)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/IQualityRule.cs, IValidationCheck.cs and their registries (checks are task 034); a check's results carry its section name in the report</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/IProfileContributor.cs and its registry (stage 2 plug-ins: each returns one named report section; the generic profiler is task 031, the docket crosswalk profiler task 051)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Registry/RegistryServiceCollectionExtensions.cs (`AddOnboardingRegistries()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017's module: one `AddOnboardingRegistries()` call)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Registry/TableDescriptorMetadataTests.cs</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Registry/TableDescriptorRegistryTests.cs (incl. the "new test table needs only a descriptor" demonstration)</file>
+      <file role="new">tests/Spaarke.ArchTests/OnboardingJobNoTableNameLiteralGuardTests.cs</file>
+      <file role="canonical-reference">scripts/seed-data/reference/packs/legal-standard/sprk_mattertype_ref.json (descriptor row shape: table, entitySet, primaryKey, match, lookups)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiReferenceDataSeeder.cs (how the pack shape is read)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/CreatorPersonColumnSecuredGuardTests.cs (reading `src/dataverse/solutions/**/Entities/&lt;table&gt;/Entity.xml`)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ControlPlaneNoProcessStartGuardTests.cs (source-scan guard over a services project)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Intake.EngineJob/ (job-side precedent: no BFF reference, configuration by environment)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">`Sprk.Onboarding.Job` project, composition root and `tests/unit/Sprk.Onboarding.Job.Tests/`.</dependency>
+      <dependency task="012" status="pending">Landing columns and the `sprk_sourcesystem`+`sprk_sourceid` alternate key on the eight tables, present in their `Entity.xml` (the metadata test reads them).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every `.cs` file in `src/server/services/Sprk.Onboarding.Job/`. No string literal equal to a table logical name, and no branch on a table or domain name (FR-11). Table names appear only in `Registry/Descriptors/*.json`. Enforced by the new ArchTest.</constraint>
+    <constraint source="project">Scope: the eight descriptor files (the task-012 table list). They describe the landing contract from spec FR-13 (`sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof`, `sprk_importbatch` lookup, the source-key alternate key). `OverriddenCreatedOn` is false on all eight (D-ON-12: set only where a descriptor asks; none does in R1).</constraint>
+    <constraint source="ADR-052">Scope: the job project. No reference to `Sprk.Bff.Api`; invariants are referenced by registry name from `Spaarke.Dataverse` (task 015), never copied.</constraint>
+    <constraint source="ADR-010">Scope: the DI extension. Registers concretes (registries as singletons); no interface is added for a registry with one implementation. `ISourceAdapter`, `ITransformFunction`, `IQualityRule`, `IValidationCheck` and `IProfileContributor` are the plug-in seams and are the only new interfaces.</constraint>
+    <constraint source="project">Scope: registry start-up. A descriptor naming an unknown parent table, a duplicate table, or an invariant name the registry (015) does not know fails at start with the file and reason, never at load time.</constraint>
+    <constraint source="ADR-038">Scope: tests added by this task. Domain tests in `tests/unit/Sprk.Onboarding.Job.Tests/`, the guard in `tests/Spaarke.ArchTests/`; no live Dataverse.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-11, FR-13)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§6.6, §7.1)</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Reference-pack row shape" location="scripts/seed-data/reference/packs/legal-standard/sprk_mattertype_ref.json">Table, entity set, primary key, match mode and lookups with navigation property and target entity set.</pattern>
+      <pattern name="Source-scan ArchTest" location="tests/Spaarke.ArchTests/ControlPlaneNoProcessStartGuardTests.cs">Enumerates a project's source files and fails with file:line for each violation.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the reference-pack JSON, `CreatorPersonColumnSecuredGuardTests.cs` and the eight tables' `Entity.xml` under `src/dataverse/solutions/SpaarkeMaster/Entities/` (`sprk_Organization`, `Contact`, `sprk_Matter`, `sprk_Project`, `sprk_Event`, `sprk_Communication`, `sprk_Document`, `sprk_ExternalIdentifier`; check exact folder names). Confirm the landing columns and alternate key from task 012 are there.</step>
+    <step order="2">Write `TableDescriptor` and the JSON shape; write the eight descriptors with the parent lookups each table carries (only lookups to other descriptor tables or to reference tables matter for load order).</step>
+    <step order="3">Write `TableDescriptorRegistry` (embedded resources, start-up validation), the five seam interfaces with their registries, and `AddOnboardingRegistries()`; call it from task 017's `OnboardingJobModule.cs`.</step>
+    <step order="4">Write `TableDescriptorMetadataTests`: for every registered descriptor, each column, each parent lookup (column plus target table) and the alternate key exist in that table's `Entity.xml`. Write `TableDescriptorRegistryTests`, including adding a test-only descriptor for a sixth table in the test and showing the registry, parent graph and seams accept it with no pipeline code change.</step>
+    <step order="5">Write `OnboardingJobNoTableNameLiteralGuardTests`: build the set of table logical names from every `Entity.xml` under `src/dataverse/solutions/` (lower-cased) plus every descriptor's `table`; scan every `.cs` file under the job project for a string literal equal to one of them; fail with file:line. Must-fire control: a fixture string containing `"sprk_matter"` is reported. Must-not-fire control: a literal that only contains a table name as a substring (e.g. `"sprk_matternumber"`) is not.</step>
+    <step order="6">Seeding proof (no-table-name ArchTest): add a literal `"sprk_matter"` to a job `.cs` file, confirm the guard fails naming that file and line, remove it, confirm green. Record the result in the task notes.</step>
+    <step order="7">Run `dotnet build` and `dotnet test` for `tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="9">Record deviations (descriptor fields added or dropped, any table whose metadata disagreed) in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any of the eight tables' `Entity.xml` lacks the landing columns or the source-key alternate key (task 012 created them by script without exporting the solution), STOP and escalate; do not weaken the metadata test to skip them.</trigger>
+    <trigger>If task 015's invariant registry is not on the branch and descriptors cannot name invariants against it, STOP and ask whether to land 030 with an empty `Invariants` list per descriptor and a follow-up, rather than inventing invariant names.</trigger>
+    <trigger>If the organisation target is not `sprk_organization` (e.g. the product uses `account` for organisations), STOP and escalate (root CLAUDE.md §6) before writing that descriptor.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (mapping engine, reference-data loaders): reference-pack row shape reused for descriptors, verdict "partial reuse"; spec "New Components" row "Registries". CAPABILITY-INDEX: no row for import descriptors or registries (rows 4–5 are the write path and Field Mapping Framework, record → record). Closest: `scripts/seed-data/reference/packs/legal-standard/*.json` read by `DataverseWebApiReferenceDataSeeder.cs:73`.</existing>
+    <extension>No: the reference-pack loader is a provisioning-time seeder in `Sprk.Provisioning.ControlPlane.Core` with no adapters, transforms, quality rules or invariants; its JSON shape is reused as the descriptor format instead of extending the seeder.</extension>
+    <cost-of-doing-nothing>Owner requirement D-ON-02 fails: each new table or domain (IP module, Phase 5) needs pipeline code changes, and FR-11's two CI checks (descriptor-vs-metadata, no-table-name ArchTest) do not exist, so a missing column fails a customer load instead of CI.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Registry/*.cs</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Registry/Descriptors/*.json</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Registry/TableDescriptorMetadataTests.cs</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Registry/TableDescriptorRegistryTests.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/OnboardingJobNoTableNameLiteralGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the eight descriptors, `TableDescriptorMetadataTests` passes: every column, parent lookup and the alternate key of each descriptor exists in that table's `Entity.xml` (FR-11 bullet 1).</criterion>
+    <criterion testable="true">Negative: a descriptor naming a column that is not in `Entity.xml` fails the metadata test with the table and column named.</criterion>
+    <criterion testable="true">Negative: the registry refuses at start a duplicate table, an unknown parent target, and an unknown invariant name, each with the descriptor file and reason.</criterion>
+    <criterion testable="true">A test adds a sixth table using only a descriptor (and an invariant name) and the registry, parent graph and seams accept it with no change to pipeline code (FR-11 bullet 3).</criterion>
+    <criterion testable="true">`OnboardingJobNoTableNameLiteralGuardTests` passes on the job project; its must-fire control reports `"sprk_matter"` with file:line and its must-not-fire control ignores `"sprk_matternumber"` (FR-11 bullet 2). The seeding proof is recorded in notes.</criterion>
+    <criterion testable="true">`ISourceAdapter`, `ITransformFunction`, `IQualityRule`, `IValidationCheck` and `IProfileContributor` exist as interfaces only (no implementations beyond test doubles) and are registered through `AddOnboardingRegistries()`.</criterion>
+    <criterion testable="true">The job project has no reference to `Sprk.Bff.Api`; the existing ArchTests stay green.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the no-table-name ArchTest only (a guard whose only purpose is catching a regression). The canonical import format (031) and load order (033) are generated from these descriptors, so keep descriptor fields to what FR-11/FR-13 and design §6.6 name. A descriptor's `Invariants` entries are names resolved against task 015's registry; parity is 015's job.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

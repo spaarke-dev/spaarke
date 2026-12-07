@@ -1,0 +1,19 @@
+# Decisions log — spaarke-data-onboarding-r1
+
+> The project `CLAUDE.md` §3 holds the binding one-line outcomes. This file holds the full record. design.md §18 holds D-ON-01 to D-ON-16 with their options and rationale.
+
+| Date | Id | Decision | Source |
+|---|---|---|---|
+| 2026-12-07 | D-ON-01 | The new project supersedes Data CLI Phase 3; the name is `spaarke-data-onboarding-r1` | Owner, after the duplicate-work search |
+| 2026-12-07 | D-ON-02 | R1 scope accepted; easy extension is a requirement (§6.6 registries) | Owner |
+| 2026-12-07 | D-ON-03 | Targets accepted, conditional on expectation research and then measurement | Owner |
+| 2026-12-07 | D-ON-04 | First source systems: not defined yet (open until Phase 6) | Owner |
+| 2026-12-07 | D-ON-05 | Container Apps Job, own identity, migration application user | Owner |
+| 2026-12-07 | D-ON-06 | Both staging stores (Blob, and a per-customer SQL repository) | Owner |
+| 2026-12-07 | D-ON-07 | Keys plus mapping lineage; deterministic GUIDs only if measured faster | Owner |
+| 2026-12-07 | D-ON-08, -09 | Accepted per recommendation | Owner |
+| 2026-12-07 | D-ON-10 | Files and their content go to r2; records, links and references in R1 | Owner |
+| 2026-12-07 | D-ON-11 | Ask Microsoft for its request-entitlement position | Owner ("ok") |
+| 2026-12-07 | D-ON-12 to -16 | Per recommendation (design §18) | Owner: "for open items follow your recommendations" |
+| 2026-12-07 | — | The old docket import is in onboarding R1; the legacy docket naming crosswalk is a first-class workstream (spec FR-20 to FR-24) | Owner |
+| 2026-12-07 | — | Assumed, owner may change: bulk writer on an extended `IGenericEntityService`; a new `sprk_importbatch` with stage runs as `sprk_processingjob`; invariant extraction only for the tables R1 writes | design-to-spec, unanswered interview |

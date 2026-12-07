@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="060" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Batch kinds and delta by etag</title>
+    <phase>4 Cutover</phase>
+    <gate>startable after 038</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates and modifies C# code in the job (batch-kind policy, delta filter, lineage baseline read) that decides which rows reach Dataverse; a wrong "unchanged" verdict silently drops a customer change at cutover.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Multi-file change with a complete spec over existing pieces (014, 034, 037, 038); xhigh for the correctness of "unchanged".</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>I</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>038</deps>
+    <tags>backend, worker, dataverse, unit-test, integration-test, testing</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the four batch kinds (spec FR-04, design §5.2): the kind is fixed once per batch, Correction batches come only from task 038's builder, and a Delta batch keeps only rows that are new or whose `sprk_sourceetag` differs from the newest loaded value for the same source system. Prove that a Delta over an unchanged extract writes 0 rows and one changed source row writes exactly 1 row.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in content-hash change detection over staged data.</role>
+  <goal>`src/server/services/Sprk.Onboarding.Job/Batches/` holds `BatchKindPolicy`, `DeltaBaseline` and `DeltaFilter` with one DI extension. The extract stage stamps the kind, the map stage applies the delta filter to Delta batches, and the report counts unchanged rows per table. Unit and integration tests prove the closed criteria below.</goal>
+
+  <context>
+    <background>Design §5.2: Pre-load (closed records, weeks before cutover), Main (active), Delta (cutover night, full re-extract compared by etag), Correction (after go-live). Schema (011): `sprk_batchkind` 100000000 Pre-load … 100000003 Correction; the job writes it. The etag is the writer's (014: SHA-256 over mapped attribute names and values). Lineage (038) is append-only, newest record per key wins. Correction batches come from 038's `CorrectionBatchBuilder`. The crosswalk gate (054) is unchanged. Stages run as `--stage {name} --batch {id}` (017's `StageDispatcher`).</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Batches/BatchKindPolicy.cs (pure: parse `--kind`, which kinds an operator may set, kind immutability, which kinds get the delta filter)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Batches/DeltaBaseline.cs (the source system's baseline batches and their newest etag per landing key, streamed from lineage)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Batches/DeltaFilter.cs (mapped rows + baseline → kept rows and per-table unchanged counts)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Batches/BatchKindServiceCollectionExtensions.cs (`AddOnboardingBatchKinds()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Stages/Extract/ExtractStage.cs (task 031: accept `--kind`; stamp `sprk_batchkind` on the batch's first stage run)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Stages/Map/MapStage.cs (task 034: apply `DeltaFilter` to a Delta batch after mapping)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Stages/Validate/ValidationReportWriter.cs (task 034: `unchangedSkipped` per table in the summary)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Lineage/ILineageStore.cs and StagingLineageStore.cs (task 038: a streamed read of the newest etag per key for a set of batch ids; additive)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingBatchKinds()` call)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Batches/BatchKindPolicyTests.cs, DeltaFilterTests.cs, DeltaLoadIntegrationTests.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Bulk/ (task 014: the writer's etag computation and `SourceKey`)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Lineage/StagingLineageStore.cs (task 038: newest-record-per-key rule)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadStageIntegrationTests.cs (task 037: fake entity service that records calls; copy its setup)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="038" status="pending">Lineage store and Correction batch builder (implies 014, 034, 036, 037).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: batch kind. Set once, at the batch's first stage run, from `--kind preload|main|delta`; a later stage run with a different kind is refused with `ONBOARDING_BATCH_KIND_MISMATCH`. `--kind correction` is refused with `ONBOARDING_BATCH_KIND_INVALID`: only 038's builder creates Correction batches. Pre-load and Main differ only in kind and in the extract the operator supplies; the pipeline does not filter their rows.</constraint>
+    <constraint source="project">Scope: the delta rule (FR-04). Baseline = every batch of the same customer and `sprk_sourcesystem` whose status is Loaded, Verified or Released (Rolled back and never-loaded batches excluded), taking the newest lineage record per (table, source system, source id). A mapped row is kept when its key has no baseline record (new) or when the writer's etag of the mapped row differs from the baseline etag (changed). Every other row is dropped before validation and counted as `unchangedSkipped` for its table.</constraint>
+    <constraint source="project">Scope: the etag. Computed only by calling task 014's writer function over the same mapped attribute set the writer will send. If that function is not reachable from the job, make the existing function public; do not reimplement the hash. A lineage record without an etag for its key counts as changed (fail toward writing, never toward skipping).</constraint>
+    <constraint source="project">Scope: refusals. A Delta batch with no baseline batch is refused at map with `ONBOARDING_DELTA_NO_BASELINE` and nothing staged. A Delta whose `sprk_cutoverdate` differs from its newest baseline Main batch's cutover date is refused with `ONBOARDING_DELTA_CUTOVER_MISMATCH`. Each refusal is recorded on the stage run and leaves the batch status unchanged.</constraint>
+    <constraint source="project">Scope: referential checks for a Delta. A kept row whose parent is unchanged (so not in the batch) resolves against the baseline keys; it is not rejected as an unresolved lookup. Change `ReferentialCheck` only if it does not already allow this, and only for this rule.</constraint>
+    <constraint source="project">Scope: the whole task. No branch on a table or domain name (task 030's ArchTest); no Dataverse write outside the load stage's `IBulkRecordWriter` (FR-01); the delta read of the baseline uses staging only, never Dataverse reads per row.</constraint>
+    <constraint source="bff-extensions">Scope: the PR, only if this task changes any file in `src/server/shared/Spaarke.Dataverse`. It states the Placement Justification (`.claude/constraints/bff-extensions.md`: the etag function stays in the shared writer used by the job, the BFF and the docket build) and the BFF publish-size delta against a fresh master build (≤ 60 MB total).</constraint>
+    <constraint source="ADR-015">Scope: logs, telemetry and the report. Keys, counts, codes and table names only; never mapped values (NFR-07).</constraint>
+    <constraint source="ADR-038">Scope: tests. Synthetic rows; fake staging and entity service; no live Dataverse (065, 066 do that).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-04, FR-27, NFR-02)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§5.2, §7.1, §7.5)</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/ (task 038's lineage layout note; task 037's resume note)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the writer's etag function (014), the lineage store and its record layout note (038), and the extract, map and validate stages (031, 034). Confirm where the batch row gets its first stage run.</step>
+    <step order="2">Write `BatchKindPolicy` and its tests; wire `--kind` into the extract stage.</step>
+    <step order="3">Add the additive lineage read, then `DeltaBaseline` and `DeltaFilter`; apply the filter in the map stage for Delta batches and add `unchangedSkipped` to the report summary.</step>
+    <step order="4">Adjust the referential check only if the baseline-key rule needs it.</step>
+    <step order="5">Write `DeltaLoadIntegrationTests`: Main load, then Delta over the same extract, then Delta with one changed, one new and one unchanged row, through the real map, validate and load stages over the fakes.</step>
+    <step order="6">Run `dotnet build`, `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the baseline rule, the refusal codes and any change to 034/038 files in `projects/spaarke-data-onboarding-r1/notes/060-batch-kinds-delta.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If lineage does not hold the sent etag (or the values needed to recompute it) for every loaded row, STOP and escalate to the 038 owner; do not fall back to per-row Dataverse reads of `sprk_sourceetag` without an owner decision (it breaks NFR-02's 1 h delta).</trigger>
+    <trigger>If the writer's etag depends on anything other than the mapped values (for example a timestamp or the batch id), STOP: the delta rule cannot work and 014 must change first.</trigger>
+    <trigger>If the owner or the rules engine expects deletions in the source to delete rows in a Delta, STOP and escalate: FR-04 has no delete rule and R1 adds none.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md has no row for change detection; the nearest are row 1 (bulk writer: task 014 computes `sprk_sourceetag`) and row 9 (lineage: task 038's store, newest record per key). CAPABILITY-INDEX: no row (searched "delta", "etag", "changed since"); row 4 (write path) is honoured through the writer.</existing>
+    <extension>Partly: the etag function and the lineage store are reused, with one additive bulk read on the store. The kind policy and the delta filter are new because no existing component decides which staged rows a batch keeps.</extension>
+    <cost-of-doing-nothing>FR-04 fails: a cutover-night Delta re-sends every row of a full re-extract (about 2.4M for Mid), which cannot fit NFR-02's 1 h, and nothing stops an operator from mislabelling or re-labelling a batch's kind.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Batches/</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Extract/ExtractStage.cs, Stages/Map/MapStage.cs, Stages/Validate/ValidationReportWriter.cs, Lineage/ILineageStore.cs, Lineage/StagingLineageStore.cs</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Batches/</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/060-batch-kinds-delta.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">FR-04: after a Main batch is Loaded, a Delta over the identical extract keeps 0 rows, the load sends 0 rows to the fake entity service, and the report's `unchangedSkipped` equals the extract's row count per table.</criterion>
+    <criterion testable="true">FR-04: a Delta where exactly one source row changed one mapped value sends exactly 1 row; a Delta with one new row sends exactly that row; a row whose change does not alter any mapped value (an unmapped source column) is unchanged.</criterion>
+    <criterion testable="true">The baseline excludes a Rolled back batch: a row last loaded only by a rolled-back batch counts as new; a row loaded in Pre-load and absent from Main is still in the baseline.</criterion>
+    <criterion testable="true">Negative: a Delta with no baseline is refused with `ONBOARDING_DELTA_NO_BASELINE`; a cutover-date mismatch with `ONBOARDING_DELTA_CUTOVER_MISMATCH`; `--kind correction` with `ONBOARDING_BATCH_KIND_INVALID`; a second stage run with another kind with `ONBOARDING_BATCH_KIND_MISMATCH`; nothing is written or staged and the status is unchanged in each case.</criterion>
+    <criterion testable="true">A kept Delta row whose parent is only in the baseline passes the referential check; a parent missing from both the batch and the baseline is still rejected.</criterion>
+    <criterion testable="true">A baseline key whose lineage lacks an etag is kept (treated as changed).</criterion>
+    <criterion testable="true">Pre-load and Main batches load every accepted row (no delta filter); a Correction batch from 038's builder loads unchanged by this task.</criterion>
+    <criterion testable="true">The table-name ArchTest (030) and the BFF-reference ArchTest (017) stay green; no log line or report field carries a mapped value.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (the "keep when unsure" rule has its own test). `OnboardingJobModule.cs` is at the job root (017); some siblings write `Stages/`: use the file 017 created. Group I siblings also add a line there: rebase on conflict.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

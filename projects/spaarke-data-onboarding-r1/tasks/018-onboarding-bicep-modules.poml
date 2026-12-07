@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="018" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Bicep: onboarding job, identity and staging modules</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 017</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new infrastructure files (two Bicep modules) and edits `customer.bicep` behind an opt-in flag. No application code; ADR-028 and ADR-052 constraints apply; deploy surface, but no deploy in this task.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copy-and-adapt of two existing modules (`intake-engine-job.bicep`, `intake-staging-storage.bicep`) and their opt-in wiring, with explicit differences listed.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>bicep, azure, infrastructure, worker</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write `infrastructure/bicep/modules/onboarding-job.bicep` (copied from `intake-engine-job.bicep`) and `onboarding-staging-storage.bicep` (copied from `intake-staging-storage.bicep`), with a dedicated user-assigned identity. Wire both into `customer.bicep` behind a `deployOnboardingJob` flag (default false), as the intake job is wired. Prove them with `az bicep build` and a what-if only; nothing is deployed.</prompt>
+  <role>SPAARKE platform developer. Expert in Bicep, Azure Container Apps Jobs (manual trigger), storage RBAC at container scope and keyless stamp templates. Follow ADRs strictly.</role>
+  <goal>The two modules exist. `customer.bicep` has `deployOnboardingJob` (default false), an identity module, both module calls and empty-when-off outputs. `customer.json` is recompiled. `CustomerStampKeylessTemplateTests` passes. A what-if against the dev stamp with the flag on shows only the expected new resources, and with the flag off shows no change.</goal>
+
+  <context>
+    <background>Spec FR-29 (Container Apps Job per stamp behind an opt-in flag, own user-assigned identity), FR-25 (Blob staging container in the stamp account), NFR-07 (staging in the stamp and region). Design §9.1 (the operator starts each stage, so a **manual** trigger, not KEDA), §9.2, §9.4. Differences from the intake job: manual trigger, no Service Bus queues (batch signals are task 063), and a long replica timeout (stages run for hours, NFR-01). Dataverse access comes from the application user (task 021), not Azure RBAC. Retention (FR-28, 30 days after the final batch is Released) is task 064. Coordination: customer-provisioning-orchestration-r1 owns the stamp Bicep call and provisioning's opt-in. Tell that session about the new flag and outputs before the PR merges.</background>
+    <relevant-files>
+      <file role="new">infrastructure/bicep/modules/onboarding-job.bicep</file>
+      <file role="new">infrastructure/bicep/modules/onboarding-staging-storage.bicep</file>
+      <file role="modify">infrastructure/bicep/customer.bicep (params beside the intake block about line 146; identity beside `uamiIntakeEngine` about line 318; module calls beside the intake modules about lines 896–934; outputs beside the intake outputs about line 1115)</file>
+      <file role="modify">infrastructure/bicep/customer.json (recompiled with `az bicep build --file customer.bicep --outfile customer.json`)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/intake-engine-job.bicep (header, identity, managed environment and diagnostics, AcrPull branches, image-empty means no Job)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/intake-staging-storage.bicep (private container, container-scope Storage Blob Data Contributor, the one-policy-per-account warning)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/uami.bicep</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs (keyless rules the template must keep)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Image name (`sprk-onboarding-job`), the environment variables the job reads, and the digest manifest path.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">Scope: both modules and the `customer.bicep` edits. No `listKeys()`, SAS, connection string or secret output. The job authenticates with its own user-assigned identity (`AZURE_CLIENT_ID` = the identity's client id), never the stamp UAMI. Container-scope Storage Blob Data Contributor goes to the onboarding identity only. The approval reads the report hash from the batch row, not from staging, so the BFF gets no grant here; a later task that needs BFF read access adds a Reader grant with its reason.</constraint>
+    <constraint source="ADR-052">Scope: `onboarding-job.bicep`. One Container Apps Job with `triggerType: 'Manual'` and `replicaRetryLimit` 0. `replicaTimeout` is a parameter defaulting to 43200 s (12 h). CPU and memory are parameters within the consumption-profile limits. The module creates its own managed environment, with diagnostics to Log Analytics through a diagnostic setting, as the intake module does.</constraint>
+    <constraint source="project">Scope: `onboarding-staging-storage.bicep`. It creates a private container (default name `onboarding-staging`) in the existing stamp storage account, plus the one RBAC grant. It deploys NO `managementPolicies` resource: `intake-staging-storage.bicep` owns the account's only policy, and a second one would silently replace the intake 7-day TTL. Retention is task 064, which must merge its rule into that single policy.</constraint>
+    <constraint source="project">Scope: `customer.bicep`. Gated on `deployOnboardingJob` (default false) with the same image, registry-login-server, registry-name and grant-AcrPull parameter set as the intake job. An empty image deploys the identity, environment and staging but no Job. With the flag false, the compiled template's resources are unchanged (what-if shows no change). Outputs: job name, environment name, identity object id and client id, staging container name, all empty strings when off.</constraint>
+    <constraint source="project">Scope: job environment variables. `AZURE_CLIENT_ID`, the Dataverse URL, the staging blob endpoint and container, `APPLICATIONINSIGHTS_CONNECTION_STRING` (as the intake module passes it), and `Dataverse__EnableAffinityCookie=false` (task 014). No customer value and no secret.</constraint>
+    <constraint source="azure-deployment.md">Scope: this task. Run `az bicep build` and `az deployment group what-if` only. No `az deployment group create`, no role assignment and no resource creation. Deployment is task 022, with the owner's OK.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>projects/spaarke-intake-pipeline-r1/tasks/002-bicep-container-apps-staging.poml</file>
+    </files>
+    <patterns>
+      <pattern name="Opt-in stamp module" location="infrastructure/bicep/customer.bicep">The `deployIntakeEngine` param, `uamiIntakeEngine`, `intakeStagingStorage` and `intakeEngineJob` gated with `if (deployIntakeEngine)`, outputs with `.?outputs.x ?? ''`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Copy `intake-staging-storage.bicep` to `onboarding-staging-storage.bicep`; remove the lifecycle policy and keep the header warning, with the reason the policy is absent.</step>
+    <step order="2">Copy `intake-engine-job.bicep` to `onboarding-job.bicep`: manual trigger, no queues or Service Bus grants, the long timeout, the env vars above, and a rewritten header.</step>
+    <step order="3">Wire both into `customer.bicep` with the flag, identity and outputs. Recompile `customer.json`.</step>
+    <step order="4">Run `az bicep build` on both modules and `customer.bicep`. Run the ArchTests (`CustomerStampKeylessTemplateTests` and the rest).</step>
+    <step order="5">Run `az deployment group what-if` against the dev stamp resource group with the flag off (expect no change) and on (expect only the new identity, environment, diagnostic setting, container and role assignments; no Job while the image is empty). Save both outputs to the task notes.</step>
+    <step order="6">Send customer-provisioning-orchestration-r1 the new flag, parameters and outputs, and record their answer in the task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If what-if with the flag off shows any change to an existing resource, STOP and escalate; the opt-in must be inert.</trigger>
+    <trigger>If the Container Apps Job API rejects a 12-hour replica timeout or the CPU and memory values, STOP and report the platform maximum. Large loads may then need stage splitting (a design question for the owner).</trigger>
+    <trigger>If customer-provisioning-orchestration-r1 wants a different flag name or a shared managed environment with the intake job, follow its answer only after recording it; escalate if it conflicts with this POML's constraints.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 6 (Container Apps Job host: `intake-engine-job.bicep`, wired opt-in at `customer.bicep:146` and `:899`) and row 7 (Blob staging: `intake-staging-storage.bicep`). Verdict: copy and extend the module shape. CAPABILITY-INDEX: no row for infrastructure modules (searched rows 1–60 for "bicep", "container", "staging").</existing>
+    <extension>No: parameterising the intake module would couple two jobs with different triggers (event versus manual), queues, timeouts and identities. A broken onboarding change would then block intake provisioning. The spec's component table says "copy the template".</extension>
+    <cost-of-doing-nothing>No stamp can host the onboarding job or its staging container, so tasks 019, 020 and 022 have nothing to deploy to, and FR-29 (job and identity provisioned through the stamp Bicep, opt-in) is unmet.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">`az bicep build`, `az deployment group what-if` (read-only)</tool>
+    <tool name="dotnet">Run the ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">infrastructure/bicep/modules/onboarding-job.bicep</output>
+    <output type="code">infrastructure/bicep/modules/onboarding-staging-storage.bicep</output>
+    <output type="config">infrastructure/bicep/customer.bicep, infrastructure/bicep/customer.json</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/ (what-if outputs, provisioning-r1 answer)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`az bicep build` succeeds for both modules and `customer.bicep` with no warnings beyond those already present on master.</criterion>
+    <criterion testable="true">With `deployOnboardingJob=false`, what-if on the dev stamp shows no change to any resource.</criterion>
+    <criterion testable="true">With `deployOnboardingJob=true` and an empty image, what-if shows only the new identity, managed environment, diagnostic setting, staging container and role assignments, and no Job. With an image set, it also shows one Job with a Manual trigger.</criterion>
+    <criterion testable="true">Negative: the modules contain no `listKeys`, SAS, connection-string or secret output; `CustomerStampKeylessTemplateTests` passes on the recompiled `customer.json`.</criterion>
+    <criterion testable="true">Negative: neither new module declares a `managementPolicies` resource.</criterion>
+    <criterion testable="true">The staging container grants Storage Blob Data Contributor to exactly one principal, the onboarding identity, at container scope.</criterion>
+    <criterion testable="true">No resource is created and no deployment is run in this task (what-if only, recorded in notes).</criterion>
+  </acceptance-criteria>
+
+  <notes>No unit-test code in this task; the ArchTests and what-if are the checks. Retention rule: task 064. SQL repository module: task 020. Dev deploy: task 022 (the three-step flow the intake job used: infra without image, AcrPull grant by the owner, then redeploy with the image).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

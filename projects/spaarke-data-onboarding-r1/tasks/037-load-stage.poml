@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="037" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Load stage</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (stage 5 runner and its approval gate) that writes to Dataverse; depends on 3 tasks (014, 034, 036); a fail-open gate here is a data-loss outcome.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A complex multi-file change with a complete spec: the writer (014), plan (033), report (034) and state model (036) exist, so the work is orchestration and resume logic; sonnet at xhigh per the effort rubric.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>014, 034, 036</deps>
+    <tags>backend, worker, dataverse, unit-test, integration-test, testing</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the job's stage 5 (load). It refuses a batch that is not Approved, or whose current mapping version or report hash differs from the approved ones (spec FR-03). It loads the accepted rows in the load plan's order through `IBulkRecordWriter` (task 014), records each stage run, and resumes from the writer's ledger after a stop. Prove it with an integration test over a fake entity service.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 job orchestration, idempotent resume from a ledger, and Dataverse bulk-message semantics.</role>
+  <goal>`Stages/Load/LoadStage.cs` and `Stages/Load/LoadGate.cs` exist and are registered. A load of an Approved batch moves it Approved → Loading → Loaded, writes every accepted row in plan order (first pass, then second-pass deferred columns), and records per-table counts in `sprk_tablecounts`. A refused batch writes nothing. A killed run resumes with no duplicates and no gaps.</goal>
+
+  <context>
+    <background>FR-03 acceptance: an integration test shows a load on an unapproved batch and a load after a mapping edit following approval are both refused. FR-14 (writer, task 014): validates each row through the invariant registry, upserts by the landing key, sets the landing columns, `sprk_importbatch` and `sprk_source` itself, records every chunk in the run ledger, resumes from it; a re-run of a loaded batch changes 0 rows. FR-08: load order is task 033's `LoadPlan` (first-pass steps, then second-pass `DeferredColumns`). Only rows that passed stage 4 are loaded (FR-09: rejected rows never reach Dataverse). Batch model and stage runs: task 036 (`ImportBatchStore`, `ImportBatchStageRuns`, `ImportBatchStateMachine`; statuses and columns from task 011: `sprk_batchstatus`, `sprk_mappingversion`, `sprk_reporthash`, `sprk_approvedmappingversion`, `sprk_approvedreporthash`, `sprk_tablecounts`, `sprk_runmetrics`, `sprk_failurecode`). The job writes Loading, Loaded and Failed; the BFF writes Approved. Lineage capture (task 038) hooks into this stage afterwards.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Load/LoadGate.cs (the FR-03 refusal; pure decision over the batch row, the latest mapping version and the staged report's SHA-256)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Load/LoadStage.cs (gate → Loading → plan steps through `IBulkRecordWriter` → counts → Loaded; failure → Failed with a code; resume)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Load/LoadServiceCollectionExtensions.cs (`AddOnboardingLoadStage()`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingLoadStage()` call registering the `load` stage as `IOnboardingStage`; dispatch by `--stage load --batch {id}` through task 017's `Stages/StageDispatcher.cs`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadGateTests.cs</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadStageIntegrationTests.cs (real writer from 014 over a fake `IGenericEntityService` that records calls and can fail or stop mid-run)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/ (task 014: `IBulkRecordWriter`, `BulkWriteRequest`, `BulkWriteResult`, the run ledger)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Onboarding/ (task 036: state machine, store, stage runs)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/LoadOrder/LoadPlan.cs (task 033)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Stages/Validate/ValidateStage.cs (task 034: accepted-row set and report location)</file>
+      <file role="canonical-reference">tests/unit/domain/Dataverse/BulkUpdateTransactionTests.cs (fake entity service recording bulk calls)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="014" status="pending">`IBulkRecordWriter` with ledger and resume.</dependency>
+      <dependency task="034" status="pending">Accepted rows, report in staging, `sprk_reporthash`.</dependency>
+      <dependency task="036" status="pending">Batch state machine, store and stage runs.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: `LoadGate`, evaluated before any Dataverse write and again on resume. Refuse unless all hold: status is Approved (or Failed/Loading on resume with the approved fields set); `sprk_mappingversion` equals `sprk_approvedmappingversion`; the latest version in the mapping version store (032) equals `sprk_approvedmappingversion`; `sprk_reporthash` equals `sprk_approvedreporthash`; the SHA-256 of the staged `report/summary.json` equals `sprk_approvedreporthash`. Each refusal has a stable code (`ONBOARDING_BATCH_NOT_APPROVED`, `ONBOARDING_MAPPING_CHANGED`, `ONBOARDING_REPORT_CHANGED`), is recorded on the stage run, and leaves the batch status unchanged.</constraint>
+    <constraint source="ADR-002">Scope: every Dataverse write in this stage. Only through `IBulkRecordWriter` (no direct `IGenericEntityService` create, update or upsert from the job); no bypass parameters; invariants run inside the writer, not re-run or skipped here.</constraint>
+    <constraint source="project">Scope: row selection. Only the stage 4 accepted set for the approved report is loaded; rows rejected in the report are never sent (FR-09).</constraint>
+    <constraint source="ADR-017">Scope: batch status. Approved → Loading before the first write, Loading → Loaded after the last, → Failed with `sprk_failurecode` on an unrecoverable error; each through task 036's `ImportBatchStore`; one `sprk_processingjob` stage run per attempt.</constraint>
+    <constraint source="ADR-004">Scope: resume. Idempotent per unit of work: a restarted run reads the ledger, skips chunks recorded as done, and re-sends the rest by landing key; it never writes a row twice with different content and never leaves a gap.</constraint>
+    <constraint source="project">Scope: the whole stage. No branch on a table or domain name (the 030 ArchTest); order and tables come from the load plan and descriptors.</constraint>
+    <constraint source="ADR-015">Scope: logs and telemetry. Batch id, table, chunk id, counts, codes and durations only (NFR-07, NFR-09).</constraint>
+    <constraint source="ADR-038">Scope: tests. Synthetic rows; fake entity service; no live Dataverse (the live run is task 039).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-03, FR-08, FR-09, FR-14)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§5.1, §7.2)</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="Fake entity service for bulk calls" location="tests/unit/domain/Dataverse/BulkUpdateTransactionTests.cs">Records bulk requests for assertion; can be made to fail.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the writer (014), the state model (036), the load plan (033) and the validate stage's outputs (034).</step>
+    <step order="2">Write `LoadGate` and its unit tests.</step>
+    <step order="3">Write `LoadStage`: gate; Loading; for each plan step call the writer with the step's table, rows and mode (second-pass steps send only the deferred columns by landing key); aggregate created/updated/rejected/failed counts into `sprk_tablecounts`; Loaded or Failed.</step>
+    <step order="4">Write `LoadStageIntegrationTests` named in the acceptance criteria.</step>
+    <step order="5">Seeding proof (approval gate at load): make `LoadGate` skip the report-hash comparison, confirm the "edited after approval" test fails, restore, confirm green; record it in notes.</step>
+    <step order="6">Run `dotnet build` and `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record refusal codes and resume behaviour in `projects/spaarke-data-onboarding-r1/notes/` for tasks 038 and 039.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If task 014's writer does not expose a way to send second-pass (deferred-column) updates by landing key, STOP and escalate to the 014 owner rather than writing them with a direct entity-service call.</trigger>
+    <trigger>If the writer reports a row the invariant registry rejected even though stage 4 accepted it, STOP and record the row's table, source key and invariant name: it means stage 4 and the writer disagree (FR-15 parity), which is a defect, not a load error to tolerate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 1 (bulk record writer): the writer is task 014's `IBulkRecordWriter` and this stage only drives it; row 11 (approval): the approved fields come from task 036. CAPABILITY-INDEX row 4 (write path) is honoured through the writer. Precedent for validate-then-chunk: `Services/Finance/RateCardImportService.cs:129`.</existing>
+    <extension>No: the writer writes one table's rows; ordering across tables, the FR-03 gate and batch status are batch concerns that the shared writer must not know about (it is also used by the rules engine's docket build, D-DK-22).</extension>
+    <cost-of-doing-nothing>FR-03 and FR-08 fail: no stage loads an approved batch, and nothing refuses a load of an unapproved batch or of one whose mapping or report changed after approval.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Load/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadGateTests.cs</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Load/LoadStageIntegrationTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given an Approved batch with matching versions and hashes, the load writes every accepted row, parents before children per the plan, then the second-pass columns; the batch ends Loaded with per-table counts; one stage run is recorded.</criterion>
+    <criterion testable="true">Negative (FR-03): a Validated (unapproved) batch is refused with `ONBOARDING_BATCH_NOT_APPROVED`; zero writes reach the fake entity service; the status is unchanged.</criterion>
+    <criterion testable="true">Negative (FR-03): after approval, a new mapping version saved in the version store, or a staged report whose SHA-256 differs from `sprk_approvedreporthash`, is refused with `ONBOARDING_MAPPING_CHANGED` or `ONBOARDING_REPORT_CHANGED` and zero writes.</criterion>
+    <criterion testable="true">Rows rejected in the report are never sent; a row the writer rejects is counted as rejected and the chunk's other rows load (FR-14).</criterion>
+    <criterion testable="true">Killed after some chunks (fake service throws on the Nth call) and restarted, the run completes with each landing key written exactly once and none missing (FR-14).</criterion>
+    <criterion testable="true">Re-running the load of a Loaded batch sends no changed row and leaves counts unchanged (FR-14 "re-run changes 0 rows").</criterion>
+    <criterion testable="true">An unrecoverable failure moves the batch to Failed with a `sprk_failurecode`; a later resume from Failed passes the gate again before writing.</criterion>
+    <criterion testable="true">The seeding proof for the load gate is recorded in notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proof requested for the load gate (the approval gate's enforcement point; a fail-open gate loads unapproved data). Throughput is measured in tasks 039 and 066, not here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Throughput spike harness (bulk messages, DOP, keys)</title>
+    <phase>0 Research and measure</phase>
+    <gate>startable (spike table create and delete in DEV need the owner's OK)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new .cs code and a PowerShell schema script that makes a live Dataverse table; 6+ steps; its reserved-character finding sets the FR-13 `sprk_sourceid` rule.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single throwaway console app with a named reference (acs-harness spike) and named SDK members; the difficulty is careful measurement, not design.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>dataverse</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build a throwaway .NET console spike in `projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/` that measures Dataverse bulk-write behaviour on a temporary spike table with an alternate key, run it once in DEV for functional answers, then delete the spike table. Task 004 reuses the harness on a customer-sized environment.</prompt>
+  <role>SPAARKE platform developer. Expert in the Dataverse SDK (`Microsoft.PowerPlatform.Dataverse.Client` ServiceClient, CreateMultipleRequest, UpsertMultipleRequest, ExecuteMultipleRequest, KeyAttributes), the Dataverse Web API, service protection limits and Azure.Identity.</role>
+  <goal>A standalone harness (not in `Spaarke.sln` or `src/`), create and delete scripts for the spike table, DEV results in `notes/spikes/throughput-spike/results/` summarised (with a reserved-character matrix) in `notes/003-throughput-spike.md`, and the spike table deleted.</goal>
+
+  <context>
+    <background>Spec FR-13 (reserved characters, keys Active before load), FR-14, FR-32 / design §10.4 (M-ON-1 to M-ON-5, M-ON-11, M-ON-12), D-ON-07. Research note §1–§3, §5, §12, §13 and Open questions 3–5. Project gotcha: execution time is the binding limit, so record server time per row. DEV (`spaarkedev1`) is not customer-sized: throughput numbers from this task are labelled "DEV, not representative"; task 004 measures on the customer-sized environment.</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/ThroughputSpike.csproj</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/Program.cs</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/BulkScenarios.cs</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/ReservedCharacterProbe.cs</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/New-ThroughputSpikeTable.ps1</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/Remove-ThroughputSpikeTable.ps1</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/003-throughput-spike.md</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r1/notes/spikes/acs-harness/AcsSpikeHarness.csproj and Program.cs (isolation header, standalone run)</file>
+      <file role="canonical-reference">scripts/Create-BackgroundJobEntity.ps1 (entity + key, -DryRun)</file>
+      <file role="canonical-reference">scripts/ebilling/Deploy-EbillingExternalIdentifierSchema.ps1 (~:267: key must be Active)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Spaarke.Dataverse.csproj (pins: Dataverse.Client 1.2.26, Azure.Identity 1.17.1; net10.0)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent. Task 004 reruns it at volume.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the harness folder. Throwaway spike: header comment states it is not product code; it is never added to `Spaarke.sln`, `src/`, `tests/` or any product csproj, and nothing under `src/` references it. It is removed at project wrap-up (task 090 repo-cleanup) (owner rule: delete, never archive).</constraint>
+    <constraint source="ADR-028">Scope: harness authentication. Token from Azure.Identity (`AzureCliCredential` or `DefaultAzureCredential`) passed to `ServiceClient` and the Web API `HttpClient`; no client secret, connection string with a secret, or `new ConfidentialClientApplication`.</constraint>
+    <constraint source="project">Scope: the spike table. Exactly one temporary table (`sprk_onboardingspike`: primary name, `sprk_sourcesystem` text 50, `sprk_sourceid` text 100, `sprk_sourceetag` text 100, `sprk_sourceasof` date-time, a self-lookup `sprk_parentspike`, payload columns like `sprk_event`: text 250, memo 2,000, date-time, whole number, choice) with alternate key `sprk_onboardingspike_sourcekey` on `sprk_sourcesystem` + `sprk_sourceid`. Created by `New-` and removed by `Remove-ThroughputSpikeTable.ps1` (idempotent, `-DryRun`), outside any Spaarke solution so no export carries it.</constraint>
+    <constraint source="project">Scope: every live action in DEV (table create, data load, table delete). Each needs the owner's OK in chat before it runs (project CLAUDE.md §5). Rows are generated synthetic values only (NFR-07). Total rows written in DEV stay ≤ 50,000; DEV is shared.</constraint>
+    <constraint source="project">Scope: measurement method. For each scenario record: message, rows per request, DOP, affinity setting, rows/s, request p50/p95/p99, 429 count by error code, Retry-After count / total / max, and server time per row derived from successive `x-ms-ratelimit-time-remaining-xrm-requests` samples where the Web API returns them (debug-only header: measure, never control) or else from single-request latency at DOP 1, stating which.</constraint>
+    <constraint source="project">Scope: Retry-After handling. On a service-protection fault the harness waits the server's `Retry-After`, then retries and counts it; never retries without waiting. Affinity: `EnableAffinityCookie = false` on the harness's own ServiceClient only; no shared or BFF configuration changes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Throwaway spike harness" location="projects/messaging-communication-app-r1/notes/spikes/acs-harness/">Standalone csproj under notes/spikes.</pattern>
+      <pattern name="Key status check" location="scripts/ebilling/Deploy-EbillingExternalIdentifierSchema.ps1">Read `EntityDefinitions(...)/Keys` and require `EntityKeyIndexStatus` = Active.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write the csproj (net10.0, isolation header, package pins from Spaarke.Dataverse.csproj) and `Program.cs` with scenario arguments: `env-facts`, `bulk --message create|upsert --size 100|500|1000 --dop N|hint --rows N --keys alternate|guid`, `retry-probe`, `reserved-chars`, `id-order`, `delete-all`. Results append to `results/{scenario}-{utc}.csv` (numbers and ids only).</step>
+    <step order="2">Write `BulkScenarios.cs`: read `RecommendedDegreesOfParallelism` at start and every 15 minutes (log both); affinity cookie off; bounded worker pool at the chosen DOP; deterministic payload generation; per-row duplicate-key removal within a payload; `--keys guid` sets each row's id to a name-based (v5-style) GUID from source system + source id, `--keys alternate` leaves the id to Dataverse and binds `sprk_parentspike` by alternate key; record the fields named in the measurement constraint.</step>
+    <step order="3">Write `ReservedCharacterProbe.cs`: for each of `/ &lt; &gt; * % &amp; : \ ? +` (and one control id with none), try (a) SDK UpsertMultiple with `KeyAttributes`, (b) Web API UpsertMultiple with `@odata.id` using the key, (c) Web API GET by alternate key, URL-encoded; record succeeded / failed / wrong-row per cell. `id-order`: CreateMultiple of 100 named rows; compare `Ids` order with target order.</step>
+    <step order="4">Write `New-ThroughputSpikeTable.ps1` and `Remove-ThroughputSpikeTable.ps1` copying the Create-BackgroundJobEntity.ps1 shape; `New-` waits until the key's `EntityKeyIndexStatus` is Active and prints the time it took. Run both with `-DryRun` and `dotnet build` the harness (warnings are errors).</step>
+    <step order="5">Ask the owner for OK to create the spike table in DEV; on yes, run `New-ThroughputSpikeTable.ps1` and record the key build time on the empty table.</step>
+    <step order="6">Ask the owner for OK to load ≤ 50,000 synthetic rows in DEV; on yes, run env-facts, reserved-chars, id-order, retry-probe and a reduced bulk matrix (create vs upsert × 100/500/1000 × DOP 1/hint × keys alternate/guid), then re-run one upsert batch and record how 0 changed rows is observed.</step>
+    <step order="7">Ask the owner for OK to delete; on yes, run `delete-all` timing (M-ON-12 shape) and then `Remove-ThroughputSpikeTable.ps1`; confirm the table no longer exists via the Dataverse MCP `describe` or the Web API.</step>
+    <step order="8">Write `notes/003-throughput-spike.md`: environment facts, the reserved-character matrix and the proposed FR-13 rule, id-order answer, Retry-After behaviour, the DEV numbers labelled not representative, what task 004 must run, and the exact commands.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (task-create Step 5, FAILURE-MODES G-16).</step>
+    <step order="10">Record any deviation in `projects/spaarke-data-onboarding-r1/notes/003-throughput-spike.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before each live action in DEV (table create, data load, table delete), STOP and get the owner's OK in chat; an earlier OK does not cover the next action.</trigger>
+    <trigger>If the reserved-character probe shows that a character outside `/ &lt; &gt; * % &amp; : \ ? +` also breaks key access, or that one of them works in every channel, STOP and report: the FR-13 rule is a spec contract and changes only with the owner.</trigger>
+    <trigger>If the spike table cannot be deleted (dependency, solution layer or permission error), STOP and escalate rather than leaving it or renaming it; never archive it.</trigger>
+    <trigger>On sustained 429s in DEV (other users affected), stop the run and report.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 1 (bulk writer): `IGenericEntityService.BulkUpdateAsync` (`DataverseServiceClientImpl.cs:3338`) is transactional, ≤1,000 rows, has no CreateMultiple / UpsertMultiple and no parallelism, so it cannot answer these questions; row 3 (alternate keys): `RetrieveByAlternateKeyAsync` reads by key but never upserts. CAPABILITY-INDEX row 4 (write path) owns record rules, not throughput. Grep `RecommendedDegreesOfParallelism|EnableAffinityCookie` in `src/`: no hits.</existing>
+    <extension>No: the product entity service must not carry measurement-only scenarios, and its bulk primitives are task 013, which needs these answers first. The spike is throwaway and deleted at wrap-up.</extension>
+    <cost-of-doing-nothing>Task 004 has nothing to run, the FR-13 reserved-character rule stays an untested assumption (spec Unresolved Questions), and task 013 picks message, size and key strategy without evidence.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build / dotnet run in the harness folder only</tool>
+    <tool name="pwsh">New- / Remove-ThroughputSpikeTable.ps1 (-DryRun first)</tool>
+    <tool name="dataverse-mcp">describe, to confirm table and key state</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/ (csproj, 3 .cs files, 2 .ps1 scripts)</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/spikes/throughput-spike/results/*.csv</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/003-throughput-spike.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`dotnet build` of the harness exits 0 with no warnings, and `git grep -n "throughput-spike"` finds no reference from `Spaarke.sln`, `src/` or `tests/`.</criterion>
+    <criterion testable="true">Both scripts run with `-DryRun` and make no write call (their output shows only WOULD lines); a second live run of `New-` reports the table and key as already present and changes nothing.</criterion>
+    <criterion testable="true">The notes file holds a reserved-character matrix with 11 rows (10 characters plus the control) × 3 channels (SDK KeyAttributes, Web API `@odata.id` in UpsertMultiple, Web API GET by key), every cell filled, and a proposed `sprk_sourceid` rule.</criterion>
+    <criterion testable="true">The results CSVs cover CreateMultiple and UpsertMultiple at 100, 500 and 1,000 rows, DOP 1 and the hint, keys alternate and guid, each with rows/s, latency percentiles, 429 and Retry-After figures and server ms per row with its derivation stated.</criterion>
+    <criterion testable="true">The notes record the DOP hint at start and after 15 minutes (or state the run was shorter), the empty-table key build time, the CreateMultiple id-order answer, and that the harness ran with the affinity cookie off.</criterion>
+    <criterion testable="true">Negative: a forced 429 (or the documented absence of one in DEV) is handled by waiting the server's Retry-After, shown in the results with count and total wait; no request is retried without waiting.</criterion>
+    <criterion testable="true">Negative: after the task, `sprk_onboardingspike` does not exist in DEV (confirmed by describe or a 404 from the Web API), and no secret, token or customer value appears in any committed file.</criterion>
+    <criterion testable="true">Each live action has a matching owner OK recorded in the notes file with its date.</criterion>
+  </acceptance-criteria>
+
+  <notes>No unit tests: this is a throwaway measurement harness (ADR-038: measurements are recorded, not CI); test-scope clause therefore not applicable. Seeding proof not requested. The writer's own reserved-character refusal (and its seeding proof) belongs to task 014.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="061" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Verify stage with check-only reconcile</title>
+    <phase>4 Cutover</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api: a new route, a queue handler and check-only entries on BFF reconcile jobs; a check that writes, or passes a corrupted batch, is a data-integrity defect.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting: changes reconcile jobs owned by other projects without altering their scheduled behaviour.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>H</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>016, 037</deps>
+    <tags>bff-api, endpoints, worker, dataverse, unit-test, integration-test, testing</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build verify (FR-16, design §7.4): the job's `verify` stage checks counts and control totals, compares a sample read-back with lineage, and measures search lag; the BFF runs its reconcile jobs check-only for the batch, and any correction they would make fails it. A corrupted row must fail verify.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Minimal APIs, ADR-004 handlers and ADR-036 jobs.</role>
+  <goal>BFF: `POST /api/admin/onboarding/batches/{batchId:guid}/reconcile-check` enqueues `OnboardingReconcileCheckJobHandler`, which runs every `IBatchReconcileCheck` and records a stage run. Job: `Stages/Verify/` moves a Loaded batch to Verified only when counts, read-back and a clean reconcile check pass, then sends `ImportBatchLoaded`.</goal>
+
+  <context>
+    <background>Split decided here: the job cannot reference the BFF (ADR-052), so each in-scope BFF reconcile job gets a check-only, batch-scoped method behind one interface; one admin route queues a handler (too large for a request); the verify stage reads the handler's stage run. Rejected: a job-to-BFF call (new auth surface) and moving planners into shared code. Candidates under `src/server/api/Sprk.Bff.Api/Services/` (verified 2026-12-07): `RecordCreation/RecordRepairPassJob.cs`, `Dataverse/CoreAncestorStampReconciliationJob.cs`, `Access/SecureChildReconciliationJob.cs`, `Ai/Membership/MembershipReconciliationJob.cs`. `Communication/Membership/MembershipReconcileJob.cs` is an `IJobHandler`, not an `IScheduledJob`; include it only if migrated rows can create ACS threads. 016 gave the jobs a one-batch `MigrationGuard` bypass seam.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/Verify/IBatchReconcileCheck.cs (`JobId`; `CheckBatchAsync(batchId, ct)` → rows checked, would-correct count, up to 20 sample keys)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Onboarding/Verify/OnboardingReconcileCheckJobHandler.cs (`IJobHandler`, job type `OnboardingReconcileCheck`)</file>
+      <file role="modify">the four candidate jobs above (each implements `IBatchReconcileCheck`; final list per step 1)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Admin/OnboardingAdminEndpoints.cs (036: the route)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Filters/ImportBatchAuthorizationFilter.cs and Services/Onboarding/OnboardingAdminOptions.cs (036: capability `OperateBatch`, option `OperatorTeamName`; 062 reuses both)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/OnboardingAdminModule.cs (036: handler and checks)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Verify/VerifyStage.cs, CountCheck.cs, SampleReadBackCheck.cs, ReconcileCheckGate.cs, SearchLagProbe.cs, VerifyServiceCollectionExtensions.cs</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (017: `AddOnboardingVerify()`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Verify/</file>
+      <file role="new">tests/unit/domain/Onboarding/BatchReconcileCheckTests.cs</file>
+      <file role="new">tests/integration/contract/Api/Admin/OnboardingReconcileCheckContractTests.cs and tests/integration/auth/Admin/OnboardingReconcileCheckAuthTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorStampReconciliationJob.cs (report mode; "a failed scan is never 0 stale"); Services/Intake/Engine/IntakeEngineDispatcher.cs (JobContract via `JobSubmissionService`); 036's approve route and tests</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="016" status="pending">`MigrationGuard` and the bypass seam.</dependency>
+      <dependency task="037" status="pending">Load stage and counts.</dependency>
+      <dependency task="063" status="pending">Earlier wave: signal contract and job-side sender.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-036">Scope: every reconcile job changed. Scheduled run, configuration and tests unchanged; `CheckBatchAsync` reuses the job's classify/plan code, reads only the batch's rows (and rows derived from them), calls no write, cascade or claim, and bypasses `MigrationGuard` only through 016's seam for that batch. A failed scan returns an error, never "0 to correct".</constraint>
+    <constraint source="ADR-004">Scope: the handler. Job Contract envelope; idempotency key `onboarding-reconcile-check:{batchId}:{attempt}`; atomic marker by creating the stage run with a deterministic id; correlation id from the request; no row data in the payload.</constraint>
+    <constraint source="project">Scope: outcomes. One `reconcile-check` stage run with per-job rows checked and would-correct counts. Any would-correct &gt; 0 or job error moves Loaded → Failed with `ONBOARDING_VERIFY_RECONCILE_CORRECTION` or `ONBOARDING_VERIFY_RECONCILE_ERROR`; sample keys go to the stage run, not logs.</constraint>
+    <constraint source="ADR-008">Scope: the route. In the onboarding group with `ImportBatchAuthorizationFilter` capability `OperateBatch` (members of `OperatorTeamName`), failing closed with one uniform 403 `ONBOARDING_CAPABILITY_REQUIRED`.</constraint>
+    <constraint source="ADR-019">Scope: route errors. ProblemDetails with `errorCode` and `correlationId`: 404 `ONBOARDING_BATCH_NOT_FOUND`; 409 `ONBOARDING_BATCH_WRONG_STATE` unless Loaded; 202 with the stage-run id.</constraint>
+    <constraint source="project">Scope: the verify stage. Loaded → Verified only when (a) per descriptor table, rows carrying the batch equal created + updated in `sprk_tablecounts` and each report control total matches; (b) a deterministic sample per table (`Verify:SamplePerTable`, default 200, seeded by batch id) equals lineage's sent values, excluding only 038's platform-rewritten columns; (c) a clean `reconcile-check` stage run newer than the Loaded `sprk_statuschangedon` exists. Failures: `ONBOARDING_VERIFY_COUNT_MISMATCH`, `ONBOARDING_VERIFY_READBACK_MISMATCH`, `ONBOARDING_VERIFY_RECONCILE_MISSING`. Reads only; no table-name literal; no reference to `Sprk.Bff.Api`.</constraint>
+    <constraint source="project">Scope: search lag. Per search-enabled table, poll sampled rows (≤ 1 request/s) until findable or `Verify:SearchLagTimeout` (default 120 min); record lag and `searchReadyAt` in `sprk_runmetrics`. A timeout records `searchReady=false` and does not fail the batch.</constraint>
+    <constraint source="ADR-017">Scope: status and signal. Verified is persisted through 036's `ImportBatchStore` before `ImportBatchLoaded` is sent with 063's sender; re-running verify on a Verified batch makes no transition and re-sends the same idempotency key.</constraint>
+    <constraint source="bff-extensions">Scope: the PR. States the Placement Justification (planners are BFF domain code; the handler calls them) and the publish-size delta against a fresh master build (≤ 60 MB). No new package.</constraint>
+    <constraint source="ADR-015">Scope: logs. Ids, counts, codes, durations; never row values or search terms.</constraint>
+    <constraint source="ADR-038">Scope: tests. Fake entity service and staging; route tests at the module boundary; no live Dataverse (live verify is 065).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-16, FR-18, NFR-09)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§7.4, §8.4)</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/research-dataverse-bulk-load-2026-12.md (§10)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the in-scope jobs: in scope when it repairs a column, share or junction row on a 012 table (or a row derived from one). Record the list and exclusions in task notes; check `gh pr list` for open PRs on those files.</step>
+    <step order="2">Write `IBatchReconcileCheck` and each job's `CheckBatchAsync`; write `BatchReconcileCheckTests` (stale migrated row counted, clean row not, zero writes, scheduled path unchanged).</step>
+    <step order="3">Write the handler, route, `OperateBatch` capability and option, DI registrations, and the contract and auth tests.</step>
+    <step order="4">Write the verify checks, `SearchLagProbe` and `VerifyStage` with stage tests, including the corrupted-row case.</step>
+    <step order="5">Run the BFF build, reconcile-job tests, job tests, ArchTests and the publish-size measurement.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="7">Record the in-scope list, codes, operator order (load → reconcile-check → verify) and size delta in `projects/spaarke-data-onboarding-r1/notes/061-verify.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>A planner cannot run without writing, claiming or cascading: STOP and escalate to its owning project; do not copy the planner.</trigger>
+    <trigger>An owning project has an open PR on a reconcile job file: STOP and coordinate.</trigger>
+    <trigger>The owner wants a search-lag timeout to fail the batch, or a "ready for users" status: STOP and confirm (it changes 011's choices).</trigger>
+    <trigger>063's job-side sender does not exist: STOP rather than sending `ImportBatchLoaded` another way.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows 5 (reconcile jobs as consumers) and 12 (extend the Job Contract). CAPABILITY-INDEX rows 6 (queue), 7 (schedule and reconcile), 9 (endpoint filter). Existing report-only modes are reused, not copied.</existing>
+    <extension>Yes for reconcile logic: each job gains a scoped check-only entry over its own planner. New: one interface, one handler and one route, because nothing runs those planners for one batch; and the verify stage, because no stage checks a loaded batch.</extension>
+    <cost-of-doing-nothing>FR-16 fails: a corrupted or unstamped batch reaches Verified, the docket build starts on bad data, and reconcile jobs later repair migrated rows silently.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build, tests, publish-size measurement</tool>
+    <tool name="gh">Open PRs on the job files</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Onboarding/Verify/</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Verify/</output>
+    <output type="test">the test files listed above</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/061-verify.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">FR-16: one corrupted row (a field differs from lineage) fails verify with `ONBOARDING_VERIFY_READBACK_MISMATCH` and the batch is Failed; without the corruption it is Verified.</criterion>
+    <criterion testable="true">A missing or extra row, or a control-total difference, fails with `ONBOARDING_VERIFY_COUNT_MISMATCH`.</criterion>
+    <criterion testable="true">Per in-scope job, `CheckBatchAsync` counts a stale migrated row as would-correct, ignores other batches' rows, and makes zero write calls; existing job tests pass unchanged.</criterion>
+    <criterion testable="true">Would-correct &gt; 0 gives Failed with `ONBOARDING_VERIFY_RECONCILE_CORRECTION`; a scan error gives Failed with `ONBOARDING_VERIFY_RECONCILE_ERROR`, never a clean result.</criterion>
+    <criterion testable="true">Verify without a clean reconcile-check newer than Loaded fails with `ONBOARDING_VERIFY_RECONCILE_MISSING`.</criterion>
+    <criterion testable="true">On pass, Verified is persisted before one `ImportBatchLoaded`; a re-run on a Verified batch makes no transition and re-sends the same key.</criterion>
+    <criterion testable="true">Search lag and `searchReadyAt` are in `sprk_runmetrics`; a timeout records `searchReady=false` and the batch is still Verified.</criterion>
+    <criterion testable="true">Negative (route): no token → 401; non-member → 403 `ONBOARDING_CAPABILITY_REQUIRED`; not Loaded → 409; unknown id → 404; nothing queued in these cases. A repeated message for the same key runs the checks once.</criterion>
+    <criterion testable="true">ArchTests green; the PR states placement and size delta.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (the corrupted-row test is the proof). FetchXML aggregates stop at 50,000 rows: count by paged ids. M-ON-9 is 066's.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

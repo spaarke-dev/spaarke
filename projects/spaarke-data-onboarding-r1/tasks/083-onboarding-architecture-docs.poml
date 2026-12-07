@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="083" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Onboarding architecture and data-model docs</title>
+    <phase>6 Sources and operators</phase>
+    <gate>startable after 066</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation only, describing what was built; no code or tests.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Writing from the code and the task notes with the docs-architecture and docs-data-model skills; no design decisions.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>L</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>066</deps>
+    <tags>dataverse, backend</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Write `docs/architecture/SPAARKE-DATA-ONBOARDING-ARCHITECTURE.md` with the docs-architecture skill conventions, update the onboarding data-model docs to match the code, and add a pointer from `docs/INDEX.md`. Code wins: describe what was built, not the design.</prompt>
+  <role>SPAARKE platform developer and technical writer. Follow ADRs strictly.</role>
+  <goal>The architecture doc explains the onboarding pipeline as built (job host and stages, registries, staging stores, mapping and crosswalk, gates, batch state machine, lineage and corrections, verify, release and rollback, signals, retention), each section citing the code paths; the data-model docs match the deployed schema; `docs/INDEX.md` and `docs/data-model/INDEX.md` point to them.</goal>
+
+  <context>
+    <background>Root CLAUDE.md §2 (code wins; docs lag) and §17 ("Find anything else": `docs/INDEX.md`). Sources: the code under `src/server/services/Sprk.Onboarding.Job/`, `src/server/shared/Spaarke.Dataverse/Bulk/`, `Invariants/`, `Onboarding/`, the BFF `Api/Admin/OnboardingAdminEndpoints.cs` and `Services/Onboarding/`, `src/server/shared/Contracts/ImportBatchSignalContract.cs` and `DocketCrosswalkSnapshot.cs`, the Bicep modules (`onboarding-job.bicep`, `onboarding-staging-storage.bicep`, `onboarding-sql-repository.bicep`, `stamp-blob-lifecycle.bicep`); the measured numbers in `notes/volume-test.md` (066); task notes for decisions. Data-model docs written by earlier tasks: `sprk_importbatch.md`, `sprk_processingjob.md`, `onboarding-landing-contract.md`, `onboarding-canonical-import-format.md` (generated; do not hand-edit), `sprk_externalidentifier.md`, `schema-additions-alternate-keys.md`, `sprk_event-related-tables.md`. Related architecture docs that may need a cross-link: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md` (invariant registry, migration guard), `jobs-architecture.md`.</background>
+    <relevant-files>
+      <file role="new">docs/architecture/SPAARKE-DATA-ONBOARDING-ARCHITECTURE.md</file>
+      <file role="modify">docs/data-model/sprk_importbatch.md, sprk_processingjob.md, onboarding-landing-contract.md (match the code)</file>
+      <file role="modify">docs/data-model/INDEX.md</file>
+      <file role="modify">docs/INDEX.md (one row)</file>
+      <file role="modify">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md and docs/architecture/jobs-architecture.md (cross-link only, if not already present)</file>
+      <file role="canonical-reference">.claude/skills/docs-architecture/SKILL.md</file>
+      <file role="canonical-reference">.claude/skills/docs-data-model/SKILL.md</file>
+      <file role="canonical-reference">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md (style and depth)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="066" status="pending">Measured numbers and the final flow.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="CLAUDE.md §2">Scope: every statement in the docs. It matches the code on the branch; where the design differs, the doc follows the code and the difference is noted in task notes, not in the doc as intent.</constraint>
+    <constraint source="project">Scope: numbers. Throughput and timing figures are quoted from `notes/volume-test.md` with the environment they were measured on; no projected figure presented as measured.</constraint>
+    <constraint source="ADR-015">Scope: examples. Synthetic ids and values only.</constraint>
+    <constraint source="project">Scope: edits to other docs. Cross-links and factual corrections about onboarding only; no rewrite of unrelated sections. `onboarding-canonical-import-format.md` is generated and not hand-edited.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/docs-architecture/SKILL.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md (tag mapping; no deploy in this task)</file>
+      <file>.claude/skills/docs-data-model/SKILL.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/volume-test.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">List the built components from the code (Glob the paths in the background); note every place where the design and the code differ.</step>
+    <step order="2">Write the architecture doc with the docs-architecture skill: purpose, components with code paths, data flow per stage, gates and who may pass them, state machine, signals contract, staging and retention, measured capacity, extension points (descriptors, templates), known limits, and links to the runbook and data-model docs.</step>
+    <step order="3">Update the data-model docs with the docs-data-model skill so columns, choices and keys match the schema scripts.</step>
+    <step order="4">Add the `docs/INDEX.md` row, the data-model index entries and the cross-links.</step>
+    <step order="5">Check every code path cited exists (Glob) and every link resolves.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="7">Record the design-versus-code differences found in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The code contradicts a decision recorded in the spec in a way users would notice (a gate missing, a state transition different): STOP and report it as a defect rather than documenting it as intended.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md: no row for documentation; CAPABILITY-INDEX: no row applies. Nearest docs: `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md` (write path and invariants), `docs/architecture/jobs-architecture.md` (BFF jobs) and the 080 runbook (operator steps); none describes the import pipeline.</existing>
+    <extension>Considered sections in the write-path and jobs docs; rejected because the pipeline spans a separate job host, staging stores, gates and signals, which would scatter one subsystem over two unrelated docs. Those docs get cross-links instead.</extension>
+    <cost-of-doing-nothing>Domain projects (IP module, eBilling) adding descriptors and templates, and the rules engine consuming the signals, have only the design and spec, which the code has already diverged from (root CLAUDE.md §2), so extensions are built against the wrong contract.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="git">Read-only: confirm the branch state the docs describe</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/architecture/SPAARKE-DATA-ONBOARDING-ARCHITECTURE.md</output>
+    <output type="docs">docs/data-model/ (updated onboarding docs and INDEX.md)</output>
+    <output type="docs">docs/INDEX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The architecture doc covers every section in step 2 and every code path it cites exists on the branch.</criterion>
+    <criterion testable="true">Each onboarding data-model doc lists the same columns, choice values and keys as the schema scripts (checked column by column).</criterion>
+    <criterion testable="true">`docs/INDEX.md` and `docs/data-model/INDEX.md` link to the new and updated docs; all links resolve.</criterion>
+    <criterion testable="true">Negative: no figure appears without its source in `volume-test.md`; no real customer data in examples; the generated canonical-format doc is unchanged by hand.</criterion>
+    <criterion testable="true">Authorization is documented as built: which team each route requires and that refusals are a uniform 403 `ONBOARDING_CAPABILITY_REQUIRED`.</criterion>
+  </acceptance-criteria>
+
+  <notes>MINIMAL rigor, docs only. The runbook is task 080's; this doc links to it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

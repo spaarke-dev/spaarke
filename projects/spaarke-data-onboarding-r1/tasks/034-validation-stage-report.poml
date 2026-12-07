@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="034" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Validation stage and report</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (stage 3–4 runner, seven check kinds, report writer) in the job; depends on 3 tasks (015, 019, 033); the report is the approval gate's evidence.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A complex multi-file change with a complete spec (FR-09, design §6.3, the seams from 030/033 and the registry from 015); depth is high, ambiguity low, so sonnet at xhigh per the effort rubric.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>015, 019, 033</deps>
+    <tags>backend, worker, unit-test, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build stages 3–4 of the job (spec FR-09, design §6.3): map the staged rows with the pinned mapping version, then run the schema, code-list, referential, invariant, dedupe (within the source and against Dataverse), plausibility and volume checks, and write the validation report (summary plus row-level CSV) to staging with its hash. Rejected rows never reach Dataverse and these stages make zero Dataverse writes to migrated tables (FR-01).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 streaming pipelines, set-based Dataverse reads, data-quality rules and deterministic report hashing.</role>
+  <goal>`Stages/Map/MapStage.cs` and `Stages/Validate/` (stage runner, one `IValidationCheck` per check kind, `ValidationReportWriter`) exist. A run produces in staging: mapped rows, `report/summary.json`, `report/rows.csv` and the SHA-256 report hash, and returns the per-table counts the batch needs. Unit tests prove each planted defect class lands under its check.</goal>
+
+  <context>
+    <background>FR-09: the report holds counts in and out per table, each rejected and warned row with its reason, unmapped values, dedupe decisions and control totals; it is stored as a `sprk_storedfile` on the batch with a row-level CSV in staging. Acceptance: each planted defect in the synthetic data set appears under the expected check (live run in task 039). Design §6.3 gives each check's outcome (reject, list, merge or flag, warning, reconciliation table). Invariants are the same code the single-record path runs, from task 015's registry in `Spaarke.Dataverse` (FR-15); never copied. FR-01 scope as this project reads it: "zero Dataverse writes" means no create, update, upsert or delete on any migrated (descriptor) table; the control records are the batch's own bookkeeping, written through the batch model of task 036. Task 011's writer split: the job writes `sprk_batchkind`, `sprk_tablecounts`, `sprk_runmetrics`, `sprk_mappingversion`, `sprk_reporthash` and its own stage statuses (Staged, Validated, Failed) on `sprk_importbatch`, plus its `sprk_processingjob` stage rows; the BFF writes approval, sign-off and the approve/release/rollback statuses, and is the only writer of the report's `sprk_storedfile` row (task 036). Reuse-scan row 10 points at `IdentityNormalizationService`: in code it resolves a `systemuserid` to a Redis-cached `PersonIdentity` (BFF, `ITenantCache`) and contains no string normaliser, so there is nothing to move to shared code; identifier normalisation is 032's `normalise_identifier`, and name normalisation for dedupe is new here. The crosswalk coverage gate (task 054) adds one more `IValidationCheck` to this stage.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Map/MapStage.cs (raw rows → mapped rows per pinned mapping version; per-field rule and source columns kept for lineage, task 038)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Validate/ValidateStage.cs (runs every registered `IValidationCheck`; partitions rows into accepted, warned, rejected)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Validate/Checks/ SchemaCheck.cs, ReferentialCheck.cs, InvariantCheck.cs, DedupeCheck.cs, PlausibilityCheck.cs, VolumeCheck.cs (code-list check is 033's `UnmappedCodeValuesCheck`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Validate/Dedupe/DedupeKeyBuilder.cs (pure: case-fold, Unicode normalisation, whitespace collapse, punctuation strip; keys and survivorship come from the mapping's quality rules)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Stages/Validate/ValidationReportWriter.cs (summary JSON with sorted keys, row-level CSV, SHA-256 of the canonical summary bytes)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (task 017: one `AddOnboardingValidation()` call registering the checks and the `map` and `validate` stages as `IOnboardingStage`)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/ (one test class per check, report writer, the stage over a fake staging store and a fake entity service)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Invariants/ (task 015: the registry and `IRecordInvariant&lt;TRow&gt;`)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/CodeLists/UnmappedCodeValuesCheck.cs (task 033: the `IValidationCheck` shape to copy)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/RateCardImportService.cs (validate-then-chunk import: collect every error, write nothing when any blocks)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Membership/IdentityNormalizationService.cs (read to confirm the finding above; not reused)</file>
+      <file role="canonical-reference">docs/data-model/sprk_storedfile.md (parents, purposes and the BFF-only writer rule)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="015" status="pending">Invariant registry in `Spaarke.Dataverse` with the generic tables' extracted checks and the reconcile-only list.</dependency>
+      <dependency task="019" status="pending">`IStagingStore`.</dependency>
+      <dependency task="033" status="pending">Code lists, the unmapped-value check and the load plan.</dependency>
+      <dependency task="036" status="pending">Batch model the stage runner calls to move the batch to Validated with counts and report hash (parallel; if absent, return the values and leave the transition to 036).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: stages 3–4. No create, update, upsert, delete or associate call on any descriptor table (FR-01); Dataverse access is reads only: column metadata, parents for the referential check, dedupe candidates. Proven by a fake entity service that fails the test on any write to a descriptor table.</constraint>
+    <constraint source="ADR-002">Scope: `InvariantCheck`. Calls task 015's registry for each row's table; no invariant is reimplemented in the job, and none is skipped by a flag. A table's reconcile-only invariants are listed in the report summary as "checked at verify" (FR-15).</constraint>
+    <constraint source="project">Scope: Dataverse reads. Set-based: one query per check, table and chunk (an `in` filter on key or match columns), never one per row; chunk size from options.</constraint>
+    <constraint source="project">Scope: `DedupeCheck`. Within the source: rows with equal dedupe keys are merged by the mapping's survivorship rule or flagged for a human, each decision listed. Against Dataverse: an existing row matched by the same source key is an update, not a duplicate; an existing row matched by dedupe key with no source key is matched (update or skip per rule) or flagged. No AI matching (design §6.3, ADR-015).</constraint>
+    <constraint source="project">Scope: the report. `summary.json` holds the five FR-09 sections, one section per `IValidationCheck` keyed by its section name, the stage 2 profile sections copied from `profile/summary.json` under `profile.{section}` (task 031's `IProfileContributor` output, so 051's crosswalk profile appears without code here), the mapping version and the reconcile-only list; `rows.csv` holds every rejected and warned row (table, source key, check, reason). The report hash is the SHA-256 of the canonical `summary.json` bytes, so the same inputs always give the same hash. A blocking result (any rejected row in a table marked all-or-nothing, an unmapped value under `unmapped: reject`) means the batch must not reach Validated.</constraint>
+    <constraint source="ADR-015">Scope: logs and telemetry. Ids, counts, check names and reason codes only; row values appear only in the report files in staging (NFR-07).</constraint>
+    <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; no BFF service is called.</constraint>
+    <constraint source="ADR-038">Scope: tests added by this task. Synthetic rows only; fakes for staging and the entity service.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-01, FR-07, FR-09, FR-15)</file>
+      <file>projects/spaarke-data-onboarding-r1/design.md (§5.1, §6.3, §7.3)</file>
+    </files>
+    <patterns>
+      <pattern name="Validate-then-chunk import" location="src/server/api/Sprk.Bff.Api/Services/Finance/RateCardImportService.cs">Collect every error with its location; nothing written while any blocking error remains.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 015's registry, 033's check and plan, `IStagingStore`, and `IdentityNormalizationService.cs` (confirm it holds no reusable normaliser; if it does, use or move it and record that).</step>
+    <step order="2">Write `MapStage` (pinned version from the batch; per-row field provenance kept beside the mapped row for task 038).</step>
+    <step order="3">Write the six checks, `DedupeKeyBuilder` and `ValidateStage`; register them.</step>
+    <step order="4">Write `ValidationReportWriter` and the report hash.</step>
+    <step order="5">Write the tests named in the acceptance criteria, using a synthetic data set with one planted defect per check.</step>
+    <step order="6">Run `dotnet build` and `dotnet test tests/unit/Sprk.Onboarding.Job.Tests` and `tests/Spaarke.ArchTests`.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the report layout and the FR-01 scope reading in `projects/spaarke-data-onboarding-r1/notes/` for tasks 036–039.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If anything in this task would create or update a `sprk_storedfile` row from the job, STOP: the table is BFF-written only (`docs/data-model/sprk_storedfile.md`); task 036's approve path attaches the report (purpose 100000004, parent `sprk_storedfile.sprk_importbatch`, both added by task 011) after checking its hash.</trigger>
+    <trigger>If the owner or task 036 reads FR-01's "zero Dataverse writes" as excluding the batch's own status, count and report rows too, STOP and escalate (it would leave no way to record Validated).</trigger>
+    <trigger>If task 015's registry cannot evaluate an invariant without request context the job does not have, STOP and escalate; do not stub the invariant to pass.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 10 (validation report, data quality, dedupe): verdict "Extend `IdentityNormalizationService` … the report and survivorship rules are new"; in code that service is a systemuser identity resolver with no string normaliser (finding recorded above). Other candidates from row 10: `ContentDedupDetector.cs:38`, `DuplicateDetailGate.cs:24`, both domain-specific. CAPABILITY-INDEX row 4 (write-path invariants) is consumed through task 015, not copied.</existing>
+    <extension>No: the dedupe candidates are per-feature BFF types (documents, invoices) and the job cannot reference `Sprk.Bff.Api`; the checks plug into 030's `IValidationCheck` seam instead of adding a new one.</extension>
+    <cost-of-doing-nothing>FR-09 and FR-03 fail: there is no evidence for the customer to approve and no report hash to pin, so bad rows reach Dataverse and fail inside the bulk load or, worse, load wrong; duplicates against existing contacts and organisations are created.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Map/MapStage.cs</output>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Stages/Validate/</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given one planted defect per check (missing required field, over-length text, invalid choice value, unmapped code with `unmapped: reject`, orphan child, invariant violation from 015's registry, in-source duplicate contact, duplicate against an existing Dataverse organisation, filing date after grant-style date-order break, a table count below the profile), each appears in the report under its own check with the row's table, source key and reason (FR-09).</criterion>
+    <criterion testable="true">Rejected rows are absent from the accepted set handed to the load stage; warned rows are present and listed.</criterion>
+    <criterion testable="true">An existing Dataverse row with the same source key is classified as an update, not reported as a duplicate.</criterion>
+    <criterion testable="true">The fake entity service records zero writes to any descriptor table across all tests, and Dataverse reads per check are one per table per chunk, not per row (FR-01).</criterion>
+    <criterion testable="true">Running the stage twice on the same staged rows and mapping version produces byte-identical `summary.json` and the same report hash; changing one mapped value changes the hash.</criterion>
+    <criterion testable="true">Negative: a blocking result marks the run "cannot reach Validated" and names the blocking checks; a run with only warnings does not.</criterion>
+    <criterion testable="true">No log or telemetry line in the tests contains a row value (NFR-07).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof requested here; the gate that uses the report hash is proven in 036 and 037. Stage timing against NFR-03 (validation ≤ 1 h for Mid) is measured in 039/066, not in unit tests.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

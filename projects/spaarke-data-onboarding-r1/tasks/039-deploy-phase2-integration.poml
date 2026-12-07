@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="039" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Deploy Phase 2 to DEV and integration tests</title>
+    <phase>2 Mapping, validation and lineage</phase>
+    <gate>owner OK per live change</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and live integration verification (phase 2, tagged deploy and integration-test); no new product code is written.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment and test execution with named skills (azure-deploy, bff-deploy via the uac-r2 gate) and a fixed procedure; no design judgment beyond the escalation triggers.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live, ordered procedure on the shared DEV environment (deploys, loads and cleanup); each live step waits for the owner's OK.</parallel-reason>
+    <deps>002, 022, 031, 035, 038</deps>
+    <tags>deploy, azure, dataverse, worker, integration-test</tags>
+    <estimated-effort>1-2 days elapsed (owner OK windows and Mid run time)</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the Phase 2 job changes and the onboarding admin endpoints to DEV, then run a Small and then a Mid synthetic generic batch from extract to Loaded. Prove four things: zero writes to migrated tables in stages 1–4 (FR-01); every planted defect reported (FR-09); unapproved and edited-after-approval loads refused (FR-03); a one-value correction (FR-27). Then clean up the test batches. Every live step needs the owner's OK first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with Azure Container Apps Jobs, the Spaarke stamp Bicep, Dataverse Web API queries from PowerShell, and App Insights KQL.</role>
+  <goal>`projects/spaarke-data-onboarding-r1/notes/phase2-dev-integration.md` records, for the Small and the Mid batch, the deployed versions, each owner OK, and the evidence for the four proofs (queries, counts, refusal codes, report excerpts by check and source key, never row values). It also records the cleanup, with the before and after counts showing the test batches are gone.</goal>
+
+  <context>
+    <background>Phase 2 acceptance (plan §7): each planted defect is reported; a one-value change corrects exactly the affected rows. Spec FR-01 (stages 1–4 write nothing to migrated tables; this project reads the batch's own control rows as allowed, see task 034), FR-03, FR-09, FR-27, FR-08 (no unresolved lookups) and FR-12 (a canonical-format export loads with an empty mapping beyond the identity rules). Synthetic data comes from task 002's source-shaped generator in `C:\code_files\SPAARKE-DATA-CLI` (Small, then Mid; planted defects listed in its known-answer file). Platform from Phase 1 is on DEV (task 022). Environment rules (project CLAUDE.md §5): DEV Dataverse `spaarkedev1`; BFF DEV deploys go through the unified-access-control-r2 gate session, never directly (memory `feedback_bff-deployment-safety`); synthetic data only; delete obsolete test artefacts afterwards (owner rule 2026-12-06). Rollback tooling (task 062) is not built yet, so cleanup here is a scripted delete of rows carrying the test batches' `sprk_importbatch`, which is permanent and needs the owner's explicit OK.</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/azure-deploy/SKILL.md (job image and Bicep deploy to the dev stamp)</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md (what the uac-r2 gate session runs; do not run it here)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/ (task 018's onboarding job module; `customer.bicep` opt-in flag)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Stages/StageDispatcher.cs (task 017: `--stage {name} --batch {id}`; stages extract, profile, map, validate, load, correct, explain)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI (task 002 generator and its known-answer list; read-only here)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/ (task 022 deploy record: stamp names, identities, staging container)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Synthetic generator with planted defects and a known-answer list.</dependency>
+      <dependency task="022" status="pending">Phase 1 on DEV: schema, identity, job, staging.</dependency>
+      <dependency task="031" status="pending">Adapters, extract, profile, canonical format.</dependency>
+      <dependency task="035" status="pending">Users and ownership.</dependency>
+      <dependency task="038" status="pending">Lineage and Correction batches (implies 032–037).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every live change in this task (job image or Bicep deploy, BFF deploy request, each batch run, each approval, each correction, each cleanup delete). Ask the owner in chat, naming the change and environment, and wait for a clear yes before each one; record the OK in the notes file.</constraint>
+    <constraint source="project">Scope: the BFF deploy. Send the deploy request (commit, change summary, the Placement Justification and publish-size delta from task 036) to the unified-access-control-r2 gate session; never run `bff-deploy` or `az webapp deploy` from this task.</constraint>
+    <constraint source="ADR-015">Scope: all data used and recorded. Synthetic data from task 002 only; the notes file holds counts, codes, keys and check names, never row values (NFR-07).</constraint>
+    <constraint source="ADR-028">Scope: the job's runs. They use the job's managed identity and the migration application user from task 021; no secret, no personal account, no bypass privilege.</constraint>
+    <constraint source="project">Scope: cleanup. Only rows whose `sprk_importbatch` is one of this task's test batches, plus those batches' rows, stage runs, stored files and staging prefixes. Count before deleting; delete children before parents; re-count to zero; confirm the recycle bin holds none. Decision Record rows are not deleted without a separate owner decision (they are the append-only record).</constraint>
+    <constraint source="azure-deployment">Scope: the job deploy. Follows `.claude/constraints/azure-deployment.md` and the azure-deploy skill; the opt-in flag is set for the dev stamp only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md (deploy-tag mapping; no PCF in this task)</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md (§5 environment and live actions)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-01, FR-03, FR-08, FR-09, FR-12, FR-27)</file>
+    </files>
+    <patterns>
+      <pattern name="App Insights queries from this machine" location="docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md">Run `az monitor app-insights query` from PowerShell with single-quoted KQL and an explicit `--offset` (Git Bash breaks on pipes; the default window is 1 h).</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm all dependencies are done and merged, and the build and job CI are green. Read task 022's deploy notes for stamp, job and staging names.</step>
+    <step order="2">Owner OK: deploy the job image and the onboarding job Bicep to the dev stamp (azure-deploy skill). Record versions.</step>
+    <step order="3">Owner OK: send the BFF deploy request for task 036's endpoints to the uac-r2 gate session; wait for its confirmation that DEV runs that commit.</step>
+    <step order="4">Generate the Small synthetic generic data set (task 002) in the canonical format and in one other source format; record its known-answer list location.</step>
+    <step order="5">Owner OK: run extract, profile, map and validate for the Small batch. Prove FR-01: for each descriptor table, count rows with `modifiedon` in the stage 1–4 window and `modifiedby` or `createdby` equal to the migration application user (expect 0), and query App Insights for the job's Dataverse write calls in that window outside `sprk_importbatch`, `sprk_processingjob` (expect 0). Prove FR-09: every planted defect in the known-answer list appears in the report under its expected check and source key.</step>
+    <step order="6">Prove FR-03 refusals: start `load` on the Validated (unapproved) batch and record `ONBOARDING_BATCH_NOT_APPROVED`; owner OK, approve through the endpoint as a member of the approver team; save a changed mapping version; start `load` and record `ONBOARDING_MAPPING_CHANGED`; restore the approved version and confirm zero migrated rows exist so far.</step>
+    <step order="7">Owner OK: re-validate if needed, approve, and load the Small batch to Loaded. Confirm every accepted row exists with `sprk_importbatch` set, no lookup is unresolved (FR-08), and the canonical-format export loaded with only identity rules (FR-12).</step>
+    <step order="8">Owner OK: change one code-list value, run `correct`, have a test user edit one affected field in Dataverse first, approve and load the Correction batch. Confirm exactly the affected rows changed, the user-edited field is listed as a conflict and unchanged, and `explain` returns the new rule for one corrected value (FR-27).</step>
+    <step order="9">Owner OK (capacity confirmed for `spaarkedev1`): repeat steps 5 and 7 for the Mid batch; record stage durations, rows per second and 429 counts (NFR-03, NFR-09) as observations, not pass/fail.</step>
+    <step order="10">Owner OK for the permanent delete: clean up per the cleanup constraint; record before and after counts per table and the recycle-bin check.</step>
+    <step order="11">Write `notes/phase2-dev-integration.md`; file every defect found through `/project-defer-issue-tracking` (notes and a GitHub issue) unless fixed in scope.</step>
+    <step order="12">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="13">Record deviations from this procedure in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before every live change named in the constraints, STOP and ask the owner; do not proceed on an earlier OK for a different change.</trigger>
+    <trigger>If any stage 1–4 write to a migrated table is found, a planted defect is missing from the report, or a refused load wrote any row, STOP, keep the evidence, and escalate: these are gate failures, not flakes to re-run.</trigger>
+    <trigger>If `spaarkedev1` lacks storage or API capacity for the Mid batch, STOP and ask whether to run Mid on the customer-sized environment (task 004, D-ON-09) instead.</trigger>
+    <trigger>If cleanup would delete any row not carrying a test batch id, or the owner wants Decision Record rows removed, STOP and confirm the exact scope first.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="az">Container Apps job start and logs; App Insights queries (from PowerShell)</tool>
+    <tool name="pwsh">Dataverse Web API counts and the cleanup delete</tool>
+    <tool name="node">The SPAARKE-DATA-CLI generator</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/phase2-dev-integration.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Small and Mid batches each reach Loaded on DEV, with the deployed job and BFF versions recorded.</criterion>
+    <criterion testable="true">FR-01: for both batches, the stage 1–4 write evidence shows 0 creates, updates or deletes on every descriptor table.</criterion>
+    <criterion testable="true">FR-09: every planted defect in task 002's known-answer list appears in the report under its expected check; a missing one fails this task.</criterion>
+    <criterion testable="true">FR-03: a load on an unapproved batch and a load after a mapping edit following approval are both refused with their codes, and zero migrated rows exist after the refusals.</criterion>
+    <criterion testable="true">FR-27: the one-value correction changes exactly the affected rows; the user-edited field is reported as a conflict and keeps the user's value.</criterion>
+    <criterion testable="true">FR-08 and FR-12: no migrated row has an unresolved lookup; the canonical-format export loads with only identity rules.</criterion>
+    <criterion testable="true">Cleanup: after the delete, zero rows carry any test batch's `sprk_importbatch`, the recycle bin holds none of them, and their staging prefixes are gone; anything kept is listed with the owner's reason.</criterion>
+    <criterion testable="true">Every live change has a recorded owner OK; no BFF deploy was run from this task; no row value appears in the notes file.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proofs for the gates were done in tasks 036 and 037; this task proves them live. Throughput figures from the Mid run feed task 066 but are not acceptance criteria here. If the DEV deploy reveals a defect in an earlier task, fix it in that task's code under this task's PR only when it is small and in scope; otherwise file it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

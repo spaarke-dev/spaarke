@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Migration identity, application user and role scripts</title>
+    <phase>1 Platform foundation</phase>
+    <gate>startable after 012</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include auth: it creates a Dataverse application user for a managed identity and a security role. An over-broad privilege (bypass, global delete) is a security defect.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security/auth-sensitive (tag auth): least-privilege role design over the R1 tables, with ownership interplay with unified-access-control-r2 and ADR-028 identity rules.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 012</deps>
+    <tags>auth, dataverse, deploy, infrastructure, unit-test</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write idempotent scripts that create and remove the Dataverse application user for the onboarding job's managed identity, and a least-privilege "Spaarke Onboarding Migration" security role. The role covers the R1 tables, plus `prvOverrideCreatedOnCreatedBy` only where descriptors need it, and has NO bypass privilege (FR-29). Write and test the scripts in this task. Each live run on DEV happens in task 022, with the owner's OK.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse security (application users for managed identities, security roles, privilege depths, `AddPrivilegesRole`), the Dataverse Web API from PowerShell 7 and Pester. Follow ADRs strictly.</role>
+  <goal>`scripts/onboarding/Deploy-OnboardingMigrationRole.ps1` and `scripts/onboarding/Set-OnboardingMigrationUser.ps1` exist. Both are dry-run by default, with `-Apply`, `-Verify` and (user script) `-Remove`. A pure privilege-plan builder is unit-tested with Pester. `notes/migration-role-privileges.md` lists every privilege and depth with its reason. Nothing is applied in this task.</goal>
+
+  <context>
+    <background>Spec FR-29 (a dedicated migration application user; role limited to the migrated tables, plus `prvOverrideCreatedOnCreatedBy` only where descriptors need it, and no bypass privilege; the role is removed after the customer's final batch is Released; assignment and removal are scripted), NFR-08 (least-privilege, time-boxed role). Design §9.4: isolation from the BFF's throttling budget; `prvBypassCustomBusinessLogic` not by default; a second identity only if Phase 0 shows the need. D-ON-12 (created-on/created-by override) is still open, so the override is a switch that is off by default. The R1 tables come from task 012's script; `sprk_importbatch` comes from 011. The identity is the user-assigned identity from task 018 (`onboardingJobIdentityClientId` output). An application user for a managed identity is keyed by the identity's client (application) id. Ownership of migrated rows is mapped per FR-10 (task 035); owner and secure-record rules belong to unified-access-control-r2.</background>
+    <relevant-files>
+      <file role="new">scripts/onboarding/Deploy-OnboardingMigrationRole.ps1</file>
+      <file role="new">scripts/onboarding/Set-OnboardingMigrationUser.ps1</file>
+      <file role="new">scripts/onboarding/OnboardingMigrationRole.psm1 (pure plan builder: tables to privileges and depths)</file>
+      <file role="new">tests/scripts/OnboardingMigrationRole.Tests.ps1</file>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md</file>
+      <file role="canonical-reference">scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 (fixed role id, read-compare-write, `AddPrivilegesRole`, -WhatIf / -Verify, per-business-unit read-back)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs and DataverseWebApiAppUserVerifier.cs (create and verify an application user over the Web API)</file>
+      <file role="canonical-reference">scripts/debug/check-app-user-roles.ps1, scripts/debug/list-app-users.ps1 (read-back queries)</file>
+      <file role="canonical-reference">tests/scripts/Deploy-EbillingDecisionNoteColumns.Tests.ps1 (Pester for a deploy script)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`sprk_importbatch` and the `sprk_processingjob` additions (the job writes stage runs).</dependency>
+      <dependency task="012" status="pending">The closed list of R1 tables with landing columns.</dependency>
+      <dependency task="018" status="pending">Soft: the identity's client id comes from the stamp deployment output. The script takes it as a parameter.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">Scope: the role. It never includes `prvBypassCustomBusinessLogic`, `prvBypassCustomPlugins` or any other bypass privilege, and no System Administrator or System Customizer role is assigned to the user. The plan builder refuses a plan that contains one (fail closed); the Pester test proves it.</constraint>
+    <constraint source="project">Scope: privileges. Create, Read, Write, Append and AppendTo on each R1 table, `sprk_importbatch` and `sprk_processingjob`. Assign only on tables whose rows the loader creates for a mapped owner (FR-10). Read only on the reference and identity tables the loader binds to (systemuser, team, businessunit, and the reference-data tables in 012's list). No Delete, no Share, and no privilege on any table outside these lists. `prvOverrideCreatedOnCreatedBy` is added only with `-IncludeCreatedOnOverride`, which requires `-Reason` and is recorded in the notes. Each privilege's depth and reason is in `notes/migration-role-privileges.md`.</constraint>
+    <constraint source="project">Scope: `Set-OnboardingMigrationUser.ps1`. Parameters: environment URL, the identity's client id, the business unit, and `-Apply`, `-Verify` or `-Remove`. `-Apply` creates or reactivates the application user and assigns only the migration role. `-Remove` removes the role from the user and disables it, and its output says what was removed. Every mode reads back its result. A dry run (no switch) writes nothing and prints the plan.</constraint>
+    <constraint source="project">Scope: live use. No live run in this task, on any environment. Applying in DEV is task 022, each run with the owner's explicit OK. Any other environment needs a separate owner OK and the `-Environment` value named in the command (the ebilling script's guard).</constraint>
+    <constraint source="provisioning.md">Scope: credentials. The scripts use the operator's own `az` token for the Dataverse Web API. They create, read and store no client secret, certificate or Key Vault secret. Read the "KV credential lifecycle" section before writing; it must not be touched.</constraint>
+    <constraint source="ADR-038">Scope: tests. Pester tests for the pure plan builder and for argument and guard handling (no network). Live behaviour is verified by `-Verify` in task 022.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/auth/service-principal.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/auth/oauth-scopes.md</file>
+      <file>.claude/patterns/auth/uac-access-control.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+      <file>docs/guides/auth-deployment-setup.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+    </files>
+    <patterns>
+      <pattern name="Idempotent role script" location="scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1">Read, compare, write; fixed role id; -WhatIf and -Verify; reads back the root role and its per-business-unit copies.</pattern>
+      <pattern name="Application user over the Web API" location="src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs">Creates a systemuser with `applicationid` and the business unit, then verifies.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 011 and 012 scripts for the table list. Write `OnboardingMigrationRole.psm1` (plan builder plus the bypass refusal) and its Pester tests.</step>
+    <step order="2">Write `Deploy-OnboardingMigrationRole.ps1` by copying the ebilling role script's structure, with a fixed role id.</step>
+    <step order="3">Write `Set-OnboardingMigrationUser.ps1` with dry run, -Apply, -Verify and -Remove.</step>
+    <step order="4">Write `notes/migration-role-privileges.md`. Send the business unit and owner questions to unified-access-control-r2 and record the answer.</step>
+    <step order="5">Run the Pester tests and a dry run against DEV (read-only) to print the plan; save the output to notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the loader needs any privilege outside the lists in the constraints (for example Delete for rollback, or Share for secure records), STOP and escalate to the owner with the reason. Do not add it. Rollback's identity is task 062's decision.</trigger>
+    <trigger>If unified-access-control-r2 requires a different business unit or owner model for migrated rows, STOP and record their requirement before writing the user script's default.</trigger>
+    <trigger>If a dry run shows the identity already has an application user with other roles, STOP and report it; never remove roles the script did not add.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md: no row for identities (the scan covered capabilities, not identities). Closest existing: `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1` (role script) and `DataverseWebApiAppUserCreator.cs` (L2 provisioning handler H10, which creates the BFF's application user, not a migration user). CAPABILITY-INDEX: no row (searched rows 1–60 for "application user", "role", "identity").</existing>
+    <extension>No: H10 provisions the stamp's BFF application user with its fixed role set inside the control plane, and FR-29 requires a separate identity with a different, time-boxed role. The ebilling script's structure is copied, not its role.</extension>
+    <cost-of-doing-nothing>The job has no Dataverse identity, or it runs as the BFF's System Administrator user, which shares the interactive throttling budget (NFR-04) and breaks FR-29's least privilege, and the role is never removed after cutover.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="pwsh">Run the scripts (dry run) and Pester</tool>
+    <tool name="az">Operator token for the Dataverse Web API (read-only in this task)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/onboarding/Deploy-OnboardingMigrationRole.ps1, scripts/onboarding/Set-OnboardingMigrationUser.ps1, scripts/onboarding/OnboardingMigrationRole.psm1</output>
+    <output type="test">tests/scripts/OnboardingMigrationRole.Tests.ps1</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the R1 table list, the plan builder produces exactly the privileges and depths documented in `notes/migration-role-privileges.md`, and nothing else.</criterion>
+    <criterion testable="true">Negative: a plan containing any bypass privilege, Delete, Share, or a table outside the lists is refused by the builder with a named error (Pester).</criterion>
+    <criterion testable="true">Negative: `-IncludeCreatedOnOverride` without `-Reason` exits non-zero and writes nothing. Without the switch, `prvOverrideCreatedOnCreatedBy` is not in the plan.</criterion>
+    <criterion testable="true">A dry run of both scripts against DEV prints the plan and writes nothing (read-only output saved in notes).</criterion>
+    <criterion testable="true">Negative: running either script with `-Apply` against a non-dev environment without the environment guard parameter exits non-zero before any write (Pester on the guard).</criterion>
+    <criterion testable="true">`-Remove` in Pester (with the Web API calls stubbed through the module seam) removes only the migration role and disables the user, and never touches another role.</criterion>
+    <criterion testable="true">No script reads, writes or stores a secret, certificate or Key Vault value.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (not on the brief's list); the bypass refusal has a direct Pester negative. Live application and `-Verify` on DEV: task 022. Removal after the customer's final batch is Released belongs in the runbook (080).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

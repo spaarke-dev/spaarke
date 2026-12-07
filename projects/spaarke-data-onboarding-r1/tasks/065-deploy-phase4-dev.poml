@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="065" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Deploy Phase 4 to DEV</title>
+    <phase>4 Cutover</phase>
+    <gate>owner OK per live change; BFF via uac-r2 gate</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment and live smoke verification (phase 4, tagged deploy and integration-test); no new product code is written.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A fixed, ordered deploy-and-verify procedure with named skills (azure-deploy; bff-deploy through the uac-r2 gate session) and explicit escalation triggers; no design judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live, ordered procedure on the shared DEV environment (deploys, a load, a permanent delete); each live step waits for the owner's OK.</parallel-reason>
+    <deps>039, 054, 060, 061, 062, 063, 064</deps>
+    <tags>deploy, azure, dataverse, worker, integration-test</tags>
+    <estimated-effort>1 day elapsed (owner OK windows)</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the Phase 3–4 changes to DEV: the BFF admin endpoints and guard and verify changes (through the uac-r2 gate session, never directly), the job image, and the Bicep updates (signal queue, lifecycle policy). Then smoke-test crosswalk sign-off, approve, load, verify, release, a Delta and rollback on a Small synthetic batch, and clean up. Every live step needs the owner's OK first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with Azure Container Apps Jobs, the stamp Bicep, Service Bus, Dataverse Web API queries from PowerShell and App Insights KQL.</role>
+  <goal>`projects/spaarke-data-onboarding-r1/notes/phase4-dev-deploy.md` records the deployed versions, each owner OK, the evidence for every smoke check (codes, counts, message ids, never row values), and the cleanup with before and after counts.</goal>
+
+  <context>
+    <background>Phase 4 acceptance (plan §7): rollback leaves no rows and nothing in the recycle bin. Spec FR-04, FR-05, FR-16, FR-18, FR-22, FR-28. Deployables: BFF routes approve (036), crosswalk sign-off (054), reconcile-check (061), release and rollback (062), the reconcile jobs' check-only entries (061), the signal publisher (063); job stages verify (061), rollback (062), delta (060) and the job-side signal sender (063); Bicep: the `onboarding-batch-signals` queue and roles (063) and the stamp lifecycle module (064); the rollback role script (062). The SQL repository module (020) is deployed only if the owner approved the resource type (D-ON-06) and asks for it here. Phase 1 and 2 are on DEV (tasks 022, 039; their notes hold stamp, job, identity and container names). Environment rules (project CLAUDE.md §5): DEV Dataverse `spaarkedev1`; BFF DEV deploys go only through the unified-access-control-r2 gate session (memory `feedback_bff-deployment-safety`); synthetic data only; permanent deletes only on synthetic batches; delete obsolete test artefacts afterwards (owner rule 2026-12-06).</background>
+    <relevant-files>
+      <file role="canonical-reference">.claude/skills/azure-deploy/SKILL.md (job image and Bicep deploy to the dev stamp)</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md (what the uac-r2 gate session runs; do not run it here)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/deploy-phase1-dev.md and notes/phase2-dev-integration.md (tasks 022 and 039: names, flow, cleanup method)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/ (task notes 060–064: codes, operator order, rollback identity decision)</file>
+      <file role="canonical-reference">scripts/onboarding/ (tasks 021, 062, 064 scripts)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI (task 002 generator: Small profile with docket rows; read-only here)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="039" status="pending">Phase 2 on DEV and its cleanup method.</dependency>
+      <dependency task="054" status="pending">Crosswalk sign-off route and gate.</dependency>
+      <dependency task="060" status="pending">Batch kinds and Delta.</dependency>
+      <dependency task="061" status="pending">Verify and reconcile-check.</dependency>
+      <dependency task="062" status="pending">Release, rollback, rollback role script.</dependency>
+      <dependency task="063" status="pending">Signals and queue.</dependency>
+      <dependency task="064" status="pending">Lifecycle module and retention scripts.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every live change in this task (each Bicep deploy, the job image, the BFF deploy request, the rollback role assignment and removal, each batch stage run, each approval, sign-off, release and rollback, each cleanup delete). Ask the owner in chat, naming the change and the environment, and wait for a clear yes before each one; record the OK in the notes file.</constraint>
+    <constraint source="project">Scope: the BFF deploy. Send the request (commit, change summary, each task's Placement Justification and publish-size delta) to the unified-access-control-r2 gate session; never run `bff-deploy` or `az webapp deploy` from this task.</constraint>
+    <constraint source="azure-deployment">Scope: Bicep. A what-if is shown to the owner before each deploy; the flags are set for the dev stamp only; the lifecycle policy deploy must show the intake rule unchanged.</constraint>
+    <constraint source="ADR-028">Scope: identities. The job uses its managed identity and the migration application user; the rollback role is assigned only for the rollback step and removed right after; no secret or personal account.</constraint>
+    <constraint source="ADR-015">Scope: data and records. Synthetic data from task 002 only; the notes hold ids, counts, codes and message ids, never row values or message bodies beyond the id fields.</constraint>
+    <constraint source="project">Scope: cleanup. Only this task's test batches: their rows (by rollback), batch rows, stage runs, stored files, staging prefixes and the signal messages they produced. Decision Record rows are not deleted without a separate owner decision. The retention script runs dry only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md (deploy-tag mapping; no PCF in this task)</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/CLAUDE.md (§5 environment and live actions)</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-04, FR-05, FR-16, FR-18, FR-22, FR-28)</file>
+    </files>
+    <patterns>
+      <pattern name="App Insights queries from this machine" location="docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md">Run `az monitor app-insights query` from PowerShell with single-quoted KQL and an explicit `--offset`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm every dependency is merged and CI is green; read the 022 and 039 deploy notes and the 060–064 task notes.</step>
+    <step order="2">Show the owner the what-if for the signal queue, roles and lifecycle module (and the SQL module only if requested); on OK, deploy with the azure-deploy skill and record versions.</step>
+    <step order="3">Owner OK: deploy the job image; record its digest.</step>
+    <step order="4">Owner OK: send the BFF deploy request to the uac-r2 gate session; wait for its confirmation that DEV runs that commit.</step>
+    <step order="5">Owner OK: run a Small synthetic batch with docket rows through extract, profile, map and validate; show that validation is blocked until the crosswalk is signed off (054), sign it off as a member of the signer team, re-validate, approve, and load to Loaded.</step>
+    <step order="6">Owner OK: call reconcile-check, wait for the stage run, run verify; record Verified, the reconcile counts, search lag, and the `ImportBatchLoaded` message id and idempotency key on `onboarding-batch-signals`.</step>
+    <step order="7">Owner OK: run a Delta over the unchanged Small extract and record 0 rows sent; release the Main batch and record Released and the `ImportBatchReleased` message.</step>
+    <step order="8">Auth negatives: as a non-member, call release and rollback (expect 403 `ONBOARDING_CAPABILITY_REQUIRED`); as an operator without `ApproveBatch`, call rollback on the Released batch (expect 403).</step>
+    <step order="9">Owner OK: assign the rollback role; as an approver, request rollback with a reason (Decision Record written); run the rollback stage; confirm zero rows carry the batch, none in the recycle bin, Rolled back, and the `ImportBatchRolledBack` message; owner OK: remove the rollback role and confirm it is gone.</step>
+    <step order="10">Run `Set-OnboardingStagingRetention.ps1` and, if the SQL module was deployed, `Test-OnboardingRepositoryAccess.ps1`, both read-only; record the output.</step>
+    <step order="11">Owner OK: clean up per the cleanup constraint (including draining this task's test messages from the queue); record before and after counts.</step>
+    <step order="12">Write `notes/phase4-dev-deploy.md`; file every defect found through `/project-defer-issue-tracking` (notes and a GitHub issue) unless fixed in scope.</step>
+    <step order="13">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="14">Record deviations from this procedure in `projects/spaarke-data-onboarding-r1/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Before every live change named in the constraints, STOP and ask the owner; an earlier OK does not cover the next change.</trigger>
+    <trigger>If a refused action (unsigned crosswalk, unauthorized caller, unauthorized rollback) changes any row, a rollback leaves a row or a recycle-bin entry, or a signal message carries anything beyond the contract's ids, STOP, keep the evidence and escalate: these are gate failures.</trigger>
+    <trigger>If the lifecycle what-if shows any change to the intake rule, STOP and do not deploy.</trigger>
+    <trigger>If the uac-r2 gate session declines or defers the BFF deploy, STOP and report; do not deploy another way.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="az">Bicep what-if and deploy (azure-deploy skill); Container Apps job start and logs; Service Bus queue counts; App Insights queries from PowerShell</tool>
+    <tool name="pwsh">Dataverse Web API counts; onboarding scripts</tool>
+    <tool name="node">The SPAARKE-DATA-CLI generator</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/phase4-dev-deploy.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The BFF commit (via the uac-r2 gate), the job image digest and the Bicep deployment are recorded, each with its owner OK; no BFF deploy was run from this task.</criterion>
+    <criterion testable="true">FR-22 live: validation of the docket batch is blocked before sign-off and passes after; the sign-off Decision Record id is recorded.</criterion>
+    <criterion testable="true">FR-16 and FR-18 live: the batch reaches Verified after a clean reconcile check, and one `ImportBatchLoaded` message with the contract's fields only is on the queue after the status change.</criterion>
+    <criterion testable="true">FR-04 live: the unchanged Delta sends 0 rows.</criterion>
+    <criterion testable="true">FR-05 live: release gives Released and one `ImportBatchReleased`; the rollback after release has a Decision Record, leaves zero rows with the batch id and none in the recycle bin, gives Rolled back and one `ImportBatchRolledBack`; the rollback role is removed afterwards.</criterion>
+    <criterion testable="true">Negative: the three 403 cases in step 8 return `ONBOARDING_CAPABILITY_REQUIRED` and change nothing.</criterion>
+    <criterion testable="true">The lifecycle deploy left the intake rule unchanged; the retention script's dry run and (if deployed) the repository access check outputs are recorded.</criterion>
+    <criterion testable="true">Cleanup: zero rows, batch rows, stage runs, stored files, staging prefixes or queue messages from this task remain, except Decision Records kept by owner decision; every live change has a recorded owner OK; no row value appears in the notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Seeding proofs were done in tasks 036, 037, 054 and 062; this task proves the gates live. If the deploy reveals a defect in an earlier task, fix it in that task's code under this task's PR only when small and in scope; otherwise file it. Timed measurements belong to task 066.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

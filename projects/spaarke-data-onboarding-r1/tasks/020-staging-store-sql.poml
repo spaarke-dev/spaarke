@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>SQL staging store and Azure SQL Bicep module</title>
+    <phase>1 Platform foundation</phase>
+    <gate>owner approves Azure SQL resource type (D-ON-06)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# code (a second `IStagingStore` implementation with a new package) and a new Azure resource type module. It holds customer data under Entra-only authentication; a fail-open grant is a data-protection breach (FR-26, NFR-08).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>The interface and contract suite are fixed by task 019, and the Bicep follows the stamp's keyless pattern. The auth decisions are made at the gate, not by the executor.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>018, 019</deps>
+    <tags>backend, worker, azure, bicep, infrastructure, di, unit-test, integration-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement `IStagingStore` over Azure SQL with Entra-only authentication. Raw, mapped, lineage, ledger and reports each get their own schema (FR-26). Write `infrastructure/bicep/modules/onboarding-sql-repository.bicep` with an Entra-only administrator and a read-only Entra group for the customer, wired opt-in into `customer.bicep`. GATE: this is the first Azure SQL in the estate, so do nothing until the owner approves the resource type (D-ON-06).</prompt>
+  <role>SPAARKE platform developer. Expert in Azure SQL Database with Microsoft Entra-only authentication, `Microsoft.Data.SqlClient` with managed-identity tokens, set-based bulk insert (`SqlBulkCopy`) and Bicep. Follow ADRs strictly.</role>
+  <goal>`SqlStagingStore` passes task 019's contract suite. A setup script creates the five schemas and grants read-only access to the customer group. The Bicep module deploys an Entra-only server and database behind `deployOnboardingSqlRepository` (default false). Builds, tests and a what-if pass; nothing is deployed.</goal>
+
+  <context>
+    <background>Spec FR-25 (store chosen per customer; parity with Blob is proven later in 066), FR-26 (separate schemas; Entra-only, no SQL logins or secrets; the customer reads through an Entra group their named administrator manages; not a system of record; kept until offboarding), NFR-08. Design §9.2 "Rules for the repository". ADR Tension ADR-028 / provisioning: Path C, Entra-only; the resource type still needs owner approval (project CLAUDE.md §2, D-ON-06). Reuse scan row 7: Azure SQL has 0 uses in `src/server`. Lineage rows are written by task 038; this task creates the lineage schema and table shape only. Customer-facing repository access (who administers the group, its documentation) is task 064.</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/Sql/SqlStagingStore.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/Sql/SqlConnectionFactory.cs (managed-identity access token; test seam)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Staging/Sql/onboarding-repository-schema.sql (idempotent: schemas raw, mapped, lineage, ledger, reports; tables; customer group as reader)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Staging/StagingModule.cs (`Staging:Kind=Sql`)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj (add `Microsoft.Data.SqlClient`)</file>
+      <file role="new">infrastructure/bicep/modules/onboarding-sql-repository.bicep</file>
+      <file role="modify">infrastructure/bicep/customer.bicep and customer.json (opt-in flag, module call, outputs)</file>
+      <file role="modify">tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs (add `Microsoft.Sql/servers` Entra-only check)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Staging/SqlStagingStoreTests.cs (inherits the 019 contract suite)</file>
+      <file role="modify">.github/workflows/build-onboarding-job-image.yml (SQL Server service container for the contract tests)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Staging/BlobStagingStore.cs and tests/unit/Sprk.Onboarding.Job.Tests/Staging/StagingStoreContractTests.cs (task 019)</file>
+      <file role="canonical-reference">infrastructure/bicep/modules/onboarding-job.bicep and customer.bicep opt-in wiring (task 018)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="018" status="pending">The onboarding identity, flag pattern and outputs in `customer.bicep`.</dependency>
+      <dependency task="019" status="pending">`IStagingStore`, `StagingPaths` rules and the contract suite.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">GATE. Scope: starting the task. The owner's written approval of the Azure SQL resource type (D-ON-06) is recorded in `notes/decisions.md`, with the SKU tier and the network-access model (public endpoint with firewall, or private endpoint). Without it, set the POML status to blocked and stop.</constraint>
+    <constraint source="ADR-028">Scope: the Bicep module. `administrators.azureADOnlyAuthentication: true`, an Entra **group** as administrator (parameter `sqlAdminGroupObjectId`, a group that holds the onboarding job identity), no `administratorLogin` or password parameter, no connection-string output, minimal TLS 1.2. Auditing goes to the stamp Log Analytics workspace.</constraint>
+    <constraint source="ADR-028">Scope: `SqlStagingStore` and `SqlConnectionFactory`. Production code authenticates only with an access token from the job's `ManagedIdentityCredential` (scope `https://database.windows.net/.default`). There is no code path that accepts a password or a connection string with credentials; tests inject a connection factory through the test seam only.</constraint>
+    <constraint source="project">Scope: the schema script. Schemas `raw`, `mapped`, `lineage`, `ledger` and `reports`. Every table is keyed by batch id. The script is idempotent. The customer group (parameter) gets `SELECT` on all five schemas and nothing else: no INSERT, UPDATE, DELETE, ALTER or EXECUTE. The job identity owns the schemas.</constraint>
+    <constraint source="project">Scope: behaviour parity. `SqlStagingStore` passes the task 019 contract suite unchanged, including create-only ledger and report semantics and the `staging-ledger-conflict` code. Large row writes use `SqlBulkCopy`.</constraint>
+    <constraint source="project">Scope: `customer.bicep`. `deployOnboardingSqlRepository` defaults to false and is ignored unless `deployOnboardingJob` is true. With it false, what-if shows no change. Outputs are the server FQDN and database name, or empty strings.</constraint>
+    <constraint source="azure-deployment.md">Scope: this task. `az bicep build` and `az deployment group what-if` only. No resource is created, and no T-SQL runs against Azure.</constraint>
+    <constraint source="ADR-015">Scope: logs from the store. Ids, counts, durations and codes only (NFR-07).</constraint>
+    <constraint source="project">Scope: the new package. `Microsoft.Data.SqlClient` is added to the job project only, never to `Sprk.Bff.Api` or `src/server/shared/*`. Record the version and a CVE check (no new HIGH) in the task notes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/auth/managed-identity-resource-rbac.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Keyless stamp module" location="tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs">Every key-capable resource type disables local auth, and the test checks the compiled `customer.json`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Check the gate. If it is not met, mark the POML blocked and stop.</step>
+    <step order="2">Write the schema script and `SqlConnectionFactory`, then `SqlStagingStore`. Wire `Staging:Kind=Sql` in `StagingModule`.</step>
+    <step order="3">Write `SqlStagingStoreTests` on the 019 contract suite against a SQL Server container. Add the container to the workflow.</step>
+    <step order="4">Write `onboarding-sql-repository.bicep`, wire it into `customer.bicep`, recompile `customer.json`, and extend `CustomerStampKeylessTemplateTests`.</step>
+    <step order="5">Run `az bicep build` and what-if on the dev stamp (flag off: no change; flag on: server, database, admin and auditing only). Save the outputs to notes.</step>
+    <step order="6">Build the solution; run the job tests and the ArchTests; record the package CVE check.</step>
+    <step order="7">Tell customer-provisioning-orchestration-r1 the new flag and outputs; record the answer.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable.</step>
+    <step order="9">If anything deviated from the plan, document it in projects/spaarke-data-onboarding-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the approved network model cannot be reached from a consumption Container Apps environment (for example, a private endpoint without a VNet-integrated environment), STOP and escalate. Do not open public access to make it work.</trigger>
+    <trigger>If granting the customer group read access needs T-SQL run by a human administrator rather than the job identity, STOP and document the manual step for the owner rather than widening the job identity's rights.</trigger>
+    <trigger>If `SqlStagingStore` cannot pass a contract test without changing the 019 suite, STOP and escalate. Parity is the requirement (FR-25).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 7 (staging store and Azure SQL). Verdict for SQL: none found (0 `SqlConnection`, `SqlClient` or `DbContext` uses in `src/server`); new, by owner decision D-ON-06. CAPABILITY-INDEX: no row (searched rows 1–60 for "sql", "database", "repository").</existing>
+    <extension>No: Blob staging (019) cannot give the customer a queryable repository with read-only Entra access, or set-based validation and lineage queries for Large loads. It stays the other implementation of the same interface.</extension>
+    <cost-of-doing-nothing>Owner requirement D-ON-06 / D-ON-16 is unmet: the customer has no ongoing repository of their legacy data and lineage, and FR-26 (separate schemas, customer group can read and cannot write) has no implementation.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+    <tool name="docker">Run SQL Server locally for the contract tests</tool>
+    <tool name="az">`az bicep build`, `az deployment group what-if` (read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Staging/Sql/ (SqlStagingStore.cs, SqlConnectionFactory.cs, onboarding-repository-schema.sql)</output>
+    <output type="code">infrastructure/bicep/modules/onboarding-sql-repository.bicep</output>
+    <output type="config">infrastructure/bicep/customer.bicep, customer.json, .github/workflows/build-onboarding-job-image.yml</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Staging/SqlStagingStoreTests.cs, tests/Spaarke.ArchTests/CustomerStampKeylessTemplateTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`SqlStagingStore` passes every test in the task 019 contract suite, unchanged.</criterion>
+    <criterion testable="true">After the schema script runs on the test database, the five schemas exist, and a second run changes nothing.</criterion>
+    <criterion testable="true">Negative: a principal in the customer reader role can SELECT from each schema, and INSERT, UPDATE, DELETE, CREATE and EXECUTE all fail (tested in the SQL container with a role standing in for the group).</criterion>
+    <criterion testable="true">Negative: the compiled template has `azureADOnlyAuthentication` true, no `administratorLoginPassword`, and no connection-string output. `CustomerStampKeylessTemplateTests` fails on a fixture server with SQL authentication enabled and passes on the real module.</criterion>
+    <criterion testable="true">Negative: no production code path builds a SQL connection from a password or a credentialed connection string (source scan recorded in notes).</criterion>
+    <criterion testable="true">With `deployOnboardingSqlRepository=false`, what-if shows no change. With it true, only the server, database, Entra admin and auditing resources appear.</criterion>
+    <criterion testable="true">`Microsoft.Data.SqlClient` appears only in the job csproj, and the CVE check shows no new HIGH.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>No seeding proof (not on the brief's list). The Blob versus SQL report and result parity on the Mid batch (FR-25) is measured in 066. Retention and offboarding deletion of the repository: task 064. The customer group's administrator and documentation: task 064 and the runbook (080).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

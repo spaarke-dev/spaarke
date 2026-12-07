@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="052" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Crosswalk deterministic suggestions</title>
+    <phase>3 Legacy docket crosswalk</phase>
+    <gate>startable after 051</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# matching code and a new job stage; it decides what the docketing lead reviews for every legacy code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Matching-algorithm design (normalisation, synonyms, bounded typo distance, variant grouping, merged and split detection, conflict rules) is the owner-flagged accuracy risk (plan R2; TASK-INDEX high-risk 052).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>051</deps>
+    <tags>backend, worker, testing, unit-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the `crosswalk-suggest` stage. It proposes a target for every Unmapped entry in the working crosswalk by three deterministic methods, in order: label match against the target vocabulary and aliases; offset pattern against rules-engine periods where available; source-template entries. It groups naming variants and gives every suggestion its evidence. Nothing is confirmed automatically. Spec FR-21 part 2.</prompt>
+  <role>SPAARKE platform developer. Expert in deterministic string matching and C#. Follow ADRs strictly.</role>
+  <goal>`CrosswalkSuggestStage` (`IOnboardingStage`, Name `crosswalk-suggest`) updates the working crosswalk in staging and writes a suggestion section. Unit tests with planted abbreviations, typos, per-office variants, merged codes and split codes prove the grouping, targets, evidence and the never-auto-confirm rule.</goal>
+
+  <context>
+    <background>FR-21: the methods run in order, and every suggestion is Proposed with evidence. The rules engine identifies targets by code, and its catalog and period computation are not published yet (spec Unresolved Questions), so method 2 runs against an interface whose R1 implementation reports "unavailable". Templates load through 032's `SourceTemplateLoader.LoadAsync(sourceSystem)`, which returns `SourceTemplate` or null; the crosswalk is its companion file `docket-crosswalk.yaml`. The stage runs between profile (051) and validate (034), started as `--stage crosswalk-suggest --batch {id}` (017's `StageDispatcher`).</background>
+    <relevant-files>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/CrosswalkSuggestStage.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/LabelMatcher.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/VariantGrouper.cs</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/IRuleOffsetCatalog.cs (+ `UnavailableRuleOffsetCatalog`)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/docket-abbreviations.json (generic docketing abbreviations; content file)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/docket-target-aliases.json (alias phrase → event-type code; content file)</file>
+      <file role="new">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/CrosswalkSuggestionsServiceCollectionExtensions.cs (own extension; avoids file overlap with 055 in Group G)</file>
+      <file role="modify">src/server/services/Sprk.Onboarding.Job/OnboardingJobModule.cs (one call line)</file>
+      <file role="new">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Suggestions/</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Stages/IOnboardingStage.cs and an existing stage from 031/034 (stage shape)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/SourceTemplates/SourceTemplateLoader.cs (task 032)</file>
+      <file role="canonical-reference">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/ (task 050: model, normaliser, `ITargetVocabulary`; reuse, never copy the normaliser)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="051" status="pending">The working crosswalk with every observed key, and the profile section (offsets, `distinctLabelsForCode`).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="FR-21">Scope: which entries may change. The stage only touches entries that are `Unmapped`, or `Proposed` with no `Manual` or `AI` evidence. It never changes `Confirmed` or `Custom` entries, or an entry an operator edited. It never sets `Confirmed` or `Custom`. An entry with no candidate stays `Unmapped`, with evidence `{ method: "None" }` recorded in the section (not in the entry).</constraint>
+    <constraint source="FR-21">Scope: method 1 (label). The label is compared with 050's normaliser, then with abbreviations expanded from `docket-abbreviations.json`, against each event type's `sprk_name`, `sprk_eventtypecode` and `sprk_description` (from `ITargetVocabulary`) and against `docket-target-aliases.json`. The confidence is fixed per match type:
+      - `ExactLabel` 0.95;
+      - `NormalisedLabel` 0.90;
+      - `Synonym` 0.80;
+      - `Typo` 0.60. Damerau-Levenshtein distance ≤ 1 per token for tokens of 5–9 characters, ≤ 2 for 10 or more, none for shorter tokens; at most one typo token per label.
+      Two different targets at the best match level produce no proposal, with conflict evidence listing both.</constraint>
+    <constraint source="FR-21">Scope: method 2 (offset). It applies only when `IRuleOffsetCatalog` is available, which is never in R1. A candidate is accepted when the profile median offset lies within the period's tolerance: ±1 day for day periods, ±3 days for month or year periods. Evidence is `OffsetPattern` at 0.50. When it agrees with method 1's target, the confidence becomes method 1's + 0.05, capped at 0.97. No period is hard-coded outside test fakes.</constraint>
+    <constraint source="FR-21">Scope: method 3 (template). It looks for an entry with an identical key in the source system's template `docket-crosswalk.yaml` (null context matches as in 050), giving `SourceTemplate` evidence at 0.85. It runs after methods 1–2 and fills only entries they left without a target; when they proposed a different target, it adds conflict evidence and caps the confidence at 0.50. A missing template (null) is normal.</constraint>
+    <constraint source="FR-21">Scope: variant grouping. A group is the transitive closure of entries whose expanded labels are equal or within the typo rule, plus entries with the same code and context differing only by office or jurisdiction. Its `groupId` is the smallest entry key in the group (deterministic).
+      - **Merged code:** one code with two or more normalised labels that land in different groups or targets. Each such entry gets `MERGED_CODE` evidence, listing the other labels, and a confidence cap of 0.50.
+      - **Split codes:** two or more codes in one group. Each gets `SPLIT_CODE` evidence listing its sibling codes, and the group's best target is proposed to every member without a target.</constraint>
+    <constraint source="project">Scope: content files. `docket-abbreviations.json` and `docket-target-aliases.json` hold only generic docketing vocabulary, never a customer's label. Every alias targets an event-type code that exists in `sprk_eventtype_ref`. Both carry a `version` and are copied to the job output as content. Rules-engine codes are never used as alias targets.</constraint>
+    <constraint source="NFR-07">Scope: logs. Batch id, counts per method and status, and duration only. Labels go only into the working crosswalk and the `docketCrosswalkSuggestions` section in staging.</constraint>
+    <constraint source="ADR-052">Scope: the job. No reference to `Sprk.Bff.Api`; registered as `IOnboardingStage` through its own Suggestions extension method; deterministic, so a re-run on the same input is byte-identical.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-data-onboarding-r1/spec.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>C:/code_files/spaarke-wt-spaarke-rules-engine-r1/projects/spaarke-rules-engine-r1/design.md (§6.7, §12: legacy names to codes; read only)</file>
+    </files>
+    <patterns>
+      <pattern name="Onboarding stage" location="src/server/services/Sprk.Onboarding.Job/Stages/IOnboardingStage.cs">`Name` + `RunAsync(batchId, ct)`, registered in DI, dispatched by name.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 050's model and normaliser, 051's section and working-crosswalk convention, 032's `SourceTemplateLoader`, and 017's `IOnboardingStage`.</step>
+    <step order="2">Write the two content files. Keep the aliases minimal: map each event-type code to the generic phrases a docket uses, such as "response due", "deadline" and "filing". List every alias in notes for owner review.</step>
+    <step order="3">Implement `LabelMatcher`, `VariantGrouper`, `IRuleOffsetCatalog` with its unavailable implementation, and `CrosswalkSuggestStage`. Register the stage.</step>
+    <step order="4">Write the tests with synthetic planted variants: abbreviation ("Resp to OA" vs "Response to Office Action"), typo ("Responce to Ofice Action"), per-office variant (the same code labelled differently in US and EP), merged code (one code meaning a response in US and a renewal in DE), split codes (two codes with the same label). Use a fake `IRuleOffsetCatalog` with synthetic periods for method 2.</step>
+    <step order="5">Build; run the job tests and ArchTests.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory).</step>
+    <step order="7">Record the alias list, the confidence table and deviations in `projects/spaarke-data-onboarding-r1/notes/052-crosswalk-suggestions.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rules engine publishes a period computation or catalog before this runs, STOP and ask the owner whether to implement `IRuleOffsetCatalog` against it now. Do not derive periods from its design document.</trigger>
+    <trigger>If a planted variant cannot be grouped without loosening the typo rule beyond the bounds above, STOP and report it with the example. Do not widen the matcher silently (false groupings mis-map deadlines).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 10 (normalisation: extend `IdentityNormalizationService`, but that is BFF code the job cannot reference, so 050's normaliser is reused instead) and row 8 (crosswalk in the mapping engine). CAPABILITY-INDEX: no row (Grep: fuzzy, Levenshtein, synonym, suggest). The nearest is 050's resolver, which matches exact keys only.</existing>
+    <extension>No. Suggestion is a new step over 050's model. Putting it in the resolver would let fuzzy logic reach the load path, which must stay exact.</extension>
+    <cost-of-doing-nothing>The docketing lead maps hundreds of legacy codes by hand with no evidence, and FR-21's acceptance fails: planted variants are not grouped with a proposed target and evidence.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/services/Sprk.Onboarding.Job/Mapping/Crosswalk/Suggestions/*</output>
+    <output type="test">tests/unit/Sprk.Onboarding.Job.Tests/Mapping/Crosswalk/Suggestions/</output>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/052-crosswalk-suggestions.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each planted variant kind (abbreviation, typo, per-office, merged, split) is placed in its expected group, with the expected proposed target or none, and evidence naming the method and the confidence from the fixed table.</criterion>
+    <criterion testable="true">Merged code: the two meanings of one code are separate entries in different groups, each with `MERGED_CODE` evidence and confidence ≤ 0.50. Split codes: both codes share one group and target, with `SPLIT_CODE` evidence naming the sibling.</criterion>
+    <criterion testable="true">Method order: with the fake offset catalog, an offset that agrees raises the confidence by 0.05 (cap 0.97). A template entry fills only an entry with no label match, and a conflicting template target adds conflict evidence and caps the confidence at 0.50. With the R1 unavailable catalog, method 2 adds nothing and the section says it was unavailable.</criterion>
+    <criterion testable="true">Negative: Confirmed, Custom and Manual-evidence entries are byte-identical after the stage. No entry is ever set to Confirmed or Custom. A label with no candidate stays Unmapped. Two equal-best targets give no proposal, with conflict evidence.</criterion>
+    <criterion testable="true">Negative: a token of 4 characters with one typo is not matched, and a label with two typo tokens is not matched.</criterion>
+    <criterion testable="true">Determinism: two runs, including after shuffling the entry order, give byte-identical output. Captured logs contain no label text.</criterion>
+    <criterion testable="true">Every alias target in `docket-target-aliases.json` exists in `scripts/seed-data/reference/sprk_eventtype_ref.json` (a unit test checks this).</criterion>
+    <criterion testable="true">Test scope: cover the stated contract and the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>AI suggestions are 053 (`crosswalk-ai-suggest`), which runs after this stage and only on entries still Unmapped. 057 checks every planted variant in the Data CLI `fixture` profile (`answer-key/docket-variants.json`, `canonicalGroupId`) against this stage's groups.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
