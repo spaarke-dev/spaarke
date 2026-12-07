@@ -150,6 +150,10 @@ public static class CommunicationEndpoints
         // creator, E1), the core-ancestor re-stamp, and SecureChildReconciler.AfterRefileAsync (its mirror, and 148's pass over
         // what is filed under it when it moved under, out of or between secure records — and, spaarkeai-word-add-in-r1 task
         // 129, the email's thread following the filing).
+        // spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 conditions a-e): or the association status ALONE (the
+        // review panel's Confirm and Undo; a body whose only property is sprk_associationstatus, a defined value or null). Still
+        // the caller's own PATCH (OwnedChildWrite.PlainUpdateAsync), the email-document mirror around it as the person; 200 with
+        // the count of documents left behind. The status beside anything else stays the shape's 400.
         group.MapPatch("/{id:guid}/filing", (
                 Guid id,
                 [Microsoft.AspNetCore.Mvc.FromBody] System.Text.Json.JsonElement body,

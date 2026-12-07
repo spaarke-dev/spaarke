@@ -204,6 +204,54 @@ public static class ChildRecordEndpoints
         return null;
     }
 
+    /// <summary>A communication's association status column: the one non-filing column its filing route accepts, alone.</summary>
+    internal const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>The defined <c>sprk_associationstatus</c> option values (task 158 part 3b, uac-r2 condition b).</summary>
+    private static readonly IReadOnlySet<int> AssociationStatusValues = new HashSet<int>
+    {
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.PendingReview,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Unresolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Suggested,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Ambiguous,
+    };
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 condition a): whether a communication filing route's body
+    /// is the ONE alternative to a filing — a JSON object whose only property is <c>sprk_associationstatus</c> (the review
+    /// panel's Confirm and Undo). The status beside anything else (a filing column, <c>@odata.etag</c>, any key) is no such body.
+    /// </summary>
+    internal static bool IsAssociationStatusOnly(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return false;
+
+        using var properties = body.EnumerateObject();
+        return properties.MoveNext()
+               && string.Equals(properties.Current.Name, AssociationStatusColumn, StringComparison.Ordinal)
+               && !properties.MoveNext();
+    }
+
+    /// <summary>
+    /// The request-shape rule of the COMMUNICATION filing route (no I/O, before any rights question): a filing
+    /// (<see cref="FilingShapeProblem"/>), or a status-only body (<see cref="IsAssociationStatusOnly"/>) whose value is a defined
+    /// option value or null (uac-r2 condition b; anything else is 400 <see cref="InvalidPayloadCode"/>). <c>null</c> when the body
+    /// may proceed.
+    /// </summary>
+    internal static IResult? CommunicationFilingShapeProblem(JsonElement body)
+    {
+        if (!IsAssociationStatusOnly(body))
+            return FilingShapeProblem(body, "sprk_communication");
+
+        var value = body.GetProperty(AssociationStatusColumn);
+        return value.ValueKind == JsonValueKind.Null
+               || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var status) && AssociationStatusValues.Contains(status))
+            ? null
+            : Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                "The communication's association status must be one of its defined values, or empty. Nothing was saved.");
+    }
+
     /// <summary>Registers the child-record routes.</summary>
     public static void MapChildRecordEndpoints(this WebApplication app)
     {
@@ -747,8 +795,18 @@ public static class ChildRecordEndpoints
         bool filingOnly = false,
         IGenericEntityService? appOnlyEntities = null)
     {
-        if (filingOnly && FilingShapeProblem(body, entity) is { } shape)
+        // Task 158 part 3b: the communication's filing route also takes a status-only body (CommunicationFilingShapeProblem); the
+        // event's stays filing-only.
+        var statusOnly = filingOnly
+                         && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                         && IsAssociationStatusOnly(body);
+        if (filingOnly
+            && (string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                ? CommunicationFilingShapeProblem(body)
+                : FilingShapeProblem(body, entity)) is { } shape)
+        {
             return shape;
+        }
 
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // body's shape alone, before any read or write, so the contract holds for any table a caller of this core passes.
@@ -957,8 +1015,19 @@ public static class ChildRecordEndpoints
                 title: Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedTitle);
         }
 
+        // Task 158 part 3b (uac-r2 condition d): a status change answers how many of the email's documents the person could not
+        // re-file (left behind, the status stands), so the review panel never claims everything was filed.
+        if (statusOnly)
+            return Results.Ok(new CommunicationStatusChanged(outcome.Resolution?.EmailDocumentsNotWritable.Count ?? 0));
+
         return Results.NoContent();
     }
+
+    /// <summary>
+    /// Task 158 part 3b: the 200 body of a status-only change on <c>PATCH /api/communications/{id}/filing</c> — the number of the
+    /// email's documents the caller may not write, which therefore did not follow (0 when none, or when nothing moved).
+    /// </summary>
+    internal sealed record CommunicationStatusChanged(int DocumentsLeftBehind);
 
     /// <summary>
     /// Ontology task 228 (#1984, D-111): an update that closes the "Record the outcome" To Do of an OPEN budget inquiry is refused with

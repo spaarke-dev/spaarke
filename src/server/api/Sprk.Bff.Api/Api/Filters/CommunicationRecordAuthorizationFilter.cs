@@ -319,8 +319,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             CommunicationRecordRoute.ThreadRename
                 or CommunicationRecordRoute.ThreadPin
                 or CommunicationRecordRoute.ThreadDeactivate => await gate.AuthorizeThreadWriteAsync(),
-            CommunicationRecordRoute.MessageDeactivate
-                or CommunicationRecordRoute.Refile => await gate.AuthorizeMessageWriteAsync(),
+            CommunicationRecordRoute.MessageDeactivate => await gate.AuthorizeMessageWriteAsync(),
+            CommunicationRecordRoute.Refile => await gate.AuthorizeRefileAsync(),
             _ => Denial.Problem(new SdapProblemException("COMMUNICATION_ROUTE_UNDECLARED", "Forbidden", "Access denied", 403)),
         };
 
@@ -505,12 +505,14 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             _ => null,
         };
 
-        /// <summary>Task 147 r1c: the filing route's body — only the regarding lookups and resolver fields (the shared rule).</summary>
+        /// <summary>Task 147 r1c: the filing route's body — only the regarding lookups and resolver fields (the shared rule); task
+        /// 158 part 3b (uac-r2 condition a): or, its ONE alternative, the association status alone, a defined value or null.</summary>
         private Denial? FilingShape() =>
-            ChildRecordEndpoints.FilingShapeProblem(
-                    _arguments.OfType<JsonElement>().FirstOrDefault(), "sprk_communication") is { } problem
+            ChildRecordEndpoints.CommunicationFilingShapeProblem(FilingBody) is { } problem
                 ? Denial.Of(problem)
                 : null;
+
+        private JsonElement FilingBody => _arguments.OfType<JsonElement>().FirstOrDefault();
 
         /// <summary>The thread's regarding entity set, or the 400 the request gets for its shape.</summary>
         private (string? EntitySet, Denial? Invalid) RecordThreadTarget()
@@ -722,6 +724,20 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         public async Task<Denial?> AuthorizeMessageWriteAsync()
         {
             var id = RouteGuid("id");
+            return await HasRightsAsync(CommunicationEntitySet, id, AccessRights.Write) ? null : RouteDenial();
+        }
+
+        /// <summary>
+        /// The filing route (task 147 r1c): Write on the communication, as the caller. Task 158 part 3b (uac-r2 condition a): for a
+        /// status-only body an unknown or unreadable communication is 404 (the family's not-found) and a Read-only caller 403 (the
+        /// family's refile deny); a filing body keeps the one 403 for all three.
+        /// </summary>
+        public async Task<Denial?> AuthorizeRefileAsync()
+        {
+            var id = RouteGuid("id");
+            if (ChildRecordEndpoints.IsAssociationStatusOnly(FilingBody) && !await CanSeeCommunicationAsync(id))
+                return Denial.Problem(CommunicationNotFound(id));
+
             return await HasRightsAsync(CommunicationEntitySet, id, AccessRights.Write) ? null : RouteDenial();
         }
 
