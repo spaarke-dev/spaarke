@@ -804,6 +804,37 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
       expect(screen.queryByTestId('cc-still-filing-warning')).toBeNull();
     });
+
+    // Task 158 fix round 3 (item 3): the filing written before the refused status stands, so the form and the panel re-read
+    // it — as the review panel's onAssociationsChanged does on the same path.
+    it('a refused status still refreshes the form and re-reads the record (the filing written before it stands)', async () => {
+      statusChange.mockRejectedValue(new ChildRecordWriteError('The status was refused.', 403, 'child_record.denied'));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pageData = (window as any).Xrm.Page.data;
+      const formRefresh = jest.fn().mockResolvedValue(undefined);
+      pageData.refresh = formRefresh;
+      try {
+        const { context, retrieveRecord } = buildContext({
+          provenance: suggestedMatterProvenance('dddddddd-dddd-4ddd-8ddd-ddddddddd3a1'),
+          readable: {},
+        });
+        const hostReads = () => retrieveRecord.mock.calls.filter(c => c[0] === 'sprk_communication').length;
+        renderApp(context);
+        fireEvent.click(await screen.findByTestId('cc-lookup'));
+        const confirm = await screen.findByRole('button', { name: 'Confirm' });
+        await waitFor(() => expect(hostReads()).toBeGreaterThan(0));
+        const readsBefore = hostReads();
+        fireEvent.click(confirm);
+
+        expect(await screen.findByText('The status was refused.')).toBeTruthy();
+        await waitFor(() => expect(formRefresh).toHaveBeenCalledWith(true));
+        await waitFor(() => expect(hostReads()).toBeGreaterThan(readsBefore));
+        // Still refused: the slot stays unconfirmed.
+        expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy();
+      } finally {
+        delete pageData.refresh;
+      }
+    });
   });
   // ---------------------------------------------------------------------------
   // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished on a FILING write (the

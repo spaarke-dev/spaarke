@@ -579,6 +579,10 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         if (!(await maybeAdvanceStatus(next))) {
           // Fix round 1 (finding 3): a refused status leaves the slot unconfirmed.
           setConfirmedFields(confirmedFields);
+          // Task 158 fix round 3 (item 3): the filing just written stands, so the form and the panel re-read it (as the
+          // review panel's onAssociationsChanged does).
+          await refreshForm();
+          setReloadKey(k => k + 1);
           return;
         }
         await refreshForm();
@@ -634,6 +638,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
           if (!(await maybeAdvanceStatus(next))) {
             // Fix round 1 (finding 3): a refused status leaves the slots unconfirmed.
             setConfirmedFields(confirmedFields);
+            // Task 158 fix round 3 (item 3): the filings just written stand, so the form and the panel re-read them.
+            await refreshForm();
+            setReloadKey(k => k + 1);
             return;
           }
           await refreshForm();
