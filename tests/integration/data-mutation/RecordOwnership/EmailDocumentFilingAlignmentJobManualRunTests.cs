@@ -117,7 +117,7 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         _communications.Add(id);
     }
 
-    private EmailDocumentFilingAlignmentJob NewJob()
+    private EmailDocumentFilingAlignmentJob NewJob(bool pendingOwnerReads = true)
     {
         var sources = new EmailDocumentEnrichmentSources(
             (_, id, _) => Task.FromResult(_grantedMatters.Contains(id)),
@@ -125,12 +125,16 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
             (_, _) => Task.FromResult(false),
             (_, id, _) => Task.FromResult(_containers.GetValueOrDefault(id)
                                           ?? new ContainerDecision(ContainerDecisionOutcome.ResolvedFallback, "drive-a")),
-            (_, _, _) => Task.FromResult<int?>(Standard))
-            // Round 5e item 2: the pending-owner reads as production composes them (app-only, the shared Secure Record unit rule).
-            .WithPendingOwnerReads(_world.AppOnly.Object, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName,
-            }).Build());
+            (_, _, _) => Task.FromResult<int?>(Standard));
+
+        // Round 5e item 2: the pending-owner reads as production composes them (app-only, the shared Secure Record unit rule);
+        // round 5f item 2(b): a composition without them.
+        if (pendingOwnerReads)
+        {
+            sources = sources.WithPendingOwnerReads(_world.AppOnly.Object, new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["SecureRecord:BusinessUnitName"] = OwnershipDirectory.SecureBuName }).Build());
+        }
+
         var services = new ServiceCollection();
         services.AddScoped<IGenericEntityService>(_ => _world.AppOnly.Object);
         services.AddScoped(_ => _world.NewMirror());
@@ -398,6 +402,94 @@ public sealed partial class EmailDocumentFilingAlignmentJobManualRunTests
         var c = json.GetProperty("communications").EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == Before2);
         c.GetProperty("createEntries").GetInt32().Should().Be(2);
         c.GetProperty("pending").GetInt32().Should().Be(0);
+    }
+
+    /// <summary>Round 5f item 2: a Resolved C (<see cref="Before2"/>) whose valid marker lists the two pending documents, one owned
+    /// in the Secure Record unit and one in an ordinary unit.</summary>
+    private string MarkedCWithTwoPendingDocuments()
+    {
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(SecureMatter)], [PendingOnASecureRow, PendingOnAnOrdinaryRow]).Value!;
+        AddCommunication(Before2, 100000000, ("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, marker),
+            ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Resolved)));
+        _world.Directory.WithRecord("sprk_document", PendingOnASecureRow, OwnershipDirectory.SecureBu,
+            owningTeam: OwnershipDirectory.SecureNamedTeam);
+        _world.Directory.WithRecord("sprk_document", PendingOnAnOrdinaryRow, OwnershipDirectory.ChildBu,
+            owningTeam: OwnershipDirectory.ChildTeam);
+        return marker;
+    }
+
+    private static void EveryPendingDocumentIsUnknown(JsonElement json, string because)
+    {
+        var pending = json.GetProperty("pending");
+        pending.GetProperty("documents").GetInt32().Should().Be(2);
+        pending.GetProperty("pendingOnSecure").GetInt32().Should().Be(0, because);
+        pending.GetProperty("pendingOnSecureUnknown").GetInt32().Should().Be(2, because);
+    }
+
+    [Fact]
+    public async Task Round5f_Item2a_AnAmbiguousSecureRecordUnit_CountsEveryPendingDocumentUnknown()
+    {
+        // Pins behaviour (round 5e ruling): two business units carry the Secure Record name, so whether a document is owned in it
+        // cannot be decided — every pending document is not known, never "not secure".
+        MarkedCWithTwoPendingDocuments();
+        _world.Directory.WithBusinessUnit(Guid.Parse("15415415-0000-4000-8000-0000000000b2"), OwnershipDirectory.SecureBuName,
+            parent: OwnershipDirectory.GeneralBu);
+
+        var (result, json) = await ManualAsync(NewJob(), mode: "report");
+
+        result.Success.Should().BeTrue();
+        EveryPendingDocumentIsUnknown(json, "an ambiguous Secure Record unit decides nothing");
+    }
+
+    [Fact]
+    public async Task Round5f_Item2b_AFaultedSecureRecordUnitRead_CountsEveryPendingDocumentUnknown()
+    {
+        // Pins behaviour: the Secure Record unit read faults.
+        MarkedCWithTwoPendingDocuments();
+        _world.AppOnly
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Test: the business unit read faults."));
+
+        var (result, json) = await ManualAsync(NewJob(), mode: "report");
+
+        result.Success.Should().BeTrue("a count that is not known is reported, not a failure");
+        EveryPendingDocumentIsUnknown(json, "an unreadable Secure Record unit decides nothing");
+    }
+
+    [Fact]
+    public async Task Round5f_Item2b_ACompositionWithoutTheSecureRecordUnitRead_CountsEveryPendingDocumentUnknown()
+    {
+        // Pins behaviour: no Secure Record unit read is composed (null source).
+        MarkedCWithTwoPendingDocuments();
+
+        var (_, json) = await ManualAsync(NewJob(pendingOwnerReads: false), mode: "report");
+
+        EveryPendingDocumentIsUnknown(json, "with no owner read, nothing is known");
+    }
+
+    [Fact]
+    public async Task Round5f_Item2c_AnApplyRunOverAMarkedC_WritesNothing_AndLeavesTheMarkerAsItIs()
+    {
+        // Pins behaviour: C carries a marker and has email documents filed to nothing. An APPLY run skips C for its marker: no
+        // document, no marker, no index job. (The saved child carries its communication link, so the parent-only child stamp,
+        // uac-r2 condition k, which runs whatever the marker, has nothing in scope: it writes only that link.)
+        CWithEmptyDocuments(childLinked: true);
+        var marker = EmailDocumentFilingPendingMarker.Serialize(
+            new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc), [MatterRef(OldMatter)], [Attachment]).Value!;
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { [Marker] = marker });
+        var attempts = ThrowOnAnyWrite();
+
+        var (result, json) = await ManualAsync(NewJob(), mode: "apply");
+
+        result.Success.Should().BeTrue();
+        attempts.Should().BeEmpty("a marked communication is the retry's work: the apply run writes nothing for it");
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+        _world.Directory.Row("sprk_communication", CommunicationId).GetAttributeValue<string>(Marker).Should().Be(marker, "unchanged");
+        json.GetProperty("skips").GetProperty("marker").GetInt32().Should().Be(1);
+        json.GetProperty("backfill").GetProperty("filled").GetInt32().Should().Be(0);
+        json.GetProperty("stamp").GetProperty("stamped").GetInt32().Should().Be(0);
     }
 
     [Fact]
