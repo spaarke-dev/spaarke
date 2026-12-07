@@ -32,6 +32,10 @@ module.exports = {
     '^react-dom$': '<rootDir>/node_modules/react-dom',
     '^react/(.*)$': '<rootDir>/node_modules/react/$1',
     '^react-dom/(.*)$': '<rootDir>/node_modules/react-dom/$1',
+    // `@spaarke/visuals` -> a stub BarChart (task 200). The real chart pulls in
+    // `@fluentui/react-charting` (ESM + SCSS + d3); it is tested in its own
+    // package. This suite asserts the rows the timeline cell hands the chart.
+    '^@spaarke/visuals$': '<rootDir>/__mocks__/spaarkeVisuals.tsx',
     '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
     '\\.(jpg|jpeg|png|gif|svg)$': '<rootDir>/__mocks__/fileMock.js',
   },

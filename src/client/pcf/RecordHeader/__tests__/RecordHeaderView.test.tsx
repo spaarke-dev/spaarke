@@ -324,11 +324,12 @@ describe('RecordHeaderView — version footer', () => {
     expect(await screen.findByTestId('record-header-version')).toHaveTextContent(`v${CONTROL_VERSION}`);
   });
 
-  it('stays on the 1.1.x line (the new control identity baseline)', () => {
-    // 1.1.0 was the initial identity; 1.1.1 carries the first-UAT defect fixes.
-    // Pinning the MINOR line still catches an accidental reset to 1.0.x, which
-    // is what this assertion was actually guarding.
-    expect(CONTROL_VERSION).toMatch(/^1\.1\.\d+$/);
+  it('never drops below the 1.1.x line (the new control identity baseline)', () => {
+    // 1.1.0 was the initial identity; 1.1.1 carries the first-UAT defect fixes;
+    // 1.2.0 added the record-section options (ebilling-r1 task 200). The
+    // assertion still catches an accidental reset to 1.0.x, which is what it
+    // was guarding.
+    expect(CONTROL_VERSION).toMatch(/^1\.([1-9]\d*)\.\d+$/);
   });
 
   it('is suppressed when showVersion is false', async () => {

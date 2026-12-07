@@ -278,8 +278,16 @@
  * 1.1.14 (2026-11-30, r2 build) - the AI summary popover renders the WorkProductEnvelope the matter-summary
  *   Binding writes into sprk_recordsummary (spaarkeai-mcp-bff-api-r2 task 032d). Once a summary is
  *   generated the column holds envelope JSON, which the popover would have shown raw.
+ *
+ * 1.2.0 (2026-12-07) - record-section options (ebilling-r1 task 200), all opt-in and defaulting to the
+ *   1.1.x header exactly: `collapsible` / `initiallyCollapsed` / `sectionKey` (title becomes a collapse
+ *   button; the choice is stored per user, table and instance in localStorage), `refreshApiPath` /
+ *   `refreshEntityPathMap` / `refreshOnSubgrids` (a Refresh slot POSTing a BFF route through
+ *   @spaarke/auth, initialised lazily on first use; replaces the SubgridRollup form script), and
+ *   `showAiSummary` / `showTodos` / `showNotepad`. layoutJson gains the `percent` and `timeline`
+ *   renderers (timeline = bar chart from @spaarke/visuals; malformed JSON shows "No timeline").
  *   `parseRecordSummary` (shared lib) yields the summary, the joined TL;DR bullets and the generated
  *   date; plain text and malformed JSON still show as text. `AiSummaryPopover` gained an optional
  *   `generatedAt` and shows it as a small "Generated <date>" caption.
  */
-export const CONTROL_VERSION = '1.1.16';
+export const CONTROL_VERSION = '1.2.0';

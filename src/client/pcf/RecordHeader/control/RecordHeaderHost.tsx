@@ -35,6 +35,8 @@ import * as React from 'react';
 import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/react-components';
 import { resolveThemeWithUserPreference, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { RecordHeaderView } from './RecordHeaderView';
+import { useSectionCollapse, useSectionRefresh } from './useRecordSection';
+import { layoutTitle, nonBlank, parseSubgridNames } from './sectionOptions';
 
 export interface IRecordHeaderHostProps {
   /** Entity logical name, self-detected by the control class (FR-12). */
@@ -54,6 +56,29 @@ export interface IRecordHeaderHostProps {
    * + the high-contrast media query — still functional.
    */
   context?: unknown;
+  /**
+   * Record-section options (ebilling-r1 task 200), straight from the manifest.
+   * Omitted = today's header exactly: no collapse button, no Refresh slot, no
+   * auth, no timers.
+   */
+  section?: IRecordSectionOptions;
+  /** Signed-in user id (`context.userSettings.userId`), for the collapse key. */
+  userId?: string;
+  /** PCF WebAPI, used only to resolve the BFF host and sign-in identity on the first Refresh. */
+  webApi?: ComponentFramework.WebApi;
+}
+
+/** The section manifest properties (design note 200 section 3.1). */
+export interface IRecordSectionOptions {
+  collapsible?: boolean;
+  initiallyCollapsed?: boolean;
+  sectionKey?: string | null;
+  refreshApiPath?: string | null;
+  refreshEntityPathMap?: string | null;
+  refreshOnSubgrids?: string | null;
+  showAiSummary?: boolean;
+  showTodos?: boolean;
+  showNotepad?: boolean;
 }
 
 /**
@@ -89,7 +114,32 @@ export const RecordHeaderHost: React.FC<IRecordHeaderHostProps> = ({
   showVersion,
   layoutJson,
   context,
+  section,
+  userId,
+  webApi,
 }) => {
+  // ── Record-section state (task 200). Held here, above the re-keyed view. ──
+  const [reloadKey, setReloadKey] = React.useState(0);
+  const onReloaded = React.useCallback(() => setReloadKey(k => k + 1), []);
+  const instanceKey = nonBlank(section?.sectionKey) ?? nonBlank(title) ?? layoutTitle(layoutJson) ?? 'section';
+  const collapse = useSectionCollapse({
+    enabled: section?.collapsible === true,
+    initiallyCollapsed: section?.initiallyCollapsed === true,
+    userId: userId ?? '',
+    entityName,
+    instanceKey,
+  });
+  const subgridNames = React.useMemo(() => parseSubgridNames(section?.refreshOnSubgrids), [section?.refreshOnSubgrids]);
+  const refresh = useSectionRefresh({
+    apiPathTemplate: nonBlank(section?.refreshApiPath),
+    entityPathMapJson: section?.refreshEntityPathMap ?? null,
+    subgridNames,
+    entityName,
+    recordId,
+    webApi,
+    onReloaded,
+  });
+
   const [theme, setTheme] = React.useState<Theme>(() => resolveTheme(context));
 
   React.useEffect(() => {
@@ -121,13 +171,23 @@ export const RecordHeaderHost: React.FC<IRecordHeaderHostProps> = ({
         Remounting the subtree makes that structurally impossible rather than
         relying on the loading mask alone.
       */}
+      {/*
+        Task 200: a successful Refresh bumps `reloadKey`, which remounts the view
+        so the shared field hook re-reads the stored values (it reads once by design).
+        With no refresh configured `reloadKey` stays 0 and the key is unchanged.
+      */}
       <RecordHeaderView
-        key={recordId}
+        key={reloadKey === 0 ? recordId : `${recordId}:${reloadKey}`}
         entityName={entityName}
         recordId={recordId}
         title={title}
         showVersion={showVersion}
         layoutJson={layoutJson}
+        collapse={collapse}
+        refresh={refresh}
+        showAiSummary={section?.showAiSummary !== false}
+        showTodos={section?.showTodos !== false}
+        showNotepad={section?.showNotepad !== false}
       />
     </FluentProvider>
   );
