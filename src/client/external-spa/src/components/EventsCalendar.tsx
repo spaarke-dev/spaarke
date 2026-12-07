@@ -15,7 +15,8 @@
  * column metadata is the host's (`api/hostGridMetadata.ts`, typed against the DTO). Status and Due are drawn by the SPA
  * (`events/eventGridRows.tsx`, which also draws Type, Priority and Added when a configuration lists them); Delete is a row
  * action. The DEFAULT layout is three columns, Event, Status and Due, plus the Delete column (owner decision 2026-12-06): the
- * list sits in the record's narrow right column and must not scroll sideways. Type, Priority, Assigned to, Description and
+ * list sits in the record's narrow right column, where the table gets 295-326 px and these four columns need 345 (so it still
+ * scrolls sideways; the layout is the owner's open choice, see the config description). Type, Priority, Assigned to, Description and
  * Added are not in it (the shared grid has no column chooser); the opened event shows every one of them.
  *
  * Props:
@@ -590,8 +591,10 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           setLoadedOnce(true);
           setAccessFailure(null);
           setLoadError(null);
+          // Only a read that is still wanted answers for the delete: a late, aborted one must not clear the message a later
+          // failed reload still needs.
+          deletedAwaitingReload.current = false;
         }
-        deletedAwaitingReload.current = false;
         return { rows, hasMore: false, truncated: data.truncated };
       } catch (err) {
         if (!signal.aborted) {

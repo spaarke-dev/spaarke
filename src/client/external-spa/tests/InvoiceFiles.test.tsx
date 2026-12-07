@@ -640,6 +640,23 @@ describe('Invoice files: the shared grid on the committed configuration', () => 
     expect(screen.queryByTestId('invoice-files-notice')).toBeNull();
   });
 
+  it('a second click on the same Checking file announces the notice again (a new message bar, not the same one left standing)', async () => {
+    answerFiles([file({ id: FILE_B, fileName: 'Waiting.pdf', scanStatus: 'Checking' })]);
+    renderList();
+
+    const link = within(await documentRow('Waiting.pdf')).getByRole('button', { name: 'Waiting.pdf' });
+    fireEvent.click(link);
+    const first = await screen.findByTestId('invoice-files-notice', undefined, WAIT);
+    expect(first.textContent).toBe(FILE_CHECKING_NOTICE);
+
+    // Must-fire: the same click again shows the same text in a bar that mounts again, which is what a screen reader announces.
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByTestId('invoice-files-notice')).not.toBe(first), WAIT);
+    expect(screen.getByTestId('invoice-files-notice').textContent).toBe(FILE_CHECKING_NOTICE);
+    expect(screen.getAllByTestId('invoice-files-notice')).toHaveLength(1);
+    expect(h.bffApiBlob).not.toHaveBeenCalled();
+  });
+
   it('Download is hidden, not disabled, on a Checking row; each Download is named for its own row', async () => {
     answerFiles([
       file({ id: FILE_A, fileName: 'Done.pdf', scanStatus: 'Clean' }),

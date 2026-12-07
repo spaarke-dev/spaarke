@@ -70,18 +70,20 @@ const WIDE_EVENT_COLUMNS: ReadonlyArray<readonly [string, string, number]> = [
   ['sprk_description', 'Description', 260],
   ['createdon', 'Added', 120],
 ];
-export const WIDE_EVENTS_CONFIG: Record<string, unknown> = (() => {
+/** The committed Events configuration with its layout replaced by `columns` ([attribute, label, width]); test data, never deployed. */
+export function eventsConfigOf(columns: ReadonlyArray<readonly [string, string, number]>): Record<string, unknown> {
   const base = EVENTS_GRID_FILE.configJson as { source: Record<string, unknown>; columns: Record<string, unknown> };
-  const cells = WIDE_EVENT_COLUMNS.map(([name, , width]) => `<cell name="${name}" width="${width}" />`).join('');
+  const cells = columns.map(([name, , width]) => `<cell name="${name}" width="${width}" />`).join('');
   return {
     ...base,
     source: {
       ...base.source,
       layoutXml: `<grid name="result" object="1" jump="sprk_name" select="1" icon="1" preview="1"><row name="result" id="sprk_eventid">${cells}</row></grid>`,
     },
-    columns: Object.fromEntries(WIDE_EVENT_COLUMNS.map(([name, label, width]) => [name, { label, width }])),
+    columns: Object.fromEntries(columns.map(([name, label, width]) => [name, { label, width }])),
   };
-})();
+}
+export const WIDE_EVENTS_CONFIG: Record<string, unknown> = eventsConfigOf(WIDE_EVENT_COLUMNS);
 
 /** The configuration the harness serves for the Events grid id: the committed file's, or a test's own (null = the committed one). */
 let eventsConfigOverride: Record<string, unknown> | null = null;

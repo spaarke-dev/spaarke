@@ -1,7 +1,8 @@
 /**
  * R4 D-25 (#2960): the record Events list is the shared grid. The hand-rolled `event-row` list is gone, so the contract is now
  * the grid's own over the SAME events route: the default layout of three columns (Event, Status, Due) plus the Delete action
- * column, which fits the record's narrow right column without horizontal scrolling (owner decision 2026-12-06; the SPA still draws
+ * column (owner decision 2026-12-06; those four need 345px against the 295-326px the record's right column gives the table, and the
+ * width describe below measures that; the SPA still draws
  * Type, Priority, Assigned to, Description and Added when a wider layout is served), ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
  * SPA's failure states, the title link that opens the event over the record, focus returning to its row, Delete as a gated row
  * action, and the Add event create path.
@@ -20,13 +21,32 @@ import {
   EVENTS_GRID_ID,
   WIDE_EVENTS_CONFIG,
   documentRow,
+  eventsConfigOf,
   gridQueries,
   reportCutOff,
   serveEventsConfig,
 } from './documentsGridHarness';
 import { EVENT_TYPES, eventGuid, eventRow } from './eventFixtures';
 
-const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
+const { bffApiCall, gridProps } = vi.hoisted(() => ({
+  bffApiCall: vi.fn(),
+  // The props the real grid was last rendered with (the race test calls its `rowSource` itself, as the grid does on a key change).
+  gridProps: {} as { rowSource?: unknown },
+}));
+
+vi.mock('../src/widgets/ExternalDataGrid', async () => {
+  const actual = await vi.importActual<typeof import('../src/widgets/ExternalDataGrid')>(
+    '../src/widgets/ExternalDataGrid'
+  );
+  const Real = actual.ExternalDataGrid;
+  return {
+    ...actual,
+    ExternalDataGrid: (props: React.ComponentProps<typeof Real>) => {
+      gridProps.rowSource = props.rowSource;
+      return <Real {...props} />;
+    },
+  };
+});
 
 vi.mock('../src/auth/bff-client', async () => {
   const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
@@ -52,16 +72,13 @@ const PROJECT = '00000000-0000-4000-8000-000000000101';
 const ME = '00000000-0000-4000-8000-000000000007';
 const OTHER = '00000000-0000-4000-8000-000000000008';
 const caller: CallerIdentity = { contactId: ME, systemUserId: null };
-// The default layout (owner decision 2026-12-06): the three columns that fit the record's right column.
+// The default layout (owner decision 2026-12-06): Event, Status and Due.
 const COLUMN_NAMES = ['Event', 'Status', 'Due'];
 // The grid draws its own trailing row-actions column whenever the host passes rowActions (Delete).
 const DRAWN_HEADERS = [...COLUMN_NAMES, 'Actions'];
 // A wider layout (test data, `WIDE_EVENTS_CONFIG`): every member of the DTO as a column.
 const WIDE_COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
 const WIDE_DRAWN_HEADERS = [...WIDE_COLUMN_NAMES, 'Actions'];
-// The narrowest the record's right column gets (1280x720, derived: modal 94vw, 34% column, section padding) and the one at 1440x900.
-const RIGHT_COLUMN_1280 = 359;
-const RIGHT_COLUMN_1440 = 385;
 
 interface ListAnswer {
   value?: ODataEvent[];
@@ -148,6 +165,7 @@ afterEach(() => {
   serveEventsConfig(null);
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollWidth;
+  delete (HTMLElement.prototype as unknown as Record<string, unknown>).getBoundingClientRect;
   vi.restoreAllMocks();
 });
 
@@ -407,7 +425,37 @@ describe('column sizing and resize', () => {
   );
 });
 
-describe('the default layout fits the record right column with no horizontal scrolling (owner decision 2026-12-06)', () => {
+/**
+ * The width the grid REALLY gets, from the styles in the code path (not the right column alone): SprkModal `lg` is `min(1280px,
+ * 94vw)` inside a 1px transparent surface border, `RecordTemplateModal` pads its content 16px each side and splits it in a 16px
+ * gap into `minmax(0,66fr) minmax(0,34fr)`, `RecordSectionCard` takes 2px border + 32px padding, the DataGrid root pads 16px each
+ * side and its inner card has a 1px border each side - that is `gridScroll.clientWidth`, the width the grid measures - and the
+ * table sits inside `gridScroll`'s 12px padding, so it gets 24px less. A thin scrollbar is 8px: the modal body reserves one
+ * (`scrollbar-gutter: stable`) and the record content may add a second, so 0 and 16 bracket the real case.
+ */
+function gridScrollClientWidth(viewport: number, scrollbars: number): number {
+  const modal = Math.min(1280, 0.94 * viewport);
+  const content = modal - 2 - scrollbars - 32;
+  const rightColumn = ((content - 16) * 34) / 100;
+  return Math.round(rightColumn - 34 - 32 - 2);
+}
+const TABLE_INSET = 24;
+const VIEWPORTS: ReadonlyArray<readonly [number, number]> = [
+  [1280, 0],
+  [1280, 16],
+  [1440, 0],
+  [1440, 16],
+];
+
+/** The layouts the owner is choosing between (test data built on the committed configuration's columns and widths). */
+const EVENT_COL: readonly [string, string, number] = ['sprk_name', 'Event', 300];
+const STATUS_COL: readonly [string, string, number] = ['sprk_status', 'Status', 104];
+const DUE_COL: readonly [string, string, number] = ['sprk_duedate', 'Due', 80];
+// The width the grid gives Event in each (viewport / scrollbars) case: [Event, Due, Actions] flexes, [Event, Status, Due] sits at the minimum.
+const EVENT_ED: Readonly<Record<string, number>> = { '1280/0': 106, '1280/16': 105, '1440/0': 132, '1440/16': 127 };
+const EVENT_ESD: Readonly<Record<string, number>> = { '1280/0': 105, '1280/16': 105, '1440/0': 105, '1440/16': 105 };
+
+describe('the default layout against the width the grid really gets (owner decision pending, 2026-12-07)', () => {
   const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
   const WIDE_ROW = {
     eventTypeName: 'Meeting',
@@ -418,19 +466,55 @@ describe('the default layout fits the record right column with no horizontal scr
     createdon: '2026-02-01T12:00:00Z',
   };
 
-  async function drawnAt(containerWidth: number): Promise<{ body: HTMLElement; headers: HTMLElement[] }> {
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => containerWidth });
+  /**
+   * Only the element both the DataGrid and Fluent's column sizing measure (`gridScroll`: the one whose first child is the grid)
+   * reports a width; jsdom has no layout. The DataGrid reads its `clientWidth` (its own fit) and Fluent reads its
+   * `getBoundingClientRect().width` (its auto-fit of the columns to that width, 16px of handle padding per column included), so
+   * both are given the same number and the header widths are what a browser draws.
+   */
+  async function drawnAt(
+    clientWidth: number,
+    o: RenderOptions = {}
+  ): Promise<{ body: HTMLElement; headers: HTMLElement[]; widths: number[]; sum: number }> {
+    const isGridScroll = (el: Element): boolean => el.firstElementChild?.getAttribute('role') === 'grid';
+    const realRect = Element.prototype.getBoundingClientRect;
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return isGridScroll(this) ? clientWidth : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const rect = realRect.call(this);
+        if (!isGridScroll(this)) return rect;
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          bottom: 0,
+          height: 0,
+          width: clientWidth,
+          right: clientWidth,
+          toJSON: () => ({}),
+        };
+      },
+    });
     install({ list: { value: [eventRow(1, 'Signing call', WIDE_ROW)] } });
-    renderList();
+    renderList(o);
     const body = await documentRow('Signing call');
     const grid = body.closest('[role="grid"]') as HTMLElement;
-    return { body, headers: within(grid).getAllByRole('columnheader') };
+    const headers = within(grid).getAllByRole('columnheader');
+    const widths = headers.map(widthOf);
+    return { body, headers, widths, sum: widths.reduce((s, w) => s + w, 0) };
   }
 
   it(
-    'must-fire: the grid draws exactly Event, Status, Due and the trailing Actions column, and no cell of the five left out',
+    'must-fire: the committed default draws exactly Event, Status, Due and the trailing Actions column, and no cell of the five left out',
     async () => {
-      const { body, headers } = await drawnAt(RIGHT_COLUMN_1280);
+      const { body, headers } = await drawnAt(gridScrollClientWidth(1440, 0));
 
       expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
       expect(within(body).getAllByRole('gridcell')).toHaveLength(DRAWN_HEADERS.length);
@@ -452,43 +536,65 @@ describe('the default layout fits the record right column with no horizontal scr
     SLOW
   );
 
-  it(
-    'must-fire: at the narrowest the record column gets (1280x720) the four columns sum to at most 359px, so the Delete column is in view',
-    async () => {
-      const { headers } = await drawnAt(RIGHT_COLUMN_1280);
+  it('the measured widths: gridScroll.clientWidth is 319-350px (the table inside it 295-326px), not the 359 / 385px of the right column alone', () => {
+    // 1280x720 with 0 and 16px of scrollbars, then 1440x900 with 0 and 16px.
+    expect(VIEWPORTS.map(([vp, sb]) => gridScrollClientWidth(vp, sb))).toEqual([324, 319, 350, 345]);
+  });
 
-      const widths = headers.map(widthOf);
-      // The grid's own minimums for these labels and configured widths: Event max(80, 0.35 x 300, 8 x 5 + 56) = 105, Status
-      // 8 x 6 + 56 = 104, Due 8 x 3 + 56 = 80, and the fixed 56px row-actions column.
+  it.each(VIEWPORTS)(
+    'KNOWN OVERFLOW (owner decision pending): [Event, Status, Due, Actions] needs 345px and does not fit the table at %ipx with %i px of scrollbars',
+    async (vp, sb) => {
+      const c = gridScrollClientWidth(vp, sb);
+      const { widths, sum } = await drawnAt(c);
+
+      // The grid's own minimums for these labels: Event max(80, 0.35 x 300, 8 x 5 + 56) = 105, Status 104, Due 80, the fixed 56 Actions.
       expect(widths).toEqual([105, 104, 80, 56]);
-      // The trailing Actions column carries the Delete button; all four are inside the column, so nothing scrolls sideways.
-      expect(widths.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(RIGHT_COLUMN_1280);
+      expect(sum).toBe(345);
+      expect(sum).toBeGreaterThan(c - TABLE_INSET);
+    },
+    SLOW
+  );
+
+  it.each(VIEWPORTS)(
+    'must-fire: [Event, Due, Actions] fits the table at %ipx with %i px of scrollbars, and Event keeps its minimum or more',
+    async (vp, sb) => {
+      serveEventsConfig(eventsConfigOf([EVENT_COL, DUE_COL]));
+      const c = gridScrollClientWidth(vp, sb);
+      const { headers, widths, sum } = await drawnAt(c);
+
+      expect(headers.map(h => h.textContent)).toEqual(['Event', 'Due', 'Actions']);
+      expect(sum).toBeLessThanOrEqual(c - TABLE_INSET);
+      expect(widths[0]).toBeGreaterThanOrEqual(105);
+      expect(widths[0]).toBe(EVENT_ED[`${vp}/${sb}`]);
+    },
+    SLOW
+  );
+
+  it.each(VIEWPORTS)(
+    'must-fire: [Event, Status, Due] without the Actions column (Delete on the opened event only) fits the table at %ipx with %i px of scrollbars',
+    async (vp, sb) => {
+      serveEventsConfig(eventsConfigOf([EVENT_COL, STATUS_COL, DUE_COL]));
+      const c = gridScrollClientWidth(vp, sb);
+      const { headers, widths, sum } = await drawnAt(c, { callerIdentity: null });
+
+      expect(headers.map(h => h.textContent)).toEqual(['Event', 'Status', 'Due']);
+      expect(sum).toBeLessThanOrEqual(c - TABLE_INSET);
+      expect(widths[0]).toBeGreaterThanOrEqual(105);
+      expect(widths[0]).toBe(EVENT_ESD[`${vp}/${sb}`]);
     },
     SLOW
   );
 
   it(
-    'must-fire: at 1440x900 (385px) the four columns still fit, and Event is the widest column',
-    async () => {
-      const { headers } = await drawnAt(RIGHT_COLUMN_1440);
-
-      const widths = headers.map(widthOf);
-      expect(widths.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(RIGHT_COLUMN_1440);
-      expect(widths[0]).toBeGreaterThanOrEqual(widths[1]);
-      expect(widths[0]).toBeGreaterThanOrEqual(widths[2]);
-    },
-    SLOW
-  );
-
-  it(
-    'must-not-fire pair: with the wide test layout the same row draws all eight columns, which would NOT fit the narrow column',
+    'must-not-fire pair: with the wide test layout the same row draws all eight columns, which do NOT fit',
     async () => {
       serveEventsConfig(WIDE_EVENTS_CONFIG);
-      const { body, headers } = await drawnAt(RIGHT_COLUMN_1280);
+      const c = gridScrollClientWidth(1280, 0);
+      const { body, headers, sum } = await drawnAt(c);
 
       expect(headers.map(h => h.textContent)).toEqual(WIDE_DRAWN_HEADERS);
       expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
-      expect(headers.map(widthOf).reduce((sum, w) => sum + w, 0)).toBeGreaterThan(RIGHT_COLUMN_1280);
+      expect(sum).toBeGreaterThan(c - TABLE_INSET);
     },
     SLOW
   );
@@ -891,6 +997,77 @@ describe('after a successful delete a failed re-read says the event WAS deleted 
   );
 
   it(
+    'must-fire: a late, aborted read that succeeds does not clear the message a later failed reload still needs',
+    async () => {
+      // Read 2 (right after the delete) fails and the bar says so. Then the grid's row source is called twice by the test, as
+      // the grid does when its key changes: read 3 is superseded (its signal aborted) and read 4 is the one still wanted. Read 3
+      // answers late with a success, then read 4 fails.
+      let lists = 0;
+      let releaseRead3!: () => void;
+      let failRead4!: () => void;
+      const read3 = new Promise<void>(resolve => (releaseRead3 = resolve));
+      const read4 = new Promise<void>(
+        (_resolve, reject) => (failRead4 = () => reject(new ApiError(500, problem(500))))
+      );
+      bffApiCall.mockReset();
+      bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+        if (options?.method === 'DELETE') return undefined;
+        if (/\/assignable-people$/.test(path)) return { value: [] };
+        if (/\/projects\/[^/]+\/events$/.test(path) && options?.method === undefined) {
+          lists += 1;
+          if (lists === 1) {
+            return {
+              canDelete: true,
+              value: [eventRow(1, 'My hearing', MINE_CAN), eventRow(2, 'Their hearing', THEIRS)],
+            };
+          }
+          if (lists === 2) throw new ApiError(500, problem(500));
+          if (lists === 3) {
+            await read3;
+            return { canDelete: true, value: [eventRow(2, 'Their hearing', THEIRS)] };
+          }
+          await read4;
+        }
+        throw new Error(`unexpected BFF call ${options?.method ?? 'GET'} ${path}`);
+      });
+      renderList();
+      await documentRow('My hearing');
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete event My hearing' }, LOAD));
+      const heading = await screen.findByText('Delete event');
+      const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+      const failed = await screen.findByTestId('events-refresh-error', undefined, LOAD);
+      expect(failed.textContent).toContain('The event was deleted, but the list could not be reloaded.');
+
+      const readRows = gridProps.rowSource as unknown as (arg: { signal: AbortSignal }) => Promise<unknown>;
+      expect(readRows).toBeTypeOf('function');
+      const superseded = new AbortController();
+      const wanted = new AbortController();
+      const lateSuccess = readRows({ signal: superseded.signal });
+      await waitFor(() => expect(lists).toBe(3), LOAD);
+      superseded.abort();
+      const failure = readRows({ signal: wanted.signal }).catch(() => 'failed');
+      await waitFor(() => expect(lists).toBe(4), LOAD);
+
+      // The aborted read 3 answers first (a success), then the read that is still wanted fails.
+      releaseRead3();
+      await lateSuccess;
+      failRead4();
+      await failure;
+
+      await waitFor(
+        () => expect(screen.getByTestId('events-refresh-error').textContent).toContain('The event was deleted'),
+        LOAD
+      );
+      expect(screen.getByTestId('events-refresh-error').textContent).not.toContain(
+        'Events could not be loaded just now.'
+      );
+    },
+    SLOW
+  );
+
+  it(
     'must-not-fire: a failed read that did not follow a delete keeps the generic message',
     async () => {
       install({ list: { throws: new ApiError(500, problem(500)) } });
@@ -962,6 +1139,12 @@ describe('Delete is a row action behind ONE gate: an explicit row canDelete AND 
     ['the list says canDelete false', { canDelete: false }, MINE],
     ['the list says nothing (an older BFF)', {}, MINE],
     ["the row's own canDelete is false", { canDelete: true }, { ...MINE, canDelete: false }],
+    // D-58: the list allowing delete and the creator stamp are not enough; the row must say canDelete true itself.
+    [
+      "the row's own canDelete is absent (the list says true and the row is creator-stamped)",
+      { canDelete: true },
+      MINE,
+    ],
   ])(
     'must-fire: the creator is offered no Delete when %s',
     async (_label, listExtra, rowExtra) => {

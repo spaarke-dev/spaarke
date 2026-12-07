@@ -172,6 +172,13 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
   // The files the last read returned, by id (a download needs the route's own name and content type, not the shown name).
   const filesById = React.useRef<Map<string, InvoiceFileItem>>(new Map());
   const [notice, setNotice] = React.useState<string | null>(null);
+  // Each notice is a new message bar (keyed by this count): a second click on the same Checking file shows the same text, and
+  // only a bar that mounts again is announced again.
+  const [noticeSeq, setNoticeSeq] = React.useState(0);
+  const showNotice = React.useCallback((text: string) => {
+    setNotice(text);
+    setNoticeSeq(n => n + 1);
+  }, []);
   // A second click while the bytes are on their way starts nothing; the status line says so (`waitHint`).
   const downloading = React.useRef(false);
   const [downloadingName, setDownloadingName] = React.useState<string | null>(null);
@@ -226,13 +233,13 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
       } catch (err) {
         if (isFileScanPendingError(err)) {
           checkingIds.current.add(file.id);
-          setNotice(FILE_CHECKING_NOTICE);
+          showNotice(FILE_CHECKING_NOTICE);
           setReloadSeq(n => n + 1);
         } else if (isInvoiceFilesDisabledError(err)) {
-          setNotice(INVOICE_FILES_DISABLED_TEXT);
+          showNotice(INVOICE_FILES_DISABLED_TEXT);
         } else {
           console.error(`[InvoiceFilesList] Download failed for file ${file.id}: ${downloadFailureLogText(err)}`);
-          setNotice(downloadFailureMessage(err));
+          showNotice(downloadFailureMessage(err));
         }
       } finally {
         downloading.current = false;
@@ -240,7 +247,7 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
         setWaitHint(false);
       }
     },
-    [invoiceId]
+    [invoiceId, showNotice]
   );
 
   // Hide, don't disable: Download is on a row only while the file is served (a Checking file offers none).
@@ -270,9 +277,9 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
   const handleRecordOpen = React.useCallback<FilesRecordOpen>(
     (fileId, row) => {
       if (row?.served === true) void download(fileId);
-      else setNotice(FILE_CHECKING_NOTICE);
+      else showNotice(FILE_CHECKING_NOTICE);
     },
-    [download]
+    [download, showNotice]
   );
 
   // The grid's column widths and sort are remembered per browser and "Clear all" (which also clears the column filters) is a command of its toolbar (FR-19, task 032).
@@ -284,7 +291,7 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
     return (
       <div className={styles.root} data-testid="record-detail-files">
         {notice && (
-          <MessageBar intent="warning" data-testid="invoice-files-notice">
+          <MessageBar key={noticeSeq} intent="warning" data-testid="invoice-files-notice">
             <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
         )}
@@ -305,7 +312,7 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
   return (
     <div className={styles.root} data-testid="record-detail-files">
       {notice && (
-        <MessageBar intent="warning" data-testid="invoice-files-notice">
+        <MessageBar key={noticeSeq} intent="warning" data-testid="invoice-files-notice">
           <MessageBarBody>{notice}</MessageBarBody>
         </MessageBar>
       )}
