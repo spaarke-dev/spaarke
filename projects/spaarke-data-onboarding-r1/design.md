@@ -1,6 +1,17 @@
-# Spaarke Data Onboarding R1 — Design (v0.1, draft for owner review)
+# Spaarke Data Onboarding R1 — Design (v0.2, owner decisions folded in)
 
-> **Status**: Draft for owner review, 2026-12-07. Not yet through `/design-to-spec`.
+> **Status**: Owner decisions folded in, 2026-12-07. Not yet through `/design-to-spec`.
+> **Change log**:
+> - v0.1 (2026-12-07): initial draft.
+> - v0.2 (2026-12-07, owner answers to §18):
+>   - Scope confirmed, with **easy extension** as a design requirement (§6.6).
+>   - Targets confirmed, pending research into what Dataverse throughput to expect (§10.2).
+>   - Source systems not yet defined, so the source side stays generic (§6.5).
+>   - Host and identity approved.
+>   - **Staging supports both** Blob in-job and a **dedicated customer SQL repository** that the customer can keep using (§9.2, D-ON-06).
+>   - **Keys plus mapping and transformation lineage**, so records can be traced and updated easily (§7.5, D-ON-07).
+>   - **Document and file content moved out to r2.** R1 migrates only what the source database holds about documents (§9.3, D-ON-10).
+>   - D-ON-08, D-ON-09, D-ON-11 and D-ON-14 accepted.
 > **Branch / worktree**: `work/spaarke-data-onboarding-r1` · `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`
 > **Origin**: rules engine decision D-DK-26 (owner, 2026-12-07): importing customer records at onboarding is a separate, cross-domain project. The rules engine's docket build starts only after an import batch is loaded (`work/spaarke-rules-engine-r1`, `projects/spaarke-rules-engine-r1/design.md` §8.4, §15.1, D-DK-22, D-DK-26).
 > **Supersedes**: Phase 3 "onboarding" of the Spaarke Data CLI (`spaarke-data-cli` repo, `projects/phase-3-onboarding-distribution/spec.md`; parent design `projects/spaarke-demo-data-setup-r1/design.md` §1.2). Owner decision 2026-12-07 (D-ON-01, §3).
@@ -23,12 +34,14 @@ A new Spaarke customer arrives with years of records in another system: tens of 
 
 **Goals (R1)**
 
-1. **One import pipeline for every customer kind.** Law firms and corporate legal departments; matters, projects, organisations and contacts, document metadata and content, events and history, and IP records. Not IP-only.
-2. **Extract, transform, validate, then load.** Pull from the customer's exports or source system, map to Spaarke's Dataverse schema, check every row before writing, and produce a validation report the customer signs off.
-3. **A batch contract.** Every migrated record carries its source key and import batch. Per-record triggers ignore migrated records. A batch is signalled as loaded and validated, and the rules engine's docket build starts only from that signal (rules engine §8.4, D-DK-26).
-4. **A shared bulk write path** in `Spaarke.Dataverse`: validate, then bulk-write, under the same invariants as the BFF write path (ADR-002). Built once and shared with the rules engine's docket build (D-DK-22).
-5. **Measured volume.** Meet the overnight and weekend targets, proven by a volume test on a dev environment with synthetic data, against measures and thresholds written down first (§10).
-6. **Re-runnable and reversible.** Any batch can be re-run without duplicates and rolled back as a unit.
+1. **One import pipeline for every customer kind.** Law firms and corporate legal departments; matters, projects, organisations and contacts, document records as the source database holds them (metadata, links, references), events and history, and IP records. Not IP-only.
+2. **Easy to extend** (owner, 2026-12-07: "this is important"). A new target table, record domain, source format or transform is added by **registering** it, without changing the pipeline (§6.6).
+3. **Traceable and easy to update.** Every loaded value can be traced to its source row, its mapping version and the rule that produced it. A corrected mapping or source value updates exactly the affected records (§7.5).
+4. **Extract, transform, validate, then load.** Pull from the customer's exports or source system, map to Spaarke's Dataverse schema, check every row before writing, and produce a validation report the customer signs off.
+5. **A batch contract.** Every migrated record carries its source key and import batch. Per-record triggers ignore migrated records. A batch is signalled as loaded and validated, and the rules engine's docket build starts only from that signal (rules engine §8.4, D-DK-26).
+6. **A shared bulk write path** in `Spaarke.Dataverse`: validate, then bulk-write, under the same invariants as the BFF write path (ADR-002). Built once and shared with the rules engine's docket build (D-DK-22).
+7. **Measured volume.** Meet the overnight and weekend targets, proven by a volume test on a dev environment with synthetic data, against measures and thresholds written down first (§10).
+8. **Re-runnable and reversible.** Any batch can be re-run without duplicates and rolled back as a unit.
 
 **Non-goals (R1)**
 
@@ -37,6 +50,7 @@ A new Spaarke customer arrives with years of records in another system: tens of 
 - **The IP record model itself.** That is `spaarke-ip-module-r1`. This project imports into it once its schema is stable (IP module §12.4).
 - **Customer self-service import UI.** R1 is operated by Spaarke's onboarding team (§9.6). A self-service screen for small loads is a later release.
 - **Demo data.** It stays in the Data CLI (§3).
+- **Document and file content** (owner, 2026-12-07, D-ON-10). Moving the files themselves into SharePoint Embedded is a project of its own and goes to **r2**, because files usually come from a different source than the system of record (a DMS, file shares, email archives). R1 migrates whatever the source database holds about documents: metadata rows, links, external references and reference data (§9.3).
 - **Exporting out of Spaarke**, and moving data between Spaarke environments.
 
 ## 3. Prior work and what this project supersedes (D-ON-01)
@@ -49,7 +63,7 @@ The owner asked for a repository search before starting, because an earlier proj
 | `spaarke-data-cli` repo, `projects/phase-3-onboarding-distribution/spec.md` | `onboard` command; CSV and Excel adapters; YAML mapping file (column to field, option-set value maps, lookups by name); auto-mapping; `--dry-run`; `schema diff`; loading through `pac data import` and the Web API from an operator's machine | **Not built.** `src/adapters`, `src/core` and `src/loaders` are empty; Phase 0 shows 0 of 10 tasks; last commit May 2026 | **Superseded** (owner, 2026-12-07) |
 | `spaarke-data-cli` Phases 0–2 | Synthetic legal data generator and demo scenario loader (PowerShell scripts work today for scenario 1) | Partly built | **Reused** as the synthetic data generator for the volume test (§10.3) |
 | `spaarke-ontology-platform-r1` | "Ingestion = Option A: our own worker on `UpsertMultiple`" (design §10 item 6); landing-contract columns `sourcesystem`, `sourceid`, `sourceetag`, `sourceasof` | Columns deferred by D-50; ISS-007, issue #1381, unscheduled | **Adopted**: this project builds the landing contract (§7.1) and so closes ISS-007 for the tables it touches |
-| `spaarke-connect-integration-module-r1` | External documents as references (`sprk_externalref` stubs), a "migration on-ramp" that promotes a stub to a managed document, alternate key on matter | Design only | Shares the landing contract and the bulk write path; offers "reference, don't copy" as a document option (§8.3) |
+| `spaarke-connect-integration-module-r1` | External documents as references (`sprk_externalref` stubs), a "migration on-ramp" that promotes a stub to a managed document, alternate key on matter | Design only | Shares the landing contract and the bulk write path; its `sprk_externalref` stubs are a candidate target for the document links R1 migrates, and the r2 file project builds on its migration on-ramp (§9.3) |
 | Provisioning H12b | Seeds the starter taxonomy; `referenceDataPack = none` for "a customer who brings its own taxonomy by data migration" (`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`) | Built | This project is that data migration: a customer's own taxonomy is the first load stage (§6.2) |
 
 **What carries over from the Data CLI's Phase 3:** the mapping-file idea and its YAML shape (`mappings/_template.yaml`), the dry run, the schema-diff check before a load, and the "preview the mapping" step. **What does not:** the CMT/`pac data` loader, writing from an operator's laptop with `az login`, the Node runtime for the load, the OpenClaw harvester, the Computer Use validator and npm distribution. The load needs the .NET invariants (§7), a governed identity (§9.4) and hours of unattended running (§9).
@@ -60,7 +74,7 @@ The owner asked for a repository search before starting, because an earlier proj
 
 ## 4. Design stance in one paragraph
 
-Onboarding is a **pipeline of separate, re-runnable stages with a human gate before anything touches Dataverse**: extract the customer's data into a staging area outside Dataverse, map and transform it there, validate every row and produce a report, get the customer's sign-off, then bulk-load through **one validate-then-bulk-write entry point in `Spaarke.Dataverse`** that applies the same invariants as the BFF write path. Every migrated row carries a **source key** (the ontology's landing contract) and an **import batch**. That makes the load idempotent (upsert by key), reversible (delete by batch) and quiet: the platform's reactive consumers skip migrated rows. Staging and validation happen outside Dataverse because a standard-table bulk request rolls back entirely on one bad row and Dataverse API limits make every round trip expensive `[Research §1, §4]`. Writing uses `UpsertMultiple` / `CreateMultiple` at the server's recommended parallelism, as a dedicated migration identity, from a **Container Apps Job** in the customer's stamp, following the intake engine job's precedent. A **pre-load and delta** pattern keeps the cutover window short: closed matters, history and documents load days before cutover, and only the changes load on the night. Throughput, licensing and the document leg are measured in Phase 0 before anything is committed to a customer.
+Onboarding is a **pipeline of separate, re-runnable stages with a human gate before anything touches Dataverse**: extract the customer's data into a staging area outside Dataverse, map and transform it there, validate every row and produce a report, get the customer's sign-off, then bulk-load through **one validate-then-bulk-write entry point in `Spaarke.Dataverse`** that applies the same invariants as the BFF write path. Every migrated row carries a **source key** (the ontology's landing contract) and an **import batch**. That makes the load idempotent (upsert by key), reversible (delete by batch) and quiet: the platform's reactive consumers skip migrated rows. A **lineage record** ties every loaded row to its source row, its mapping version and the rules applied, so a fix to the mapping or the source updates exactly the affected records. Every part that varies (source formats, target tables, transform functions, quality rules) is **registered, not coded into the pipeline**, so a new domain is an addition. Staging and validation happen outside Dataverse because a standard-table bulk request rolls back entirely on one bad row and Dataverse API limits make every round trip expensive `[Research §1, §4]`. Writing uses `UpsertMultiple` / `CreateMultiple` at the server's recommended parallelism, as a dedicated migration identity, from a **Container Apps Job** in the customer's stamp, following the intake engine job's precedent. Staging is either Blob storage processed in the job or a **dedicated SQL repository** per customer, which the customer can keep using after go-live. A **pre-load and delta** pattern keeps the cutover window short: closed matters and their history load days before cutover, and only the changes load on the night. Throughput and licensing are measured in Phase 0 before anything is committed to a customer. File content is r2.
 
 ## 5. Pipeline
 
@@ -95,7 +109,7 @@ A single "big bang" overnight load is the riskiest way to meet the window. The p
 
 | Batch | When | Content | Why |
 |---|---|---|---|
-| **Pre-load** | 1–3 weeks before cutover | Reference data, organisations, contacts, users map; **closed** matters and IP rights (31% of the reference firm) with their history; documents | Most rows and all documents move without time pressure. The customer checks them in a test view |
+| **Pre-load** | 1–3 weeks before cutover | Reference data, organisations, contacts, users map; **closed** matters and IP rights (31% of the reference firm) with their history and document records | Most rows move without time pressure. The customer checks them in a test view |
 | **Main** | A few days before cutover | Active and in-force records and their history, as of an extract date | The load that the docket build needs |
 | **Delta** | Cutover night | Rows created or changed in the source since the main extract, by source timestamp or a full re-extract compared by `sourceetag` | Small; upsert by source key makes it safe |
 | **Corrections** | After go-live, rarely | Fixes the customer finds | Same pipeline, same gate |
@@ -135,7 +149,7 @@ The loader builds a dependency graph from the target tables' lookups and loads p
 4. **Core records**: matters and projects; IP families, then IP rights (parent rights before children, ordered by depth).
 5. **Children**: party roles, trademark classes, design items, links between rights, external identifiers, renewals.
 6. **History**: events (`sprk_event`) and communications metadata.
-7. **Documents**: `sprk_document` rows, then content (§8.3).
+7. **Document records**: `sprk_document` rows with what the source holds (metadata, links, external references). No file content in R1 (§9.3).
 8. **Old docket**: the source system's open deadlines as migrated tasks. The rules engine reconciles against them (rules engine §8.4 step 5).
 
 Self-references (parent right) and cycles load in two passes: create without the reference, then update it.
@@ -168,9 +182,34 @@ Dedupe of people and organisations is the part most likely to need judgment. R1 
 R1 is **file-first**: the customer, or the onboarding team on the customer's behalf, delivers exports (CSV, Excel, JSON, XML, or a database backup restored to a staging database), and a **source adapter** reads them into staging.
 
 - An adapter is per source *format*; a **source template** (a starter mapping definition plus known quirks) is per source *system*.
-- The first templates follow the first design-partner customers `[Open]` (D-ON-04). Typical candidates are the IP management and practice management systems that mid-sized firms and corporate departments run, plus generic spreadsheet templates for smaller customers `[Judgment]`.
+- **No source system is named yet** (owner, 2026-12-07, D-ON-04 open). So R1 builds the generic side only:
+  - format adapters for CSV, Excel, JSON and a restored SQL database;
+  - a **Spaarke canonical import format**: one documented file layout per target table, which any customer or partner tool can produce;
+  - the template mechanism, empty until a source is chosen.
+- The first named source system adds a template, not code, unless its export format is new (§6.6). Typical candidates are the IP management and practice management systems that mid-sized firms and corporate departments run `[Judgment]`.
 - **Direct API extraction** from a live source system is not in R1. When it comes, it uses the Connect contract rather than a second connector framework.
-- The Helios (HIPC) inventory in the IP module (`notes/helios-ip-record-structure-inventory.md`) is the first worked example of a source schema to map `[Code]`.
+- The Helios (HIPC) inventory in the IP module (`notes/helios-ip-record-structure-inventory.md`) is a worked example of a source schema. Phase 0 uses it to check that the mapping definition can express a real IP system `[Code]`.
+
+### 6.6 Extensibility (owner requirement)
+
+The owner's test for this design is that adding a domain, a table, a source or a rule is **easy**. So nothing that varies by customer or domain is written into the pipeline itself. Each kind of variation has a registry and a contract:
+
+| To add… | You register… | The pipeline does the rest |
+|---|---|---|
+| **A target table** (e.g. a new IP child table, `sprk_invoice` history, a future domain) | A **table descriptor**: logical name, landing columns present, alternate key, parent lookups (for load order), create-time derivations, and the invariants that apply | Load ordering (§6.2), key handling, chunking, lineage, verify, rollback, suppression |
+| **A domain** (IP, eBilling, contracts, …) | A set of table descriptors, plus its invariants in the registry (§7.3), plus a canonical-format section | Same pipeline, same report, same batch contract. The IP module is the first domain added this way (Phase 3) |
+| **A source format** | A **source adapter** (`ISourceAdapter`: read schema, stream rows into staging) | Profiling, mapping, validation |
+| **A source system** | A **source template**: a starter mapping definition and its code lists | Reused for every customer on that system |
+| **A transform** | A **named function** in the closed function list, with a test | Available to every mapping definition |
+| **A quality rule** | A rule in the quality-rule set (declarative: required, range, cross-field, dedupe key, survivorship) | Applied in stage 4 and shown in the report |
+| **An invariant** | An `IRecordInvariant<TRow>` owned by the table's write-path owner | Applied identically by the BFF single-record path and the bulk writer |
+
+Rules that keep it easy:
+
+- **Descriptors are data, checked by tests.** A unit test loads every registered descriptor against the solution's table metadata. A missing column, key or lookup fails CI, not a customer load.
+- **The pipeline never branches on a table or domain name.** An ArchTest scans the job project for table logical names outside descriptors `[Judgment]`.
+- **The canonical format is generated** from the descriptors, so it cannot drift from what the loader accepts.
+- **Ownership:** a domain project (IP module, eBilling, …) owns its descriptors and invariants. This project owns the pipeline, the registries and their contracts.
 
 ## 7. Shared bulk write path (D-DK-22)
 
@@ -190,7 +229,7 @@ Every table that receives migrated rows gets the ontology's landing contract (on
 - `sprk_sourceid` must not contain `/ < > * % & : \ ? +`, which break Web API access by key `[Research §5]`. IP official numbers such as `PCT/US2020/012345` can never be the key. They stay in their normalised columns (IP module §5.3).
 - Keys are created **while the tables are empty** and confirmed `Active` before any load, because index builds on large tables take an undocumented, long time `[Research §5]`.
 - Connect and any later feed reuse the same columns. One landing contract, not one per integration (closes ISS-007 for these tables) `[Judgment]`.
-- **Alternative considered:** deterministic GUIDs (a name-based UUID from source system + id) as primary keys, with no extra columns. That makes upsert and lookup binding free of alternate-key lookups, but loses the visible provenance on the row, and Microsoft notes system-assigned GUIDs are better for the index `[Research §5]`. Phase 0 measures both (M-ON-5). Recommended: the landing columns (D-ON-07).
+- **Keys, and possibly deterministic GUIDs as well** (owner, 2026-12-07: "probably keys; but maybe both"). The landing columns and alternate key are **always** present, because tracing and updating records depends on them (§7.5). On top of that, the loader *may* set each new row's primary key to a deterministic GUID derived from source system + source id. Then a child can bind to its parent without an alternate-key lookup. The catch is that Microsoft notes system-assigned GUIDs suit the index better `[Research §5]`. Phase 0 measures load speed with and without deterministic GUIDs (M-ON-5) and keeps them only if they are measurably faster (D-ON-07).
 
 ### 7.2 Entry point
 
@@ -242,6 +281,34 @@ After stage 5 and before the batch is signalled:
 - **Reconcile run**: the BFF's L4 reconcile jobs, scoped to the batch, in check-only mode. Any correction they would make is a defect in the bulk path and fails the batch `[Judgment]`.
 - **Search and rollups**: Dataverse search lag and any rollup recalculation are measured, not assumed. The batch is not "ready for users" until a sampled row is findable `[Research §10]`.
 
+### 7.5 Lineage: tracing the mapping and updating records (owner requirement)
+
+The owner's requirement: "IMPORTANT that we can track the data mapping and transformation and easily update records."
+
+**What is recorded**
+
+| Item | Where | Holds |
+|---|---|---|
+| Mapping definition version | Staging store and the batch row | Every mapping definition is versioned and hashed. A batch pins one version, and a change makes a new version with a diff |
+| **Lineage record**, one per loaded row | Staging store (the SQL repository when present, §9.2), **not Dataverse** | Target table and key (`sprk_sourcesystem` + `sprk_sourceid`), batch, mapping version, source row hash, **the values sent**, and for each field the rule that produced it and the source columns it read |
+| Landing columns and batch | On the Dataverse row (§7.1) | The join from any Spaarke record back to its lineage |
+| Report and approval | Batch row (§8.1) | What was approved, and by whom |
+
+At about 2.5M rows the lineage is a few GB, which is why it lives in staging and not in Dataverse, where it would double the load `[Judgment]`.
+
+**How records are updated**
+
+| Situation | What happens |
+|---|---|
+| **The mapping was wrong** (a code list value, a transform) | Edit the mapping, which makes a new version. Stages 3–4 re-run on the staged data, which costs no Dataverse writes. Comparing against lineage finds exactly the rows whose mapped values change. A **Correction batch** upserts only those rows by key. The report shows field-level before and after |
+| **A source value was wrong** | Re-extract, or patch the staged row with a recorded reason. Then the same as above |
+| **A targeted fix** ("every right whose status came from source code `ABN`") | Select through lineage (by rule, source column or value), then a Correction batch |
+| **Users have edited the record since it loaded** | Before writing, the correction compares the current Dataverse value with the value lineage says was loaded. A field a user has changed is **not overwritten**. It is listed as a conflict for a human, unless the operator forces it with a reason |
+| **Where did this value come from?** | Look up the record's source key in lineage: source row, rule and mapping version. In R1 the operator does this. With a SQL repository the customer can query it directly. A "data origin" panel on the record is a later option |
+
+- Every update goes through the same pipeline, gate and bulk writer as the first load. There is no separate "fix-up script" path.
+- Lineage is kept for as long as the staging store is (§9.2). With the customer SQL repository it lasts as long as the customer keeps the repository.
+
 ## 8. Batch contract (with the rules engine)
 
 ### 8.1 `sprk_importbatch`
@@ -286,7 +353,7 @@ Spaarke has no plug-ins or flows, so "triggers" are **Spaarke's own reactive con
 | Communication engine (filing, notifications) | No suppress flag `[Code]` | Skip rows with an unreleased batch |
 | Rules engine evaluation jobs, Signals | Being built / owned by ontology | Ignore `sprk_source = Migration` events; evaluate only through the docket build (rules engine §8.4 step 1) |
 | Notifications, reminders, To Do sync (`sprk_event` reminder and To Do columns) | — | Migrated events never generate reminders or To Do items |
-| **Document create → profile → index pipeline** | Runs per new document | **Not run per migrated document.** See D-ON-10: AI profiling of tens of thousands of historical documents is a cost decision, not a side effect |
+| **Document create → profile → index pipeline** | Runs per new document | **Not run for migrated document records.** They have no file in R1 (§9.3). When r2 adds files, AI profiling of tens of thousands of historical documents is a cost decision, not a side effect |
 | Field-mapping update-time push | Pushes on parent change | Not triggered by migration writes; create-time values are applied in the writer (§6.1) |
 | L4 reconcile jobs | Run on recent changes | Run in check-only mode for the batch (§7.4); their 2-minute recent-changes pass must not stampede on a 2M-row load (measured, M-ON-9) |
 
@@ -317,24 +384,47 @@ Spaarke has no plug-ins or flows, so "triggers" are **Spaarke's own reactive con
 
 ### 9.2 Staging
 
-- **Blob storage in the customer's stamp**, a new container in the existing stamp storage account, not a new account. The intake pipeline already does this: `infrastructure/bicep/modules/intake-staging-storage.bicep` adds a stamp-private container with a lifecycle delete rule over the existing account `[Code]`, and this project copies that module's shape. The job processes staged files in memory or with an embedded columnar engine. 2–3M rows of mapped data is a few GB.
-- **Alternative**: an Azure SQL Database per onboarding for set-based validation and dedupe. It is more capable for very large customers, but it is a new Azure resource per stamp (D-ON-06).
+**Both kinds of store are supported** behind one interface, `IStagingStore` (owner, 2026-12-07, D-ON-06): "we probably need to support both; the 'SQL per onboarding' allows a dedicated customer repository that can be used more directly and on an ongoing basis by the customer".
+
+| | **Blob, processed in the job** | **Customer SQL repository** |
+|---|---|---|
+| What | A container in the existing stamp storage account. Staged data as columnar files; the job processes them in memory or with an embedded columnar engine | An Azure SQL Database per customer in the customer's stamp, holding raw extracts, mapped rows, lineage (§7.5), the run ledger and reports in separate schemas |
+| Precedent | `infrastructure/bicep/modules/intake-staging-storage.bicep`: a stamp-private container with a lifecycle delete rule over the existing account `[Code]` | None in Spaarke. A new Azure resource type per stamp |
+| Best for | Small and mid-sized loads with no need to keep the data; fewest moving parts | Large loads (set-based validation, dedupe and lineage queries in SQL); customers who want to **keep and use** their migrated data |
+| After go-live | Deleted after retention (D-ON-13) | **Kept as the customer's own repository** for as long as they choose |
+| Approval | None beyond the container | 🔔 New Azure resource per stamp; provisioning Bicep in `customer-provisioning-orchestration-r1` |
+
+**The customer SQL repository, used after go-live:**
+- **Lineage and "where did this come from"** (§7.5), queryable by the customer's own staff.
+- **The legacy data in full**, including source columns that were never mapped into Spaarke. A later mapping can bring them in without a fresh export.
+- **Reconciliation and audit**: proof of what moved, and when.
+- **Corrections and later loads** (Correction batches, a second source system) without re-staging.
+- **Reporting** on legacy history alongside Spaarke data. Analytics across both is a later option, outside this project.
+
+**Rules for the repository:**
+- It is **not a system of record**. Dataverse is. The customer has read-only access; changes to Spaarke data still go through the pipeline and its gate.
+- Entra-only authentication: no SQL logins, and no secrets (ADR-028). Customer access is through an Entra group the customer administers.
+- It lives in the customer's stamp and region. It fits Model 2 (the customer's own subscription) naturally. In Model 1 it sits in Spaarke's subscription, per customer, and is billed to that customer `[Open]`.
+- It is deleted when the customer offboards, or earlier at their request.
+
+**Common rules:**
 - Staging is in the customer's stamp, in the customer's region, in both tenancy models. Customer data never leaves the stamp, and never reaches dev or CI.
-- **Retention:** staged data, the run ledger and row-level reports are deleted a fixed period after the final batch is Released (proposed 30 days). The summary report stays on the batch row. This follows the owner's rule to delete obsolete artifacts rather than keep copies (D-ON-13).
+- Which store is the default for a customer who doesn't ask for a repository is decided by measurement. Phase 0 runs the Mid profile through both (M-ON-6). The pipeline code is the same; only the `IStagingStore` implementation differs.
+- **Retention (D-ON-13):** Blob staging is deleted 30 days after the final batch is Released, with the summary report kept on the batch row. The SQL repository follows the customer's choice. Both follow the owner's rule to delete obsolete artifacts rather than keep copies.
 
-### 9.3 Documents
+### 9.3 Documents: records in R1, files in r2 (D-ON-10)
 
-Documents are a separate leg, and probably the one that sets the overall window `[Research §9]`:
+**Decided (owner, 2026-12-07):** moving files is "a project in itself", usually from different sources than the system of record. R1 migrates **whatever the source database holds** about documents, and nothing more:
 
-| Step | How |
+| In R1 | Out of R1 (r2) |
 |---|---|
-| Metadata | `sprk_document` rows through the bulk writer, like any table |
-| Content, small to medium sets | Graph upload into the record's SharePoint Embedded container. Simple `PUT` up to 250 MB, upload sessions above 10 MiB. A per-container limiter of about 20 uploads/s, about 80/s across the app (limits: 3,000 resource units/min per container, 12,000 per app per tenant, 2 per upload) `[Research §9]`. Night and weekend windows |
-| Content, large sets | The **SharePoint Embedded migration API** (Graph v1.0): provisioned migration containers, manifests, migration jobs. Preserves created and modified dates and authors. Throughput and limits are undocumented, so it needs a Phase 0 spike `[Research §9]` |
-| Reference, don't copy | For history documents the customer keeps in another DMS: a Connect `sprk_externalref` stub instead of a copy, promotable later through Connect's migration on-ramp. Saves storage and time; needs Connect's stub table built (D-ON-10) |
-| AI processing | Not per document at load. Options: none, on first open, or a throttled backfill with a cost estimate the customer approves (D-ON-10) |
+| Document records as rows: title, type, dates, author as recorded, the matter or right they belong to | File content into SharePoint Embedded |
+| Links and references the database holds: a DMS document id, a file path, a URL. Stored as data on the record, or as a Connect `sprk_externalref` stub if that table exists by then | Reading files from a DMS, file shares or email archives |
+| Reference data: document types, categories | AI profiling or indexing of migrated files |
+| | Matching file content to the records R1 loaded |
 
-The document count and total size of the reference firm are **missing inputs** `[Open]`.
+- A migrated document record has **no SPE file**. It must be marked so (its `sprk_importbatch`, and a "content not migrated" state, D-ON-10), so that no UI or job tries to open, profile or index a file that is not there. This is one of the `MigrationGuard` consumers (§8.4).
+- **What r2 inherits from R1:** the landing keys on document records, so r2 can attach each file to the right record by source id; the lineage (§7.5); the batch contract; and the research already done on the SPE side `[Research §9]`. That covers Graph upload limits (3,000 resource units per minute per container, 12,000 per app per tenant), upload sessions, the SharePoint Embedded migration API, and "reference, don't copy" through Connect.
 
 ### 9.4 Identity
 
@@ -373,18 +463,24 @@ From the owner's data (rules engine §15.1) plus multipliers to be measured:
 | Old docket (open source deadlines, as migrated tasks) | ~150,000–250,000 | Comparable to the rules engine's build output `[Open]` |
 | Organisations and contacts | ~20,000–50,000 | `[Open]` |
 | Matters (non-IP, or IP engagement matters) | `[Open]` | Customer-dependent |
-| Document metadata | `[Open]` | Missing input; likely 100,000s |
-| **Total Dataverse rows** | **~2.4–2.8 million** before documents | |
+| Document records (metadata and links only; no files in R1) | `[Open]` | Missing input; likely 100,000s |
+| **Total Dataverse rows** | **~2.4–2.8 million** plus document records | |
 | Large firm | ~5× mid (to be confirmed) | `[Open]` |
 
-### 10.2 Targets (proposed; owner to confirm, D-ON-03)
+### 10.2 Targets (owner-confirmed 2026-12-07, D-ON-03)
+
+The owner confirmed these targets, adding: "we need to do research to understand Dataverse expectations". The targets are what the customer is promised. **What Dataverse can actually deliver for Spaarke's tables is the open question.** Phase 0 answers it in two steps before any customer commitment:
+
+1. **Expectation research.** The research note already gives the documented limits and arithmetic `[Research §3, §12]`. What it could not find is a realistic per-row cost and a web-server count for an environment like a customer's. Phase 0 asks Microsoft for reference throughput figures for bulk messages on custom tables, through the account team or FastTrack, in the same conversation as D-ON-11. It also collects published case figures and partner experience, and records them in `notes/dataverse-throughput-expectations.md`.
+2. **Measurement.** The volume test (§10.4) measures the real numbers on a customer-sized environment. Where research and measurement disagree, the measurement wins, and the targets are revisited with the owner before the spec.
 
 | Target | Proposed |
 |---|---|
 | Mid-sized: Main batch, approved → Verified | ≤ 8 h (overnight) |
 | Large: Main batch, approved → Verified | ≤ 48 h (weekend) |
 | Delta batch at cutover | ≤ 1 h for both profiles |
-| Pre-load (closed records, history, documents) | No hard window; ≤ 5 days elapsed |
+| Pre-load (closed records, their history, document records) | No hard window; ≤ 5 days elapsed |
+| Correction batch from a mapping change (§7.5) | Re-map and diff ≤ 1 h for mid-sized; load time in proportion to changed rows only |
 | Interference while loading | BFF interactive p95 rises ≤ 10%; no 429s on user-facing calls (the rules engine's guard) |
 | Re-run of a loaded batch | Changes 0 rows; ≤ 25% of first-load time |
 | Validation (stages 2–4) on staged data | ≤ 1 h for mid-sized, with no Dataverse writes |
@@ -409,11 +505,11 @@ On a dev environment **sized and licensed like a customer production environment
 | M-ON-3 | Throttling | 429 counts by limit type; `Retry-After` total and maximum; share of wall-clock time lost to waiting |
 | M-ON-4 | Server cost | Server ms per row, derived; the key unknown in §10.2 |
 | M-ON-5 | Keys and lookups | Alternate-key index build time; lookup binding by alternate key vs by GUID from the loader's key map; deterministic GUIDs vs landing columns (§7.1) |
-| M-ON-6 | Validation cost | Stage 2–4 duration on staged data; invariant checks per second in memory |
+| M-ON-6 | Validation cost and staging store | Stage 2–4 duration on staged data for **both** stores (Blob in-job and the SQL repository); invariant checks per second in memory; lineage size per row |
 | M-ON-7 | End-to-end | Main batch for Small and Mid, Large once or extrapolated; forced kill and resume mid-run; re-run changes 0 rows |
 | M-ON-8 | Interference | Interactive p95 and 429s on user calls, measured with a scripted user session while M-ON-7 runs |
 | M-ON-9 | Side effects | Audit rows and log capacity growth (audit on and off); database growth and bytes per row; Dataverse search lag to findable; system job backlog; reconcile jobs' behaviour during the load |
-| M-ON-10 | Documents | Uploads/s per container and per app; 429/503 counts; simple vs session upload by size band; migration API spike: duration per GB and per 10,000 files |
+| M-ON-10 | Correction batch | Change one code-list value that touches ~5% of rows; time to re-map, diff against lineage and upsert only the changed rows; user-edited fields detected and left alone (§7.5) |
 | M-ON-11 | Entitlement | Total create and update operations issued, to compare with the tenant's request pool (§11) |
 | M-ON-12 | Rollback | Time to permanently delete a Mid batch |
 
@@ -421,8 +517,12 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 
 ## 11. Licensing and capacity
 
-- **Power Platform request entitlement.** Every row in a bulk request counts as one request. Application users share one tenant-level pool, which is **25,000 requests per 24 hours** on a tenant with only Power Apps licences. A 2.4M-row onboarding is about 100 times that. Microsoft documents this as not enforced for Dataverse calls today, but "reserves the right to enforce" and points to the account team for "a custom solution" `[Research §3]`. In the Model 1 hosting model every customer's application users may draw on one pool. **Get Microsoft's written position before the first customer load** (D-ON-11).
-- **Storage.** Database capacity for 2.4M+ rows, log capacity for audit, and file capacity if any documents land in Dataverse. Bytes per row are measured in M-ON-9. Check capacity per customer before each load, because the coming storage validation blocks environment operations when over 100% `[Research §10]`.
+- **Power Platform request entitlement, in plain terms.** There are two kinds of limit:
+  - **Speed limits (service protection).** Dataverse slows a caller down if it sends too much too fast. These are enforced today, and the bulk writer is built around them (§7.2).
+  - **Daily allowance (request entitlement).** Each licence comes with a number of Dataverse requests per 24 hours. For background identities such as our migration identity, the whole tenant shares one allowance. This is a licensing quota, not a speed limit.
+
+  Microsoft currently does not enforce the daily allowance for Dataverse calls, but says it may. An onboarding uses far more than the allowance in one night. So before the first real load we want Microsoft's written confirmation that a one-off onboarding at this scale is acceptable, or what capacity to buy. The details: every row in a bulk request counts as one request, and application users share one tenant-level pool, which is **25,000 requests per 24 hours** on a tenant with only Power Apps licences. A 2.4M-row onboarding is about 100 times that. Microsoft documents this as not enforced for Dataverse calls today, but "reserves the right to enforce" and points to the account team for "a custom solution" `[Research §3]`. In the Model 1 hosting model every customer's application users may draw on one pool. **Get Microsoft's written position before the first customer load** (D-ON-11).
+- **Storage.** Database capacity for 2.4M+ rows, and log capacity for audit. No Dataverse file capacity, since no files move in R1. Bytes per row are measured in M-ON-9. Check capacity per customer before each load, because the coming storage validation blocks environment operations when over 100% `[Research §10]`.
 - **Audit.** Auditing on migrated tables writes an audit row per create into log capacity. Whether to switch organisation-level audit off for a pre-go-live load window is a customer and compliance decision (D-ON-12) `[Research §10]`.
 
 ## 12. Component justification (root CLAUDE.md §11), first pass
@@ -437,7 +537,10 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 | `MigrationGuard` + consumer checks | None; no suppress flag exists `[Code]` | Extends each consumer | The onboarding storm (rules engine §8.4) |
 | `Sprk.Onboarding.Job` (Container Apps Job) | BFF `IJobHandler` / `IScheduledJob`; `Sprk.Intake.EngineJob` `[Code]` | Same template as the intake engine job; BFF jobs rejected in §9.1 | The load runs inside the interactive host and breaks the interference guard |
 | Mapping engine + definition format | Field Mapping Framework (record → record); Data CLI mapping YAML (unbuilt) `[Code]` | Adopts the Data CLI format; reuses `CreateTimeFieldMapping` for derived values (§6.1) | Hand-coded transforms per customer |
-| Staging container | Stamp storage account | A container, not an account | Validation inside Dataverse at API cost |
+| `IStagingStore` with a Blob implementation (a container) | Stamp storage account; intake staging container module `[Code]` | A container, not an account; copies the intake module | Validation inside Dataverse at API cost |
+| `IStagingStore` SQL implementation: **customer SQL repository** (Azure SQL Database per customer) | None | No existing Spaarke store holds a customer's legacy data and lineage for them to query | Owner requirement (D-ON-06): no dedicated repository the customer can use after go-live; large-customer validation and lineage queries without set-based processing |
+| Lineage records and mapping versions (§7.5) | Run ledger (this project); `sprk_storedfile` for reports | Lives in the staging store with the ledger; nothing new in Dataverse | Owner requirement (D-ON-07): values can't be traced to their source and rule; a mapping fix means a full reload or hand edits |
+| Registries: table descriptors, source adapters, transform functions, quality rules (§6.6) | Field Mapping Framework profiles (record → record); provisioning reference packs (`table`, `entitySet`, `match: naturalKey`) `[Code]` | Table descriptors borrow the reference-pack row shape; a registry per kind of variation | Owner requirement (D-ON-02): every new domain or table changes the pipeline |
 | Batch admin endpoints (approve, release, roll back) | Admin endpoint groups in the BFF | New endpoints in an existing admin group | No identity-bound approval; no Decision Record |
 | Source-shaped synthetic generator | Data CLI generator (demo scenarios) | Extends it (other repo) | No volume test with known answers |
 
@@ -445,7 +548,7 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 
 ```xml
 <hot-path-declaration>
-  <bff-api>YES — Spaarke.Dataverse: IBulkRecordWriter, invariant registry, MigrationGuard (shared with the rules engine, D-DK-22); extraction of pure checks from RecordCreationService / CoreAncestorResolver / FieldMapping (write-path owners); batch admin endpoints (approve, release, roll back); MigrationGuard checks in the Communication engine, notifications/reminders, document profile pipeline and reconcile jobs; Service Bus contract for ImportBatchLoaded/Released/RolledBack</bff-api>
+  <bff-api>YES — Spaarke.Dataverse: IBulkRecordWriter, invariant registry, MigrationGuard (shared with the rules engine, D-DK-22); extraction of pure checks from RecordCreationService / CoreAncestorResolver / FieldMapping (write-path owners); batch admin endpoints (approve, release, roll back); MigrationGuard checks in the Communication engine, notifications/reminders, document profile pipeline (records without files) and reconcile jobs; Service Bus contract for ImportBatchLoaded/Released/RolledBack</bff-api>
   <spaarke-ai>NO — R1 has no Console surface (operator works from scripts and model-driven views)</spaarke-ai>
   <ci-workflows>YES — build, test and image publish for src/server/services/Sprk.Onboarding.Job (pattern of Sprk.Intake.EngineJob); ArchTest for the MigrationGuard consumer list</ci-workflows>
   <skill-directives>NO</skill-directives>
@@ -460,18 +563,22 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 - **Approve, release, roll back: BFF.** B1: the approver's identity goes into the Decision Record.
 - **Suppression checks: BFF, inside each consumer.** B2.
 - **Publish-size delta:** no new BFF package expected; measured per task against a fresh master build (root CLAUDE.md §10).
-- **Owner approval (🔔):** the Container Apps Job per stamp, its dedicated managed identity, the staging container (D-ON-05, D-ON-06). Durable Task Scheduler only if Phase 0 shows it is needed.
+- **Staging: Blob container (default) or customer SQL repository (per customer).** The same pipeline code runs against either through `IStagingStore` (§9.2). The SQL repository is a stamp resource, not a host: it runs no code and holds staging, lineage and the customer's legacy data.
+- **Owner approval (🔔):**
+  - **Approved 2026-12-07 (D-ON-05):** the Container Apps Job per stamp, its dedicated managed identity and the dedicated migration application user. ADR-028 security sign-off is still recorded at spec time.
+  - **Requested:** the Azure SQL Database per customer for the repository option (D-ON-06). Durable Task Scheduler only if Phase 0 shows it is needed.
 
 ## 15. ADR tensions
 
 | # | ADR / rule | Tension | Proposed path |
 |---|---|---|---|
 | T1 | ADR-002 / write-path architecture (one server-side owner per invariant; WP-7 "sanctioned imports go through a BFF batch path … or a raw load followed by a reconciliation run") | The bulk path runs outside the BFF and needs the BFF's invariant owners | **B (amendment)**: amend WP-7 to sanction "a validate-then-bulk-write entry point in `Spaarke.Dataverse` that runs the owners' extracted checks, followed by a check-only reconcile run", and move the pure checks into the shared library (§7.3). Agree with the write-path owners; shared with the rules engine (D-DK-22) |
-| T2 | ADR-052 | A new Container Apps Job host and a dedicated identity | **C (comply)**: placement recorded (§14); owner approval requested (D-ON-05). Not a conflict, an approval gate |
+| T2 | ADR-052 | A new Container Apps Job host and a dedicated identity | **C (comply)**: placement recorded (§14); owner approved 2026-12-07 (D-ON-05). Not a conflict, an approval gate |
+| T2a | ADR-028 (no secrets) and the provisioning constraints | A new per-customer Azure SQL Database (the repository option) | **C**: Entra-only authentication, no SQL logins or secrets; provisioned through the stamp's Bicep by `customer-provisioning-orchestration-r1`; owner approval for the new resource type (D-ON-06) |
 | T3 | ADR-028 (identity) | A dedicated migration application user and managed identity, possibly `prvOverrideCreatedOnCreatedBy` | **C** with security sign-off; time-boxed role removed after cutover |
 | T4 | ADR-004 (job contract: ids only, idempotent) | Batch signals and stage runs | **C**: ids-only messages; idempotency by batch + table + chunk |
 | T5 | ADR-024 (regarding) | Migrated children need the core-record regarding stamps | **C**: applied by `CoreAncestorResolver`'s extracted check (T1); verified by its reconcile job |
-| T6 | ADR-015 (AI data governance) | AI-assisted mapping or dedupe would send customer data to a model; AI profiling of migrated documents | **C**: R1 uses deterministic mapping and dedupe; AI only per customer opt-in (D-ON-10) |
+| T6 | ADR-015 (AI data governance) | AI-assisted mapping or dedupe would send customer data to a model | **C**: R1 uses deterministic mapping and dedupe; AI only per customer opt-in. No files move in R1, so no AI profiling of migrated files (r2) |
 | T7 | Ontology decision "Ingestion = Option A, our own worker on `UpsertMultiple`" (ontology design §10 item 6); ADR-002 (no flows) | Dataflows, ADF or Fabric copy as loaders | **C**: not used as the product path; they bypass the write path, and are slower or need Fabric capacity `[Research §7]`. A customer's own ETL tool may produce the export files the pipeline stages (§6.5) |
 | T8 | ADR-038 (testing) | The volume test is a measurement on a dev environment, not a CI test | **C**: CI covers the writer and invariants with unit and integration tests; the volume test is a Phase 0 deliverable with recorded numbers |
 | T9 | Root CLAUDE.md §11 / reuse governance (over-promotion of shared packages) | New shared surface | **C**: added to the existing `Spaarke.Dataverse`, no new shared package; justified by three consumers (job, BFF, docket build) |
@@ -484,10 +591,12 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 | `spaarke-ip-module-r1` | The IP target schema; must be stable before IP mapping (its §12.4); office-number normalisation and identity (its §5.3); classification validator (D-IP-12) as an invariant in the registry |
 | Write-path owners (`DATAVERSE-WRITE-PATH-ARCHITECTURE.md`) | Agreement to extract pure checks (§7.3) and to amend WP-7 (T1) |
 | `spaarke-ontology-platform-r1` | Landing contract columns (ISS-007, #1381); Signals ignore migrated events; terminology for "import batch" and "landing contract" (component model §3) |
-| `spaarke-connect-integration-module-r1` | Same landing contract and bulk writer; `sprk_externalref` for reference-don't-copy documents |
-| `customer-provisioning-orchestration-r1` | The job, identity and staging container in each stamp's Bicep; H12b `referenceDataPack = none` for customers who bring their taxonomy |
+| `spaarke-connect-integration-module-r1` | Same landing contract and bulk writer; `sprk_externalref` as a possible target for migrated document links |
+| `customer-provisioning-orchestration-r1` | The job, identity, staging container and (per customer) the SQL repository in each stamp's Bicep; H12b `referenceDataPack = none` for customers who bring their taxonomy |
 | `unified-access-control-r2` | Ownership and secure-record rules applied to migrated rows |
-| Document pipeline owners | Profile and index pipeline skips migrated documents (D-ON-10) |
+| Document pipeline owners | Profile and index pipeline skips migrated document records, which have no file (§9.3) |
+| **`spaarke-data-onboarding-r2`** (future: document and file migration) | Files from DMS, file shares or archives into SPE, attached to R1's document records by source key; builds on R1's lineage and batch contract and the SPE research `[Research §9]` |
+| Domain projects (IP module, eBilling, …) | Own their table descriptors and invariants in this project's registries (§6.6) |
 | `spaarke-data-cli` (other repo) | Source-shaped synthetic generator (§10.3); Phase 3 marked superseded |
 | `spaarke-demo-data-setup-r1` | Pointer to this project in §1.2 |
 
@@ -495,11 +604,12 @@ The deliverable is `notes/volume-test.md` with the measurements against §10.2 a
 
 | Phase | Content | Exit |
 |---|---|---|
-| **0 — Decide and measure** | Owner decisions (§18); Microsoft's position on request entitlement; reserved-character test for alternate keys; synthetic Mid profile; bulk writer prototype on existing tables (`sprk_event`, `sprk_matter`, contacts); M-ON-1 to M-ON-12; SPE migration API spike | `notes/volume-test.md`; host and identity confirmed |
-| **1 — Platform** | Landing columns and alternate keys; `sprk_importbatch`; `IBulkRecordWriter`; invariant extraction (T1); `MigrationGuard` and consumer checks; the job with stages 1–6; mapping engine; validation report; approve, release and roll-back endpoints | A Mid synthetic batch of generic records (organisations, contacts, matters, events, document metadata) loads within target and re-runs cleanly |
-| **2 — Documents and cutover** | Document content leg (Graph upload; migration API if the spike passes); users map; pre-load and delta batches; rollback; retention | A rehearsal cutover end to end |
-| **3 — IP records** | IP mapping templates once the IP schema lands; the handover to the docket build (`ImportBatchLoaded`) | Mid synthetic IP portfolio loaded; rules engine docket build runs from the signal |
-| **4 — Sources and operators** | Source templates for the first design partners; operator runbook; later a Console screen and self-service for small loads | First real customer onboarding |
+| **0 — Research and measure** | Dataverse expectation research (§10.2); Microsoft's position on the request entitlement (D-ON-11); reserved-character test for alternate keys; synthetic Mid profile in the canonical format; bulk writer prototype on existing tables (`sprk_event`, `sprk_matter`, contacts); both staging stores; M-ON-1 to M-ON-12 | `notes/dataverse-throughput-expectations.md` and `notes/volume-test.md`; targets reconfirmed; default staging store and key strategy settled |
+| **1 — Platform** | Landing columns and alternate keys; `sprk_importbatch`; `IBulkRecordWriter`; invariant extraction (T1); `MigrationGuard` and consumer checks; registries and table descriptors (§6.6); the job with stages 1–6; `IStagingStore` (Blob and SQL); mapping engine with versioning; lineage (§7.5); validation report; approve, release and roll-back endpoints | A Mid synthetic batch of generic records (organisations, contacts, matters, events, document records) loads within target, re-runs cleanly, and a mapping change produces a correct Correction batch |
+| **2 — Cutover** | Users map; pre-load, main and delta batches; rollback; user-edit conflict detection; retention; the customer repository's access model | A rehearsal cutover end to end |
+| **3 — IP records** | IP table descriptors and invariants (registered by the IP module, §6.6) once its schema lands; the handover to the docket build (`ImportBatchLoaded`) | Mid synthetic IP portfolio loaded; rules engine docket build runs from the signal |
+| **4 — Sources and operators** | Source templates for the first named source systems (D-ON-04); operator runbook; later a Console screen and self-service for small loads | First real customer onboarding |
+| **r2** | Document and file migration (§9.3) | Separate design |
 
 Phases 0 and 1 can start before the IP module's schema lands, because the largest table, `sprk_event` history, already exists `[Code]`.
 
@@ -510,19 +620,19 @@ Phases 0 and 1 can start before the IP module's schema lands, because the larges
 | ID | Decision | Recommendation |
 |---|---|---|
 | D-ON-01 | Project name; relation to the earlier Data CLI onboarding plan | **Decided (owner, 2026-12-07):** `spaarke-data-onboarding-r1`; supersedes Data CLI Phase 3; the Data CLI keeps demo data and becomes the volume-test generator |
-| **D-ON-02** | Scope of R1 | All customer kinds and generic records first (Phases 1–2); IP records when the IP schema lands (Phase 3). Direct API extraction and self-service later |
-| **D-ON-03** | Targets | Confirm §10.2: Mid Main batch ≤ 8 h, Large ≤ 48 h, Delta ≤ 1 h, interference guard as in the rules engine; and adopt the pre-load and delta pattern (§5.2) |
-| **D-ON-04** | First source systems | Name the first one or two source systems (design partners), so Phase 4 templates and the Phase 0 synthetic export shape match a real system |
-| **D-ON-05** | Host and identity | Container Apps Job per stamp with its own managed identity and a dedicated migration application user (🔔 ADR-052, ADR-028); the same identity profile for the rules engine's docket build, or the BFF's — decide once for both |
-| **D-ON-06** | Staging store | A container in the existing stamp storage account, processed in-job; Azure SQL per onboarding only if Phase 0 shows in-job processing can't handle the Large profile |
-| **D-ON-07** | Key strategy | Ontology landing columns + alternate key on every migrated table (builds ISS-007); deterministic GUIDs measured as the alternative |
-| **D-ON-08** | Migration marker | `sprk_importbatch` lookup on every migrated table + a `Migration` value on `sprk_event.sprk_source`; no extra `recordsource` column. For "caller" invariants, the migration identity + the batch approver |
-| **D-ON-09** | Performance environment | A dev environment sized and licensed like a customer production environment for Phase 0 (capacity and cost; not a trial) |
-| **D-ON-10** | Migrated documents | Copy content to SPE for active records; for closed history, choose copy or Connect reference stub per customer. No AI profiling at load; opt-in throttled backfill with a cost estimate |
-| **D-ON-11** | Request entitlement | Ask the Microsoft account team for a written position on a 2–10M-row onboarding against the tenant request pool before the first customer load |
+| D-ON-02 | Scope of R1 | **Decided (owner, 2026-12-07):** all customer kinds and generic records first; IP records when the IP schema lands. **Easy extension is a requirement**, met by registries (§6.6). Direct API extraction and self-service later |
+| D-ON-03 | Targets | **Decided (owner, 2026-12-07):** Mid Main batch ≤ 8 h, Large ≤ 48 h, Delta ≤ 1 h, the rules engine's interference guard, and the pre-load and delta pattern. **Condition:** research what Dataverse can be expected to deliver, then measure; targets are revisited if the evidence disagrees (§10.2) |
+| D-ON-04 | First source systems | **Open (owner, 2026-12-07: not defined yet).** R1 builds the generic side (format adapters, the canonical import format, the template mechanism); the first named system adds a template (§6.5). Needed before Phase 4, not before the spec |
+| D-ON-05 | Host and identity | **Decided (owner, 2026-12-07):** Container Apps Job per stamp with its own managed identity and a dedicated migration application user. Still to align with the rules engine: whether its docket build uses the same identity profile (its D-DK-22) |
+| D-ON-06 | Staging store | **Decided (owner, 2026-12-07): support both** behind `IStagingStore`. Blob in-job is the low-cost default; a **customer SQL repository** is offered per customer and can stay in use after go-live (§9.2). Phase 0 measures which is faster. 🔔 The Azure SQL resource type needs owner approval when the spec lands |
+| D-ON-07 | Keys and lineage | **Decided (owner, 2026-12-07):** landing columns + alternate key on every migrated table (builds ISS-007), **plus lineage** of mapping and transformation so records can be traced and updated easily (§7.5). Deterministic GUIDs may be used as well if M-ON-5 shows a gain |
+| D-ON-08 | Migration marker | **Decided (owner, 2026-12-07):** `sprk_importbatch` lookup on every migrated table + a `Migration` value on `sprk_event.sprk_source`; for "caller" invariants, the migration identity + the batch approver |
+| D-ON-09 | Performance environment | **Decided (owner, 2026-12-07):** a dev environment sized and licensed like a customer production environment for Phase 0 |
+| D-ON-10 | Documents | **Decided (owner, 2026-12-07):** files and their content are **r2**. R1 migrates what the source database holds about documents: records, links, references, reference data (§9.3) |
+| D-ON-11 | Request entitlement | **Decided (owner, 2026-12-07):** ask Microsoft for a written position before the first customer load (explained in §11). Who contacts the account team is to be named |
 | D-ON-12 | Audit and original dates | Keep audit on unless capacity forbids, decided per customer and recorded; set `overriddencreatedon` only where a view or rule needs it |
-| D-ON-13 | Retention of staged customer data | Delete 30 days after the final batch is Released; the summary report stays on the batch |
-| **D-ON-14** | Write-path amendment (T1) | Amend WP-7 and extract the owners' pure checks to `Spaarke.Dataverse`, agreed with the write-path owners and the rules engine |
+| D-ON-13 | Retention of staged customer data | Blob staging: delete 30 days after the final batch is Released, keeping the summary report on the batch. SQL repository: kept for as long as the customer chooses, and deleted at offboarding |
+| D-ON-14 | Write-path amendment (T1) | **Decided (owner, 2026-12-07):** amend WP-7 and extract the owners' pure checks to `Spaarke.Dataverse`, agreed with the write-path owners and the rules engine |
 | D-ON-15 | Operator experience in R1 | Scripts or CLI plus model-driven views; Console screen later |
 
 ## 19. Risks
@@ -532,7 +642,10 @@ Phases 0 and 1 can start before the IP module's schema lands, because the larges
 | Throughput falls short of the window | Phase 0 measures before any commitment; pre-load and delta; tune batch size and DOP; pre-resolve lookups to GUIDs; second identity with sign-off `[Research §12]` |
 | Microsoft enforces the request entitlement during a load | Written position first (D-ON-11); add-on capacity in the commercial model; spread loads over days |
 | Invariant extraction stalls (T1) | Reconcile-only fallback per owner (§7.3); start with the owners the first tables need |
-| The document leg dominates the window | Pre-load documents weeks ahead; migration API spike; reference-don't-copy for history |
+| Document records without files confuse users or jobs | "Content not migrated" state; `MigrationGuard` in the document pipeline and viewers (§9.3); r2 fills them in by source key |
+| A correction overwrites a user's later edit | Lineage comparison before every correction; user-changed fields are listed, not overwritten (§7.5) |
+| The customer treats the SQL repository as a second system of record | Read-only access; documented as not authoritative; changes only through the pipeline (§9.2) |
+| Extensibility erodes (domain-specific branches in the pipeline) | Registries and descriptors; descriptor test against solution metadata; ArchTest against table names in the pipeline (§6.6) |
 | IP schema changes after mapping starts | IP mapping only in Phase 3, after the IP schema is stable (IP module §12.4) |
 | Imported history fires as live work | `MigrationGuard` in every consumer, ArchTest-enforced; batches stay suppressed until Released |
 | Bad source data | Validation outside Dataverse; customer sign-off on the report; rows that fail never land |
@@ -543,9 +656,11 @@ Phases 0 and 1 can start before the IP module's schema lands, because the larges
 
 ## 20. Open questions
 
-1. How many documents, and how many GB, does the reference firm have?
+1. How many document records does the reference firm's source database hold? Files and their size are r2's question.
 2. What are the multipliers in §10.1 (families, parties, classes, links, old docket) for a real portfolio? Counts only, from design partners.
 3. How many web servers does a new customer production environment get (DOP hint)?
 4. Does the reserved-character restriction apply to SDK key attributes and to `@odata.id` inside `UpsertMultiple`? `[Research open question 4]`
-5. What are the SharePoint Embedded migration API's throughput and job limits, and is it generally available? `[Research open question 6]`
-6. Which BFF invariant owners need request context and so cannot become pure checks? An inventory is the first Phase 1 task.
+5. Which BFF invariant owners need request context and so cannot become pure checks? An inventory is the first Phase 1 task.
+6. In Model 1 (Spaarke's subscription), how is a customer's SQL repository billed and governed? Who in the customer's organisation administers its access group?
+7. Who contacts the Microsoft account team about the request entitlement and throughput expectations (D-ON-11, §10.2)?
+8. For r2: what are the SharePoint Embedded migration API's throughput and job limits, and is it generally available? `[Research open question 6]`
