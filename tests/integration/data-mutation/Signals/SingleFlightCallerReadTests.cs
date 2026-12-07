@@ -52,12 +52,25 @@ public sealed class SingleFlightCallerReadTests
             gate.SetException(fault);
         }
 
+        /// <summary>When true, each GET waits on its own gate, released by <see cref="ReleaseCall"/>, so each call can get its own answer.</summary>
+        public bool GatePerCall { get; init; }
+
+        private readonly List<TaskCompletionSource<DataverseUserResponse>> _calls = new();
+
+        public void ReleaseCall(int call, DataverseUserResponse response) => _calls[call].SetResult(response);
+
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref Gets);
             lock (Tokens)
                 Tokens.Add(cancellationToken);
-            return _gate.Task;
+            if (!GatePerCall)
+                return _gate.Task;
+
+            var own = NewGate();
+            lock (_calls)
+                _calls.Add(own);
+            return own.Task;
         }
 
         public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) =>
@@ -249,23 +262,35 @@ public sealed class SingleFlightCallerReadTests
         _inner.Tokens.Should().ContainSingle().Which.IsCancellationRequested.Should().BeFalse();
     }
 
+    /// <remarks>
+    /// Each read gets its own answer, and the pre-write read answers LAST, so a missing generation check would let its answer
+    /// overwrite the post-write one. The pre-write answer is a success (a 2xx with other rights): a 403 is never kept whatever
+    /// the generation, so it could not tell the check's presence apart.
+    /// </remarks>
     [Fact]
     public async Task Window_ARecordAccessReadInFlightAcrossAWrite_IsNeitherJoinedNorKept()
     {
+        var inner = new GatedClient { GatePerCall = true };
         using var window = OpenWindow();
 
-        var before = window.RouteGetAsync(_inner, RightsPath, default);
+        var before = window.RouteGetAsync(inner, RightsPath, default);
         window.ForgetRecordAccess(); // a write through the caller's client, or the end of a step
-        var after = window.RouteGetAsync(_inner, RightsPath, default);
-        _inner.Gets.Should().Be(2, "a read started before the write is not joined after it");
+        var after = window.RouteGetAsync(inner, RightsPath, default);
+        inner.Gets.Should().Be(2, "a read started before the write is not joined after it");
 
-        _inner.Release();
-        _inner.Release();
-        await Task.WhenAll(before, after);
-        var third = window.RouteGetAsync(_inner, RightsPath, default);
-        _inner.Gets.Should().Be(2, "the read started after the write is kept");
-        (await third).IsSuccess.Should().BeTrue();
+        inner.ReleaseCall(1, Rights("ReadAccess, AppendToAccess"));
+        (await after).Body!.Value.GetProperty("AccessRights").GetString().Should().Be("ReadAccess, AppendToAccess");
+        inner.ReleaseCall(0, Rights("ReadAccess"));
+        (await before).Body!.Value.GetProperty("AccessRights").GetString().Should().Be("ReadAccess", "its own waiter still gets its own answer");
+
+        var third = await window.RouteGetAsync(inner, RightsPath, default);
+        inner.Gets.Should().Be(2, "the read started after the write is kept");
+        third.Body!.Value.GetProperty("AccessRights").GetString().Should().Be(
+            "ReadAccess, AppendToAccess", "the read started before the write is not kept over the post-write answer");
     }
+
+    private static DataverseUserResponse Rights(string rights) =>
+        DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { AccessRights = rights }));
 
     [Fact]
     public async Task Window_ASuspendedOrClosedWindow_SharesNoRead()
