@@ -1580,3 +1580,7 @@ Accepted as a known limit of fm task 056b (approved at 2967cd5bd8). uac-r2 owns 
 ### #3849: notification writers outside the action seam (filed 2026-12-06, #1548 review)
 
 Nine writers call `NotificationService.CreateNotificationAsync` directly and skip the per-recipient record check that #1548 adds to the seam. Filed under the wrap-up rule; each needs routing through the seam or a stated reason, plus an ArchTest.
+
+## #3861: flagged-user Office edit of a secure document (191i AC-8)
+
+Found 2026-12-07 in the 191i step 11 part B live gate. SharePoint Embedded refuses the per-item writer invite for a flagged member account ("sharing scenario not supported" on the container). The Office route fails closed with 503 and makes no grant, but the 503 text says "try again shortly", which is misleading for a refusal that will not change. Not fixed under wrap-up: access holds (no grant is made); the feature does not work. Next step: a read-only investigation plus one test with a guest recipient.
