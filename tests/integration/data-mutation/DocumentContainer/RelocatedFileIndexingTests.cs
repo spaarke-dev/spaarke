@@ -286,6 +286,126 @@ public class RelocatedFileIndexingTests
         outcome.Settled.Should().Be(settled);
     }
 
+    // ---- IndexBffUploadedDocumentAsync: the third caller family (BFF app-only uploads, via PostUploadFollowUp) ----
+
+    private static UploadedDocumentIndexRequest Uploaded(string? documentId = "4d000000-0000-4000-8000-0000000016f2") =>
+        new("b!drive", "01UPLOAD", "brief.pdf", 3, "application/pdf", documentId, "ExternalUpload", "corr-xyz");
+
+    [Fact]
+    public async Task AnUploadedDocument_IsEnqueuedAppOnly_WithTheTenantFromConfig_NoParent_AndTheCallersSourceAndCorrelation()
+    {
+        Enqueue(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue();
+        _enqueuer.Verify(e => e.EnqueueAppOnlyIfApplicableAsync(It.Is<PostUploadIndexingRequest>(r =>
+            r.TenantId == Tenant && r.DriveId == "b!drive" && r.ItemId == "01UPLOAD" && r.FileName == "brief.pdf"
+            && r.FileSizeBytes == 3 && r.ContentType == "application/pdf" && r.DocumentId == "4d000000-0000-4000-8000-0000000016f2"
+            && r.Source == "ExternalUpload" && r.CorrelationId == "corr-xyz" && r.ParentEntity == null
+            && r.VersionDiscriminator == null), It.IsAny<CancellationToken>()), Times.Once,
+            "no parent is sent: the job decides it from the document row when it runs");
+        _rag.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWithNoTenantConfigured_IsStillOffered_WithAnEmptyTenant_AsTheFollowUpAlwaysDid()
+    {
+        Enqueue(PostUploadIndexingResult.Skipped("MissingTenantId"));
+
+        var outcome = await Facade(tenant: null).IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue("a skip is not a failure of the upload");
+        _enqueuer.Verify(e => e.EnqueueAppOnlyIfApplicableAsync(It.Is<PostUploadIndexingRequest>(r => r.TenantId == ""),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseEnqueueReturnsFailed_IsPendingWithTheReason_AndNeverThrows()
+    {
+        Enqueue(PostUploadIndexingResult.Failed("ServiceBusException"));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Be("ServiceBusException");
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseEnqueueThrows_IsPending_AndNeverThrows()
+    {
+        _enqueuer.Setup(e => e.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("service bus is down"));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Contain(nameof(InvalidOperationException));
+    }
+
+    [Theory]
+    [InlineData("FeatureFlagDisabled")]
+    [InlineData("NonIndexableContentType")]
+    public async Task AnUploadedDocumentThatIsSkipped_IsSettled_ItIsNotAFailureOfTheUpload(string why)
+    {
+        Enqueue(PostUploadIndexingResult.Skipped(why));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue();
+        outcome.Detail.Should().Contain(why);
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseCallerCancels_PropagatesTheCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        _enqueuer.Setup(e => e.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((PostUploadIndexingRequest _, CancellationToken token) =>
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+            });
+
+        var act = () => Facade().IndexBffUploadedDocumentAsync(Uploaded(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task PostUploadFollowUp_IndexesThroughTheFacade_NotTheEnqueuer_AndLogsAPendingOutcome()
+    {
+        var facade = new Mock<IRelocatedFileIndexing>(MockBehavior.Strict);
+        UploadedDocumentIndexRequest? seen = null;
+        facade.Setup(f => f.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((UploadedDocumentIndexRequest r, CancellationToken _) => seen = r)
+            .ReturnsAsync(RelocatedFileIndexOutcome.Pending("ServiceBusException"));
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<Microsoft.Extensions.Logging.LogLevel>())).Returns(true);
+        var jobs = new Mock<JobSubmissionService>(MockBehavior.Strict,
+            Options.Create(new ServiceBusOptions { QueueName = "test-jobs" }),
+            NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object).Object; // the id is not a GUID: no profile job
+
+        await Sprk.Bff.Api.Services.Ai.Jobs.PostUploadFollowUp.QueueIndexingAndProfileAsync(
+            "Matter", Guid.NewGuid(), "not-a-guid",
+            new Sprk.Bff.Api.Services.Ai.Jobs.PostUploadFilePointers("b!drive", "01UPLOAD", "brief.pdf", 3, null),
+            "application/pdf", "ConsoleUpload", "[TEST]", facade.Object, jobs,
+            "corr-1", logger.Object);
+
+        seen.Should().NotBeNull();
+        seen!.ItemId.Should().Be("01UPLOAD");
+        seen.Source.Should().Be("ConsoleUpload");
+        seen.CorrelationId.Should().Be("corr-1");
+        seen.DocumentId.Should().Be("not-a-guid");
+        var warnings = logger.Invocations
+            .Where(i => i.Method.Name == "Log" && Equals(i.Arguments[0], Microsoft.Extensions.Logging.LogLevel.Warning))
+            .Select(i => i.Arguments[2]?.ToString() ?? string.Empty)
+            .ToList();
+        warnings.Should().Contain(m => m.Contains("Queueing indexing") && m.Contains("ServiceBusException"),
+            "a pending outcome is logged like a failed enqueue always was");
+    }
+
     [Fact]
     public async Task ARefreshNeverDeletesAChunk_TheItemDidNotMove()
     {
