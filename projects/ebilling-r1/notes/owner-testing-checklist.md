@@ -367,7 +367,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] Alerts: the answer says "Spend and budget alerts: not available here." It never says "no alerts". The real alerts come with task 201.
 - Known, not part of this PR: the stored finance fields do not refresh on approve (task 199). Use Recalculate or a subgrid change until then.
 
-## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): NOT YET MERGED. ontology-r1 PASS; waiting on your merge go. Test after it is in a dev BFF (uac-r2 candidate, your go there)
+## AL. Matter and project finance fields refresh on approve (task 199, PR #3906): ontology-r1 PASS; set to merge when CI is green (your go 2026-12-07). Test after it is in a dev BFF (uac-r2 candidate, your go there)
 
 - [ ] Approve an invoice on a matter. Reopen the matter (no Recalculate, no subgrid change): "Total Spend to Date", "Invoice Count" and "Remaining Budget" already include it.
 - [ ] Same for an invoice filed under a project: the project's fields update.
