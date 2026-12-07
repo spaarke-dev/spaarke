@@ -72,7 +72,7 @@ The issue number is the GitHub issue; the ISS number is in `notes/defer-issues.m
 |---|---|---|---|
 | 1 | #3135 (ISS-040) | Two attachments with the same name in one email overwrite each other's bytes (data loss) | **Yes** (field-mapping-r1 OK 2026-12-06: no collision) |
 | 2 | #3750 (ISS-046) | A re-file checks only the destination records, not the records being left | After 158 merges (same code) |
-| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | Server half #3829 **merged** (8c4e536654), in uac-r2's candidate 65 (dev deploy on the owner's go there). Client half **PR #3856** open, waits for the owner's merge go |
+| 3 | #3136 (ISS-041) | The Generate Profile wait can end early or reset | Both halves **live on dev** (2026-12-07): server #3829 in BFF candidate 65 (live 05:36:57Z; our signed-in probe of `GET /api/office/jobs/{id}` answers the route's own 404 OFFICE_008); client #3856 merged at 8b6fb366de and deployed with the add-in site. Waits for the owner's live check |
 | 4 | #3123 (ISS-039) | The architecture doc is wrong on the To Do owner, the invoice save target, the tabs and the package versions | **Yes** (docs only) |
 | 5 | #2306 (ISS-023) | The newest-copy rule can hide the caller's own readable saved copy | After #3135 |
 | 6 | #2307 (ISS-024) | A communication filed to an unsupported record type reads as unfiled | After #3135 |
@@ -130,6 +130,6 @@ Once 144 and the owned issues are closed:
 | 8 | Add the production Entra redirect (`brk-…://addins.spaarke.com`) on app `1958aec2` | Production sign-in |
 | 12 | SpaarkeMaster 1.3.7.0 is published and the dev L2 Worker is on master b531468657 (your OK, done 2026-12-07). Still yours: the ACME import decision; provisioning-r1 expects ACME's next import to be 1.3.8.0 (MatterHeader retirement, #3864) | 154 + 158 beyond dev |
 | 13 | Provisioning 240b/240c: the B2B guest token live test in Outlook and Word, and the OK for the directory service in shared prod | Production add-in deploy |
-| 14 | #3136: the dev BFF deploy go for candidate 65 (includes #3829, 8c4e536654) in uac-r2's session; and the merge go for the client PR #3856 | Close #3136 |
+| 14 | #3136 live check in Word: Generate Profile on a saved document waits for its own job and ends Completed (or shows the job's error), and a refresh during the wait does not show an earlier result | Close #3136 |
 | 10 | Teams admin: reject the duplicate "Spaarke portal" submission `5d88b948…` | Housekeeping |
 | 11 | Delete `C:\wt137pub` by hand (a locked folder the cleanup script cannot remove) | Housekeeping |
