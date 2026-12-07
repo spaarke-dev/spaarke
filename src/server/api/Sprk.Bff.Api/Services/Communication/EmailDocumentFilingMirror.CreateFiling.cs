@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 public sealed partial class EmailDocumentFilingMirror
 {
     /// <summary>The helper's create-time services, as this mirror holds them (the retry plans through the same helper).</summary>
-    internal CreateFiling AtCreate => new(_ownership, _restamper.Resolver, _appOnly, _logger);
+    internal CreateFiling AtCreate => new(_ownership, _restamper, _appOnly, _logger);
 
     /// <summary>How <see cref="CreateFiling.CreateAsync"/> ended.</summary>
     internal enum CreateFilingOutcome
@@ -64,16 +64,37 @@ public sealed partial class EmailDocumentFilingMirror
         internal const string PlanFault = "plan_fault";
 
         private readonly IRecordOwnershipResolver _ownership;
-        private readonly CoreAncestorResolver _coreAncestors;
+        private readonly Func<string, CancellationToken, Task<IReadOnlySet<string>>> _probeColumns;
+        private readonly Func<string, IReadOnlyDictionary<string, object>, int?, CancellationToken,
+            Task<CoreAncestorResolver.NewDocumentAccessPermission>> _decideAccess;
         private readonly IGenericEntityService _appOnly;
         private readonly ILogger _logger;
 
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
         internal CreateFiling(
             IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger)
+            : this(ownership, (coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors))).ProbeColumnsAsync,
+                coreAncestors.DecideNewDocumentAccessPermissionAsync, appOnly, logger)
+        {
+        }
+
+        /// <summary>The mirror's form: it holds the restamper, which passes the same two questions through to the resolver.</summary>
+        internal CreateFiling(
+            IRecordOwnershipResolver ownership, CoreAncestorRestamper restamper, IGenericEntityService appOnly, ILogger logger)
+            : this(ownership, (restamper ?? throw new ArgumentNullException(nameof(restamper))).ProbeColumnsAsync,
+                restamper.DecideNewDocumentAccessPermissionAsync, appOnly, logger)
+        {
+        }
+
+        private CreateFiling(
+            IRecordOwnershipResolver ownership,
+            Func<string, CancellationToken, Task<IReadOnlySet<string>>> probeColumns,
+            Func<string, IReadOnlyDictionary<string, object>, int?, CancellationToken, Task<CoreAncestorResolver.NewDocumentAccessPermission>> decideAccess,
+            IGenericEntityService appOnly, ILogger logger)
         {
             _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
-            _coreAncestors = coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors));
+            _probeColumns = probeColumns;
+            _decideAccess = decideAccess;
             _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
@@ -216,12 +237,12 @@ public sealed partial class EmailDocumentFilingMirror
 
             try
             {
-                var probed = await _coreAncestors.ProbeColumnsAsync(DocumentTable, ct).ConfigureAwait(false);
+                var probed = await _probeColumns(DocumentTable, ct).ConfigureAwait(false);
                 if (probed.Contains(InheritedAccessPermission.Column))
                 {
                     var own = staged.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                     var fields = staged.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
-                    var decided = await _coreAncestors.DecideNewDocumentAccessPermissionAsync(DocumentTable, fields!, own, ct)
+                    var decided = await _decideAccess(DocumentTable, fields!, own, ct)
                         .ConfigureAwait(false);
                     if (decided.Target is null)
                         return Plan.Undecided(AccessUndecided);

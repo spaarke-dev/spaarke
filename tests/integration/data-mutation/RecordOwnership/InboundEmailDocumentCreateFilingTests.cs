@@ -38,6 +38,7 @@ using Sprk.Bff.Api.Services.Email;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.Auth.Finance;
 using Sprk.Bff.Api.Tests.DataMutation.Communication;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -170,7 +171,7 @@ public sealed class InboundEmailDocumentCreateFilingTests
         services.AddScoped(_ => _filter.Object);
         services.AddScoped(_ => NonSecureContainerResolver());
         services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
-        services.AddSingleton(_world.Restamper.Resolver);
+        services.AddSingleton(SecureChildShareWorld.CoreAncestorsOver(() => _world.Stamps));
         var provider = services.BuildServiceProvider();
 
         var jobSubmission = new Mock<JobSubmissionService>(

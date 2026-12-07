@@ -74,7 +74,7 @@ public sealed class EmailDocumentFilingCreatePathTests
 
     /// <summary>The helper with an owner that is never decided (a refusal): condition 5.</summary>
     private static EmailDocumentFilingMirror.CreateFiling UndecidableOwner(EmailFilingMirrorWorld world, ILogger logger) =>
-        new(new RecordOwnershipResolverDouble { TeamId = null }, world.Restamper.Resolver, world.AppOnly.Object, logger);
+        new(new RecordOwnershipResolverDouble { TeamId = null }, world.Restamper, world.AppOnly.Object, logger);
 
     private static EmailDocumentFilingPendingMarker.ParsedMarker StoredMarker(EmailFilingMirrorWorld world) =>
         EmailDocumentFilingPendingMarker.Parse(world.CommunicationRow.GetAttributeValue<string>(Marker));
