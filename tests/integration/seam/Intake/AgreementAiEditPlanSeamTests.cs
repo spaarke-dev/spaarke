@@ -139,7 +139,7 @@ public sealed class AgreementAiEditPlanSeamTests
         plan.StandardName.Should().Be("Spaarke NDA – Mutual");
         plan.StandardVersion.Should().Be("1.3");
         var basis = json.RootElement.GetProperty("review_basis");
-        basis.GetProperty("playbook").GetString().Should().Be("Spaarke NDA – Mutual");
+        basis.GetProperty("playbook").ValueKind.Should().Be(JsonValueKind.Null, "page 1 must not name a playbook under 'Spaarke baseline positions (not tailored)' (the engine's summary intro reads playbook first)");
         basis.GetProperty("version").GetString().Should().Be("1.3");
         basis.GetProperty("source").GetString().Should().Be("spaarke-baseline", "the pinned standard is the Spaarke baseline, not a customer's playbook");
         json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke baseline positions (not tailored) v1.3")
