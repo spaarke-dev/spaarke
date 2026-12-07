@@ -11,7 +11,8 @@
 
 Next:
 1. In about a day, confirm the daily ingestion drop (`Usage` by day) and close #3801 if it holds.
-2. Clean up worktrees C:/wt3615, C:/wt3232, C:/wt2158, C:/wtlog, C:/wtr2base with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+2. Worktree cleanup of C:/wt3615, C:/wt3232, C:/wt2158, C:/wtlog, C:/wtr2base is running in the background via `Remove-WorktreeSafe.ps1 -Force` (2026-12-07 ~14:25Z). Confirm none remain (`git worktree list`).
+3. Review requested by specialist-legal-agents-contracts-r2 (via specialist-legal-agents-r1, local_a9bd8869-…), commit 4921ab74c4 on `work/specialist-legal-agents-contracts-r2`: `[McpProfileGoverned]` + `McpProfileNarrowing` in `McpModule.ConfigureSessionOptions`. My reading: OK. It fails closed, only removes tools, and changes nothing when no tool is governed. Non-blocking notes: cache the profile per caller (the lookup runs on every stateless request), and log the per-request refusal at Debug. Also confirm six `sprk_playbookrun` column names (their task 002) and that r2 owns the MCP server. Reply was sent with this checkpoint.
 3. Remaining owner items: A1 (M365 sign-in in the browser pane), A2 (runbook E1), A11 (run-record retention, #3179), A12.
 
 Dev state: workspace `spe-logs-dev-67e2xz` daily cap 4 GB (set 21:20Z 2026-12-06), retention 90 days. Dev Debug logging app settings stay (owner 2026-12-06: keep unless they hurt performance or outcomes; CPU avg 4.6%). Filed: #3824 (4 ActivitySources never registered), #3833 (Bicep daily cap, provisioning-r1).
