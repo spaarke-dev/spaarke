@@ -35,8 +35,8 @@ public sealed class EmailDocumentCreateShareeMirrorRegistrationTests : IClassFix
 
         scopes.Should().NotBeNull("CommunicationService.CreateEmailDocumentAsync opens its scope from this factory");
         using var scope = scopes!.CreateScope();
-        scope.ServiceProvider.GetService<SecureChildShareSynchronizer>().Should().NotBeNull(
-            "the send path's create-time helper is handed the synchronizer from this scope; absent, the sharee mirror is skipped");
+        scope.ServiceProvider.GetService<SecureChildShareSynchronizer>().Should().BeOfType<SecureChildShareSynchronizer>(
+            "the send path's create-time helper is handed the production synchronizer from this scope (absent: the sharee mirror is skipped)");
     }
 
     [Fact]
@@ -49,9 +49,9 @@ public sealed class EmailDocumentCreateShareeMirrorRegistrationTests : IClassFix
 
         scopes.Should().NotBeNull("IncomingCommunicationProcessor creates its documents in a scope of this factory");
         using var scope = scopes!.CreateScope();
-        scope.ServiceProvider.GetService<SecureChildShareSynchronizer>().Should().NotBeNull(
-            "the inbound create-time helper is handed the synchronizer from this scope; absent, the sharee mirror is skipped");
-        scope.ServiceProvider.GetService<CoreAncestorResolver>().Should().NotBeNull(
+        scope.ServiceProvider.GetService<SecureChildShareSynchronizer>().Should().BeOfType<SecureChildShareSynchronizer>(
+            "the inbound create-time helper is handed the production synchronizer from this scope (absent: the sharee mirror is skipped)");
+        scope.ServiceProvider.GetService<CoreAncestorResolver>().Should().BeOfType<CoreAncestorResolver>(
             "the inbound create-time helper requires the shared new-document Access Permission decision from this scope");
     }
 
