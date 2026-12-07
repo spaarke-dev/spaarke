@@ -118,11 +118,20 @@ public sealed record CreateNotificationRequest
 }
 
 /// <summary>Result of a <see cref="IActionSeam.CreateNotificationAsync"/> call.</summary>
+/// <param name="SkipReason">#1548: why a <paramref name="Skipped"/> notification was not written — a duplicate unread
+/// notification, or a recipient who cannot read the regarding record. <c>null</c> when nothing was skipped.</param>
+/// <remarks>#1548: a recipient whose access to the regarding record could not be checked is a failure, not a skip:
+/// <c>Success = false</c> with <see cref="Error"/> = <see cref="RecipientAccessUnverified"/>.</remarks>
 public sealed record CreateNotificationResult(
     bool Success,
     Guid? NotificationId,
     bool Skipped,
-    string? Error);
+    string? Error,
+    string? SkipReason = null)
+{
+    /// <summary>The <see cref="Error"/> when the recipient's access to the regarding record could not be checked (#1548).</summary>
+    public const string RecipientAccessUnverified = "recipient_access_unverified";
+}
 
 // ---------------------------------------------------------------------------
 // CreateTask
