@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="198" project="ebilling-r1">
+  <metadata>
+    <title>ISS-063: the matter finance summary reads counted spend, not spend snapshots nothing writes</title>
+    <phase>3 R1 fix (owner 2026-12-06 "Yes fix in r1", EB-D-273)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs in Sprk.Bff.Api (FinanceSummaryService) behind a REST route, a Copilot MCP tool and an AI workflow; spend semantics.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Spend semantics (D-103, EB-D-208 approve-record rule) across three consumers, one of them model-visible (Copilot tool); needs judgment on which source is authoritative and on the response contract.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits Services/Finance and FinanceModule.cs (BFF hot path); branches from task 197's branch, which touches the same module.</parallel-reason>
+    <deps>197, 165b</deps>
+    <tags>bff-api, backend, testing</tags>
+    <estimated-effort>half a day to a day</estimated-effort>
+  </metadata>
+
+  <prompt>Make FinanceSummaryService build a matter's summary from data that is kept current, so GET /api/finance/matters/{matterId}/summary, the Copilot tool spaarke_get_matter_finance and MatterSummaryWorkflow stop reporting "no financial data" for matters with counted invoices. Today it reads the latest sprk_spendsnapshot ToDate row (and sprk_spendsignal), which nothing writes (ISS-063, #3832).</prompt>
+  <role>SPAARKE BFF developer. Reuse the shared counted-spend readers; never add a second definition of counted spend.</role>
+  <goal>For a matter with counted invoices (D-103 statuses, with the approve record per EB-D-208), the summary returns the same invoiced total, budget, variance and velocity as the matter rollup computes; a matter with none returns the existing "no data" shape; the three consumers keep their response contract; tests prove both cases.</goal>
+
+  <context>
+    <background>Issue #3832 / notes/defer-issues.md ISS-063. Task 197 (PR #3848) retired the snapshot writer; ontology-r1 agreed the fix direction (read the summary from the counted reader or the rollup fields) and reviews it. Dev has 2 snapshot rows (2026-10-03). The response DTOs are FinanceSummaryDto, SpendSignalDto and RecentInvoiceDto (FinanceSummaryService.cs ~:480-540).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs (ReadFinanceDataAsync, QueryLatestToDateSnapshotAsync, QueryActiveSignalsAsync, invalidation comment :45)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs and FinanceBaseValues.cs (the counted-spend reader, budget sum and ComputeVelocityPct to reuse)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Finance/GetMatterFinanceTool.cs, Services/Ai/Workflows/MatterSummaryWorkflow.cs, Api/Finance/FinanceEndpoints.cs:596 (consumers; keep their contract)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs (comment only, if the summary's sources change)</file>
+      <file role="modify">tests for FinanceSummaryService and the spend-reader ArchTest guard (grep "spend-reader" / FinanceBaseValues guard in tests/Spaarke.ArchTests)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Counted spend comes only from the shared reader (FinanceBaseValues / FinanceRollupService paths) so the summary equals the rollup, evaluator and financial tool. If the spend-reader ArchTest guard lists readers, add the summary there.</constraint>
+    <constraint source="project">Keep FinanceSummaryDto's shape and field meanings. ActiveSignals: sprk_spendsignal has no writer; return the matter's active spend/budget Threshold Signals from the ontology Signal read path if one exists for this purpose, otherwise an empty list with a doc note. Decide per the escalation, not silently.</constraint>
+    <constraint source="ADR-009">Keep the Redis cache and its TTL; no invalidation wiring is required (decide and document whether the rollup path should invalidate).</constraint>
+    <constraint source="ADR-015">Logs carry ids and counts only, never a spend amount.</constraint>
+    <constraint source="root CLAUDE.md section 10">State the publish-size delta (expected ~0). No new package, endpoint or DI registration unless justified.</constraint>
+    <constraint source="project">Do not touch the sprk_spendsnapshot / sprk_spendsignal tables, roles or solution. Filtered tests only, -- xUnit.MaxParallelThreads=4. No git stash, no --no-verify, no python.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/ebilling-r1/notes/165b-integrity-checks.md</file>
+      <file>docs/architecture/finance-intelligence-architecture.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Worktree C:\wtfix2 from origin/fix/ebilling-fix-r1 (or origin/master once #3848 has merged), branch fix/ebilling-finance-summary; /conflict-check.</step>
+    <step order="2">Map the counted reader and the ontology Threshold Signal read path; write the source decision for each DTO field in notes/198-finance-summary.md.</step>
+    <step order="3">Replace the snapshot and spend-signal reads; keep the "no data" shape for a matter with no counted invoice and no budget.</step>
+    <step order="4">Tests: a matter with counted invoices returns the rollup's figures (must-fire: fails on the old snapshot read); an In Review-only or approve-record-missing matter counts nothing; no-data matter; the consumers' contract tests pass.</step>
+    <step order="5">Build, filtered tests (FinanceSummary|GetMatterFinance|MatterSummaryWorkflow|FinanceRollup|FinanceBaseValues|SpendReader), docs (finance-intelligence-architecture.md summary rows), one Opus adversarial pass, PR; send to ontology-r1 for review.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If keeping the summary equal to the rollup needs a DTO contract change visible to the Copilot tool or the workflow, STOP and escalate to the owner with options.</trigger>
+    <trigger>If no existing read path gives a matter's active spend Threshold Signals, STOP before adding one; propose "empty list" vs a new read to the owner and ontology-r1.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">FinanceSummaryService.cs and its tests</output>
+    <output type="docs">projects/ebilling-r1/notes/198-finance-summary.md; finance-intelligence-architecture.md summary rows</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">For a matter with counted invoices, the summary's invoiced total, budget, variance and velocity equal what the shared counted reader and rollup compute (test).</criterion>
+    <criterion testable="true">Negative: In Review invoices, held invoices and invoices without the approve record are not counted; a matter with no counted invoice and no budget returns the existing no-data shape.</criterion>
+    <criterion testable="true">No code reads sprk_spendsnapshot or sprk_spendsignal after the change, or a remaining read is justified in the notes.</criterion>
+    <criterion testable="true">The summary route, GetMatterFinanceTool and MatterSummaryWorkflow tests pass unchanged (contract kept).</criterion>
+    <criterion testable="true">Logs carry no spend amount; build has no new warning; publish delta stated.</criterion>
+    <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Dev reaches it through uac-r2's next BFF candidate (owner's go there). Master merge is the owner's go.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
