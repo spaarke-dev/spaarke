@@ -1411,7 +1411,7 @@ When a communication is re-filed, its email documents follow it. The caller's Re
 
 | Field | Value |
 |---|---|
-| **Status** | Handed off to field-mapping-r1 (owner of `RecordFamilyReader`, W7), 2026-12-07; they are told |
+| **Status** | Taken by task 158 (field-mapping-r1 agreed, 2026-12-07): fixed in 158 after field-mapping-r1 merges #3862 and sends the merge SHA; no edit to `RecordFamilyReader` before then |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-07 (task 158 part 3f) |
 | **Source** | Static read of `RecordFamilyReader` after the primary-unit owner rule |
