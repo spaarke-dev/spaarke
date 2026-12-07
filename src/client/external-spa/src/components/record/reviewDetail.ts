@@ -19,7 +19,7 @@
  *   blank, while In Review                             -> only the line "The client is reviewing this invoice."
  *   any other value                                    -> blank. The client never derives a priority or a new value.
  *
- * FOUR RENDER POINTS, ONE FUNCTION. The Invoices grid column (`InvoicesWidget`), the record's Invoices section, the Invoice
+ * FOUR RENDER POINTS, ONE FUNCTION. The Invoices grid column (`InvoicesWidget`; drawn by `reviewDetailRenderers.tsx`), the record's Invoices section, the Invoice
  * header's status-fact secondary line and the Information field all call {@link reviewDetailOf} / {@link reviewDetailOfRow}.
  * None re-implements the gate. "Your access" never reads this field.
  *
@@ -88,16 +88,6 @@ export function reviewDetailOfRow(row: Readonly<Record<string, unknown>>): Revie
 export function reviewDetailCellText(row: Readonly<Record<string, unknown>>): string {
   return reviewDetailOfRow(row)?.text ?? '';
 }
-
-/**
- * The shared grid's host renderer for the Review detail column (`overrides.columnRenderers`): the cell text above. The ONE
- * renderer both Invoices grids hand the grid (the workspace Invoices widget and the record's Invoices list), so neither
- * draws the column on its own. A module constant, so a grid's resolved configuration is not rebuilt on every render.
- */
-export const REVIEW_DETAIL_COLUMN_RENDERERS = {
-  [REVIEW_DETAIL_COLUMN]: (_value: unknown, row: Readonly<Record<string, unknown>>): string =>
-    reviewDetailCellText(row),
-};
 
 /** The header status-fact's secondary line: the label, or `null` (no line). */
 export function reviewDetailSecondaryLine(row: Readonly<Record<string, unknown>>): string | null {

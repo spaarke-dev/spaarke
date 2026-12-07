@@ -425,12 +425,17 @@ describe('rows stay as they were where no child may open', () => {
       // The rows are drawn (the grid's name links), but they carry no opener marker and a click on one opens nothing.
       expect(await within(dialog).findByText('INV-501', undefined, WAIT)).toBeTruthy();
       expect(await within(dialog).findByText('Contract.pdf', undefined, WAIT)).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /Open (invoice|document)/ })).toBeNull();
+      // F2 (D-25 review): the grid draws the invoice's NUMBER as its name link, so there is no "Open invoice" button to look for.
+      // A nested child offers no opener when (a) no row carries the focus-return key of either kind, and (b) clicking the real name
+      // link opens nothing (checked below). The invoice-specific key is asserted on its own so an invoice opener cannot hide behind
+      // the document assertion.
+      expect(within(dialog).getByRole('button', { name: 'INV-501' })).toBeTruthy();
+      expect(document.querySelector('[data-child-record^="sprk_invoice:"]')).toBeNull();
       expect(document.querySelector('[data-child-record]')).toBeNull();
       // A nested record is one record: no "1 of 1" browsing either.
       expect(within(dialog).queryByRole('group', { name: 'Record navigation' })).toBeNull();
       // Clicking the text opens nothing.
-      fireEvent.click(within(dialog).getByText('INV-501'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'INV-501' }));
       fireEvent.click(within(dialog).getByText('Contract.pdf'));
       await settle(400);
       expect(dialogTitles()).toEqual(['Matter MAT-1']);

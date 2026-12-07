@@ -1,15 +1,19 @@
 /**
  * EventsCalendar — the Events list of a record, for the Secure Project Workspace SPA.
  *
- * Displays the events of a record in an upcoming/chronological view, as ONE list (R4 task 012, owner 2026-11-14: "we
+ * Displays the events of a record, soonest due first, as ONE list on the shared grid (R4 D-25, #2960; R4 task 012, owner 2026-11-14: "we
  * only want Events (which allow for an event type of 'Task')"; external users work only with sprk_event). Every event has a
  * type (owner Q-2, task 015): the row shows its type name, status, priority, assignee and a short description. A caller who
  * may create adds an event via an inline dialog: Title, Event Type (required; exactly the BFF's `creatableEventTypes`), Due Date
  * (required when the chosen type says so), Priority, Assigned To (the record's assignable people) and Description.
  * View Only users see a read-only list.
  *
- * Design pattern follows the internal EventsPage (src/solutions/EventsPage/) —
- * list format with date, title, status badge, and description.
+ * THE GRID. `<ExternalDataGrid configId={RECORD_EVENTS_GRID}>`: the columns and their fixed widths, resize, sort, ellipsis with
+ * a tooltip, the loading, empty and incomplete-list states come from the "External record events" grid configuration
+ * (`config/external-record-events.gridconfiguration.json`; its id must be in the BFF's `OutsideCounselGridConfigurationIds`). The
+ * rows are the events route's DTOs (the grid's `rowSource` is that read) and `sprk_event` has no external module, so the grid's
+ * column metadata is the host's (`api/hostGridMetadata.ts`, typed against the DTO). Type, Status, Priority and Due are drawn by
+ * the SPA (`events/eventGridRows.tsx`); Delete is a row action.
  *
  * Props:
  *   projectId   — Dataverse GUID of the record whose events to list: a sprk_project unless `root` says otherwise
@@ -28,13 +32,14 @@
  *
  * ADD EVENT IS OFFERED only when the list's create right is true AND `creatableEventTypes` names at least one type (task
  * 015, 014 K3): the right and the rule live in `recordAccess.ts` (`addEventRightOf`). A create posts the new shape and the list
- * then RE-READS (rows stay on screen while it does): the POST's returned row carries no formatted names and no rights.
+ * then RE-READS (the grid clears and reads page 1 again; a failed re-read shows the error bar, not the old rows): the POST's returned row carries no formatted names and no rights.
  *
  * OPENING A ROW (task 015). Inside a record template (a child-record opener exists), the event's title is a link-style button
  * that opens the event as a child record over the record, from THIS row's data (a seed): the child does not read
  * `GET /events/{id}`, because a multi-parent event can be in a readable list yet 404 there (014 review K5). Its Refresh re-reads
  * this list and finds the row by id; a row no longer listed is the not-found state. Outside a template, and inside a child
- * record (no opener), the title is plain text.
+ * record (no opener), the title link opens nothing (the grid always draws the name as a link, and its own default, Xrm
+ * navigation, must not run in this Xrm-free host).
  *
  * ADR-021: All styles use Fluent UI v9 makeStyles + tokens. No hard-coded colors.
  * ADR-022: React 18 component (bundled, not platform-provided).
@@ -45,10 +50,7 @@ import {
   makeStyles,
   tokens,
   Text,
-  Spinner,
   Button,
-  Badge,
-  Divider,
   Field,
   Input,
   Select,
@@ -60,7 +62,6 @@ import {
 import { AddRegular, CalendarEmptyRegular, DeleteRegular } from '@fluentui/react-icons';
 import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { FormModal } from '@spaarke/ui-components/components/SprkModal';
-import { parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import {
   getRootEvents,
   createRootEvent,
@@ -72,21 +73,20 @@ import {
   EVENTS_ROOT_NOUN,
   type EventsRoot,
 } from '../api/web-api-client';
-import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
+import { rowDeleteAllowed, type CallerIdentity } from '../api/delete-own';
 import { useDeleteOwn, DeleteOwnConfirm, DeleteFailureNotice } from './DeleteOwn';
-import { TruncatedListNotice } from './TruncatedListNotice';
 import { useChildDialog, useOfferCreateAction, type CreateActionReporter } from './createAction';
-import { childRecordAttributesOf, useChildRecordOpener } from './record/childRecord';
+import { useChildRecordOpener } from './record/childRecord';
 import { addEventRightOf, levelVerdictOf, listCreateRightOf } from './record/recordAccess';
 import { RecordNotFoundError } from './record/recordReads';
 import { eventsRootOfRegarding, toEventDetailRecord } from './events/eventDetail';
-import {
-  DEFAULT_EVENT_PRIORITY,
-  EVENT_PRIORITY_OPTIONS,
-  getEventPriorityLabel,
-  getEventStatusColor,
-  getEventStatusLabel,
-} from './events/eventFields';
+import { DEFAULT_EVENT_PRIORITY, EVENT_PRIORITY_OPTIONS } from './events/eventFields';
+import { EVENT_COLUMN_RENDERERS, eventGridRowOf, eventOfRow, eventRowDeleteVisible } from './events/eventGridRows';
+import { useChildRecordRowTags } from './record/useChildRecordRowTags';
+import { gridDataverseClient } from '../services/gridDataverseClient';
+import { ExternalDataGrid } from '../widgets/ExternalDataGrid';
+import { useAmbientTheme } from '../widgets/useAmbientTheme';
+import { useGridSettings } from '../widgets/useGridSettings';
 import { useAssignablePeople } from './events/useAssignablePeople';
 import { BffAccessState, accessFailureOf, type BffAccessFailure } from './auth/BffAccessState';
 import { AccessLevel, ApiError } from '../types';
@@ -102,7 +102,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalM,
   },
-  // The list: its heading (with its own create button outside the record template) and its rows.
+  // The list: its heading (with its own create button outside the record template) and the grid.
   group: {
     display: 'flex',
     flexDirection: 'column',
@@ -118,111 +118,18 @@ const useStyles = makeStyles({
   toolbarTitle: {
     color: tokens.colorNeutralForeground1,
   },
-  loadingContainer: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: '180px',
-    gap: tokens.spacingHorizontalM,
-  },
   // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
   emptyIcon: {
     color: tokens.colorNeutralForeground4,
   },
-  eventList: {
+  // The shared grid fills its parent (height 100%, its rows scroll inside). A list in a record card has no height of its own,
+  // so this host gives the grid a ceiling: with a few rows the grid is as tall as its rows, with many it scrolls.
+  gridHost: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '0',
-  },
-  eventRow: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: tokens.spacingHorizontalM,
-    paddingTop: tokens.spacingVerticalM,
-    paddingBottom: tokens.spacingVerticalM,
-  },
-  eventDateCol: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    minWidth: '60px',
-    paddingTop: '2px',
-  },
-  eventDateMonth: {
-    color: tokens.colorNeutralForeground2,
-    fontSize: tokens.fontSizeBase100,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  eventDateDay: {
-    color: tokens.colorNeutralForeground1,
-    fontSize: tokens.fontSizeBase500,
-    fontWeight: tokens.fontWeightSemibold,
-    lineHeight: '1',
-  },
-  eventDateYear: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase100,
-  },
-  eventDateNoDate: {
-    color: tokens.colorNeutralForeground4,
-    fontSize: tokens.fontSizeBase100,
-    fontStyle: 'italic',
-    textAlign: 'center',
-  },
-  eventContent: {
-    flex: '1',
+    width: '100%',
     minWidth: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-  },
-  eventTitleRow: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-    flexWrap: 'wrap',
-  },
-  eventTitle: {
-    color: tokens.colorNeutralForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  // The title as a control that opens the event record: link-style, as a document name in a grid.
-  eventTitleButton: {
-    margin: 0,
-    padding: 0,
-    border: 'none',
-    backgroundColor: 'transparent',
-    font: 'inherit',
-    fontWeight: tokens.fontWeightSemibold,
-    textAlign: 'start',
-    color: tokens.colorBrandForeground1,
-    cursor: 'pointer',
-    ':hover': { textDecoration: 'underline' },
-    ':focus-visible': {
-      outlineStyle: 'solid',
-      outlineWidth: tokens.strokeWidthThick,
-      outlineColor: tokens.colorStrokeFocus2,
-    },
-  },
-  eventMeta: {
-    color: tokens.colorNeutralForeground3,
-    fontSize: tokens.fontSizeBase200,
-  },
-  // A short description: one line, cut with an ellipsis (the full text is on the event record).
-  eventDescription: {
-    color: tokens.colorNeutralForeground2,
-    fontSize: tokens.fontSizeBase200,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  divider: {
-    marginTop: '0',
-    marginBottom: '0',
+    maxHeight: 'min(70vh, 720px)',
   },
   errorBar: {
     marginBottom: tokens.spacingVerticalS,
@@ -246,158 +153,6 @@ const CREATE_TEXT = {
 
 /** The longest description the BFF accepts. */
 const DESCRIPTION_MAX = 2000;
-
-// ---------------------------------------------------------------------------
-// Date formatting helpers
-// ---------------------------------------------------------------------------
-
-interface ParsedDate {
-  month: string;
-  day: string;
-  year: string;
-  full: string;
-}
-
-/**
- * sprk_duedate is a calendar date ("yyyy-MM-dd" — Dataverse Date Only, task 098). `new Date("yyyy-MM-dd")` is UTC
- * midnight, which every zone west of UTC shows as the PREVIOUS day; parseDueDate builds the local calendar date.
- */
-function parseDateParts(iso: string | null | undefined): ParsedDate | null {
-  const d = parseDueDate(iso);
-  if (!d) return null;
-
-  return {
-    month: d.toLocaleDateString('en-US', { month: 'short' }),
-    day: String(d.getDate()),
-    year: String(d.getFullYear()),
-    full: d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Sub-component: event date column
-// ---------------------------------------------------------------------------
-
-interface EventDateColumnProps {
-  duedate: string | null | undefined;
-}
-
-const EventDateColumn: React.FC<EventDateColumnProps> = ({ duedate }) => {
-  const styles = useStyles();
-  const parsed = parseDateParts(duedate);
-
-  if (!parsed) {
-    return (
-      <div className={styles.eventDateCol}>
-        <Text className={styles.eventDateNoDate}>No date</Text>
-      </div>
-    );
-  }
-
-  return (
-    <div className={styles.eventDateCol}>
-      <Text className={styles.eventDateMonth}>{parsed.month}</Text>
-      <Text className={styles.eventDateDay}>{parsed.day}</Text>
-      <Text className={styles.eventDateYear}>{parsed.year}</Text>
-    </div>
-  );
-};
-
-// ---------------------------------------------------------------------------
-// Sub-component: single event row
-// ---------------------------------------------------------------------------
-
-interface EventRowProps {
-  event: ODataEvent;
-  isLast: boolean;
-  /** Show Delete (the caller created this event AND the list's `canDelete` is a known `true` AND the row's own `canDelete`, #3433,
-   *  is absent or `true`). */
-  canDelete?: boolean;
-  onDelete?: (event: ODataEvent) => void;
-  /** Task 015: inside a record template, the title opens the event record; absent = plain text. */
-  onOpen?: (event: ODataEvent, trigger: HTMLElement) => void;
-}
-
-const EventRow: React.FC<EventRowProps> = ({ event, isLast, canDelete, onDelete, onOpen }) => {
-  const styles = useStyles();
-  const priorityLabel = getEventPriorityLabel(event.sprk_priority);
-  const meta = [
-    event.assignedToName ? `Assigned to ${event.assignedToName}` : null,
-    event.createdon ? `Added ${parseDateParts(event.createdon)?.full ?? ''}` : null,
-  ].filter((part): part is string => !!part);
-
-  return (
-    <>
-      <div className={styles.eventRow} data-testid="event-row">
-        {/* Date column */}
-        <EventDateColumn duedate={event.sprk_duedate} />
-
-        {/* Event content */}
-        <div className={styles.eventContent}>
-          <div className={styles.eventTitleRow} data-testid="event-title-row">
-            {onOpen ? (
-              <button
-                type="button"
-                className={styles.eventTitleButton}
-                aria-label={`Open event ${event.sprk_name}`}
-                {...childRecordAttributesOf('sprk_event', event.sprk_eventid)}
-                onClick={e => onOpen(event, e.currentTarget)}
-              >
-                {event.sprk_name}
-              </button>
-            ) : (
-              <Text className={styles.eventTitle}>{event.sprk_name}</Text>
-            )}
-
-            {/* Event type (every event has one, task 015); an untyped older event has no badge. */}
-            {event.eventTypeName && (
-              <Badge appearance="tint" color="important" size="small" data-testid="event-type-badge">
-                {event.eventTypeName}
-              </Badge>
-            )}
-
-            {/* Status badge */}
-            <Badge appearance="tint" color={getEventStatusColor(event.sprk_status)} size="small">
-              {getEventStatusLabel(event.sprk_status)}
-            </Badge>
-
-            {priorityLabel && (
-              <Badge appearance="outline" size="small" data-testid="event-priority">
-                {priorityLabel}
-              </Badge>
-            )}
-          </div>
-
-          {event.sprk_description && (
-            <Text className={styles.eventDescription} data-testid="event-description" title={event.sprk_description}>
-              {event.sprk_description}
-            </Text>
-          )}
-
-          {/* Assignee and created-on meta */}
-          {meta.length > 0 && (
-            <Text className={styles.eventMeta} data-testid="event-meta">
-              {meta.join(' · ')}
-            </Text>
-          )}
-        </div>
-
-        {/* Delete: only an event the caller created (the server re-checks every delete). */}
-        {canDelete && onDelete && (
-          <Button
-            appearance="subtle"
-            size="small"
-            icon={<DeleteRegular />}
-            onClick={() => onDelete(event)}
-            aria-label={`Delete event ${event.sprk_name}`}
-          />
-        )}
-      </div>
-
-      {!isLast && <Divider className={styles.divider} />}
-    </>
-  );
-};
 
 // ---------------------------------------------------------------------------
 // Sub-component: Create Event dialog
@@ -680,6 +435,33 @@ export interface EventsCalendarProps {
   onBusyChange?: (busy: boolean) => void;
 }
 
+/**
+ * The `sprk_gridconfiguration` record the record Events list renders with ("External record events": Event, Type, Status,
+ * Priority, Due, Assigned to, Description, Added; `config/external-record-events.gridconfiguration.json`). The ONE place the
+ * SPA names it.
+ */
+export const RECORD_EVENTS_GRID = '2783b41c-d54c-43e2-82f4-52d2d18ca5fa';
+
+/** The grid's props read off the wrapper (`typeof` is the one non-JSX use the grid guard allows). */
+type EventsRowSource = NonNullable<React.ComponentProps<typeof ExternalDataGrid>['rowSource']>;
+type EventsRecordOpen = NonNullable<React.ComponentProps<typeof ExternalDataGrid>['onRecordOpen']>;
+type EventsRecordAction = NonNullable<React.ComponentProps<typeof ExternalDataGrid>['onRecordAction']>;
+
+/** The grid's noun for its rows (its incomplete-list notice says "only 1 event could be shown"). */
+const EVENT_NOUN = { one: 'event', other: 'events' } as const;
+
+/** Host renderers (a module constant: no re-resolve per render). */
+const EVENT_LIST_OVERRIDES = { columnRenderers: EVENT_COLUMN_RENDERERS };
+
+/** The id of the Delete row action (what the grid reports to `onRecordAction`). */
+const ACTION_DELETE = 'delete';
+
+/** No rows (a module constant: the tagging effect does not re-run on a new empty array). */
+const NO_ROWS: ReadonlyArray<Record<string, unknown>> = [];
+
+/** What the grid's own banner says when the list could not be read (this list shows the detailed message itself). */
+const LIST_LOAD_FAILED = 'Events could not be loaded just now.';
+
 const REGARDING_KIND_OF_ROOT: Readonly<Record<EventsRoot, ODataEventRegarding['kind']>> = {
   projects: 'project',
   matters: 'matter',
@@ -689,15 +471,16 @@ const REGARDING_KIND_OF_ROOT: Readonly<Record<EventsRoot, ODataEventRegarding['k
 /**
  * EventsCalendar — the Events list of a record for external participants.
  *
- * Fetches the record's events (GET /api/v1/external/{root}/{id}/events), ordered by due date ascending (soonest
- * first), and shows them as one list; each row shows its type name.
+ * Reads the record's events (GET /api/v1/external/{root}/{id}/events), ordered by due date ascending (soonest first), and
+ * shows them on the shared grid (R4 D-25, #2960): the grid's rowSource is that read, so a row shows exactly when the route
+ * lists it. The columns, widths, sort, resize, ellipsis and tooltip, loading, empty and incomplete-list states are the
+ * grid's, from the "External record events" configuration; the rows are route DTOs, so their column metadata is the host's
+ * (`api/hostGridMetadata.ts`).
  *
  * - View Only users: read-only list
  * - Collaborate / Full Access users: "Create Event" button and dialog (Event Type from the list's `creatableEventTypes`);
  *   inside the record template the button is the section's "Add event" header action.
- *
- * Loading and empty states follow the SectionCard + PageContainer pattern
- * established by other SPA components.
+ * - Delete is a row action, shown by one gate (`eventRowDeleteVisible`, in `events/eventGridRows.tsx`).
  */
 export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   projectId,
@@ -710,33 +493,40 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   onBusyChange,
 }) => {
   const styles = useStyles();
+  const theme = useAmbientTheme();
+  const gridHostRef = React.useRef<HTMLDivElement | null>(null);
 
   // -------------------------------------------------------------------------
   // State
   // -------------------------------------------------------------------------
 
-  const [events, setEvents] = React.useState<ODataEvent[]>([]);
-  const [loading, setLoading] = React.useState<boolean>(true);
-  const [loadError, setLoadError] = React.useState<string | null>(null);
   const createDialog = useChildDialog();
   // A counter per opening of the create dialog (its people list is asked again each time).
   const [createSeq, setCreateSeq] = React.useState<number>(0);
+  // The dialog stays mounted once it has been opened (see failureView below); createSeq > 0 says it has.
   const showCreate = React.useCallback(() => {
     setCreateSeq(n => n + 1);
     createDialog.show();
   }, [createDialog.show]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Task 105: the BFF said the list was cut short — shown, never presented as the whole list.
-  const [truncated, setTruncated] = React.useState<boolean>(false);
-  // A 401/403 on the list is the shared sign-in / denied state; "Try again" re-runs the read (task 057).
+  // A 401/403 on the list is the shared sign-in / denied state; a failed read a retryable error; "Try again" re-runs the read
+  // (task 057). Either one replaces the grid.
   const [accessFailure, setAccessFailure] = React.useState<BffAccessFailure | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [attempt, setAttempt] = React.useState<number>(0);
-  // A re-read after a create keeps the rows on screen (no spinner): set just before `reloadSeq` changes.
+  // Bumped after a create or a delete: the grid re-reads page 1 (`rowSourceKey`).
   const [reloadSeq, setReloadSeq] = React.useState<number>(0);
-  const silentNext = React.useRef<boolean>(false);
-  // A silent re-read that fails keeps the rows on screen (the create DID succeed) and says so above them, with Try again.
-  const [refreshError, setRefreshError] = React.useState<string | null>(null);
+  // True once a read has answered; a failure after that is a failed RE-read (a create did succeed).
+  const [loadedOnce, setLoadedOnce] = React.useState<boolean>(false);
+  // The rows the last read returned, for marking the title links (focus returns to the row that opened a child).
+  const [listed, setListed] = React.useState<ReadonlyArray<Record<string, unknown>>>([]);
   const noun = EVENTS_ROOT_NOUN[root];
+
+  // A different record starts clean.
+  React.useEffect(() => {
+    setAccessFailure(null);
+    setLoadError(null);
+  }, [root, projectId]);
 
   // -------------------------------------------------------------------------
   // Access level check
@@ -750,14 +540,8 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   const [listCanCreate, setListCanCreate] = React.useState<boolean | null>(null);
   // The event types the caller may pick (`creatableEventTypes`); null = the BFF said nothing (an older BFF: no Add event).
   const [eventTypes, setEventTypes] = React.useState<CreatableEventType[] | null>(null);
-  // The BFF's `canDelete` on this record's event list (R4 review F1, FR-06/07): the delete route's list-level answer (its workforce
-  // ceiling, and the sprk_event Delete privilege for a Dataverse-decided caller). Delete is offered only when it is a known `true`
-  // AND the caller created the event AND (#3433) the row's own `canDelete` — now answered for a Dataverse-decided caller (the
-  // route's check of Dataverse's Delete on that row) — is absent or `true` (`rowDeleteAllowed`); null (not said, not loaded yet,
-  // an older BFF) and false hide it.
-  const [listCanDelete, setListCanDelete] = React.useState<boolean | null>(null);
   const inRecordTemplate = onCreateActionChange !== undefined;
-  const loaded = !loading && !accessFailure && !loadError;
+  const loaded = loadedOnce && !accessFailure && !loadError;
   const levelAllows = levelVerdictOf(accessLevel, writeAccessPerRecord);
   const { right: eventRight } = listCreateRightOf({ loaded, listCanCreate, levelAllows });
   // "Add event" exists when the caller may create AND at least one type may be picked (task 015, 014 K3).
@@ -769,79 +553,55 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   const ownCreateButton = !inRecordTemplate;
   useOfferCreateAction(onCreateActionChange, canAddEvent && loaded, showCreate, addEventRight);
 
-  // Delete-own (task 054): the event leaves the list on the server's 204; any refusal keeps it and is shown.
+  // Delete-own (task 054): the event leaves the list on the server's 204 (the grid re-reads); any refusal keeps it and is shown.
   const delEvent = useDeleteOwn<ODataEvent>({
     noun: 'event',
     remove: event => deleteOwnEvent(event.sprk_eventid),
-    onRemoved: (event: ODataEvent): void => setEvents(prev => prev.filter(e => e.sprk_eventid !== event.sprk_eventid)),
+    onRemoved: (): void => setReloadSeq(n => n + 1),
   });
+  const askDelete = delEvent.ask;
 
   // -------------------------------------------------------------------------
-  // Data fetching
+  // Rows: the grid's row source is the record route's list read (one call per load or refresh)
   // -------------------------------------------------------------------------
 
-  React.useEffect(() => {
-    if (!projectId) return;
-
-    let cancelled = false;
-    const silent = silentNext.current;
-    silentNext.current = false;
-
-    const fetchEvents = async () => {
-      if (!silent) setLoading(true);
-      setLoadError(null);
-      setRefreshError(null);
-      setAccessFailure(null);
-
+  const loadRows = React.useCallback<EventsRowSource>(
+    async ({ signal }) => {
       try {
         // The BFF returns every event up to its row cap and says `truncated` when it stops short (task 105).
-        const data = await getRootEvents(root, projectId, {
-          $orderby: 'sprk_duedate asc',
-        });
-
-        if (!cancelled) {
-          setEvents(data.items);
-          setTruncated(data.truncated);
+        const data = await getRootEvents(root, projectId, { $orderby: 'sprk_duedate asc' });
+        // The BFF's `canDelete` on this record's event list (R4 review F1, FR-06/07) is stamped on each row together with the
+        // row's own `canDelete` (#3433): `eventGridRowOf`. A null (not said, an older BFF) and a false hide Delete.
+        const rows = data.items.map(event => eventGridRowOf(event, data.canDelete ?? null));
+        if (!signal.aborted) {
           setListCanCreate(data.canCreate ?? null);
           setEventTypes(data.creatableEventTypes ?? null);
-          setListCanDelete(data.canDelete ?? null);
+          setListed(rows);
+          setLoadedOnce(true);
+          setAccessFailure(null);
+          setLoadError(null);
         }
+        return { rows, hasMore: false, truncated: data.truncated };
       } catch (err) {
-        if (!cancelled) {
+        if (!signal.aborted) {
           const failure = accessFailureOf(err);
           if (failure) {
             setAccessFailure(failure);
           } else {
             // The server's ProblemDetails `detail` when it wrote one; never the raw response body.
-            const message = problemMessage(err, 'Events could not be loaded just now.');
-            if (silent) setRefreshError(message);
-            else setLoadError(message);
+            setLoadError(problemMessage(err, LIST_LOAD_FAILED));
           }
         }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
+        throw new Error(LIST_LOAD_FAILED);
       }
-    };
-
-    void fetchEvents();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, root, attempt, reloadSeq]);
-
-  // -------------------------------------------------------------------------
-  // Handler: event created
-  // -------------------------------------------------------------------------
+    },
+    [root, projectId]
+  );
+  const rowSourceKey = `${root}:${projectId}:${attempt}:${reloadSeq}`;
 
   // The POST's returned row has no formatted names (type, assignee, creator) and no rights, so the list is read again rather
-  // than given the returned row; the rows already shown stay on screen while it does.
-  const reloadSilently = React.useCallback(() => {
-    silentNext.current = true;
-    setReloadSeq(n => n + 1);
-  }, []);
+  // than given the returned row.
+  const reload = React.useCallback(() => setReloadSeq(n => n + 1), []);
 
   // -------------------------------------------------------------------------
   // Opening a row (task 015)
@@ -865,52 +625,102 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
     },
     [root, projectId, regarding]
   );
-  const handleOpen = React.useMemo(
-    () =>
-      openChild && eventsRootOfRegarding(regarding)
-        ? (event: ODataEvent, trigger: HTMLElement): void =>
-            openChild('sprk_event', event.sprk_eventid, trigger, 'tasksEvents', {
-              seed: toEventDetailRecord({ ...event, canDelete: listCanDelete === true && rowDeleteAllowed(event) }, regarding),
-              read: readFromList,
-            })
-        : undefined,
-    [openChild, regarding, readFromList, listCanDelete]
+  // The title is the grid's name link. In the record template it opens the event as a child record over the record, from THIS
+  // row's data (a seed; its `canDelete` is the stamped answer). Outside a template, and inside a child record (no opener), the
+  // click is a no-op: the grid cannot draw the name as plain text, and its own default (Xrm navigation) must not run in this
+  // Xrm-free host, so a handler is always passed.
+  const handleRecordOpen = React.useCallback<EventsRecordOpen>(
+    (_eventId, row) => {
+      if (!openChild || !row || !eventsRootOfRegarding(regarding)) return;
+      const event = eventOfRow(row);
+      const active = document.activeElement;
+      openChild(
+        'sprk_event',
+        event.sprk_eventid,
+        active instanceof HTMLElement && active !== document.body ? active : null,
+        'tasksEvents',
+        {
+          seed: toEventDetailRecord(event, regarding),
+          read: readFromList,
+        }
+      );
+    },
+    [openChild, regarding, readFromList]
+  );
+
+  // Only where a child may open (there is no opener inside a child record): no marker on a row that opens nothing.
+  useChildRecordRowTags(gridHostRef, 'sprk_event', openChild ? listed : NO_ROWS, 'sprk_eventid', row =>
+    String(row.sprk_name ?? '')
   );
 
   // -------------------------------------------------------------------------
-  // Render: loading
+  // Row actions (the grid's seams)
   // -------------------------------------------------------------------------
 
-  if (loading) {
-    return (
-      <div className={styles.loadingContainer}>
-        <Spinner size="small" />
-        <Text size={300} color="neutralForeground3">
-          Loading events...
-        </Text>
-      </div>
-    );
-  }
+  // Hide, don't disable (FR-06): Delete is a row action only for a caller whose identity is known, and `isVisible` shows it on
+  // the rows `eventRowDeleteVisible` allows (the row's own explicit `canDelete`, and an event the caller created). The server
+  // re-checks every delete.
+  const rowActions = React.useMemo(
+    () =>
+      caller
+        ? [
+            {
+              id: ACTION_DELETE,
+              label: 'Delete',
+              ariaLabel: (row: Record<string, unknown>) =>
+                eventOfRow(row).sprk_name ? `Delete event ${eventOfRow(row).sprk_name}` : 'Delete',
+              icon: <DeleteRegular />,
+              isVisible: (row: Record<string, unknown>) => eventRowDeleteVisible(row, caller),
+            },
+          ]
+        : [],
+    [caller]
+  );
+
+  const handleRecordAction = React.useCallback<EventsRecordAction>(
+    (actionId, _recordId, row) => {
+      if (actionId !== ACTION_DELETE) return;
+      const event = eventOfRow(row);
+      askDelete(event, event.sprk_name);
+    },
+    [askDelete]
+  );
+
+  // The grid's column widths and sort are remembered per browser and "Clear all" (which also clears the column filters) is a command of its toolbar (FR-19, task 032).
+  const { gridProps: gridSettingsProps, resetCommand } = useGridSettings(RECORD_EVENTS_GRID);
+  const gridCommands = React.useMemo(() => [resetCommand], [resetCommand]);
 
   // -------------------------------------------------------------------------
-  // Render: error
+  // Render: access failure and error replace the grid
   // -------------------------------------------------------------------------
 
+  // An element, not an early return: the create dialog and the delete confirmation stay mounted, so a dialog that is closing when
+  // a re-read fails closes through its own path (unmounting it mid-close leaves the page behind it hidden from assistive tech).
+  let failureView: React.ReactElement | null = null;
   if (accessFailure) {
-    return (
+    failureView = (
       <BffAccessState
         failure={accessFailure}
         deniedMessage={`You do not have permission to view events on this ${noun}.`}
       />
     );
-  }
-
-  if (loadError) {
-    return (
-      <MessageBar intent="error" className={styles.errorBar}>
+  } else if (loadError) {
+    failureView = (
+      <MessageBar
+        intent="error"
+        className={styles.errorBar}
+        data-testid={loadedOnce ? 'events-refresh-error' : undefined}
+      >
         <MessageBarBody>{loadError}</MessageBarBody>
         <MessageBarActions>
-          <Button appearance="secondary" size="small" onClick={() => setAttempt(n => n + 1)}>
+          <Button
+            appearance="secondary"
+            size="small"
+            onClick={() => {
+              setLoadError(null);
+              setAttempt(n => n + 1);
+            }}
+          >
             Try again
           </Button>
         </MessageBarActions>
@@ -922,31 +732,12 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   // Render: main view
   // -------------------------------------------------------------------------
 
-  // One read, one list (task 012). Each row shows the type the BFF named for it. The order is the list's own (due date ascending).
-  //
-  // Task 105: a cut-short list is not "no events" - the notice says it could not be read, so an empty list that is truncated
-  // claims nothing: no empty-state text. Its heading and its own create button stay (the caller may still add one;
-  // ProjectPage's Calendar tab has no section action). With neither to show, nothing renders. A truncated list never hides
-  // the create action (task 011 F1): in the record template that action is the section's, offered above regardless of rows.
-  const claimsNothing = events.length === 0 && truncated;
-  const showList = !(claimsNothing && !(canAddEvent && ownCreateButton));
-
   return (
     <div className={styles.root}>
-      <TruncatedListNotice truncated={truncated} shown={events.length} noun="events" />
-      <DeleteFailureNotice del={delEvent} />
-      {refreshError && (
-        <MessageBar intent="error" className={styles.errorBar} data-testid="events-refresh-error">
-          <MessageBarBody>{refreshError}</MessageBarBody>
-          <MessageBarActions>
-            <Button appearance="secondary" size="small" onClick={reloadSilently}>
-              Try again
-            </Button>
-          </MessageBarActions>
-        </MessageBar>
-      )}
+      {failureView}
+      {!failureView && <DeleteFailureNotice del={delEvent} />}
 
-      {showList && (
+      {!failureView && (
         <div className={styles.group} data-testid="events-list">
           {/* The record template's section card already titles the list "Events"; the page's own list brings its heading and button. */}
           {ownCreateButton && (
@@ -963,33 +754,38 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
             </div>
           )}
 
-          {claimsNothing ? null : events.length === 0 ? (
-            <EmptyState
-              size="compact"
-              icon={<CalendarEmptyRegular className={styles.emptyIcon} />}
-              heading="No events yet"
-              description={
-                canAddEvent
-                  ? ownCreateButton
-                    ? `No events have been added to this ${noun}. Use the ${CREATE_TEXT.create} button to add the first event.`
-                    : `No events have been added to this ${noun}. Use Add event above to add the first event.`
-                  : `No events have been added to this ${noun} yet.`
+          {/* Event grid: columns, resize, ellipsis + tooltip, loading and the incomplete-list notice are the shared grid's. */}
+          <div className={styles.gridHost} ref={gridHostRef}>
+            <ExternalDataGrid
+              configId={RECORD_EVENTS_GRID}
+              dataverseClient={gridDataverseClient}
+              theme={theme}
+              rowSource={loadRows}
+              rowSourceKey={rowSourceKey}
+              rowActions={rowActions}
+              onRecordAction={handleRecordAction}
+              onRecordOpen={handleRecordOpen}
+              overrides={EVENT_LIST_OVERRIDES}
+              truncateWithTooltip
+              hostCommands={gridCommands}
+              {...gridSettingsProps}
+              rowNoun={EVENT_NOUN}
+              emptyState={
+                <EmptyState
+                  size="compact"
+                  icon={<CalendarEmptyRegular className={styles.emptyIcon} />}
+                  heading="No events yet"
+                  description={
+                    canAddEvent
+                      ? ownCreateButton
+                        ? `No events have been added to this ${noun}. Use the ${CREATE_TEXT.create} button to add the first event.`
+                        : `No events have been added to this ${noun}. Use Add event above to add the first event.`
+                      : `No events have been added to this ${noun} yet.`
+                  }
+                />
               }
             />
-          ) : (
-            <div className={styles.eventList}>
-              {events.map((event, index) => (
-                <EventRow
-                  key={event.sprk_eventid}
-                  event={event}
-                  isLast={index === events.length - 1}
-                  canDelete={listCanDelete === true && isCreatedByCaller(event, caller) && rowDeleteAllowed(event)}
-                  onDelete={e => delEvent.ask(e, e.sprk_name)}
-                  onOpen={handleOpen}
-                />
-              ))}
-            </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -997,7 +793,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
 
       {/* The one create dialog - rendered only while the caller may create an event here (`addEventRightOf`: the list's
           `canCreate`, the `/me` level where it decides, and at least one creatable type). */}
-      {canAddEvent && eventTypes && (
+      {(canAddEvent || createSeq > 0) && eventTypes && (
         <CreateEventDialog
           root={root}
           recordId={projectId}
@@ -1005,7 +801,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           open={createDialog.open}
           opening={createSeq}
           onClose={createDialog.hide}
-          onCreated={reloadSilently}
+          onCreated={reload}
           onBusyChange={onBusyChange}
         />
       )}

@@ -34,13 +34,17 @@ import { useGridSettings } from '../../../widgets/useGridSettings';
 import { useChildRecordOpener } from '../childRecord';
 import { buildFetchXml, postFetch } from '../recordReads';
 import type { RecordSectionContext } from '../recordTemplate.types';
-import { REVIEW_DETAIL_COLUMN, REVIEW_DETAIL_COLUMN_RENDERERS } from '../reviewDetail';
+import { REVIEW_DETAIL_COLUMN } from '../reviewDetail';
+import { REVIEW_DETAIL_COLUMN_RENDERERS } from '../reviewDetailRenderers';
 import { useChildRecordRowTags } from '../useChildRecordRowTags';
 import { RecordSectionCard } from './RecordSectionCard';
 
 /**
  * The `sprk_gridconfiguration` record the record Invoices list renders with ("External record invoices": Invoice, Status,
  * Review detail, Total; `config/external-record-invoices.gridconfiguration.json`). The ONE place the SPA names it.
+ *
+ * It is NOT the workspace Invoices widget's configuration (`3ff4102c...`, used by `InvoicesWidget`): that one has different
+ * columns and is mounted on a different host (the workspace, over the module read seam), so the record list has its own row.
  */
 export const RECORD_INVOICES_GRID = '5697ed77-9be7-431d-b786-ee03d2040e7d';
 

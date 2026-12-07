@@ -255,6 +255,58 @@ describe('the Invoices list is the shared grid on the committed configuration', 
   );
 });
 
+describe('the host-drawn Review detail cell is cut with an ellipsis and keeps its full text (D-25 review F1)', () => {
+  const LONGEST = 'Waiting for the firm to be confirmed';
+  const FIRM = 659490002;
+
+  it(
+    'must-fire: the longest label is in an ellipsis cell that carries the full text (title) and clips overflow',
+    async () => {
+      fetchAnswers({ entities: [invoice(1, 'INV-LONG', { sprk_reviewdetail: sdk(FIRM) })] });
+      renderSection();
+
+      const body = await documentRow('INV-LONG');
+      const cell = within(body).getByTestId('invoice-review-detail');
+      expect(cell.textContent).toBe(LONGEST);
+      expect(cell.getAttribute('title')).toBe(LONGEST);
+      expect(cell.hasAttribute('data-ellipsis-cell')).toBe(true);
+      const style = getComputedStyle(cell);
+      expect(style.textOverflow).toBe('ellipsis');
+      expect(style.overflow).toBe('hidden');
+      expect(style.whiteSpace).toBe('nowrap');
+      // It is the Review detail column's cell.
+      expect(cell.closest('[role="gridcell"]')).toBe(within(body).getAllByRole('gridcell')[2]);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: a blank review detail (In Review), a status that is not In Review, and an unknown value render no cell at all',
+    async () => {
+      fetchAnswers({
+        entities: [
+          invoice(1, 'INV-BLANK', { sprk_reviewdetail: sdk(null) }),
+          invoice(2, 'INV-PAID', {
+            statuscode: sdk(PAID),
+            sprk_reviewdetail: sdk(FIRM),
+            '@formattedValues': { statuscode: 'Paid' },
+          }),
+          invoice(3, 'INV-UNKNOWN', { sprk_reviewdetail: sdk(123456789) }),
+        ],
+      });
+      renderSection();
+
+      for (const number of ['INV-BLANK', 'INV-PAID', 'INV-UNKNOWN']) {
+        const body = await documentRow(number);
+        expect(within(body).queryByTestId('invoice-review-detail'), number).toBeNull();
+        expect(body.textContent, number).not.toContain(LONGEST);
+        expect(body.querySelector('[title]'), number).toBeNull();
+      }
+    },
+    SLOW
+  );
+});
+
 describe('column sizing, truncation and resize', () => {
   const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
   const LONG = 'INV-2026-000123-A-VERY-LONG-INVOICE-NUMBER-THAT-CANNOT-FIT-IN-ITS-COLUMN-AT-THE-MODAL-WIDTH';

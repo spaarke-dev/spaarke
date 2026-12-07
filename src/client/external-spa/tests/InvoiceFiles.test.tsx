@@ -12,6 +12,10 @@
  *
  * Every positive case fails on the old code: the Invoice's Files section was `DocumentLibrary` on the `invoices` documents
  * root (list, Upload, versions, delete-own), `InvoiceFilesList` did not exist and nothing read `/files`.
+ *
+ * R4 D-25 (#2960): the list is the shared grid now (File, Size, Added, Status), so the rows below are the grid's body rows and the
+ * grid's own states, over the same routes. The grid reads the COMMITTED configuration (`config/external-invoice-files.gridconfiguration.json`)
+ * and the host's column metadata (`api/hostGridMetadata.ts`) through the stub client in `documentsGridHarness`.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -20,6 +24,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 const h = vi.hoisted(() => ({ bffApiCall: vi.fn(), bffApiBlob: vi.fn() }));
+
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
 vi.mock('../src/auth/bff-client', async () => {
   const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
@@ -38,6 +44,8 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { messageRootFor } from '../src/api/messages-client';
 import { invoiceFileSaveName, type InvoiceFileItem } from '../src/api/web-api-client';
 import { installLayout, uninstallLayout } from './jsdomLayout';
+import { FILES_GRID_FILE, FILES_GRID_ID, documentRow } from './documentsGridHarness';
+import { INVOICE_FILES_GRID } from '../src/components/record/sections/InvoiceFilesList';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -101,6 +109,17 @@ const answerFiles = (files: InvoiceFileItem[]): void => {
   });
 };
 
+/** A grid body row, by the size cell it draws (every file row has one): waits for the grid to load and draw. */
+const rowOfCell = (cell: HTMLElement): HTMLElement => cell.closest('[role="row"]') as HTMLElement;
+async function onlyRow(): Promise<HTMLElement> {
+  return rowOfCell(await screen.findByTestId('invoice-file-size', undefined, WAIT));
+}
+async function allRows(): Promise<HTMLElement[]> {
+  return (await screen.findAllByTestId('invoice-file-size', undefined, WAIT)).map(rowOfCell);
+}
+/** The buttons of a row that are Download actions (the name link is also a button, so "no button" is not "no Download"). */
+const downloadsIn = (row: HTMLElement): HTMLElement[] => within(row).queryAllByRole('button', { name: /^Download/ });
+
 // ---------------------------------------------------------------------------
 // The three row states
 // ---------------------------------------------------------------------------
@@ -110,7 +129,7 @@ describe('Invoice files: row states', () => {
     answerFiles([file()]);
     renderList();
 
-    const row = await screen.findByTestId('invoice-file-row');
+    const row = await onlyRow();
     expect(within(row).getByText('Invoice 501.pdf')).toBeTruthy();
     expect(within(row).getByTestId('invoice-file-size').textContent).toBe('2.0 KB');
     expect(within(row).getByTestId('invoice-file-date').textContent).toBe('Mar 1, 2026');
@@ -122,7 +141,7 @@ describe('Invoice files: row states', () => {
     h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Acme invoice March.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Acme invoice March.pdf' }, WAIT));
 
     await waitFor(() => expect(downloadedAs).toEqual(['Acme invoice March.pdf']));
     expect(h.bffApiBlob).toHaveBeenCalledTimes(1);
@@ -136,7 +155,7 @@ describe('Invoice files: row states', () => {
     h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
     await waitFor(() => expect(downloadedAs).toEqual(['Invoice 501.pdf']));
     expect(h.bffApiBlob).toHaveBeenCalledWith(contentPath(FILE_A));
   });
@@ -145,9 +164,9 @@ describe('Invoice files: row states', () => {
     answerFiles([file({ scanStatus: 'Checking' })]);
     renderList();
 
-    const row = await screen.findByTestId('invoice-file-row');
+    const row = await onlyRow();
     expect(within(row).getByText('Checking file…')).toBeTruthy();
-    expect(within(row).queryByRole('button')).toBeNull();
+    expect(downloadsIn(row)).toHaveLength(0);
     expect(h.bffApiBlob).not.toHaveBeenCalled();
   });
 
@@ -155,9 +174,9 @@ describe('Invoice files: row states', () => {
     answerFiles([file({ scanStatus: 'Malicious' as unknown as InvoiceFileItem['scanStatus'] })]);
     renderList();
 
-    const row = await screen.findByTestId('invoice-file-row');
+    const row = await onlyRow();
     expect(within(row).getByText('Checking file…')).toBeTruthy();
-    expect(within(row).queryByRole('button')).toBeNull();
+    expect(downloadsIn(row)).toHaveLength(0);
   });
 
   it('serves each row by its own state: one Clean row keeps Download beside a Checking row', async () => {
@@ -167,10 +186,10 @@ describe('Invoice files: row states', () => {
     ]);
     renderList();
 
-    const rows = await screen.findAllByTestId('invoice-file-row');
+    const rows = await allRows();
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByRole('button', { name: 'Download Done.pdf' })).toBeTruthy();
-    expect(within(rows[1]).queryByRole('button')).toBeNull();
+    expect(downloadsIn(rows[1])).toHaveLength(0);
     expect(within(rows[1]).getByText('Checking file…')).toBeTruthy();
   });
 
@@ -179,7 +198,7 @@ describe('Invoice files: row states', () => {
     h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
     renderList();
 
-    const row = await screen.findByTestId('invoice-file-row');
+    const row = await onlyRow();
     expect(within(row).getByText('Invoice file')).toBeTruthy();
     fireEvent.click(within(row).getByRole('button', { name: 'Download Invoice file' }));
 
@@ -199,7 +218,7 @@ describe('Invoice files: row states', () => {
     answerFiles([file({ sizeBytes: null, createdOn: null, contentType: null })]);
     renderList();
 
-    const row = await screen.findByTestId('invoice-file-row');
+    const row = await onlyRow();
     expect(within(row).getByTestId('invoice-file-size').textContent).toBe('—');
     expect(within(row).getByTestId('invoice-file-date').textContent).toBe('—');
   });
@@ -215,12 +234,14 @@ describe('Invoice files: content failures', () => {
     h.bffApiBlob.mockRejectedValue(new ApiError(409, problem(409, { errorCode: 'file_scan_pending' })));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
 
-    const row = await screen.findByTestId('invoice-file-row');
-    await within(row).findByText('Checking file…');
-    expect(within(row).queryByRole('button')).toBeNull();
-    expect((await screen.findByTestId('invoice-files-notice')).textContent).toContain('still being checked');
+    const row = await onlyRow();
+    await within(row).findByText('Checking file…', undefined, WAIT);
+    expect(downloadsIn(row)).toHaveLength(0);
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toContain(
+      'still being checked'
+    );
     expect(downloadedAs).toEqual([]);
   });
 
@@ -229,9 +250,9 @@ describe('Invoice files: content failures', () => {
     h.bffApiBlob.mockRejectedValue(new ApiError(409, problem(409, { errorCode: 'something_else' })));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
 
-    expect((await screen.findByTestId('invoice-files-notice')).textContent).toBe(
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(
       'The document could not be downloaded. Please try again.'
     );
     expect(screen.queryByText('Checking file…')).toBeNull();
@@ -247,10 +268,10 @@ describe('Invoice files: content failures', () => {
     h.bffApiBlob.mockRejectedValue(new ApiError(status, problem(status)));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
 
     // By status, never the server's detail text.
-    expect((await screen.findByTestId('invoice-files-notice')).textContent).toBe(text);
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(text);
     expect(screen.getByRole('button', { name: 'Download Invoice 501.pdf' })).toBeTruthy();
     expect(downloadedAs).toEqual([]);
   });
@@ -265,10 +286,10 @@ describe('Invoice files: list states', () => {
     answerFiles([]);
     renderList();
 
-    const empty = await screen.findByRole('status');
+    const empty = (await screen.findByText('No files', undefined, WAIT)).closest('[role="status"]') as HTMLElement;
     expect(within(empty).getByText('No files')).toBeTruthy();
     expect(within(empty).getByText('No files have been submitted for this invoice.')).toBeTruthy();
-    expect(screen.queryByTestId('invoice-file-row')).toBeNull();
+    expect(screen.queryByTestId('invoice-file-size')).toBeNull();
   });
 
   it.each([
@@ -278,9 +299,9 @@ describe('Invoice files: list states', () => {
     h.bffApiCall.mockRejectedValue(new ApiError(status, problem(status)));
     renderList();
 
-    expect((await screen.findByTestId('invoice-files-error')).textContent).toBe(text);
+    expect((await screen.findByTestId('invoice-files-error', undefined, WAIT)).textContent).toBe(text);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(screen.queryByTestId('invoice-file-row')).toBeNull();
+    expect(screen.queryByTestId('invoice-file-size')).toBeNull();
     // Not "No files": a refused read is never shown as an empty invoice.
     expect(screen.queryByText('No files')).toBeNull();
   });
@@ -289,7 +310,9 @@ describe('Invoice files: list states', () => {
     h.bffApiCall.mockRejectedValue(new ApiError(503, problem(503, { errorCode: 'ebilling.disabled' })));
     renderList();
 
-    expect((await screen.findByTestId('invoice-files-error')).textContent).toBe("Invoice files aren't available.");
+    expect((await screen.findByTestId('invoice-files-error', undefined, WAIT)).textContent).toBe(
+      "Invoice files aren't available."
+    );
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
   });
@@ -298,7 +321,9 @@ describe('Invoice files: list states', () => {
     h.bffApiCall.mockRejectedValue(new ApiError(503, problem(503, { errorCode: 'file_store_unavailable' })));
     renderList();
 
-    expect((await screen.findByTestId('invoice-files-error')).textContent).not.toBe("Invoice files aren't available.");
+    expect((await screen.findByTestId('invoice-files-error', undefined, WAIT)).textContent).not.toBe(
+      "Invoice files aren't available."
+    );
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
@@ -307,9 +332,11 @@ describe('Invoice files: list states', () => {
     h.bffApiBlob.mockRejectedValue(new ApiError(503, problem(503, { errorCode: 'ebilling.disabled' })));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
 
-    expect((await screen.findByTestId('invoice-files-notice')).textContent).toBe("Invoice files aren't available.");
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(
+      "Invoice files aren't available."
+    );
     expect(downloadedAs).toEqual([]);
   });
 
@@ -318,9 +345,9 @@ describe('Invoice files: list states', () => {
     h.bffApiBlob.mockRejectedValue(new ApiError(503, problem(503, { errorCode: 'file_store_unavailable' })));
     renderList();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
 
-    expect((await screen.findByTestId('invoice-files-notice')).textContent).toBe(
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(
       'The document could not be downloaded just now. Please try again later.'
     );
   });
@@ -335,12 +362,12 @@ describe('Invoice files: list states', () => {
     });
     renderList();
 
-    expect((await screen.findByTestId('invoice-files-error')).textContent).toBe(
+    expect((await screen.findByTestId('invoice-files-error', undefined, WAIT)).textContent).toBe(
       "This invoice's files couldn't be loaded just now. Please try again."
     );
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
-    expect(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT)).toBeTruthy();
     expect(reads).toBe(2);
     expect(screen.queryByTestId('invoice-files-error')).toBeNull();
   });
@@ -349,7 +376,7 @@ describe('Invoice files: list states', () => {
     h.bffApiCall.mockRejectedValue(new ApiError(500, problem(500)));
     renderList();
 
-    expect((await screen.findByTestId('invoice-files-error')).textContent).toBe(
+    expect((await screen.findByTestId('invoice-files-error', undefined, WAIT)).textContent).toBe(
       "This invoice's files couldn't be loaded. Please try again."
     );
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
@@ -359,7 +386,7 @@ describe('Invoice files: list states', () => {
     h.bffApiCall.mockRejectedValue(new TypeError('Failed to fetch'));
     renderList();
 
-    expect(await screen.findByTestId('invoice-files-error')).toBeTruthy();
+    expect(await screen.findByTestId('invoice-files-error', undefined, WAIT)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });
@@ -487,6 +514,172 @@ describe('the Invoice record template', () => {
     },
     SLOW
   );
+});
+
+// ---------------------------------------------------------------------------
+// The shared grid (R4 D-25, #2960): columns, row open, per-row actions, ellipsis, states
+// ---------------------------------------------------------------------------
+
+describe('Invoice files: the shared grid on the committed configuration', () => {
+  it('names the grid the committed configuration file defines (no drift between the constant and the file)', () => {
+    expect(INVOICE_FILES_GRID).toBe(FILES_GRID_ID);
+    expect(FILES_GRID_FILE.id).toBe(FILES_GRID_ID);
+    expect(FILES_GRID_FILE.entity).toBe('sprk_storedfile');
+  });
+
+  it('the configuration carries the inventoried columns at fixed widths, truncation, sorting and no default command', () => {
+    const config = FILES_GRID_FILE.configJson as {
+      columns: Record<string, { label?: string; width?: number }>;
+      display: { truncateWithTooltip?: boolean };
+      behavior: { enableSorting?: boolean; enableColumnResize?: boolean; selectionMode?: string };
+      commandBar: { showDefaultCommands: Record<string, boolean> };
+    };
+    const cells = ['fileName', 'sizeBytes', 'createdOn', 'scanStatus'];
+    expect(cells.map(c => config.columns[c].label)).toEqual(['File', 'Size', 'Added', 'Status']);
+    expect(cells.map(c => config.columns[c].width)).toEqual([320, 110, 140, 150]);
+    expect(config.display.truncateWithTooltip).toBe(true);
+    expect(config.behavior.enableSorting).toBe(true);
+    expect(config.behavior.enableColumnResize).toBe(true);
+    expect(config.behavior.selectionMode).toBe('none');
+    expect(Object.values(config.commandBar.showDefaultCommands).every(on => on === false)).toBe(true);
+  });
+
+  it('draws the four columns, the grid ordering sizes and dates as before, and reads the files route once', async () => {
+    answerFiles([file()]);
+    renderList();
+
+    const row = await documentRow('Invoice 501.pdf');
+    const grid = row.closest('[role="grid"]') as HTMLElement;
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map(h => h.textContent)
+    ).toEqual(['File', 'Size', 'Added', 'Status', 'Actions']);
+    expect(within(row).getByTestId('invoice-file-size').textContent).toBe('2.0 KB');
+    expect(within(row).getByTestId('invoice-file-date').textContent).toBe('Mar 1, 2026');
+    expect(h.bffApiCall.mock.calls.map(c => String(c[0]))).toEqual([filesPath]);
+    // Must-not-fire: a served file has no "Checking" cell content.
+    expect(within(row).queryByTestId('invoice-file-checking')).toBeNull();
+  });
+
+  it('F1: the host-drawn cells are cut with an ellipsis and carry their full text', async () => {
+    answerFiles([file({ scanStatus: 'Checking' }), file({ id: FILE_B, fileName: 'Done.pdf', scanStatus: 'Clean' })]);
+    renderList();
+
+    const rows = await allRows();
+    const checking = within(rows[0]).getByTestId('invoice-file-checking');
+    expect(checking.textContent).toBe('Checking file…');
+    expect(checking.getAttribute('title')).toBe('Checking file…');
+    expect(checking.hasAttribute('data-ellipsis-cell')).toBe(true);
+    const style = getComputedStyle(checking);
+    expect(style.textOverflow).toBe('ellipsis');
+    expect(style.whiteSpace).toBe('nowrap');
+    expect(style.overflow).toBe('hidden');
+    for (const id of ['invoice-file-size', 'invoice-file-date']) {
+      const cell = within(rows[0]).getByTestId(id);
+      expect(cell.getAttribute('title')).toBe(cell.textContent);
+      expect(cell.hasAttribute('data-ellipsis-cell')).toBe(true);
+    }
+    // Must-not-fire: a served row has no Checking cell.
+    expect(within(rows[1]).queryByTestId('invoice-file-checking')).toBeNull();
+  });
+
+  it('the file name does what Download does while the file is served, and nothing while it is being checked', async () => {
+    answerFiles([
+      file({ id: FILE_A, fileName: 'Done.pdf', scanStatus: 'Clean' }),
+      file({ id: FILE_B, fileName: 'Waiting.pdf', scanStatus: 'Checking' }),
+    ]);
+    h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
+    renderList();
+
+    // Must-not-fire first: the Checking file's name opens and reads nothing.
+    const waiting = await documentRow('Waiting.pdf');
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Waiting.pdf' }));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(h.bffApiBlob).not.toHaveBeenCalled();
+    expect(downloadedAs).toEqual([]);
+
+    // Must-fire: the served file's name downloads it, as the route's own file name.
+    fireEvent.click(within(await documentRow('Done.pdf')).getByRole('button', { name: 'Done.pdf' }));
+    await waitFor(() => expect(downloadedAs).toEqual(['Done.pdf']));
+    expect(h.bffApiBlob).toHaveBeenCalledWith(contentPath(FILE_A));
+  });
+
+  it('Download is hidden, not disabled, on a Checking row; each Download is named for its own row', async () => {
+    answerFiles([
+      file({ id: FILE_A, fileName: 'Done.pdf', scanStatus: 'Clean' }),
+      file({ id: FILE_B, fileName: 'Waiting.pdf', scanStatus: 'Checking' }),
+      file({ id: guid(903), fileName: 'Other.pdf', scanStatus: 'NotScanned' }),
+    ]);
+    renderList();
+
+    const waiting = await documentRow('Waiting.pdf');
+    const names = screen.getAllByRole('button', { name: /^Download/ }).map(b => b.getAttribute('aria-label'));
+    expect(names).toEqual(['Download Done.pdf', 'Download Other.pdf']);
+    expect(within(waiting).queryByRole('button', { name: /^Download/, hidden: true })).toBeNull();
+    // Hidden means absent: no disabled Download anywhere.
+    expect(document.querySelectorAll('button[disabled][aria-label^="Download"]')).toHaveLength(0);
+  });
+
+  it('a second click while the bytes are on their way starts nothing (no double download)', async () => {
+    answerFiles([file()]);
+    let release: (b: Blob) => void = () => undefined;
+    h.bffApiBlob.mockImplementation(() => new Promise<Blob>(resolve => (release = resolve)));
+    renderList();
+
+    const button = await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(within(await onlyRow()).getByRole('button', { name: 'Invoice 501.pdf' }));
+    expect(h.bffApiBlob).toHaveBeenCalledTimes(1);
+    release(new Blob(['%PDF']));
+    await waitFor(() => expect(downloadedAs).toEqual(['Invoice 501.pdf']));
+    // Must-not-fire: once it finished, the next click downloads again.
+    h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
+    await waitFor(() => expect(h.bffApiBlob).toHaveBeenCalledTimes(2));
+  });
+
+  it('the 409 flow re-reads the list once and marks that file Checking (a later list read of the same file keeps it so)', async () => {
+    let reads = 0;
+    h.bffApiCall.mockImplementation(async (p: string) => {
+      if (p !== filesPath) throw new Error(`unexpected BFF call ${p}`);
+      reads += 1;
+      return { value: [file({ scanStatus: 'Clean' })] };
+    });
+    h.bffApiBlob.mockRejectedValue(new ApiError(409, problem(409, { errorCode: 'file_scan_pending' })));
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
+    await screen.findByText('Checking file…', undefined, WAIT);
+    // The list answered Clean again, yet the row is Checking: the SPA keeps what the content route said.
+    expect(reads).toBe(2);
+    expect(screen.queryByRole('button', { name: 'Download Invoice 501.pdf' })).toBeNull();
+  });
+
+  it("a long file name is the grid's own truncated cell with its full text available", async () => {
+    const long = `${'A very long invoice file name '.repeat(8)}.pdf`;
+    answerFiles([file({ fileName: long })]);
+    renderList();
+
+    const row = await documentRow(long);
+    const cell = within(row).getAllByRole('gridcell')[0];
+    expect(cell.querySelector('[data-truncate-cell]')).not.toBeNull();
+    expect(within(row).getByRole('button', { name: long })).toBeTruthy();
+  });
+
+  it('must-not-fire pair: a failed list read has no grid at all (the message replaces it), and a good read has no error', async () => {
+    answerFiles([file()]);
+    renderList();
+    await onlyRow();
+    expect(screen.queryByTestId('invoice-files-error')).toBeNull();
+    cleanup();
+
+    h.bffApiCall.mockRejectedValue(new ApiError(500, problem(500)));
+    renderList();
+    await screen.findByTestId('invoice-files-error', undefined, WAIT);
+    expect(screen.queryByRole('grid')).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------

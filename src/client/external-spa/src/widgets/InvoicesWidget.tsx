@@ -20,7 +20,7 @@
 import * as React from 'react';
 import { AddRegular } from '@fluentui/react-icons';
 import { callerMaySubmitInvoices } from '../components/record/recordAccess';
-import { REVIEW_DETAIL_COLUMN_RENDERERS } from '../components/record/reviewDetail';
+import { REVIEW_DETAIL_COLUMN_RENDERERS } from '../components/record/reviewDetailRenderers';
 import { useCallerContext } from '../hooks/useCallerContext';
 import { INVOICE_SUBMIT_PATH } from '../pages/invoiceSubmitLink';
 import type { WidgetBodyComponent } from '../registry/PlaceholderWidgetBody';

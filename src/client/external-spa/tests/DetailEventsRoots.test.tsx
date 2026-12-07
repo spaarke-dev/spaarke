@@ -318,7 +318,9 @@ describe.each([
       const dialog = await openDetail(key);
 
       const section = within(dialog).getByTestId('record-detail-events');
-      await waitFor(() => expect(within(section).getAllByTestId('truncated-list-notice')).toHaveLength(1));
+      await waitFor(() => expect(within(section).getAllByTestId('datagrid-truncated-notice')).toHaveLength(1), {
+        timeout: 15000,
+      });
       expect(within(section).queryByText('No events yet')).toBeNull();
     },
     SLOW
@@ -425,6 +427,11 @@ describe.each([
           ],
           canDelete: true, // the list says the delete route would admit this caller (R4 review F1)
         },
+        // The grid re-reads after the 204 (R4 D-25): the server no longer lists the deleted event.
+        eventsNext: {
+          value: [event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }), event(3, 'Unstamped hearing')],
+          canDelete: true,
+        },
       });
       const dialog = await openDetail(key);
       const section = within(dialog).getByTestId('record-detail-events');
@@ -441,11 +448,11 @@ describe.each([
       const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
       await new Promise(resolve => setTimeout(resolve, 350));
       fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
-      await waitFor(() => expect(within(section).queryByText('My hearing')).toBeNull());
+      await waitFor(() => expect(within(section).queryByText('My hearing')).toBeNull(), { timeout: 15000 });
       expect(bffApiCall.mock.calls.filter(c => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([
         [`/api/v1/external/events/${guid(801)}`, { method: 'DELETE' }],
       ]);
-      expect(within(section).getByText('Their hearing')).toBeTruthy();
+      expect(await within(section).findByText('Their hearing', undefined, { timeout: 15000 })).toBeTruthy();
     },
     SLOW
   );

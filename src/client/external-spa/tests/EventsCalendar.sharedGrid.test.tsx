@@ -1,0 +1,794 @@
+/**
+ * R4 D-25 (#2960): the record Events list is the shared grid. The hand-rolled `event-row` list is gone, so the contract is now
+ * the grid's own over the SAME events route: the configured columns (Event, Type, Status, Priority, Due, Assigned to,
+ * Description, Added) at fixed widths, ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
+ * SPA's failure states, the title link that opens the event over the record, focus returning to its row, Delete as a gated row
+ * action, and the Add event create path.
+ *
+ * Real: `EventsCalendar`, the shared `ExternalDataGrid` / `DataGrid` over a stub Dataverse client that serves the COMMITTED
+ * configuration (`config/external-record-events.gridconfiguration.json`) and the REAL host column metadata
+ * (`api/hostGridMetadata.ts`, see `documentsGridHarness`), `useChildRecordRowTags`, `delete-own`. Substituted: the network seam
+ * (`bffApiCall`). Each must-fire check has a must-not-fire pair.
+ */
+import * as React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { EVENTS_GRID_FILE, EVENTS_GRID_ID, documentRow, gridQueries } from './documentsGridHarness';
+import { EVENT_TYPES, eventGuid, eventRow } from './eventFixtures';
+
+const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
+
+vi.mock('../src/auth/bff-client', async () => {
+  const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
+  return { ...actual, bffApiCall };
+});
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
+vi.mock('@azure/msal-react', () => ({
+  useMsal: () => ({ instance: { loginRedirect: vi.fn() }, accounts: [], inProgress: 'none' }),
+}));
+
+import type { CallerIdentity } from '../src/api/delete-own';
+import type { ODataEvent } from '../src/api/web-api-client';
+import { EventsCalendar, RECORD_EVENTS_GRID } from '../src/components/EventsCalendar';
+import { ChildRecordContext, type OpenChildRecord } from '../src/components/record/childRecord';
+import { eventRowDeleteVisible } from '../src/components/events/eventGridRows';
+import { ApiError } from '../src/types';
+
+const SLOW = { timeout: 60000 };
+const LOAD = { timeout: 15000 };
+const PROJECT = '00000000-0000-4000-8000-000000000101';
+const ME = '00000000-0000-4000-8000-000000000007';
+const OTHER = '00000000-0000-4000-8000-000000000008';
+const caller: CallerIdentity = { contactId: ME, systemUserId: null };
+const COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
+// The grid draws its own trailing row-actions column whenever the host passes rowActions (Delete).
+const DRAWN_HEADERS = [...COLUMN_NAMES, 'Actions'];
+
+interface ListAnswer {
+  value?: ODataEvent[];
+  canDelete?: boolean;
+  canCreate?: boolean;
+  creatableEventTypes?: typeof EVENT_TYPES;
+  truncated?: boolean;
+  throws?: ApiError | Error;
+}
+
+const problem = (status: number): string => JSON.stringify({ status, title: 'refused' });
+
+interface Net {
+  list: ListAnswer | ((read: number) => ListAnswer);
+  onDelete?: () => unknown;
+  onPost?: (body: unknown) => unknown;
+}
+
+let listReads = 0;
+
+/** The events route answers `net.list`; a DELETE and a POST are answered by the test; any other path fails loudly. */
+function install(net: Net): void {
+  listReads = 0;
+  bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (options?.method === 'DELETE') return net.onDelete ? net.onDelete() : undefined;
+    if (options?.method === 'POST' && /\/events$/.test(path)) {
+      return net.onPost ? net.onPost(JSON.parse(String(options.body))) : { sprk_eventid: eventGuid(999) };
+    }
+    if (/\/assignable-people$/.test(path)) return { value: [] };
+    if (/\/projects\/[^/]+\/events$/.test(path)) {
+      listReads += 1;
+      const answer = typeof net.list === 'function' ? net.list(listReads) : net.list;
+      if (answer.throws) throw answer.throws;
+      return {
+        value: answer.value ?? [],
+        ...(answer.canDelete === undefined ? {} : { canDelete: answer.canDelete }),
+        ...(answer.canCreate === undefined ? {} : { canCreate: answer.canCreate }),
+        ...(answer.creatableEventTypes === undefined ? {} : { creatableEventTypes: answer.creatableEventTypes }),
+        ...(answer.truncated === undefined ? {} : { truncated: answer.truncated }),
+      };
+    }
+    throw new Error(`unexpected BFF call ${options?.method ?? 'GET'} ${path}`);
+  });
+}
+
+const eventListReads = (): number =>
+  bffApiCall.mock.calls.filter(
+    c => /\/events$/.test(String(c[0])) && (c[1] as RequestInit | undefined)?.method === undefined
+  ).length;
+
+interface RenderOptions {
+  opener?: OpenChildRecord | null;
+  callerIdentity?: CallerIdentity | null;
+  onCreateActionChange?: React.ComponentProps<typeof EventsCalendar>['onCreateActionChange'];
+  accessLevel?: React.ComponentProps<typeof EventsCalendar>['accessLevel'];
+}
+
+function renderList(o: RenderOptions = {}) {
+  const props: React.ComponentProps<typeof EventsCalendar> = {
+    projectId: PROJECT,
+    recordTitle: 'Project P',
+    caller: o.callerIdentity === undefined ? caller : o.callerIdentity,
+    onCreateActionChange: o.onCreateActionChange,
+    accessLevel: o.accessLevel,
+  };
+  return render(
+    <FluentProvider theme={webLightTheme}>
+      <ChildRecordContext.Provider value={o.opener ?? null}>
+        <EventsCalendar {...props} />
+      </ChildRecordContext.Provider>
+    </FluentProvider>
+  );
+}
+
+beforeEach(() => {
+  bffApiCall.mockReset();
+  gridQueries.length = 0;
+  localStorage.clear();
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+  delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollWidth;
+  vi.restoreAllMocks();
+});
+
+const MINE = { _sprk_createdbycontact_value: ME };
+const THEIRS = { _sprk_createdbycontact_value: OTHER };
+
+describe('the Events list is the shared grid on the committed configuration', () => {
+  it('names the grid the committed configuration file defines (no drift between the constant and the file)', () => {
+    expect(RECORD_EVENTS_GRID).toBe(EVENTS_GRID_ID);
+    expect(EVENTS_GRID_FILE.id).toBe(EVENTS_GRID_ID);
+    expect(EVENTS_GRID_FILE.entity).toBe('sprk_event');
+  });
+
+  it('the configuration carries the inventoried columns at fixed widths, truncation, sorting and no default command', () => {
+    const config = EVENTS_GRID_FILE.configJson as {
+      columns: Record<string, { label?: string; width?: number }>;
+      display: { truncateWithTooltip?: boolean; emptyStateMessage?: string };
+      behavior: { enableSorting?: boolean; enableColumnResize?: boolean; selectionMode?: string };
+      commandBar: { showDefaultCommands: Record<string, boolean> };
+    };
+    const cells = [
+      'sprk_name',
+      'eventTypeName',
+      'sprk_status',
+      'sprk_priority',
+      'sprk_duedate',
+      'assignedToName',
+      'sprk_description',
+      'createdon',
+    ];
+    expect(cells.map(c => config.columns[c].label)).toEqual(COLUMN_NAMES);
+    expect(cells.map(c => config.columns[c].width)).toEqual([240, 140, 120, 100, 120, 160, 260, 120]);
+    expect(config.display.truncateWithTooltip).toBe(true);
+    expect(config.behavior.enableSorting).toBe(true);
+    expect(config.behavior.enableColumnResize).toBe(true);
+    expect(config.behavior.selectionMode).toBe('none');
+    expect(Object.values(config.commandBar.showDefaultCommands).every(on => on === false)).toBe(true);
+  });
+
+  it(
+    'draws the configured columns with the route values, and reads once per load with no FetchXML of its own',
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Signing call', {
+              eventTypeName: 'Meeting',
+              sprk_status: 659490001,
+              sprk_priority: 100000002,
+              sprk_duedate: '2026-03-05',
+              assignedToName: 'Pat Doe',
+              sprk_description: 'Sign the engagement letter',
+              createdon: '2026-02-01T09:00:00Z',
+            }),
+          ],
+        },
+      });
+      renderList();
+
+      const body = await documentRow('Signing call');
+      const grid = body.closest('[role="grid"]') as HTMLElement;
+      expect(
+        within(grid)
+          .getAllByRole('columnheader')
+          .map(h => h.textContent)
+      ).toEqual(DRAWN_HEADERS);
+      expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
+      expect(within(body).getByTestId('event-status').textContent).toBe('Open');
+      expect(within(body).getByTestId('event-priority').textContent).toBe('High');
+      expect(within(body).getByTestId('event-due').textContent).toBe('Mar 5, 2026');
+      expect(within(body).getByText('Pat Doe')).toBeTruthy();
+      expect(within(body).getByText('Sign the engagement letter')).toBeTruthy();
+      // Added is drawn by the grid from the DTO's `createdon` (its date, not the raw ISO text).
+      const added = within(body).getAllByRole('gridcell')[7].textContent ?? '';
+      expect(added).not.toBe('');
+      expect(added).not.toContain('2026-02-01T09');
+      // One read of the events route, nothing else: the grid's configuration and metadata come from the stubbed client.
+      expect(eventListReads()).toBe(1);
+      expect(bffApiCall).toHaveBeenCalledTimes(1);
+      expect(gridQueries).toEqual([]);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire pair: a row with no type, no priority and no due date draws no badge for them and says "No date"',
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(2, 'Bare event', {
+              eventTypeName: null,
+              sprk_priority: null,
+              sprk_duedate: null,
+              sprk_status: null,
+            }),
+          ],
+        },
+      });
+      renderList();
+
+      const body = await documentRow('Bare event');
+      expect(within(body).queryByTestId('event-type-badge')).toBeNull();
+      expect(within(body).queryByTestId('event-priority')).toBeNull();
+      expect(within(body).getByTestId('event-due').textContent).toBe('No date');
+      // An unknown status is shown as such, never defaulted to "Open".
+      expect(within(body).getByTestId('event-status').textContent).toBe('Unknown');
+    },
+    SLOW
+  );
+
+  it(
+    'the Task type is a type badge like any other (the old list drew no separate Task badge from isTask), and isTask draws nothing extra',
+    async () => {
+      install({
+        list: { value: [eventRow(3, 'Task one', { isTask: true }), eventRow(4, 'Plain', { isTask: false })] },
+      });
+      renderList();
+
+      const task = await documentRow('Task one');
+      const plain = await documentRow('Plain');
+      expect(within(task).getByTestId('event-type-badge').textContent).toBe('Task');
+      expect(within(plain).getByTestId('event-type-badge').textContent).toBe('Task');
+      // Must-not-fire: nothing in either row names a Task badge of its own.
+      expect(task.querySelector('[data-testid*="task"]')).toBeNull();
+      expect(plain.querySelector('[data-testid*="task"]')).toBeNull();
+    },
+    SLOW
+  );
+});
+
+describe('the host-drawn cells are cut with an ellipsis and keep their full text (D-25 review F1)', () => {
+  const LONG_TYPE = 'A very long event type name that cannot fit in a one hundred and forty pixel column';
+  const LONG_DESCRIPTION = 'x'.repeat(400);
+
+  it(
+    'must-fire: a long type is in an ellipsis cell carrying the full text, and the Due cell is an ellipsis cell too',
+    async () => {
+      install({ list: { value: [eventRow(5, 'Long type', { eventTypeName: LONG_TYPE })] } });
+      renderList();
+
+      const body = await documentRow('Long type');
+      const badge = within(body).getByTestId('event-type-badge');
+      const cell = badge.querySelector('[data-ellipsis-cell]') as HTMLElement;
+      expect(cell).not.toBeNull();
+      expect(cell.getAttribute('title')).toBe(LONG_TYPE);
+      expect(cell.textContent).toBe(LONG_TYPE);
+      const style = getComputedStyle(cell);
+      expect(style.textOverflow).toBe('ellipsis');
+      expect(style.whiteSpace).toBe('nowrap');
+      expect(style.overflow).toBe('hidden');
+      expect(within(body).getByTestId('event-due').hasAttribute('data-ellipsis-cell')).toBe(true);
+      expect(
+        within(body).getByTestId('event-status').querySelector('[data-ellipsis-cell]')?.getAttribute('title')
+      ).toBe('Open');
+      expect(
+        within(body).getByTestId('event-priority').querySelector('[data-ellipsis-cell]')?.getAttribute('title')
+      ).toBe('Normal');
+    },
+    SLOW
+  );
+
+  it(
+    "must-not-fire pair: a row with no type has no type cell, and the grid-drawn Description is the grid's own truncated cell",
+    async () => {
+      install({
+        list: { value: [eventRow(6, 'No type', { eventTypeName: null, sprk_description: LONG_DESCRIPTION })] },
+      });
+      renderList();
+
+      const body = await documentRow('No type');
+      expect(within(body).queryByTestId('event-type-badge')).toBeNull();
+      const description = within(body).getAllByRole('gridcell')[6];
+      expect(description.querySelector('[data-truncate-cell]')).not.toBeNull();
+    },
+    SLOW
+  );
+});
+
+describe('column sizing and resize', () => {
+  const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
+
+  it(
+    'at 1400px the eight columns are sized, header and body cells of a column agree, and every column but the last resizes',
+    async () => {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1400 });
+      install({ list: { value: [eventRow(1, 'Signing call')] } });
+      renderList();
+
+      const grid = (await documentRow('Signing call')).closest('[role="grid"]') as HTMLElement;
+      const sized = (role: 'columnheader' | 'gridcell'): HTMLElement[] =>
+        within(grid)
+          .getAllByRole(role)
+          .filter(c => c.style.width !== '') as HTMLElement[];
+      const headers = sized('columnheader');
+      const cells = sized('gridcell');
+      expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
+      expect(cells).toHaveLength(headers.length);
+      headers.forEach((h, i) => {
+        expect(widthOf(cells[i])).toBe(widthOf(h));
+        // The eight configured columns keep at least 80px; the grid's own trailing Actions column is narrower by design.
+        if (i < COLUMN_NAMES.length) expect(widthOf(h)).toBeGreaterThanOrEqual(80);
+      });
+      expect(headers.reduce((sum, h) => sum + widthOf(h), 0)).toBeLessThanOrEqual(1400);
+      const handles = within(grid)
+        .getAllByRole('columnheader')
+        .map(h => h.querySelectorAll('.fui-TableResizeHandle').length);
+      // Every configured column resizes; the trailing Actions column (the last) does not.
+      expect(handles).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 0]);
+    },
+    SLOW
+  );
+});
+
+describe('sorting', () => {
+  it(
+    "the rows are drawn in the order the route lists them, and a header click sorts them (the grid's own sort)",
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Charlie', { sprk_duedate: '2026-03-01' }),
+            eventRow(2, 'Alpha', { sprk_duedate: '2026-04-01' }),
+            eventRow(3, 'Bravo', { sprk_duedate: '2026-05-01' }),
+          ],
+        },
+      });
+      renderList();
+
+      await documentRow('Charlie');
+      const names = (): string[] =>
+        screen
+          .getAllByRole('row')
+          .filter(r => r.querySelector('[role="gridcell"]') !== null)
+          .map(r => r.querySelector('button')?.textContent ?? '');
+      expect(names()).toEqual(['Charlie', 'Alpha', 'Bravo']);
+
+      fireEvent.click(screen.getByRole('columnheader', { name: /Event/ }));
+      await waitFor(() => expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie']), LOAD);
+    },
+    SLOW
+  );
+});
+
+describe("the grid's loading, empty, error and incomplete-list states", () => {
+  it(
+    'a cut-short list says so once, with the noun; a complete list shows no notice',
+    async () => {
+      install({ list: { value: [eventRow(1, 'Signing call')], truncated: true } });
+      renderList();
+
+      await documentRow('Signing call');
+      const notice = await screen.findByTestId('datagrid-truncated-notice', undefined, LOAD);
+      expect(notice.textContent).toContain('only 1 event could be shown');
+      expect(screen.getAllByTestId('datagrid-truncated-notice')).toHaveLength(1);
+      expect(screen.queryByTestId('truncated-list-notice')).toBeNull();
+      cleanup();
+
+      install({ list: { value: [eventRow(1, 'Signing call')] } });
+      renderList();
+      await documentRow('Signing call');
+      expect(screen.queryByTestId('datagrid-truncated-notice')).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'a cut-short empty list says it could not be loaded, not that there are none',
+    async () => {
+      install({ list: { value: [], truncated: true } });
+      renderList();
+
+      const notice = await screen.findByTestId('datagrid-truncated-notice', undefined, LOAD);
+      expect(notice.textContent).toContain('could not be loaded just now');
+      expect(screen.queryByText('No events yet')).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'a complete empty list is the shared empty state, and its sentence follows the create right (the Add event pointer only where it is offered)',
+    async () => {
+      install({ list: { value: [] } });
+      renderList();
+      const heading = await screen.findByText('No events yet', undefined, LOAD);
+      const region = heading.closest('[role="status"]');
+      expect(region?.getAttribute('data-size')).toBe('compact');
+      expect(region?.textContent).toContain('No events have been added to this project yet.');
+      expect(region?.textContent).not.toContain('Create Event');
+      cleanup();
+
+      install({ list: { value: [], canCreate: true, creatableEventTypes: EVENT_TYPES } });
+      renderList();
+      const headingB = await screen.findByText('No events yet', undefined, LOAD);
+      expect(headingB.closest('[role="status"]')?.textContent).toContain(
+        'Use the Create Event button to add the first event.'
+      );
+      cleanup();
+
+      install({ list: { value: [], canCreate: true, creatableEventTypes: EVENT_TYPES } });
+      renderList({ onCreateActionChange: vi.fn() });
+      const headingC = await screen.findByText('No events yet', undefined, LOAD);
+      expect(headingC.closest('[role="status"]')?.textContent).toContain('Use Add event above');
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire pair: a list with rows shows no empty state and no error',
+    async () => {
+      install({ list: { value: [eventRow(1, 'Signing call')] } });
+      renderList();
+
+      await documentRow('Signing call');
+      expect(screen.queryByText('No events yet')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByText('Try again')).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    "a failed read (5xx) replaces the grid with the server's message and Try again, which re-reads and lists the rows",
+    async () => {
+      install({
+        list: read =>
+          read === 1
+            ? {
+                throws: new ApiError(
+                  500,
+                  JSON.stringify({ status: 500, title: 'x', detail: 'The events service is down.' })
+                ),
+              }
+            : { value: [eventRow(1, 'Signing call')] },
+      });
+      renderList();
+
+      expect(await screen.findByText('The events service is down.', undefined, LOAD)).toBeTruthy();
+      expect(screen.queryByRole('grid')).toBeNull();
+      expect(screen.queryByText('No events yet')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+      await documentRow('Signing call');
+      expect(screen.queryByText('The events service is down.')).toBeNull();
+      expect(eventListReads()).toBe(2);
+    },
+    SLOW
+  );
+
+  it(
+    'a 401 is the shared sign-in state and a 403 the denied state naming the record kind; neither is an error message with Try again',
+    async () => {
+      install({ list: { throws: new ApiError(401, '') } });
+      renderList();
+      expect(await screen.findByTestId('bff-access-signin', undefined, LOAD)).toBeTruthy();
+      expect(screen.queryByText('Try again')).toBeNull();
+      cleanup();
+
+      install({ list: { throws: new ApiError(403, problem(403)) } });
+      renderList();
+      expect(await screen.findByText(/permission to view events on this project/, undefined, LOAD)).toBeTruthy();
+      expect(screen.queryByTestId('bff-access-signin')).toBeNull();
+    },
+    SLOW
+  );
+});
+
+describe('opening an event, and focus returning to its row', () => {
+  it(
+    "a click on the title opens that event's record over this one from this row's data, and names the Tasks and events section",
+    async () => {
+      const opener = vi.fn<Parameters<OpenChildRecord>, void>();
+      install({ list: { value: [eventRow(1, 'First'), eventRow(2, 'Second', { sprk_description: 'Seeded text' })] } });
+      renderList({ opener });
+
+      const link = within(await documentRow('Second')).getByRole('button', { name: 'Second' });
+      link.focus();
+      fireEvent.click(link);
+
+      expect(opener).toHaveBeenCalledTimes(1);
+      const [entity, id, trigger, section, source] = opener.mock.calls[0];
+      expect(entity).toBe('sprk_event');
+      expect(id).toBe(eventGuid(2));
+      expect(trigger).toBe(link);
+      expect(section).toBe('tasksEvents');
+      // The child opens from THIS row's data (a seed), and reads again through the list, never `GET /events/{id}`.
+      expect(source?.seed?.sprk_name).toBe('Second');
+      expect(source?.seed?.sprk_description).toBe('Seeded text');
+      expect(typeof source?.read).toBe('function');
+      expect(bffApiCall.mock.calls.some(c => /\/events\/[^/]+$/.test(String(c[0])))).toBe(false);
+    },
+    SLOW
+  );
+
+  it(
+    'its Refresh read finds the row by id in the list, and a row no longer listed is the not-found state',
+    async () => {
+      const opener = vi.fn<Parameters<OpenChildRecord>, void>();
+      install({ list: { value: [eventRow(1, 'First')], canDelete: true } });
+      renderList({ opener });
+      fireEvent.click(within(await documentRow('First')).getByRole('button', { name: 'First' }));
+      const source = opener.mock.calls[0][4]!;
+
+      await expect(source.read!(eventGuid(1))).resolves.toBeDefined();
+      await expect(source.read!(eventGuid(404))).rejects.toThrow();
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire pair: with no opener (outside a template, or inside a child record) a click opens nothing, throws nothing and no row carries a focus key',
+    async () => {
+      install({ list: { value: [eventRow(1, 'First')] } });
+      renderList({ opener: null });
+
+      const link = within(await documentRow('First')).getByRole('button', { name: 'First' });
+      expect(() => fireEvent.click(link)).not.toThrow();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(document.querySelector('[data-child-record]')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'marks each title link with its event key, and again after the list re-reads',
+    async () => {
+      install({ list: { value: [eventRow(1, 'First'), eventRow(2, 'Second')] } });
+      renderList({ opener: vi.fn() });
+
+      await documentRow('First');
+      const key = (n: number): HTMLElement | null =>
+        document.querySelector<HTMLElement>(`[data-child-record="sprk_event:${eventGuid(n)}"]`);
+      await waitFor(() => expect(key(1)?.textContent).toBe('First'), LOAD);
+      expect(key(2)?.textContent).toBe('Second');
+      expect(key(1)?.tagName).toBe('BUTTON');
+      expect(document.querySelectorAll('[data-child-record]')).toHaveLength(2);
+    },
+    SLOW
+  );
+});
+
+describe('Delete is a row action behind ONE gate: an explicit row canDelete AND an event the caller created', () => {
+  const deleteButtons = (): HTMLElement[] => screen.queryAllByRole('button', { name: /^Delete event / });
+
+  it(
+    "must-fire: exactly the caller's own events, with the list allowing delete, offer Delete, each named for its row",
+    async () => {
+      install({
+        list: {
+          canDelete: true,
+          value: [
+            eventRow(1, 'My hearing', MINE),
+            eventRow(2, 'Their hearing', THEIRS),
+            eventRow(3, 'Unstamped hearing'),
+          ],
+        },
+      });
+      renderList();
+
+      await documentRow('My hearing');
+      await waitFor(() => expect(deleteButtons()).toHaveLength(1), LOAD);
+      expect(deleteButtons()[0].getAttribute('aria-label')).toBe('Delete event My hearing');
+      expect(within(await documentRow('Their hearing')).queryByRole('button', { name: /^Delete/ })).toBeNull();
+      expect(within(await documentRow('Unstamped hearing')).queryByRole('button', { name: /^Delete/ })).toBeNull();
+    },
+    SLOW
+  );
+
+  it.each([
+    ['the list says canDelete false', { canDelete: false }, MINE],
+    ['the list says nothing (an older BFF)', {}, MINE],
+    ["the row's own canDelete is false", { canDelete: true }, { ...MINE, canDelete: false }],
+  ])(
+    'must-fire: the creator is offered no Delete when %s',
+    async (_label, listExtra, rowExtra) => {
+      install({ list: { ...listExtra, value: [eventRow(1, 'My hearing', rowExtra)] } });
+      renderList();
+
+      await documentRow('My hearing');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(deleteButtons()).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  it(
+    "must-not-fire pair: the row's own canDelete true (a Dataverse-decided caller's row) with the list allowing it keeps Delete",
+    async () => {
+      install({ list: { canDelete: true, value: [eventRow(1, 'My hearing', { ...MINE, canDelete: true })] } });
+      renderList();
+
+      await documentRow('My hearing');
+      await waitFor(() => expect(deleteButtons()).toHaveLength(1), LOAD);
+    },
+    SLOW
+  );
+
+  it(
+    'a caller whose identity is unknown is offered no Delete at all',
+    async () => {
+      install({ list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE)] } });
+      renderList({ callerIdentity: null });
+
+      await documentRow('My hearing');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(deleteButtons()).toHaveLength(0);
+    },
+    SLOW
+  );
+
+  it('the gate itself: a row shows Delete only for an explicit canDelete true AND a creator match (the one place the rule lives)', () => {
+    const row = (extra: Record<string, unknown>): Record<string, unknown> => ({ ...eventRow(1, 'E', MINE), ...extra });
+    expect(eventRowDeleteVisible(row({ canDelete: true }), caller)).toBe(true);
+    // Each missing condition hides it (hide, never disable).
+    expect(eventRowDeleteVisible(row({ canDelete: false }), caller)).toBe(false);
+    expect(eventRowDeleteVisible(row({ canDelete: undefined }), caller)).toBe(false);
+    expect(eventRowDeleteVisible(row({ canDelete: null }), caller)).toBe(false);
+    expect(eventRowDeleteVisible(row({ canDelete: true, ...THEIRS }), caller)).toBe(false);
+    expect(eventRowDeleteVisible(row({ canDelete: true }), null)).toBe(false);
+    expect(eventRowDeleteVisible(row({ canDelete: true }), undefined)).toBe(false);
+  });
+
+  it(
+    'a confirmed delete removes the event on the 204 (the grid re-reads and the row is gone), and the others stay',
+    async () => {
+      let deleted = false;
+      install({
+        list: () => ({
+          canDelete: true,
+          value: deleted
+            ? [eventRow(2, 'Their hearing', THEIRS)]
+            : [eventRow(1, 'My hearing', MINE), eventRow(2, 'Their hearing', THEIRS)],
+        }),
+        onDelete: () => {
+          deleted = true;
+          return undefined;
+        },
+      });
+      renderList();
+
+      await documentRow('My hearing');
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete event My hearing' }, LOAD));
+      const heading = await screen.findByText('Delete event');
+      const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+      // The confirmation closes first (while it is open the page behind it is hidden from the accessibility tree, which
+      // would make a "row is gone" query pass for nothing).
+      await waitFor(() => expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull(), LOAD);
+      expect(await screen.findByRole('button', { name: 'Their hearing' }, LOAD)).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'My hearing' })).toBeNull(), LOAD);
+      expect(bffApiCall.mock.calls.filter(c => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([
+        [`/api/v1/external/events/${eventGuid(1)}`, { method: 'DELETE' }],
+      ]);
+      expect(eventListReads()).toBe(2);
+    },
+    SLOW
+  );
+
+  it(
+    'a refused delete (403) shows the error and the row stays; cancelling the confirmation deletes nothing',
+    async () => {
+      install({
+        list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE)] },
+        onDelete: () => {
+          throw new ApiError(
+            403,
+            JSON.stringify({ status: 403, title: 'refused', reasonCode: 'sdap.access.deny.delete_own' })
+          );
+        },
+      });
+      renderList();
+
+      await documentRow('My hearing');
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete event My hearing' }, LOAD));
+      const heading = await screen.findByText('Delete event');
+      const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+      await screen.findByText(/cannot delete this event.*Nothing was deleted/, undefined, LOAD);
+      await waitFor(() => expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull(), LOAD);
+      expect(await screen.findByRole('button', { name: 'My hearing' }, LOAD)).toBeTruthy();
+    },
+    SLOW
+  );
+});
+
+describe('Add event and the create path', () => {
+  it(
+    'outside a template the list brings its own Create Event button only when the right is known true AND a type may be picked',
+    async () => {
+      install({ list: { value: [eventRow(1, 'First')], canCreate: true, creatableEventTypes: EVENT_TYPES } });
+      renderList({ accessLevel: undefined });
+      await documentRow('First');
+      expect(await screen.findByRole('button', { name: 'Create Event' }, LOAD)).toBeTruthy();
+      cleanup();
+
+      // Each missing condition hides it (hide, don't disable).
+      for (const list of [
+        { value: [eventRow(1, 'First')], canCreate: false, creatableEventTypes: EVENT_TYPES },
+        { value: [eventRow(1, 'First')], canCreate: true, creatableEventTypes: [] },
+        { value: [eventRow(1, 'First')], canCreate: true },
+        { value: [eventRow(1, 'First')] },
+      ]) {
+        install({ list });
+        renderList();
+        await documentRow('First');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(screen.queryByRole('button', { name: 'Create Event' })).toBeNull();
+        cleanup();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    'inside a record template the list shows no button of its own and offers Add event to the section through the reporter',
+    async () => {
+      const report = vi.fn();
+      install({ list: { value: [eventRow(1, 'First')], canCreate: true, creatableEventTypes: EVENT_TYPES } });
+      renderList({ onCreateActionChange: report });
+
+      await documentRow('First');
+      expect(screen.queryByRole('button', { name: 'Create Event' })).toBeNull();
+      await waitFor(() => expect(report.mock.calls.some(c => c[0] !== null && c[0] !== undefined)).toBe(true), LOAD);
+    },
+    SLOW
+  );
+
+  it(
+    'a create posts the new event and the list re-reads (the grid reads page 1 again and shows the new row)',
+    async () => {
+      let created = false;
+      install({
+        list: () => ({
+          canCreate: true,
+          creatableEventTypes: EVENT_TYPES,
+          value: created ? [eventRow(1, 'First'), eventRow(7, 'Brand new')] : [eventRow(1, 'First')],
+        }),
+        onPost: body => {
+          created = true;
+          expect((body as { sprk_name?: string }).sprk_name).toBe('Brand new');
+          return { sprk_eventid: eventGuid(7) };
+        },
+      });
+      renderList();
+
+      await documentRow('First');
+      fireEvent.click(await screen.findByRole('button', { name: 'Create Event' }, LOAD));
+      const dialog = await screen.findByRole('dialog', undefined, LOAD);
+      fireEvent.change(within(dialog).getByPlaceholderText('Enter event title'), { target: { value: 'Brand new' } });
+      fireEvent.change(within(dialog).getAllByRole('combobox')[0], { target: { value: EVENT_TYPES[1].id } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create Event' }));
+
+      await documentRow('Brand new');
+      expect(eventListReads()).toBe(2);
+    },
+    SLOW
+  );
+});

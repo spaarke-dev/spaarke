@@ -10,7 +10,6 @@ import * as React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { AccessLevel } from '../src/types';
 
 const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
 
@@ -20,7 +19,6 @@ vi.mock('../src/auth/bff-client', async () => {
 });
 
 import { getDocuments } from '../src/api/web-api-client';
-import { EventsCalendar } from '../src/components/EventsCalendar';
 import { ContactsOrganizations } from '../src/components/ContactsOrganizations';
 
 const PROJECT = 'p-105';
@@ -38,9 +36,10 @@ function answerEveryList(truncated: boolean): void {
 }
 
 // The documents list is not here: since R4 task 023c it is the shared grid, whose own incomplete-list notice is covered in
-// DocumentLibrary.sharedGrid.test.tsx. The views below keep the SPA's TruncatedListNotice.
+// DocumentLibrary.sharedGrid.test.tsx. The events list is not here either: since R4 D-25 (#2960) it is the shared grid, and
+// its incomplete-list notice (with the noun) and its "could not be loaded, not none" state are covered in
+// EventsCalendar.sharedGrid.test.tsx. The views below keep the SPA's TruncatedListNotice.
 const views: Array<[string, () => React.ReactElement, number]> = [
-  ['events', () => <EventsCalendar projectId={PROJECT} accessLevel={AccessLevel.ViewOnly} />, 1],
   // Contacts and organisations: one notice per list.
   ['contacts and organisations', () => <ContactsOrganizations projectId={PROJECT} />, 2],
 ];

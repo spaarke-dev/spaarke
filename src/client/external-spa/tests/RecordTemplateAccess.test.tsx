@@ -1303,9 +1303,9 @@ const typed = (
   stamps: Record<string, unknown> = {}
 ): Record<string, unknown> => event(n, name, { eventTypeId: `type-${typeName}`, eventTypeName: typeName, ...stamps });
 
-/** The title row of the list row named `name` (the row's title, its type badge, status and priority are its children). */
+/** The grid row of the list row named `name` (its title link, type badge, status, priority and the rest are its cells; D-25). */
 const titleRowOf = (list: HTMLElement, name: string): HTMLElement =>
-  within(list).getByText(name).parentElement as HTMLElement;
+  within(list).getByRole('button', { name }).closest('[role="row"]') as HTMLElement;
 const typeBadgeOf = (list: HTMLElement, name: string): string | null =>
   within(titleRowOf(list, name)).queryByTestId('event-type-badge')?.textContent ?? null;
 
@@ -1367,9 +1367,11 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
       expect(within(titleRowOf(list, 'Draft memo')).getByTestId('event-priority').textContent).toBe('High');
       expect(within(titleRowOf(list, 'Hearing')).getByTestId('event-priority').textContent).toBe('Low');
       // Assignee and description are on the typed row; the row that has none shows none (must-not-fire).
-      expect(within(list).getByText(/Assigned to Sam Other/)).toBeTruthy();
-      expect(within(list).getByText('Draft the memo for the partners')).toBeTruthy();
-      expect(within(list).getAllByTestId('event-description')).toHaveLength(1);
+      expect(within(titleRowOf(list, 'Draft memo')).getByText('Sam Other')).toBeTruthy();
+      expect(within(titleRowOf(list, 'Draft memo')).getByText('Draft the memo for the partners')).toBeTruthy();
+      expect(within(titleRowOf(list, 'Hearing')).queryByText('Sam Other')).toBeNull();
+      expect(within(titleRowOf(list, 'Hearing')).queryByText('Draft the memo for the partners')).toBeNull();
+      expect(within(list).getAllByText('Draft the memo for the partners')).toHaveLength(1);
       // The untyped older event has no type badge, and no row has the old Task badge.
       expect(typeBadgeOf(list, 'Older untyped event')).toBeNull();
       expect(within(list).queryByTestId('event-task-badge')).toBeNull();
@@ -1883,7 +1885,7 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
   );
 
   it(
-    'after a create the list is read again WITHOUT replacing the rows by a spinner; a failed re-read shows the error bar',
+    'after a create the list is read again (once), and the grid then shows the old and the new row',
     async () => {
       let reads = 0;
       let releaseReread: (v: unknown) => void = () => undefined;
@@ -1910,9 +1912,10 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
       fireEvent.click(within(child).getByRole('button', { name: 'Create Event' }));
 
       await waitFor(() => expect(reads).toBe(2));
-      // The re-read is in flight: the first row stays on screen and there is no loading state.
-      expect(screen.getByText('Existing')).toBeTruthy();
-      expect(screen.queryByText('Loading events...')).toBeNull();
+      // The re-read is in flight: the create was posted exactly once and the list was read exactly twice (R4 D-25: the shared
+      // grid clears and re-reads on a new row source key, so the rows are not kept on screen while it loads).
+      expect(postsTo(/\/events$/)).toHaveLength(1);
+      expect(reads).toBe(2);
 
       await act(async () =>
         releaseReread({
@@ -1922,13 +1925,15 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
         })
       );
       await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy());
-      expect(screen.getByText('Existing')).toBeTruthy();
+      expect(await screen.findByText('Existing')).toBeTruthy();
+      expect(reads).toBe(2);
+      expect(postsTo(/\/events$/)).toHaveLength(1);
     },
     SLOW
   );
 
   it(
-    'a re-read after a create that FAILS keeps the rows and shows the error with Try again (the create itself succeeded); Try again re-reads',
+    'a re-read after a create that FAILS shows the error with Try again (the create itself succeeded, posted once); Try again re-reads and lists both rows',
     async () => {
       let reads = 0;
       bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
@@ -1958,13 +1963,16 @@ describe('EventsCalendar: the busy hold follows the create in flight (task 012, 
 
       const bar = await screen.findByTestId('events-refresh-error');
       expect(bar.textContent).toContain('Events could not be loaded just now.');
-      // The rows stay (not replaced by the error), and the create was posted exactly once.
-      expect(screen.getByText('Existing')).toBeTruthy();
+      // The create was posted exactly once.
       expect(postsTo(/\/events$/)).toHaveLength(1);
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // While the create dialog closes the page behind it is hidden from the accessibility tree: wait for it to be gone.
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), { timeout: 15000 });
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-      await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy());
+      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }, { timeout: 15000 }));
+      await waitFor(() => expect(within(screen.getByTestId('events-list')).getByText('Second')).toBeTruthy(), {
+        timeout: 15000,
+      });
+      expect(await screen.findByText('Existing')).toBeTruthy();
       expect(screen.queryByTestId('events-refresh-error')).toBeNull();
       expect(postsTo(/\/events$/)).toHaveLength(1);
     },
@@ -2022,9 +2030,10 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     async () => {
       renderList({ value: [], truncated: true, canCreate: true, creatableEventTypes: EVENT_TYPES });
       expect(await screen.findByRole('button', { name: 'Create Event' })).toBeTruthy();
+      // The notice first: only once it shows has the list finished loading, so the empty-state check below is not vacuous.
+      expect(await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 })).toBeTruthy();
       expect(screen.getAllByRole('button', { name: /^Create / })).toHaveLength(1);
       expect(screen.queryByText('No events yet')).toBeNull();
-      expect(screen.getByTestId('truncated-list-notice')).toBeTruthy();
     },
     SLOW
   );
@@ -2042,7 +2051,7 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
       const list = screen.getByTestId('events-list');
       expect(typeBadgeOf(list, 'A task')).toBe('Task');
       expect(typeBadgeOf(list, 'Plain event')).toBeNull();
-      expect(screen.getByTestId('truncated-list-notice')).toBeTruthy();
+      expect(await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 })).toBeTruthy();
     },
     SLOW
   );
@@ -2051,7 +2060,7 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     '0 rows and truncated, a caller with the right but no creatable type: no Create Event and no empty-state claim (must-not-fire)',
     async () => {
       renderList({ value: [], truncated: true, canCreate: true, creatableEventTypes: [] });
-      await screen.findByTestId('truncated-list-notice');
+      await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 });
       expect(screen.queryByRole('button', { name: /^Create / })).toBeNull();
       expect(screen.queryByText('No events yet')).toBeNull();
     },
@@ -2062,9 +2071,11 @@ describe('EventsCalendar outside the template: a truncated list keeps the create
     '0 rows and truncated, a caller who may not create: nothing but the notice (must-not-fire)',
     async () => {
       renderList({ value: [], truncated: true, canCreate: false });
-      await screen.findByTestId('truncated-list-notice');
+      await screen.findByTestId('datagrid-truncated-notice', undefined, { timeout: 15000 });
       expect(screen.queryByRole('button', { name: /^Create / })).toBeNull();
-      expect(screen.queryByTestId('events-list')).toBeNull();
+      // No rows and no empty-state claim: the notice is all the list says.
+      expect(screen.queryAllByRole('gridcell')).toHaveLength(0);
+      expect(screen.queryByText('No events yet')).toBeNull();
     },
     SLOW
   );

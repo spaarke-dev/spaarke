@@ -181,6 +181,10 @@ describe('reviewDetailOf — the one gate', () => {
 // (a) The Invoices grid column
 // ---------------------------------------------------------------------------
 
+/** The text a host-drawn grid cell shows: '' for no cell, else the full text its ellipsis cell carries (R4 D-25 review F1). */
+const cellTextOf = (node: unknown): unknown =>
+  React.isValidElement(node) ? (node.props as { text?: string }).text : node;
+
 describe('render point (a) — the Invoices grid column', () => {
   beforeEach(() => {
     seenGrids.length = 0;
@@ -190,7 +194,7 @@ describe('render point (a) — the Invoices grid column', () => {
     const renderer = INVOICE_GRID_OVERRIDES?.columnRenderers?.[REVIEW_DETAIL_COLUMN];
     expect(typeof renderer).toBe('function');
     for (const option of OPTIONS) {
-      expect(renderer?.(option.value, invoiceRow(IN_REVIEW, option.value))).toBe(option.text);
+      expect(cellTextOf(renderer?.(option.value, invoiceRow(IN_REVIEW, option.value)))).toBe(option.text);
     }
     expect(renderer?.(null, invoiceRow(IN_REVIEW, null))).toBe('');
     expect(renderer?.(PAID, invoiceRow(PAID, TERMS.value))).toBe('');
@@ -542,7 +546,7 @@ describe('the module fetch SDK object shape ({ value, extensionData })', () => {
 
   it('(a) the grid cell shows the label from an SDK-shaped row, and blank for Paid', () => {
     const renderer = INVOICE_GRID_OVERRIDES?.columnRenderers?.[REVIEW_DETAIL_COLUMN];
-    expect(renderer?.(sdk(TERMS.value), invoiceRow(sdk(IN_REVIEW), sdk(TERMS.value)))).toBe(TERMS.text);
+    expect(cellTextOf(renderer?.(sdk(TERMS.value), invoiceRow(sdk(IN_REVIEW), sdk(TERMS.value))))).toBe(TERMS.text);
     expect(renderer?.(sdk(null), invoiceRow(sdk(IN_REVIEW), sdk(null)))).toBe('');
     expect(renderer?.(sdk(FIRM.value), invoiceRow(sdk(PAID), sdk(FIRM.value)))).toBe('');
     expect(reviewDetailCellText(invoiceRow(sdk(IN_REVIEW), sdk(UNCHECKED.value)))).toBe(UNCHECKED.text);

@@ -873,9 +873,15 @@ describe('delete own event', () => {
   // R4 D-27 / task 090 fix 4: the events list answers a list-level `canDelete` (the delete route's workforce ceiling and, for a
   // Dataverse-decided caller, the sprk_event Delete privilege); the SPA offers Delete only on a known `true` AND the creator stamp.
   // `undefined` omits the member (an older BFF that does not say).
+  // The Events list is the shared grid (R4 D-25): a delete re-reads the list, so the server stops listing a deleted event.
   function install(onDelete?: () => unknown, answer: { canDelete?: boolean } = { canDelete: true }): void {
+    const gone = new Set<string>();
     bffApiCall.mockImplementation(async (path: string, options?: RequestInit) => {
-      if (options?.method === 'DELETE') return onDelete ? onDelete() : undefined;
+      if (options?.method === 'DELETE') {
+        const result = onDelete ? onDelete() : undefined;
+        gone.add(path.split('/').pop() ?? '');
+        return result;
+      }
       if (path === `/api/v1/external/projects/${PROJECT}/events`) {
         return {
           ...answer,
@@ -883,7 +889,7 @@ describe('delete own event', () => {
             event(1, 'My call', { _sprk_createdbycontact_value: ME }),
             event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }),
             event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }),
-          ],
+          ].filter(e => !gone.has(e.sprk_eventid)),
         };
       }
       throw new Error(`unexpected BFF call ${path}`);
@@ -963,9 +969,9 @@ describe('delete own event', () => {
       fireEvent.click(deleteButton('Delete event My call')!);
       fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }));
 
-      await waitFor(() => expect(screen.queryByText('My call')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('My call')).toBeNull(), { timeout: 15000 });
       expect(deleteCalls()).toEqual([[`/api/v1/external/events/${guid(801)}`, { method: 'DELETE' }]]);
-      expect(screen.getByText('Their call')).toBeTruthy();
+      expect(await screen.findByText('Their call', undefined, { timeout: 15000 })).toBeTruthy();
       expect(screen.getByText('Staff call')).toBeTruthy();
     },
     SLOW

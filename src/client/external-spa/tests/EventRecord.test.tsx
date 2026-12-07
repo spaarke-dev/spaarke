@@ -22,6 +22,9 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 const h = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
 
+// The Events and Files lists are the shared grid (R4 D-25, #2960): it reads its configuration and the host column metadata through this seam.
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
+
 vi.mock('../src/auth/bff-client', async () => {
   const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
   return {
@@ -266,7 +269,7 @@ const toolbarNames = (dialog: HTMLElement): string[] =>
     .map(b => b.textContent ?? '');
 
 async function openChildFromRow(parent: HTMLElement, name: string): Promise<HTMLElement> {
-  const title = await within(parent).findByRole('button', { name: `Open event ${name}` }, WAIT);
+  const title = await within(parent).findByRole('button', { name }, WAIT);
   title.focus();
   fireEvent.click(title);
   const child = await screen.findByRole('dialog', { name: `Event ${name}` }, WAIT);
@@ -311,10 +314,10 @@ describe('an event row opens the event record over the record', () => {
   });
 
   it(
-    'the title is a button named "Open event ...", and the child shows the ROW data without reading GET /events/{id}',
+    "the title is the grid's name link (a button named for the event), and the child shows the ROW data without reading GET /events/{id}",
     async () => {
       const parent = await openMatter();
-      const title = await within(parent).findByRole('button', { name: 'Open event Hearing' }, WAIT);
+      const title = await within(parent).findByRole('button', { name: 'Hearing' }, WAIT);
       expect(title.tagName).toBe('BUTTON');
       expect(title.getAttribute('data-child-record')).toBe(`sprk_event:${EVT}`);
 
@@ -345,7 +348,7 @@ describe('an event row opens the event record over the record', () => {
       expect(fieldOf(child, 'sprk_regarding')).toBe('Matter MAT-1');
       expect(within(child).queryByRole('button', { name: /^Open matter/ })).toBeNull();
       // Nothing in the child opens another record: no row links, no events section.
-      expect(within(child).queryByRole('button', { name: /^Open event/ })).toBeNull();
+      expect(child.querySelector('[data-child-record]')).toBeNull();
       expect(within(child).queryByTestId('record-section-tasksEvents')).toBeNull();
       expect(dialogTitles()).toEqual(['Matter MAT-1', 'Event Hearing']);
     },
@@ -356,7 +359,7 @@ describe('an event row opens the event record over the record', () => {
     'Close returns to the matter with focus on the activating title, and the Events list is read again',
     async () => {
       const parent = await openMatter();
-      await within(parent).findByRole('button', { name: 'Open event Hearing' }, WAIT);
+      await within(parent).findByRole('button', { name: 'Hearing' }, WAIT);
       const readsBefore = listReads();
       const child = await openChildFromRow(parent, 'Hearing');
 
@@ -454,7 +457,10 @@ describe('an event row opens the event record over the record', () => {
   ] as Array<[boolean | undefined, string[]]>)(
     "an event opened from a row takes the row's own canDelete (%s) with the list's: false hides Delete",
     async (rowAnswer, expected) => {
-      rows = [eventDto({ ...COLLABORATE, ...MINE, ...(rowAnswer === undefined ? {} : { canDelete: rowAnswer }) }), rows[1]];
+      rows = [
+        eventDto({ ...COLLABORATE, ...MINE, ...(rowAnswer === undefined ? {} : { canDelete: rowAnswer }) }),
+        rows[1],
+      ];
       const parent = await openMatter();
       const child = await openChildFromRow(parent, 'Hearing');
       expect(toolbarNames(child)).toEqual(expected);
@@ -517,8 +523,8 @@ describe('an event row opens the event record over the record', () => {
       fireEvent.click(within(child).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(dialogTitles()).toEqual(['Matter MAT-1']), WAIT);
       // The parent list was re-read on close: the row carries the new title and priority, not the old ones.
-      await within(parent).findByRole('button', { name: 'Open event Hearing (moved)' }, WAIT);
-      expect(within(parent).queryByRole('button', { name: 'Open event Hearing' })).toBeNull();
+      await within(parent).findByRole('button', { name: 'Hearing (moved)' }, WAIT);
+      expect(within(parent).queryByRole('button', { name: 'Hearing' })).toBeNull();
       await waitFor(() => expect(within(parent).getAllByTestId('event-priority')[0].textContent).toBe('Low'), WAIT);
     },
     SLOW
@@ -541,8 +547,8 @@ describe('an event row opens the event record over the record', () => {
 
       fireEvent.click(within(child).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(dialogTitles()).toEqual(['Matter MAT-1']), WAIT);
-      await within(parent).findByRole('button', { name: 'Open event Hearing' }, WAIT);
-      expect(within(parent).queryByRole('button', { name: 'Open event Hearing (draft)' })).toBeNull();
+      await within(parent).findByRole('button', { name: 'Hearing' }, WAIT);
+      expect(within(parent).queryByRole('button', { name: 'Hearing (draft)' })).toBeNull();
       expect(within(parent).getAllByTestId('event-priority')[0].textContent).toBe('High');
     },
     SLOW
@@ -561,7 +567,7 @@ describe('an event row opens the event record over the record', () => {
   );
 
   it(
-    'outside a record template the title is plain text: no button, nothing opens (must-not-fire)',
+    'outside a record template the title link opens nothing: no focus key on it, no dialog (must-not-fire)',
     async () => {
       rows = [eventDto()];
       render(
@@ -569,8 +575,10 @@ describe('an event row opens the event record over the record', () => {
           <EventsCalendar projectId={MATTER} root="matters" writeAccessPerRecord />
         </Provider>
       );
-      await screen.findByText('Hearing');
-      expect(screen.queryByRole('button', { name: /^Open event/ })).toBeNull();
+      const title = await screen.findByRole('button', { name: 'Hearing' }, WAIT);
+      fireEvent.click(title);
+      await settle(300);
+      expect(screen.queryByRole('dialog')).toBeNull();
       expect(document.querySelector('[data-child-record]')).toBeNull();
     },
     SLOW
@@ -600,7 +608,7 @@ describe('an event shown top-level (?record=event:{id})', () => {
       await settle(350);
       expect(dialogTitles()).toEqual(['Event Hearing', 'Matter MAT-1']);
       // The matter is one level over the event: nothing in it opens a third.
-      expect(within(matter).queryByRole('button', { name: /^Open event/ })).toBeNull();
+      expect(matter.querySelector('[data-child-record^="sprk_event:"]')).toBeNull();
 
       fireEvent.click(within(matter).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(dialogTitles()).toEqual(['Event Hearing']), WAIT);
