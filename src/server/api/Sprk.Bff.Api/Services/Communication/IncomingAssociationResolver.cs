@@ -251,7 +251,11 @@ public sealed class IncomingAssociationResolver
         WithholdIntermediateTheRowCannotPlace(row);
 
         var stamps = await DeriveCoreAncestorStampsAsync(Guid.Empty, row, decision, ct).ConfigureAwait(false);
-        return OwnershipContextOf(decision.RegardingWrites, stamps);
+        // Task 158 part 3f (uac-r2 2026-12-07): the pair the decision writes names the communication's primary record, which
+        // decides its owner (RecordOwnershipContext.SubjectColumnOf), as the reconciler asks the written row.
+        return OwnershipContextOf(
+            decision.RegardingWrites, stamps,
+            row.TryGetValue(CoreAncestorResolver.RegardingRecordIdColumn, out var pairId) ? pairId as string : null);
     }
 
     /// <summary>
@@ -262,17 +266,21 @@ public sealed class IncomingAssociationResolver
     /// communication is). Fix round R (B1): in <c>sprk_communication</c>'s primary order over every lookup the row will hold
     /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.InPrimaryOrder{TValue}"/>), the order the reconciler
     /// asks the written row in — never the order the rungs wrote, so the PRIMARY (an ordinary row's business unit) is the
-    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those).
+    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those). Task 158 part 3f:
+    /// <paramref name="pairId"/> is the <c>sprk_regardingrecordid</c> the decision writes (none: <c>null</c>); the record it names
+    /// is the communication's primary, asked first when it is an ownership parent.
     /// </summary>
     internal static Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext OwnershipContextOf(
-        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps) =>
+        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps,
+        string? pairId = null) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForRow(
             CommunicationEntity,
             regardingWrites.Concat(stamps).Select(w => KeyValuePair.Create(
                 w.Key,
                 w.Value is { } r
                     ? new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(r.LogicalName, r.Id)
-                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null))) with
+                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null)),
+            pairId) with
         {
             WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
         };

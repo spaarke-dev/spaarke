@@ -695,6 +695,10 @@ public sealed record RecordOwnershipContext
     /// which name the regarding as the primary.</item>
     /// <item><c>sprk_signal</c> / <c>sprk_decisionrecord</c>: the typed core lookups first, then the subject, then the lineage
     /// order (<c>SignalWriter.OwnershipContextOf</c>: core, subject, stamps).</item>
+    /// <item><c>sprk_communication</c> (task 158 part 3f, uac-r2 2026-12-07): the subject — its PRIMARY record, the regarding
+    /// lookup whose id is its pair id — first, then the lineage order, so an email with parents in more than one business unit is
+    /// owned by its primary record's unit (a secure parent still wins: secure-if-any reads every parent). A primary that is no
+    /// ownership parent (a person, an organization) is not among the parents, so the lineage order stands among them.</item>
     /// </list>
     /// Every other table: the lineage order. A lookup that order does not name comes after, by column name.
     /// </summary>
@@ -713,6 +717,8 @@ public sealed record RecordOwnershipContext
             ? new HashSet<string>(map.Values, StringComparer.OrdinalIgnoreCase)
             : null;
         var corePair = table is not null && CorePairTables.Contains(table);
+        // Task 158 part 3f: a communication's subject (SubjectColumnOf, its primary record) first, then the lineage order.
+        var communication = table is not null && RecordThreadFiling.AppliesTo(table);
 
         int Lineage(string column)
         {
@@ -730,7 +736,7 @@ public sealed record RecordOwnershipContext
         int Group(string column)
         {
             if (regarding is null)
-                return 0;
+                return communication && !Is(column, subjectColumn) ? 1 : 0;
             if (corePair)
             {
                 // The typed core lookups (a lookup to a core record that is not a regarding lookup), then the subject.
@@ -766,7 +772,8 @@ public sealed record RecordOwnershipContext
     /// <summary>
     /// Fix round F1-a: the column of <paramref name="row"/>'s SUBJECT — the regarding lookup whose id repeats the pair id
     /// <c>sprk_regardingrecordid</c> (<c>SignalWriter.SubjectEntityOf</c>, the one agreement rule) — for a host table of the
-    /// shared regarding builder; <c>null</c> for any other table, a row with no pair, or a pair no single lookup repeats.
+    /// shared regarding builder, and (task 158 part 3f) for a communication through its typed regarding lookups; <c>null</c> for
+    /// any other table, a row with no pair, or a pair no single lookup repeats.
     /// </summary>
     internal static string? SubjectColumnOf(Entity row)
     {
@@ -778,9 +785,23 @@ public sealed record RecordOwnershipContext
     }
 
     /// <summary><see cref="SubjectColumnOf(Entity)"/> from a table, its pair id as written, and the id each lookup column carries.</summary>
+    /// <remarks>
+    /// spaarkeai-word-add-in-r1 task 158 part 3f (uac-r2 ruling 2026-12-07, round 129's primary-parent rule): a communication
+    /// (<c>sprk_communication</c>, no host table of the regarding builder) names its subject through
+    /// <see cref="Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap"/> — the one typed regarding lookup whose id equals
+    /// the pair id (<see cref="CommunicationSubjectColumnOf"/>), so its PRIMARY record decides its owner, as it governs its email
+    /// documents (<c>EmailDocumentFilingMap.GoverningOf</c>). Every other table's answer is unchanged.
+    /// </remarks>
     internal static string? SubjectColumnOf(string? table, string? pairId, Func<string, Guid?> lookupIdOf)
     {
         ArgumentNullException.ThrowIfNull(lookupIdOf);
+        if (table is not null && RecordThreadFiling.AppliesTo(table))
+        {
+            return Guid.TryParse(pairId?.Trim(), out var communicationPair)
+                ? CommunicationSubjectColumnOf(communicationPair, lookupIdOf)
+                : null;
+        }
+
         if (table is null
             || !Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder.RegardingLookupsByHostTable.TryGetValue(table, out var lookups)
             || !Guid.TryParse(pairId?.Trim(), out var pair))
@@ -792,6 +813,31 @@ public sealed record RecordOwnershipContext
                && lookups.TryGetValue(subject, out var column)
             ? column
             : null;
+    }
+
+    /// <summary>
+    /// Task 158 part 3f: a communication's subject column — the one typed regarding lookup of
+    /// <see cref="Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All"/> whose id is <paramref name="pairId"/>, the
+    /// agreement rule <c>SignalWriter.SubjectEntityOf</c> applies to a host table. <c>null</c> when none, or more than one, carries
+    /// it (fail closed: no subject, so the lineage order decides). A subject that is no ownership parent (a person, an organization,
+    /// an account) is answered too; it files nothing, so the primary order among the communication's parents stays the lineage order.
+    /// </summary>
+    private static string? CommunicationSubjectColumnOf(Guid pairId, Func<string, Guid?> lookupIdOf)
+    {
+        if (pairId == Guid.Empty)
+            return null;
+
+        string? subject = null;
+        foreach (var (_, column) in Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All)
+        {
+            if (lookupIdOf(column) != pairId)
+                continue;
+            if (subject is not null)
+                return null;
+            subject = column;
+        }
+
+        return subject;
     }
 
     /// <summary>The tables whose rows name a CORE record in a pair (<c>sprk_corerecordtype</c> + <c>sprk_corerecordid</c>) and a
@@ -1418,6 +1464,20 @@ public sealed record RecordReparent
         return pair.SetsType
                && (pair.TypeId ?? Guid.Empty)
                != (current.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn)?.Id ?? Guid.Empty);
+    }
+
+    /// <summary>
+    /// Task 158 part 3f: the regarding pair id (<c>sprk_regardingrecordid</c>) of <paramref name="current"/> (the row as read
+    /// before the change) as the change leaves it — the id <see cref="RegardingPairWritten"/> writes (a clear: none), else the
+    /// one the row holds. The same overlay the email-document mirror judges the row after the change by.
+    /// </summary>
+    internal string? RegardingPairIdAfter(Entity current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        var pair = RegardingPairWritten;
+        if (!pair.SetsId)
+            return current.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn);
+        return string.IsNullOrWhiteSpace(pair.IdText) ? null : pair.IdText;
     }
 
     /// <summary>Whether two pair ids (text) name the same record: as ids when both are, else as trimmed text (blank: none).</summary>
@@ -3042,6 +3102,22 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // #2143 round 6: a change that moves the message to a thread filed under other parents changes what it is filed under.
         changesAParent |= !threadBefore.ToHashSet().SetEquals(threadAfter);
 
+        // spaarkeai-word-add-in-r1 task 158 part 3f (uac-r2 ruling 2026-12-07, round 129's primary-parent rule): a communication's
+        // PRIMARY record — the parent its regarding pair names (SubjectColumnOf) — decides its owner, so the parents are ordered by
+        // the pair AS THE CHANGE LEAVES IT. A change that moves only the pair (another parent the communication already holds made
+        // its primary: a re-bind above, which moves no parent) changes the primary, and so is an owner re-decision too.
+        var pairBefore = RecordOwnershipContext.PairIdOf(current);
+        var pairAfter = request.RegardingPairIdAfter(current);
+        if (!changesAParent
+            && RecordThreadFiling.AppliesTo(request.EntityLogicalName)
+            && request.MovesTheRegardingPair(current)
+            && !Equals(
+                OwnParentsInPrimaryOrder(request.EntityLogicalName, OwnershipParentColumnsOf(current), pairBefore).FirstOrDefault(),
+                OwnParentsInPrimaryOrder(request.EntityLogicalName, byColumn, pairAfter).FirstOrDefault()))
+        {
+            changesAParent = true;
+        }
+
         // spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): a writer that states its change moves no parent (the same
         // record moved between a direct lookup and its related twin) is compared by the parents the row is filed under,
         // in primary order, before and after. Equal: no parent moves, so it is written below as a change that sets none. Any
@@ -3050,7 +3126,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         {
             if (namesAnotherThread
                 || request.InheritedParents.Any(p => p.IsSpecified && IsOwnershipParent(p.EntityLogicalName))
-                || !SameParentsInPrimaryOrder(request.EntityLogicalName, current, OwnershipParentColumnsOf(current), byColumn))
+                || !SameParentsInPrimaryOrder(
+                    request.EntityLogicalName, OwnershipParentColumnsOf(current), pairBefore, byColumn, pairAfter))
             {
                 _logger.LogWarning(
                     "Refusing to re-file {Entity} {RecordId}: the writer stated the change moves no parent, but it would change "
@@ -3261,14 +3338,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         // UAC task 194b: in the table's primary order (RecordOwnershipContext.OrderedParentsOf), never the attribute order.
         // V-fix 3: a Secure-only column (a copy's canonical) is asked for secure-if-any only, never in the primary order.
+        // Task 158 part 3f: the subject is the one the pair names as the change leaves it (pairAfter), as the settle reads it back.
         var parents = WithInheritedParents(
-            RecordOwnershipContext.InPrimaryOrder(
-                    request.EntityLogicalName, FilingColumns(request.EntityLogicalName, byColumn),
-                    RecordOwnershipContext.SubjectColumnOf(
-                        request.EntityLogicalName,
-                        current.Attributes.TryGetValue(CoreAncestorResolver.RegardingRecordIdColumn, out var pairText) ? pairText as string : null,
-                        column => byColumn.TryGetValue(column, out var heldParent) ? heldParent.RecordId : null))
-                .Select(c => c.Value).Concat(threadAfter),
+            OwnParentsInPrimaryOrder(request.EntityLogicalName, byColumn, pairAfter).Concat(threadAfter),
             request);
         var secureOnlyAfter = SecureOnlyColumns(request.EntityLogicalName, byColumn);
         var resolution = await ResolveReparentOwnerAsync(request, parents, secureOnlyAfter, ct).ConfigureAwait(false);
@@ -3637,25 +3709,31 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>
     /// Task 154 (R2-S5): whether <paramref name="before"/> and <paramref name="after"/> file <paramref name="row"/> under the same
     /// parents in the same primary order (<see cref="RecordOwnershipContext.InPrimaryOrder"/>, the order the owner is decided in),
-    /// with the same Secure-only parents.
+    /// with the same Secure-only parents. Task 158 part 3f: each in the order its own pair id gives (<paramref name="pairBefore"/>,
+    /// the row's as read; <paramref name="pairAfter"/>, as the change leaves it).
     /// </summary>
     private static bool SameParentsInPrimaryOrder(
-        string table, Entity row,
-        IReadOnlyDictionary<string, RecordOwnershipParent> before, IReadOnlyDictionary<string, RecordOwnershipParent> after)
-    {
-        var pairId = row.Attributes.TryGetValue(CoreAncestorResolver.RegardingRecordIdColumn, out var pairText) ? pairText as string : null;
-        RecordOwnershipParent[] Ordered(IReadOnlyDictionary<string, RecordOwnershipParent> columns) =>
-            RecordOwnershipContext.InPrimaryOrder(
-                    table, FilingColumns(table, columns),
-                    RecordOwnershipContext.SubjectColumnOf(
-                        table, pairId, column => columns.TryGetValue(column, out var held) ? held.RecordId : null))
-                .Select(c => c.Value)
-                .Distinct()
-                .ToArray();
+        string table,
+        IReadOnlyDictionary<string, RecordOwnershipParent> before, string? pairBefore,
+        IReadOnlyDictionary<string, RecordOwnershipParent> after, string? pairAfter) =>
+        OwnParentsInPrimaryOrder(table, before, pairBefore).SequenceEqual(OwnParentsInPrimaryOrder(table, after, pairAfter))
+        && SecureOnlyColumns(table, before).ToHashSet().SetEquals(SecureOnlyColumns(table, after));
 
-        return Ordered(before).SequenceEqual(Ordered(after))
-               && SecureOnlyColumns(table, before).ToHashSet().SetEquals(SecureOnlyColumns(table, after));
-    }
+    /// <summary>
+    /// The parents <paramref name="columns"/> file the row under (every one but a Secure-only parent), in
+    /// <paramref name="table"/>'s primary order (<see cref="RecordOwnershipContext.InPrimaryOrder"/>) with the subject
+    /// <paramref name="pairId"/> names among them (<see cref="RecordOwnershipContext.SubjectColumnOf(string?, string?, Func{string, Guid?})"/>),
+    /// distinct: the first is the row's PRIMARY parent.
+    /// </summary>
+    private static RecordOwnershipParent[] OwnParentsInPrimaryOrder(
+        string table, IReadOnlyDictionary<string, RecordOwnershipParent> columns, string? pairId) =>
+        RecordOwnershipContext.InPrimaryOrder(
+                table, FilingColumns(table, columns),
+                RecordOwnershipContext.SubjectColumnOf(
+                    table, pairId, column => columns.TryGetValue(column, out var held) ? held.RecordId : null))
+            .Select(c => c.Value)
+            .Distinct()
+            .ToArray();
 
     /// <summary>V-fix 3: the columns of <paramref name="byColumn"/> that file the row (every one but a Secure-only parent).</summary>
     private static IEnumerable<KeyValuePair<string, RecordOwnershipParent>> FilingColumns(
