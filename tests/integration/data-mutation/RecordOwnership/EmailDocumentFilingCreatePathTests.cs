@@ -910,10 +910,10 @@ public sealed class EmailDocumentFilingCreatePathTests
     }
 
     [Theory]
-    [InlineData("sprk_matter", "sprk_matter")]
-    [InlineData("sprk_project", "sprk_project")]
+    [InlineData("sprk_matter")] // the copy's column is the one C's primary goes in
+    [InlineData("sprk_project")] // C's project goes in sprk_relatedproject, the copy's in sprk_project
     public async Task Round5e_Item5a_ACopyOfASecureSource_CreatedWhileCIsNotResolved_ThenCConfirmedDuringTheCreate_GetsNoEntry_AndStaysAsBuilt(
-        string column, string table)
+        string table)
     {
         // Round 5e item 5(a), pins behaviour (passes before): the plan sees C not Resolved (NotYetConfirmed, decided before the
         // stamped check), C is confirmed during the create, and the one look after the create reads the document as stamped with
@@ -924,7 +924,7 @@ public sealed class EmailDocumentFilingCreatePathTests
         var secure = new EntityReference(table, table == "sprk_matter" ? SecureMatter : SecureProject);
 
         var result = await world.NewMirror().AtCreate.CreateAsync(
-            SecureSourceCopyRow(column, secure), CommunicationId, null, null, CancellationToken.None);
+            SecureSourceCopyRow(table, secure), CommunicationId, null, null, CancellationToken.None);
         var version = world.Directory.Version("sprk_document", NewAttachment);
 
         result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.NotConfirmed, "C was not Resolved for the plan");
@@ -937,8 +937,12 @@ public sealed class EmailDocumentFilingCreatePathTests
 
         outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned, "nothing is marked");
         world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "never written");
-        Held(world.Row(NewAttachment), column).Should().Be(secure.Id, "stays as built, on its secure record");
-        Held(world.Row(NewAttachment), table == "sprk_matter" ? "sprk_relatedproject" : "sprk_matter").Should().BeNull("C's filing never added");
+        Held(world.Row(NewAttachment), table).Should().Be(secure.Id, "stays as built, on its secure record");
+
+        // Round 5f item 3: the columns C's filing sets (World(): its primary OldMatter in sprk_matter, its Project in
+        // sprk_relatedproject) never hold C's records.
+        Held(world.Row(NewAttachment), "sprk_matter").Should().NotBe(OldMatter, "C's primary never added");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().BeNull("C's project never added");
     }
 
     [Fact]
