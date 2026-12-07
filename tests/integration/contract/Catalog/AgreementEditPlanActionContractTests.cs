@@ -395,16 +395,47 @@ public class AgreementEditPlanPinnedStandardContractTests
         actCommented.Should().Throw<InvalidOperationException>();
     }
 
-    /// <summary>The <c>standard: { source: '...' }</c> value of accelerator.yaml (a path relative to <c>src/accelerators/</c>).</summary>
+    /// <summary>
+    /// The key is read in every form the accelerator's own readers accept (#3855 review round): single quotes, double quotes, no quotes,
+    /// and the block form. A path with spaces and an en dash is the real case.
+    /// </summary>
+    [Theory]
+    [InlineData("standard: { source: 'practices/nda/positions/Spaarke NDA – Mutual v9.9.md' }\n")]
+    [InlineData("standard: { source: \"practices/nda/positions/Spaarke NDA – Mutual v9.9.md\" }\n")]
+    [InlineData("standard: { source: practices/nda/positions/Spaarke NDA – Mutual v9.9.md }\n")]
+    [InlineData("standard:\n  source: 'practices/nda/positions/Spaarke NDA – Mutual v9.9.md'\n")]
+    [InlineData("standard:\r\n  source: \"practices/nda/positions/Spaarke NDA – Mutual v9.9.md\"\r\n")]
+    [InlineData("standard:\n  source: practices/nda/positions/Spaarke NDA – Mutual v9.9.md\n")]
+    public void DeclaredStandardSource_AcceptsEveryKeyFormTheAcceleratorAccepts(string yaml)
+    {
+        DeclaredStandardSource("id: nda\n" + yaml + "plugin:\n  package: spaarke-nda\n")
+            .Should().Be("practices/nda/positions/Spaarke NDA – Mutual v9.9.md");
+    }
+
+    private static readonly Regex InlineStandardKey = new(
+        @"^standard:[ \t]*\{[ \t]*source:[ \t]*(?:'(?<path>[^'\r\n]+)'|""(?<path>[^""\r\n]+)""|(?<path>[^'""\s][^}\r\n]*?))[ \t]*\}",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    private static readonly Regex BlockStandardKey = new(
+        @"^standard:[ \t]*\r?\n[ \t]+source:[ \t]*(?:'(?<path>[^'\r\n]+)'|""(?<path>[^""\r\n]+)""|(?<path>[^'""\s][^\r\n]*?))[ \t]*\r?$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
+    /// <summary>The <c>standard: { source: ... }</c> value of accelerator.yaml (a path relative to <c>src/accelerators/</c>), in inline or
+    /// block form, quoted or not.</summary>
     private static string DeclaredStandardSource(string acceleratorYaml)
     {
-        var match = Regex.Match(acceleratorYaml, @"^standard:\s*\{\s*source:\s*'(?<path>[^']+)'", RegexOptions.Multiline);
+        var match = InlineStandardKey.Match(acceleratorYaml);
+        if (!match.Success)
+        {
+            match = BlockStandardKey.Match(acceleratorYaml);
+        }
+
         if (!match.Success)
         {
             throw new InvalidOperationException("accelerator.yaml declares no top-level 'standard: { source: ... }' key, so the pinned NDA standard has nothing to be compared with.");
         }
 
-        return match.Groups["path"].Value;
+        return match.Groups["path"].Value.Trim();
     }
 
     [Fact]
