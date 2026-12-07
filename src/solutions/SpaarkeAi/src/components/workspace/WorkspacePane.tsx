@@ -391,8 +391,13 @@ export function deriveEmailActiveItemFromPatch(
  * Owns the WorkspaceTabManager instance and drives React state from it.
  * Delegates tab bar rendering and active widget display to
  * WorkspaceTabManagerComponent.
+ *
+ * `headerAccessory` (spaarke-mda-darkmode-theme-r3, owner 2026-12-06) renders in the header,
+ * left of the ⋮ menu; the Console passes its Light/Dark toggle there at full page.
  */
-export function WorkspacePane(): React.JSX.Element {
+export function WorkspacePane({
+  headerAccessory,
+}: { headerAccessory?: React.ReactNode } = {}): React.JSX.Element {
   const styles = useStyles();
   const dispatch = useDispatchPaneEvent();
 
@@ -2613,13 +2618,18 @@ export function WorkspacePane(): React.JSX.Element {
       onCollapse={paneCollapse ? handleHeaderCollapse : undefined}
       expanded={isWorkspaceExpanded}
       rightSlot={
-        isComposeLaunchMode ? undefined : (
-          <WorkspacePaneMenu
-            tabs={tabs}
-            activeTabId={activeTabId}
-            onTabSelect={handleTabChange}
-            onTabClose={handleTabClose}
-          />
+        isComposeLaunchMode ? (
+          headerAccessory
+        ) : (
+          <>
+            {headerAccessory}
+            <WorkspacePaneMenu
+              tabs={tabs}
+              activeTabId={activeTabId}
+              onTabSelect={handleTabChange}
+              onTabClose={handleTabClose}
+            />
+          </>
         )
       }
     />
