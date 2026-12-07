@@ -41,7 +41,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <para><b>Result</b> (<see cref="JobRunResult.ResultJson"/> of the scheduled tick, ids and counts only): <c>examined</c>, <c>retried</c> (the mirror
 /// was run), <c>aligned</c> (no marker left on C), <c>stillPending</c> (the marker stays, valid), <c>invalid</c> (invalid or
 /// overflow marker), <c>stale</c> (an old marker the run did not clear), and <c>failed</c> (the retry threw, so C's state is unknown; counted apart from
-/// <c>stillPending</c> so a fault is never read as an ordinary pending marker). In report mode <c>retried</c> and
+/// <c>stillPending</c> so a fault is never read as an ordinary pending marker), and <c>parked</c> (task 158 fix round 3: a marked
+/// row that is not a confirmed email now, decided from the listing: not retried, nothing written, its marker kept for the confirm
+/// that brings it back). In report mode <c>retried</c> and
 /// <c>aligned</c> are 0 and <c>stillPending</c> counts the valid markers a run would retry.</para>
 /// <para><b>ADR-036 A1.</b> Rule 1: the scheduler's lease. Rule 2: no state but the cursor; each run reads the markers afresh.
 /// Rule 3: the unit of work is the marker itself, claimed by observed state — the mirror's document writes are conditional on
@@ -116,6 +118,7 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
 
     private const string CommunicationTable = "sprk_communication";
     private const string CommunicationPk = "sprk_communicationid";
+    private const string AssociationStatusColumn = "sprk_associationstatus"; // (CommunicationTypeColumn: ManualRun.cs)
 
     private static readonly JsonSerializerOptions ResultJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -222,9 +225,10 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
         _logger.Log(
             level,
             "{Prefix} heartbeat status={Status} mode={Mode} examined={Examined} retried={Retried} aligned={Aligned} "
-            + "stillPending={StillPending} invalid={Invalid} stale={Stale} failed={Failed} passComplete={PassComplete} "
+            + "stillPending={StillPending} parked={Parked} invalid={Invalid} stale={Stale} failed={Failed} passComplete={PassComplete} "
             + "attempt={Attempt} durationMs={DurationMs} trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
-            LogPrefix, status, mode, report.Examined, report.Retried, report.Aligned, report.StillPending.Count, report.Invalid.Count,
+            LogPrefix, status, mode, report.Examined, report.Retried, report.Aligned, report.StillPending.Count, report.Parked.Count,
+            report.Invalid.Count,
             report.Stale.Count, report.Failed, report.PassComplete, context.Attempt, (long)duration.TotalMilliseconds, context.Trigger,
             context.RunId, context.CorrelationId);
 
@@ -250,12 +254,14 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
                     retried = report.Retried,
                     aligned = report.Aligned,
                     stillPending = report.StillPending.Count,
+                    parked = report.Parked.Count,
                     invalid = report.Invalid.Count,
                     stale = report.Stale.Count,
                     failed = report.Failed,
                     communications = new
                     {
                         stillPending = report.StillPending.ToJson(),
+                        parked = report.Parked.ToJson(),
                         invalid = report.Invalid.ToJson(),
                         stale = report.Stale.ToJson(),
                     },
@@ -296,6 +302,15 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
                 communication.GetAttributeValue<string>(EmailDocumentFilingMirror.PendingMarkerColumn));
             var old = marker.State == EmailDocumentFilingPendingMarker.MarkerState.Valid && now - marker.Since > window;
 
+            // Task 158 fix round 3: a marked C that is not a confirmed email (unconfirmed by an Undo, or no email) is PARKED: its
+            // marker is kept for the confirm that brings it back. Not retried, nothing written, counted apart from stillPending.
+            if (marker.State != EmailDocumentFilingPendingMarker.MarkerState.Absent
+                && EmailDocumentFilingMirror.IsParked(communication))
+            {
+                report.Parked.Add(communication.Id);
+                continue;
+            }
+
             if (!writes)
             {
                 if (old)
@@ -324,6 +339,11 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
                     case EmailDocumentFilingMirror.MarkerRetryOutcome.InvalidMarker:
                         report.Invalid.Add(communication.Id);
                         break;
+                    case EmailDocumentFilingMirror.MarkerRetryOutcome.Parked:
+                        // C was unconfirmed between the listing and the retry: parked, nothing written.
+                        report.Retried--;
+                        report.Parked.Add(communication.Id);
+                        break;
                     default:
                         report.StillPending.Add(communication.Id);
                         if (old)
@@ -349,13 +369,16 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
 
     /// <summary>
     /// The next <paramref name="take"/> communications that carry a retry marker (any value, any state, however long ago they
-    /// were modified) after <paramref name="after"/>, in id order, with the marker.
+    /// were modified) after <paramref name="after"/>, in id order, with the marker, the type and the association status (task 158
+    /// fix round 3: a row that is not a confirmed email is parked, which the run decides from this listing, without a read or a
+    /// write of its own).
     /// </summary>
     internal static QueryExpression BuildMarkedQuery(Guid? after, int take)
     {
         var query = new QueryExpression(CommunicationTable)
         {
-            ColumnSet = new ColumnSet(EmailDocumentFilingMirror.PendingMarkerColumn),
+            ColumnSet = new ColumnSet(
+                EmailDocumentFilingMirror.PendingMarkerColumn, CommunicationTypeColumn, AssociationStatusColumn),
             TopCount = take,
         };
         query.Criteria.AddCondition(EmailDocumentFilingMirror.PendingMarkerColumn, ConditionOperator.NotNull);
@@ -388,6 +411,9 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
         public int Failed { get; set; }
 
         public CountedIds StillPending { get; } = new();
+
+        /// <summary>Task 158 fix round 3: marked rows that are not a confirmed email (their marker is kept, nothing ran).</summary>
+        public CountedIds Parked { get; } = new();
 
         public CountedIds Invalid { get; } = new();
 

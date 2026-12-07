@@ -23,6 +23,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -76,8 +77,14 @@ public sealed class EmailDocumentFilingAlignmentJobTests
                     .Take(query.TopCount ?? int.MaxValue)
                     .Select(r =>
                     {
+                        // The columns the query asks for, as Dataverse answers them (fix round 3: the type and the status too).
                         var copy = new Entity(r.LogicalName, r.Id);
-                        copy[Marker] = r.GetAttributeValue<string>(Marker);
+                        foreach (var column in query.ColumnSet.Columns)
+                        {
+                            if (r.Attributes.TryGetValue(column, out var value))
+                                copy[column] = value;
+                        }
+
                         return copy;
                     })
                     .ToList();
@@ -98,7 +105,7 @@ public sealed class EmailDocumentFilingAlignmentJobTests
         _communications.Add(CommunicationId);
     }
 
-    /// <summary>Another email communication on the old matter holding <paramref name="marker"/>.</summary>
+    /// <summary>Another confirmed (Resolved) email communication on the old matter holding <paramref name="marker"/>.</summary>
     private void Marked(Guid id, string marker)
     {
         var filing = ("sprk_regardingmatter", (object)MatterRef(OldMatter));
@@ -106,6 +113,7 @@ public sealed class EmailDocumentFilingAlignmentJobTests
             extra: new Dictionary<string, object>
             {
                 ["sprk_communicationtype"] = new OptionSetValue(100000000),
+                ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Resolved),
                 [filing.Item1] = filing.Item2,
                 [Marker] = marker,
             });
@@ -165,6 +173,68 @@ public sealed class EmailDocumentFilingAlignmentJobTests
         json.GetProperty("passComplete").GetBoolean().Should().BeTrue();
         Held(_world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "the marked communication's pending document moved");
         _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    // Fix round 3: a marked C that is not a confirmed email is PARKED — its marker is the repair a later confirm needs.
+    [Theory]
+    [InlineData(AssociationStatusCodes.Suggested, true, "true")]
+    [InlineData(AssociationStatusCodes.PendingReview, true, "true")]
+    [InlineData(null, true, "true")]
+    [InlineData(AssociationStatusCodes.Resolved, false, "true")]
+    [InlineData(AssociationStatusCodes.Suggested, true, null)]
+    public async Task AMarkedC_ThatIsNotAConfirmedEmail_IsParked_NotRetried_AndNothingIsWritten(int? status, bool email, string? writes)
+    {
+        var marker = MarkerOf(Now.UtcDateTime.AddMinutes(-5), [OldMatter], [Eml]);
+        _world.EmailCommunication(
+            ("sprk_regardingmatter", MatterRef(NewMatter)),
+            ("sprk_communicationtype", new OptionSetValue(email ? 100000000 : 100000001)),
+            (Marker, (object)marker));
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_associationstatus"] = status is { } value ? new OptionSetValue(value) : null,
+        });
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        _communications.Add(CommunicationId);
+        _config[EmailDocumentFilingAlignmentJob.WritesEnabledKey] = writes;
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+
+        var (result, json) = await RunAsync(NewJob());
+
+        result.Success.Should().BeTrue();
+        _listings.Should().ContainSingle().Which.ColumnSet.Columns.Should().Contain(["sprk_communicationtype", "sprk_associationstatus"],
+            "the run decides parked from the listing, with no read of its own");
+        json.GetProperty("examined").GetInt32().Should().Be(1);
+        json.GetProperty("parked").GetInt32().Should().Be(1);
+        json.GetProperty("retried").GetInt32().Should().Be(0, "a parked row is not retried");
+        json.GetProperty("stillPending").GetInt32().Should().Be(0, "parked is not pending");
+        json.GetProperty("communications").GetProperty("parked").GetProperty("communicationIds")[0].GetGuid().Should().Be(CommunicationId);
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker, "the marker is kept for the confirm");
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+        _world.Directory.Version("sprk_communication", CommunicationId).Should().Be(version, "no write of C at all");
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
+    }
+
+    [Fact]
+    public async Task TheRetry_OfAMarkedCThatIsNoLongerConfirmed_IsParked_WithNoSession_AndNoWrite()
+    {
+        // The row was Resolved when the run listed it; an Undo landed before its retry. The mirror's retry parks it itself:
+        // no session (not even C's Access Permission refresh), no write of C, its marker or a document.
+        MarkedC(Now.UtcDateTime.AddMinutes(-5));
+        _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_associationstatus"] = new OptionSetValue(AssociationStatusCodes.Suggested),
+        });
+        var marker = _world.CommunicationRow.GetAttributeValue<string>(Marker);
+        var version = _world.Directory.Version("sprk_communication", CommunicationId);
+
+        var outcome = await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Parked);
+        _world.MarkerWrites.Should().BeEmpty();
+        _world.DocumentWrites.Should().BeEmpty();
+        _world.Directory.Version("sprk_communication", CommunicationId).Should().Be(version);
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker);
     }
 
     [Fact]

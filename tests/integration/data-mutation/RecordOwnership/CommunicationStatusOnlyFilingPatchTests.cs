@@ -161,7 +161,8 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
-    // Fix round 1, finding 1: a status change on a MARKED communication finishes, and its marker goes
+    // Fix round 1, finding 1, as fix round 3 decided it: a status change on a MARKED communication finishes, and its marker is
+    // PARKED (kept as it is) — its prior is the repair the confirm that brings C back needs
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     /// <summary>When the marker was first set (long before any run here).</summary>
@@ -177,62 +178,106 @@ public sealed class CommunicationStatusOnlyFilingPatchTests
     [InlineData(AssociationStatusCodes.Suggested)]
     [InlineData(AssociationStatusCodes.PendingReview)]
     [InlineData(null)]
-    public async Task AnUndo_OfAMarkedResolvedC_Is200_ItsMarkerIsCleared_AndTheRetryJobThenSkipsIt(int? undo)
+    public async Task AnUndo_OfAMarkedResolvedC_Is200_ItsMarkerIsParkedAsItIs_AndTheRetryJobSkipsIt(int? undo)
     {
         // C was re-filed OldMatter -> NewMatter and confirmed; the .eml could not follow and is pending in the marker.
-        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerLeavingTheEmlPending()));
+        var marker = MarkerLeavingTheEmlPending();
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)marker));
         _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
         var user = User();
 
         var result = await StatusPatchAsync(user, undo);
 
-        // Before the fix: 409 refile_unfinished, and the marker stayed for ever (the retry re-read C every run, the backfill
-        // skipped it). An unconfirmed C has nothing left to mirror: the alignment is finished and the marker is cleared.
+        // Round 1 answered 200 and CLEARED the marker, which threw away its prior: after a re-confirm the .eml on OldMatter read
+        // as filed on its own and never moved. The change is finished for the writer; the marker is not written.
         Status(result).Should().Be(StatusCodes.Status200OK, Body(result));
         LeftBehind(result).Should().Be(0);
         StatusHeld().Should().Be(undo);
-        MarkerHeld().Should().BeNull("nothing is left for an unconfirmed C to mirror");
-        _world.MarkerWrites.Should().ContainSingle().Which.Value.Should().Be(DBNull.Value, "one conditional clear");
+        MarkerHeld().Should().Be(marker, "the marker is parked, not cleared");
+        _world.MarkerWrites.Should().BeEmpty("no write of the marker");
         _world.DocumentWrites.Should().BeEmpty("an Undo moves no document");
         Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
 
-        // The retry job lists only communications whose marker is not null; the retry itself now finds none and writes nothing.
-        var markerWrites = _world.MarkerWrites.Count;
+        // The retry finds it parked: no session, nothing written.
         (await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None))
-            .Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
-        _world.MarkerWrites.Should().HaveCount(markerWrites);
+            .Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Parked);
+        _world.MarkerWrites.Should().BeEmpty();
         _world.DocumentWrites.Should().BeEmpty();
+        MarkerHeld().Should().Be(marker);
+    }
+
+    [Theory]
+    [InlineData(AssociationStatusCodes.Suggested)]
+    [InlineData(null)]
+    public async Task AnUndo_ThenAReConfirm_MovesTheDocumentLeftOnTheOldRecord_AndThenClearsTheMarker(int? undo)
+    {
+        // Must fire (fix round 3). The .eml was left on OldMatter when C moved to NewMatter and is pending in the marker. Undo,
+        // then Confirm: the confirm's mirror reads the parked marker's prior (OldMatter), so the .eml follows C to NewMatter.
+        // On round 1's code the Undo cleared the marker, and the re-confirm left the .eml on OldMatter for good.
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)MarkerLeavingTheEmlPending()));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        var user = User();
+
+        var undone = await StatusPatchAsync(user, undo);
+        var confirmed = await StatusPatchAsync(user, AssociationStatusCodes.Resolved);
+
+        Status(undone).Should().Be(StatusCodes.Status200OK, Body(undone));
+        Status(confirmed).Should().Be(StatusCodes.Status200OK, Body(confirmed));
+        LeftBehind(confirmed).Should().Be(0);
+        StatusHeld().Should().Be(AssociationStatusCodes.Resolved);
+        Held(_world.Row(Eml), "sprk_matter").Should().Be(NewMatter, "the email and its documents are filed alike again");
+        MarkerHeld().Should().BeNull("the re-confirm finished the repair");
     }
 
     [Fact]
-    public async Task TheRetryOfAMarkedC_ThatIsNoLongerConfirmed_ClearsTheMarker_AndMovesNothing()
+    public async Task AnUndo_OfAResolvedCWhoseMarkerThisMirrorCannotRead_LeavesThatMarkerAsItIs()
     {
-        // Before the fix: StillPending on every run, for ever.
+        // Finding 3: a marker another writer wrote that this mirror cannot read was wiped by round 1's clear. It is never written.
+        const string unreadable = "{written by another writer";
+        _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)), (Marker, (object)unreadable));
+        _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
+        var user = User();
+
+        var result = await StatusPatchAsync(user, AssociationStatusCodes.Suggested);
+
+        Status(result).Should().Be(StatusCodes.Status200OK, Body(result));
+        StatusHeld().Should().Be(AssociationStatusCodes.Suggested);
+        MarkerHeld().Should().Be(unreadable);
+        _world.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheRetryOfAMarkedC_ThatIsNoLongerConfirmed_IsParked_ItsMarkerStays_AndNothingMoves()
+    {
+        var marker = MarkerLeavingTheEmlPending();
         _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)),
             ("sprk_associationstatus", new OptionSetValue(AssociationStatusCodes.Suggested)),
-            (Marker, (object)MarkerLeavingTheEmlPending()));
+            (Marker, (object)marker));
         _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
 
         var outcome = await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
 
-        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
-        MarkerHeld().Should().BeNull();
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Parked);
+        MarkerHeld().Should().Be(marker);
+        _world.MarkerWrites.Should().BeEmpty();
         _world.DocumentWrites.Should().BeEmpty();
         Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
     }
 
     [Fact]
-    public async Task TheRetryOfAMarkedC_ThatIsNoLongerAnEmail_ClearsTheMarker_AndMovesNothing()
+    public async Task TheRetryOfAMarkedC_ThatIsNoLongerAnEmail_IsParked_ItsMarkerStays_AndNothingMoves()
     {
+        var marker = MarkerLeavingTheEmlPending();
         _world.EmailCommunication(("sprk_regardingmatter", MatterRef(NewMatter)),
             ("sprk_communicationtype", new OptionSetValue(100000001)),
-            (Marker, (object)MarkerLeavingTheEmlPending()));
+            (Marker, (object)marker));
         _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
 
         var outcome = await _world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
 
-        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
-        MarkerHeld().Should().BeNull();
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Parked);
+        MarkerHeld().Should().Be(marker);
+        _world.MarkerWrites.Should().BeEmpty();
         _world.DocumentWrites.Should().BeEmpty();
     }
 

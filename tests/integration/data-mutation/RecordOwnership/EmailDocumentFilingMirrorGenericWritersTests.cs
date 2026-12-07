@@ -550,36 +550,41 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
         _world.EmlArchive(("sprk_matter", MatterRef(OldMatter)));
     }
 
-    /// <summary>The status is cleared, and with it the marker (one conditional clear): an unconfirmed C has nothing left to
-    /// mirror, as on the filing PATCH. No document moves.</summary>
-    private void TheStatusAndTheMarkerAreCleared()
+    /// <summary>The status is cleared and the marker is PARKED (fix round 3): kept as it is, never written, as on the filing PATCH.
+    /// No document moves.</summary>
+    private void TheStatusIsClearedAndTheMarkerParked(string marker)
     {
         _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Should().BeNull("the status was cleared");
-        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull("nothing is left for an unconfirmed C to mirror");
-        _world.MarkerWrites.Should().ContainSingle().Which.Value.Should().Be(DBNull.Value, "one conditional clear");
+        _world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(marker, "the marker is kept for a later confirm");
+        _world.MarkerWrites.Should().BeEmpty("a parked marker is not written");
         _world.DocumentWrites.Should().BeEmpty("a status clear moves no document");
         Held(_world.Row(Eml), "sprk_matter").Should().Be(OldMatter);
     }
 
+    private string MarkerNow() => _world.CommunicationRow.GetAttributeValue<string>(Marker);
+
     [Fact]
-    public async Task TheUpdateHandler_AStatusClearOfAMarkedResolvedEmail_RunsTheSession_AndClearsTheMarker()
+    public async Task TheUpdateHandler_AStatusClearOfAMarkedResolvedEmail_IsWritten_AndTheMarkerIsParked()
     {
-        // Item G, end to end (must fire): a playbook output mapping sets sprk_associationstatus to null. Before the fix the plain
-        // write ran no session (the handler passed a set status only), so the marker stayed until the retry job cleared it.
+        // Item G, end to end: a playbook output mapping sets sprk_associationstatus to null. The handler carries the "cleared"
+        // signal, so the session runs as on the filing PATCH (pinned at the signal below). Since fix round 3 that session parks
+        // the marker rather than clearing it, so the outcome is: status written, marker kept, nothing moved.
         AMarkedResolvedEmail();
+        var marker = MarkerNow();
 
         await Handler().UpdateAsync("sprk_communication", CommunicationId, new() { ["sprk_associationstatus"] = null },
             ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
 
         _writes.Should().ContainSingle(w => w.Table == "sprk_communication", "one write of C");
-        TheStatusAndTheMarkerAreCleared();
+        TheStatusIsClearedAndTheMarkerParked(marker);
     }
 
     [Fact]
-    public async Task TheUpdateRecordNode_AStatusClearOfAMarkedResolvedEmail_RunsTheSession_AndClearsTheMarker()
+    public async Task TheUpdateRecordNode_AStatusClearOfAMarkedResolvedEmail_IsWritten_AndTheMarkerIsParked()
     {
-        // Item G (must fire): the Update Record node carries the same signal.
+        // Item G: the Update Record node carries the same signal; the session parks the marker (fix round 3).
         AMarkedResolvedEmail();
+        var marker = MarkerNow();
 
         await UpdateRecordCore().UpdateAsync(
             new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
@@ -588,7 +593,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
             CancellationToken.None);
 
         _writes.Should().ContainSingle(w => w.Table == "sprk_communication");
-        TheStatusAndTheMarkerAreCleared();
+        TheStatusIsClearedAndTheMarkerParked(marker);
     }
 
     [Theory]

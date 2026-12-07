@@ -235,6 +235,10 @@ public sealed class EmailDocumentFilingMirror
         return EmailDocumentFilingMap.TargetsFor(communication, RegardingFieldMap.All);
     }
 
+    /// <summary>Task 158 fix round 3: whether a marked <paramref name="communication"/> is parked — not an email, or not confirmed
+    /// (any status but Resolved): it has nothing to mirror, and its marker is kept as it is for a later confirm.</summary>
+    internal static bool IsParked(Entity communication) => !IsEmail(communication) || !IsConfirmed(communication);
+
     /// <summary>Task 158 ruling 1: whether C's filing is confirmed — its <c>sprk_associationstatus</c> is Resolved, and nothing else.</summary>
     internal static bool IsConfirmed(Entity communication) =>
         communication.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value == AssociationStatusCodes.Resolved;
@@ -456,6 +460,10 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>The marker is invalid, overflow or unreadable: nothing moved, the marker stays and an Error naming C was logged
         /// (<see cref="Session"/> rule E).</summary>
         InvalidMarker,
+
+        /// <summary>Task 158 fix round 3: C is not a confirmed (Resolved) email now, so it has nothing to mirror. Nothing was run
+        /// and nothing written; the marker is parked for the confirm that brings C back.</summary>
+        Parked,
     }
 
     /// <summary>
@@ -479,6 +487,11 @@ public sealed class EmailDocumentFilingMirror
         var held = EmailDocumentFilingPendingMarker.Parse(current.GetAttributeValue<string>(PendingMarkerColumn));
         if (held.State == EmailDocumentFilingPendingMarker.MarkerState.Absent)
             return MarkerRetryOutcome.Aligned;
+
+        // Task 158 fix round 3: a marked C that is not a confirmed email now is parked: no session, no write of C or its marker
+        // (the confirm that brings C back reads the marker's prior and moves what it names).
+        if (IsParked(current))
+            return MarkerRetryOutcome.Parked;
 
         var session = Begin(new RecordReparent
         {
@@ -1154,11 +1167,12 @@ public sealed class EmailDocumentFilingMirror
                 .ConfigureAwait(false);
             if (!IsEmail(communication) || TargetsOf(communication) is not { } targets)
             {
-                // Nothing to mirror (no longer an email, or unconfirmed now): no document moves, and nothing is left for C to
-                // mirror, so the alignment is finished and its marker is cleared — conditionally, at the row version the pass
-                // read with it (SettleMarkerAsync), like every other clear. Task 158 fix round 1: leaving it made a status-only
-                // Undo of a marked, Resolved C answer refile_unfinished and kept the retry job re-reading C on every run.
-                pass.LeaveMarker = false;
+                // Nothing to mirror now (no longer an email, or unconfirmed): no document moves, and the change is finished for its
+                // writer. Task 158 fix round 3: the marker is PARKED, never written. Its prior is the repair a later confirm needs
+                // (a document left on C's old record follows only while the marker names that record), and a marker another writer
+                // wrote that this mirror cannot read is not this pass's to clear. The retry job skips a parked row (no write).
+                pass.LeaveMarker = true;
+                pass.Parked = true;
                 pass.Pending = [];
                 return true;
             }
@@ -1427,6 +1441,10 @@ public sealed class EmailDocumentFilingMirror
     /// </summary>
     private async Task<bool> SettleMarkerAsync(Guid communicationId, PassState pass, bool aligned)
     {
+        // Task 158 fix round 3: C has nothing to mirror now (unconfirmed, or no email): finished for the writer, marker untouched.
+        if (pass.Parked)
+            return true;
+
         if (!pass.MarkerRead)
         {
             if (!aligned)
@@ -1681,6 +1699,10 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>The marker is neither written nor cleared by this pass (an app-only pass over an overflow or invalid marker,
         /// a person pass over an invalid one, or nothing to mirror).</summary>
         internal bool LeaveMarker { get; set; }
+
+        /// <summary>Task 158 fix round 3: C has nothing to mirror now (unconfirmed, or no email). The alignment is finished for its
+        /// writer and the marker, whatever it holds, is parked: not written, kept for a later confirm.</summary>
+        internal bool Parked { get; set; }
 
         internal HashSet<Guid> FiledOnTheirOwn { get; } = new();
 
