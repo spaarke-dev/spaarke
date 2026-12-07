@@ -92,16 +92,20 @@ class CheckPlanTests(unittest.TestCase):
         self.assertEqual((checked, [(x["edit"], x["topic"]) for x in v]), (1, [(0, "nda.term")]))
 
     def test_verbatim_use_passes_for_an_insertion_and_a_whole_paragraph_replacement(self):
-        checked, v = self.check(edit("nda.term", after="Term.", insert=f"9. Term. {TERM_ML} Nothing else."),
+        checked, v = self.check(edit("nda.term", after="Term.", insert=f"9. {TERM_ML}"),
                                 edit("nda.remedies", find="*", replace="Each party may seek injunctive relief."))
         self.assertEqual((checked, v), (2, []))
+        # must-fire (re-check item 2): a heading and a sentence of new wording around the model language
+        checked, v = self.check(edit("nda.term", after="Term.", insert=f"9. Term. {TERM_ML} Nothing else."))
+        self.assertEqual((checked, [x["topic"] for x in v]), (1, ["nda.term"]))
 
     def test_case_whitespace_quotes_and_the_model_languages_edge_punctuation_are_ignored_but_wording_is_not(self):
         quoted = pp.parse(playbook(term='"The Party\'s duty under this Agreement survives its termination."'),
                           CAT)["topics"]
         for text, ok in (("The Party’s duty under this\nAgreement survives its termination.", True),
-                         ("In addition, the party's duty under this Agreement survives its termination.", True),
-                         ("The Party's duty under this Agreement survives its termination, and more follows here.", True),
+                         # words around the model language are new wording (re-check item 2)
+                         ("In addition, the party's duty under this Agreement survives its termination.", False),
+                         ("The Party's duty under this Agreement survives its termination, and more follows here.", False),
                          ("The Party's duties under this Agreement survive its termination.", False)):
             _, v = pp.check_plan({"edits": [edit("nda.term", after="x", insert=text)]}, quoted)
             self.assertEqual(v == [], ok, text)
@@ -450,11 +454,9 @@ class PartialModelLanguageTests(unittest.TestCase):
                                                "replace": "The state and federal courts located in Travis County, "
                                                           "Texas have exclusive jurisdiction."}]}, model)
         self.assertEqual(rep["violations"], [])
-        self.assertEqual([r for r in self.reasons(rep) if "swapped" in r],
-                         ["jurisdiction swapped: New Castle County -> Travis County; confirm the playbook's If missing "
-                          "line directs the home-state change",
-                          "jurisdiction swapped: Delaware -> Texas; confirm the playbook's If missing line directs the "
-                          "home-state change"])
+        self.assertEqual(self.reasons(rep),
+                         ["jurisdiction swapped: Delaware -> Texas (county 'Travis County' not verified); confirm the "
+                          "playbook's If missing line directs the home-state change"])
 
     def test_must_not_fire_the_venue_kept_and_the_state_changed(self):
         first, second = pp.split_sentences(self.ml["nda.governing-law-venue"])
@@ -486,6 +488,150 @@ class PartialModelLanguageTests(unittest.TestCase):
         rep = self.check("nda.representatives", sentence)
         self.assertEqual(rep["violations"], [])
         self.assertEqual(sorted(self.reasons(rep)), sorted([pp.PARTIAL_WARNING, pp.ROLE_WARNING]))
+
+    # Re-check of the F2 fix: every whole clause is judged sentence by sentence, parametrised over the v1.3 topics
+    # that have model language. Each case is one clause for one topic.
+
+    COUNTY_ML = "The state and federal courts located in New Castle County, Delaware have exclusive jurisdiction."
+    COUNTY_TOPIC = "nda.governing-law-venue"
+
+    def insert(self, topic, text):
+        return pp.check_plan_report({"edits": [{"para": "x", "after": "x", "insert": text, "topic": topic}]},
+                                    self.topics)
+
+    def cases(self, make, min_sentences=1):
+        """[(topic, clause)] for each v1.3 topic with model language whose sentences make() turns into a clause
+        (make returns None to skip the topic); at least one topic must give a case."""
+        out = []
+        for topic, ml in sorted(self.ml.items()):
+            sentences = pp.split_sentences(ml)
+            if len(sentences) < min_sentences:
+                continue
+            text = make(ml, sentences)
+            if text is not None:
+                out.append((topic, text))
+        self.assertTrue(out, "no v1.3 topic gives a case")
+        return out
+
+    def assert_fires(self, cases, how="replace"):
+        for topic, text in cases:
+            with self.subTest(topic=topic, clause=text[:80]):
+                rep = self.check(topic, text) if how == "replace" else self.insert(topic, text)
+                self.assertEqual(rep["checked"], 1)
+                self.assertEqual([v["topic"] for v in rep["violations"]], [topic])
+
+    def assert_passes(self, cases, warnings=()):
+        for topic, text in cases:
+            with self.subTest(topic=topic, clause=text[:80]):
+                rep = self.check(topic, text)
+                self.assertEqual((rep["checked"], rep["violations"]), (1, []))
+                self.assertEqual(self.reasons(rep), list(warnings))
+
+    def test_must_not_fire_the_whole_model_language_of_every_topic(self):
+        self.assert_passes(self.cases(lambda ml, s: ml))
+
+    def test_must_fire_a_negation_added_or_removed(self):
+        added = self.cases(lambda ml, s: re.sub(r"\b(shall|may|will|must|is|are)\b", r"\1 not", ml, count=1)
+                           if re.search(r"\b(shall|may|will|must|is|are)\b", ml) else None)
+        removed = self.cases(lambda ml, s: re.sub(r"\b(not|no|never)\s+", "", ml, count=1)
+                             if re.search(r"\b(not|no|never)\s+", ml) else None)
+        self.assert_fires(added + removed)
+
+    def test_must_fire_a_number_changed(self):
+        self.assert_fires(self.cases(lambda ml, s: re.sub(r"\d+", lambda m: str(int(m.group()) + 1), ml, count=1)
+                                     if re.search(r"\d", ml) else None))
+
+    def test_must_fire_the_roles_swapped_in_a_partial_insert(self):
+        def swap(ml, sentences):
+            s = next((x for x in sentences if "Receiving Party" in x or "Disclosing Party" in x), None)
+            if s is None:
+                return None
+            return (s.replace("Receiving Party", "\0").replace("Disclosing Party", "Receiving Party")
+                    .replace("\0", "Disclosing Party"))
+        self.assert_fires(self.cases(swap), how="insert")
+
+    def test_must_fire_a_truncation_mid_sentence(self):
+        def cut(ml, sentences):
+            words = sentences[-1].split()
+            return " ".join(sentences[:-1] + [" ".join(words[:-3]).rstrip(",;:") + "."])
+        self.assert_fires(self.cases(cut))
+        # the clause starting mid-sentence (its first two words dropped; "The" alone is a role-name spelling)
+        self.assert_fires(self.cases(lambda ml, s: ml.split(None, 2)[2][0].upper() + ml.split(None, 2)[2][1:]))
+
+    def test_must_fire_the_partial_warning_for_a_strict_prefix_or_suffix(self):
+        self.assert_passes(self.cases(lambda ml, s: " ".join(s[:-1]), min_sentences=2), [pp.PARTIAL_WARNING])
+        self.assert_passes(self.cases(lambda ml, s: " ".join(s[1:]), min_sentences=2), [pp.PARTIAL_WARNING])
+
+    def test_must_fire_sentences_out_of_order(self):
+        self.assert_fires(self.cases(lambda ml, s: " ".join([s[1], s[0]] + s[2:]), min_sentences=2))
+        self.assert_fires(self.cases(lambda ml, s: " ".join(s[1:] + [s[0]]), min_sentences=2))
+
+    def test_must_fire_a_sentence_said_twice(self):
+        self.assert_fires(self.cases(lambda ml, s: " ".join([s[0]] + s)))  # s1 s1 s2 ... (s1 s1 for one sentence)
+        self.assert_fires(self.cases(lambda ml, s: " ".join(s + [s[-1]])))
+
+    def test_must_fire_wording_added_around_the_whole_model_language(self):
+        def end_changed(ml, sentences):  # its final period replaced by " and the like."
+            return re.sub(r"[.!?]['\"”’)]*\s*$", "", ml.rstrip()) + " and the like."
+        self.assert_fires(self.cases(end_changed))
+        self.assert_fires(self.cases(lambda ml, s: "The parties agree as follows. " + ml))
+        self.assert_fires(self.cases(lambda ml, s: ml + " This applies to each party's affiliates as well."))
+        self.assert_fires(self.cases(lambda ml, s: "In addition, " + ml[0].lower() + ml[1:]))
+        self.assert_fires(self.cases(lambda ml, s: "Assignment. " + ml))  # a heading is not model language
+
+    def test_must_fire_a_literal_placeholder(self):
+        law = self.ml[self.COUNTY_TOPIC]
+        self.assert_fires([(self.COUNTY_TOPIC, law.replace("Delaware", p)) for p in ("<state>", "<State>", "<STATE>")]
+                          + [(self.COUNTY_TOPIC, pp.split_sentences(law)[0].replace("Delaware", "<state>"))])
+        self.assert_fires(self.cases(lambda ml, s: ml.replace("The Receiving Party", "<receiving-party>", 1)
+                                     if "The Receiving Party" in ml else None))
+        model = [{"id": self.COUNTY_TOPIC, "model_language": self.COUNTY_ML}]
+        rep = pp.check_plan_report({"edits": [{"para": "x", "find": "*", "topic": self.COUNTY_TOPIC,
+                                               "replace": self.COUNTY_ML.replace("New Castle County", "<county>")}]},
+                                   model)
+        self.assertEqual(len(rep["violations"]), 1)
+
+    def county(self, replace, ml=None):
+        model = [{"id": self.COUNTY_TOPIC, "model_language": ml or self.COUNTY_ML}]
+        return pp.check_plan_report({"edits": [{"para": "x", "find": "*", "topic": self.COUNTY_TOPIC,
+                                                "replace": replace}]}, model)
+
+    def test_must_fire_the_county_warning_names_the_state_and_the_unverified_county(self):
+        for county, state in (("Washington County", "Texas"), ("Evil Tax County", "Texas")):
+            with self.subTest(county=county):
+                rep = self.county(self.COUNTY_ML.replace("New Castle County, Delaware", f"{county}, {state}"))
+                self.assertEqual(rep["violations"], [])
+                self.assertEqual(self.reasons(rep), [f"jurisdiction swapped: Delaware -> {state} (county '{county}' "
+                                                     "not verified); confirm the playbook's If missing line directs "
+                                                     "the home-state change"])
+
+    def test_must_fire_a_jurisdiction_change_with_no_state_swapped(self):
+        rep = self.county(self.COUNTY_ML.replace("New Castle County", "Kent County"))  # Delaware kept
+        self.assertEqual(len(rep["violations"]), 1)
+        self.assertEqual(rep["warnings"], [])
+
+    def test_must_not_fire_st_louis_county_or_a_parish_or_borough(self):
+        for place, state in (("St. Louis County", "Missouri"), ("Orleans Parish", "Louisiana"),
+                             ("Matanuska-Susitna Borough", "Alaska")):
+            with self.subTest(place=place):
+                rep = self.county(self.COUNTY_ML.replace("New Castle County, Delaware", f"{place}, {state}"))
+                self.assertEqual(rep["violations"], [])
+                self.assertEqual(self.reasons(rep), [f"jurisdiction swapped: Delaware -> {state} (county '{place}' "
+                                                     "not verified); confirm the playbook's If missing line directs "
+                                                     "the home-state change"])
+        st_louis = ("The state and federal courts located in St. Louis County, Missouri have exclusive jurisdiction. "
+                    "Each party consents to that jurisdiction.")
+        self.assertEqual(len(pp.split_sentences(st_louis)), 2)
+        rep = self.county(st_louis, ml=st_louis)
+        self.assertEqual((rep["violations"], rep["warnings"]), ([], []))
+
+    def test_must_not_fire_a_leading_enumeration(self):
+        for mark in ("1. ", "5. ", "Section 5. ", "(a) "):
+            with self.subTest(mark=mark):
+                self.assert_passes(self.cases(lambda ml, s: mark + ml))
+                self.assert_passes(self.cases(lambda ml, s: mark + s[0], min_sentences=2), [pp.PARTIAL_WARNING])
+        self.assertEqual(pp.split_sentences("1. Neither party may assign it. Section 5. The rest follows."),
+                         ["1. Neither party may assign it.", "Section 5. The rest follows."])
 
 
 class CheckPlanCliTests(unittest.TestCase):

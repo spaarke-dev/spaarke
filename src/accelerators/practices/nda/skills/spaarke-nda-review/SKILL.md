@@ -94,7 +94,8 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
   `topic` id on every edit;
 - **approved wording:** when the playbook gives model language for a topic and you insert or replace a
   whole clause or sentence for it, insert the model language word for word (never a paraphrase), or
-  only the part the topic's "If missing" line names (for example its first sentence). Change only the
+  only the part the topic's "If missing" line names (for example its first sentence), in its own order
+  and with no other words in that text (no heading, nothing before or after it). Change only the
   party role names, to the agreement's own defined terms (the playbook's "Receiving Party" becomes "the
   Recipient" when the agreement says so), and the jurisdiction when the "If missing" line directs it (a
   party's home state in place of the model's state). Do not re-insert wording that is already in the
@@ -111,9 +112,10 @@ Check first: `python scripts/ooxml_redline.py edit-plan.json <original.docx> out
 Exit 3 names the edit that does not fit; fix the plan and repeat. Then check the wording:
 `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile> --check-plan edit-plan.json`
 (the playbook or baseline of step 2; leave out `--profile` when there is no attorney profile; skip it for a
-`.docx` playbook, which is not parsed; exit 4 lists each edit whose clause leaves out the model language:
-put it in word for word and repeat). `warnings` (other party role names, a partial model language, a
-jurisdiction swap: confirm each is what the "If missing" line directs) and `unchecked` (a whole clause
+`.docx` playbook, which is not parsed; exit 4 lists each edit whose clause is not the model language:
+write only its sentences, word for word and in order, and repeat). `warnings` (other party role names,
+a partial model language, a jurisdiction swap: confirm each is what the "If missing" line directs, and
+that a county named beside a new state is right) and `unchecked` (a whole clause
 with no topic or an unknown one: add the right topic) do not stop the build but must be looked at;
 `skipped` lists clauses on a topic with a house position. Then check the review and the
 plan agree: `python scripts/review_visuals.py review.json edit-plan.json --topics references/topics.json`
