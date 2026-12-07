@@ -605,3 +605,13 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Cause** | `RecordFamilyReader.ExpandAsync` awaits one query per (listed edge, parent-id chunk) in turn; `PrimaryOfAsync` per child adds more. |
 | **Need** | Run one level's edge queries concurrently (bounded), keeping `Sequence` order deterministic, the `Wanted` budget and read-as-caller unchanged. Target: a 56-member family under 3 s. |
 | **Status** | Fix in PR #3869 (branch `fix/3862-family-read-concurrency`, cbd4a81dd6): per-level first pages fetched concurrently (at most 8 per read), consumed in order. Reaches dev with the next uac-r2 candidate after merge. |
+
+## DI-062 — Office save files an email's documents only to the pane's record
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, filed by word-add-in-r1 against this project's Office save create path (task 030b named exception). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3879 |
+| **Class** | Known limit, user-visible. The Office save writes an email's new `.eml` and attachment documents under the add-in pane's target record only. The email's other filings (its `sprk_related{type}` records) are not copied to the documents, so their filing differs from the email's (owner rules 2026-11-27, 2026-12-04 Q2, 2026-12-05 option A). |
+| **Need** | Reuse the create-time helper that word-add-in-r1 task 158 adds for the inbound, send and archive paths (one computation shared with the mirror and backfill, one write on the create, owner through `RecordOwnershipResolver`, the shared stamp path). |
+| **Status** | Open. Waits on task 158's merge; word-add-in-r1 sends the helper name and merge SHA. |
