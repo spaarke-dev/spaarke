@@ -826,6 +826,27 @@ public sealed class EmailDocumentFilingCreatePathTests
         stored.Prior.Select(r => r.Id).Should().Contain(OldMatter);
     }
 
+    [Fact]
+    public async Task Item3_AReFileThatCannotReadItsDocuments_OverAMarkerThisMirrorCannotRead_NeverOverwritesIt()
+    {
+        // Round 5d item 3 (uac-r2 gate K-2): C carries a marker another writer wrote that this mirror cannot read; a re-file that
+        // moved C faults on its K1 read. It must not write the overflow marker over the unreadable one.
+        var world = World();
+        const string unreadable = "{ this is no marker this mirror can read";
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?> { [Marker] = unreadable });
+        StoredMarker(world).State.Should().Be(EmailDocumentFilingPendingMarker.MarkerState.Invalid);
+        FaultAlignmentRead(world, nth: 1); // the re-file's K1 read of C after its write
+
+        var answer = await world.RefileAsync(MoveTo(NewMatter, world.Caller(ReadAndAppendTo)));
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        Held(world.CommunicationRow, "sprk_regardingmatter").Should().Be(NewMatter, "C itself was re-filed");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().Be(unreadable, "byte for byte: never overwritten");
+        world.MarkerWrites.Should().BeEmpty();
+        world.MirrorLog.Entries.Should().Contain(e => e.Level == LogLevel.Critical && e.Message.Contains(CommunicationId.ToString())
+            && e.Message.Contains("cannot read"));
+    }
+
     // ── round 5 item 9 (uac-r2): an entry never widens the retry beyond its own document ─────────────────────────────────────
 
     /// <summary>An older follower of C in the legacy shape: filed to exactly C's records, the project in its DIRECT column (the

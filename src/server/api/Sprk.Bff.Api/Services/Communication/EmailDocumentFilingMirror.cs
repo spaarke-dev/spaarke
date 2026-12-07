@@ -1604,7 +1604,8 @@ public sealed partial class EmailDocumentFilingMirror
     /// naming the pending ids; gate K-2). When C's filing (as a record set) is no longer the one this pass targeted, another
     /// re-file of C landed and decided its documents itself: this pass's pending ids are NOT merged (a Warning naming them;
     /// gate K-1), and the re-file is answered unfinished. Task 158 round 5 (item 4): with the pending documents unknown, a valid
-    /// marker C holds is left as it is when the pass adds no record to it (<see cref="AddsNoRecord"/>).
+    /// marker C holds is left as it is when the pass adds no record to it (<see cref="AddsNoRecord"/>); round 5d (item 3): a marker
+    /// it cannot read is never written over then (CRITICAL, ids only).
     /// Always <see langword="false"/>: something is pending.
     /// </summary>
     private Task<bool> SetMarkerAsync(Guid communicationId, PassState pass) =>
@@ -1641,6 +1642,17 @@ public sealed partial class EmailDocumentFilingMirror
             // overflow marker it wrote before would drop the marker's "unfiled at create" entries and pending list for nothing.
             // A pass that moved C (its prior names a record the marker does not) still writes the overflow marker, so that
             // record is not lost (its entries are void then: C's binding changed).
+            // Task 158 round 5d (item 3; uac-r2 gate K-2): with the pending documents unknown, a marker C holds that this mirror
+            // cannot read is never overwritten — not even by the overflow marker (a pass that faulted on its K1 read never reached
+            // the Invalid check that sets LeaveMarker).
+            if (pending is null && stored.State == EmailDocumentFilingPendingMarker.MarkerState.Invalid)
+            {
+                logger.LogCritical(
+                    "Email-document mirror: the email documents of communication {CommunicationId} could not all be listed, and it "
+                    + "carries a retry marker this mirror cannot read; the marker is not overwritten.", communicationId);
+                return false;
+            }
+
             if (pending is null && stored.State == EmailDocumentFilingPendingMarker.MarkerState.Valid
                 && AddsNoRecord(ownPrior, stored, pass.FilingOfThisWrite))
             {
