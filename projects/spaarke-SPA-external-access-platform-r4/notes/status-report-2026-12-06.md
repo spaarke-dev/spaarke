@@ -98,6 +98,9 @@ Each code step follows the standing rules: must-fire and must-not-fire tests, an
   - Rejected: (b), a shared-grid option. No consumer outside R4 needs it yet.
   - Possible later improvement: the events route sends the status and priority labels (FormattedValue), so the labels follow Dataverse. That is a uac-r2-reviewed BFF change, not started.
 - The record Invoices list is moved and in review (branch `work/spa-r4-d25-shared-grid-lists`).
+- **D-25: the record Events grid shows fewer default columns.** The Events section sits in the record's right column (about 385 px at 1440×900, 359 px at 1280×720), and the eight columns need about 870 px. By default it shows Event, Status, Due and the Delete action, so nothing needs sideways scrolling. Type, Priority, Assigned to, Description and Added are hidden by default, and stay available where the grid lets a user show them again.
+  - Rejected: Events at full width below the two columns (my recommendation), and keeping Events on its old stacked list.
+- **D-58 PR #3854:** uac-r2 gate passed with no findings (2026-12-06).
 
 ## 7. Work started on 2026-12-06
 
