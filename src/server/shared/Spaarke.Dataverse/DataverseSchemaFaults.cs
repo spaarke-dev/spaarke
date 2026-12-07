@@ -14,9 +14,10 @@ public static class DataverseSchemaFaults
     /// (<see cref="Microsoft.Xrm.Sdk.OrganizationServiceFault.ErrorCode"/>): the table has no such attribute. Locale-independent.</summary>
     public const int AttributeDoesNotExistErrorCode = unchecked((int)0x80041103);
 
-    /// <summary>The attribute Dataverse's English fault names: <c>... with Name = 'x'</c> or <c>Could not find a property named 'x'</c>.</summary>
+    /// <summary>The attribute Dataverse's English fault names: <c>... with Name = 'x'</c>, <c>Could not find a property named 'x'</c>
+    /// or <c>An undeclared property 'x'</c>.</summary>
     private static readonly Regex NamedAttribute = new(
-        @"(?:with Name = |property named )'(?<name>[^']+)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"(?:with Name = |property named |undeclared property )'(?<name>[^']+)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse saying <paramref name="column"/> does not exist on the table.

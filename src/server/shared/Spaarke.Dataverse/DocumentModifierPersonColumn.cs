@@ -14,8 +14,9 @@ namespace Spaarke.Dataverse;
 /// <para><b>Not field-secured.</b> Unlike the creator column, this one is informational: it is not part of the access
 /// model (nothing reads it to decide who may see or move a row), so a forged value grants nothing and the column carries no
 /// field-level security (<c>scripts/Set-DocumentModifiedByPersonSchema.ps1</c>).</para>
-/// <para><b>Who stamps it, and who does not.</b> Only a caller that writes a change a person made — the document PUT route, an
-/// Office version save, check-in — through <c>UpdateDocumentRequest.ModifiedByPersonId</c> (SDK) or
+/// <para><b>Who stamps it, and who does not.</b> Only a caller that writes a change a person made — a document create on a
+/// person's behalf, the document PUT route, a file attach (<c>POST /documents/{id}/file</c>), a Compose save, an Office save or
+/// version save, check-in — through <c>UpdateDocumentRequest.ModifiedByPersonId</c> / <see cref="StampIfKnown"/> (SDK) or
 /// <see cref="BindIfKnown"/> (Web API). System writes (indexing stamps, AI profile and analysis writes, upload finalization,
 /// relocation) never do, so the column keeps the last PERSON's stamp. One spelling: the BFF's reader and writers take the
 /// names from here so they cannot drift.</para>

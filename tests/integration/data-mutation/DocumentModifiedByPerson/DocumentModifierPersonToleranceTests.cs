@@ -125,6 +125,15 @@ public sealed class DocumentModifierPersonAvailabilityTests
         DataverseSchemaFaults.IsMissingColumnFault(new InvalidOperationException(text), DocumentModifierPersonColumn.LogicalName)
             .Should().BeTrue();
     }
+
+    [Fact]
+    public void AnUndeclaredBindForALongerName_IsNotAFaultForAColumnWhoseNameItMerelyContains()
+    {
+        var text = "An undeclared property 'sprk_matterlink' which only has property annotations in the payload but no property value was found in the payload.";
+
+        DataverseSchemaFaults.IsMissingColumnFault(new InvalidOperationException(text), "sprk_matter").Should().BeFalse();
+        DataverseSchemaFaults.IsMissingColumnFault(new InvalidOperationException(text), "sprk_matterlink").Should().BeTrue();
+    }
 }
 
 /// <summary>
@@ -719,6 +728,26 @@ public sealed class ComposeSaveModifierPersonTests
 
         result.MetadataRefreshFailed.Should().BeTrue();
         _updates.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AModifierOnlyWriteThatFails_DoesNotReportStaleMetadata_BecauseNoSizeOrPathWasDue()
+    {
+        CaptureUpdates(_ => new InvalidOperationException("Failed to update sprk_document record: the record is locked."));
+        var promoter = Promoter(
+            Resolver(CallerSystemUserResolution.Resolved(SavingPerson.ToString("D"))), new DocumentModifierPersonAvailability(new FakeTimeProvider()));
+        var request = new PromoteComposeDocumentRequest
+        {
+            DocumentSpeId = "spe-item-3677",
+            SessionId = string.Empty,
+            TenantId = "tenant-3677",
+            DisplayName = "Draft",
+        };
+
+        var result = await promoter.PromoteIfEphemeralAsync(request, Saver(), CancellationToken.None);
+
+        result.MetadataRefreshFailed.Should().BeFalse("only the informational modifier was written; no file metadata went stale");
+        _updates.Should().ContainSingle().Which.Keys.Should().Equal(Column);
     }
 
     [Fact]

@@ -159,6 +159,9 @@ internal sealed class ComposeCreateOnSavePromoter
                 ? null
                 : await DocumentModifierPerson.ResolveAsync(_callerResolver, httpContext.User, _logger, cancellationToken)
                     .ConfigureAwait(false);
+            // Whether this save asked for a size or path refresh. Only that refresh failing makes the metadata stale; the
+            // modifier on its own is informational, so a failed modifier-only write is logged and is not a save warning.
+            var refreshesFileMetadata = refreshFields.Count > 0;
             if (modifierPerson is not null)
             {
                 refreshFields[DocumentModifierPersonColumn.LogicalName] =
@@ -187,6 +190,15 @@ internal sealed class ComposeCreateOnSavePromoter
                         },
                         _logger,
                         usesColumn: modifierPerson is not null).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!refreshesFileMetadata)
+                {
+                    // Modifier-only write (no size or path to refresh): never fails the save, and is not a
+                    // `document-metadata-stale` warning, because no file metadata was due to change.
+                    _logger.LogWarning(ex,
+                        "Compose promote: recording the modifier failed for sprk_document {DocumentRecordId} " +
+                        "(driveItem={DocumentSpeId}). The save and the file metadata are unaffected.",
+                        existingId, request.DocumentSpeId);
                 }
                 catch (Exception ex)
                 {
