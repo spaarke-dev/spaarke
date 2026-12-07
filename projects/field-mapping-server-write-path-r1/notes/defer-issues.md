@@ -593,3 +593,15 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **Class** | Known limit, user-visible. The server returns each per-child skip (`fieldResults[].recordId`, code `field_mapping.email_document_link_not_mapped`) and names the column in `warnings`; the panel reads neither. |
 | **Need** | The panel renders the skips from structured fields with its own fixed text (as `oneTimeRuleColumns`, #2181); optionally an additive structured list on the response. |
 | **Status** | Fixed: #3799 (merged 2026-12-06, 6f3aa9d1c7); issue closed. |
+
+## DI-061 — Family view read takes 10–25 s (child tables queried one at a time)
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-07, Track A 076(c) live check on dev (build 4ade5f9186). |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3862 |
+| **Class** | Fix-now class (user-visible), not fixed in Track A: Track A runs live checks only, and a BFF change needs a deploy through uac-r2. |
+| **Evidence** | PAT-942404 (56 members) 9.7–13.3 s per call; LITG-153116 (500, truncated) 11.5–25.8 s. Each request makes 122–145 Dataverse calls whose summed time equals the request time. November p95 was 8 s. No 5xx in 45 days. |
+| **Cause** | `RecordFamilyReader.ExpandAsync` awaits one query per (listed edge, parent-id chunk) in turn; `PrimaryOfAsync` per child adds more. |
+| **Need** | Run one level's edge queries concurrently (bounded), keeping `Sequence` order deterministic, the `Wanted` budget and read-as-caller unchanged. Target: a 56-member family under 3 s. |
+| **Status** | Open. Candidate for 090 or the next release; owner to choose. |
