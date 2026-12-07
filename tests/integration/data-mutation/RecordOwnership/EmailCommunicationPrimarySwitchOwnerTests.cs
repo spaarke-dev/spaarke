@@ -8,7 +8,8 @@
 //     re-file that keeps the primary, and a secure parent, keep today's answer. Defect a (uac-r2 2026-12-07): a PLAIN writer's
 //     change of the pair (EmailDocumentFilingMirror.AroundPlainWriteAsync, which every plain writer runs) re-decides the owner
 //     through the one owner path, RecordOwnershipResolver.ReparentAsync; a pair move that keeps the first parent leaves it.
-//     Defect b: a re-file whose owner write fails puts the pair back with the lookups.
+//     Defect b: a re-file whose owner write fails puts the pair back with the lookups. K7 (uac-r2 ruling, fix round 2): the
+//     rule is one rule for every sprk_communication type (chat, ACS message, SMS, notification), not email only.
 //
 // The REAL filing route, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse and the caller's rights
 // are the only doubles, ADR-038 §4).
@@ -67,7 +68,7 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
 
     /// <summary>C (owned in BU1 like its primary, <paramref name="matter"/>), holding <paramref name="holdsTheProject"/> the BU2
     /// project too, and its email documents filed as C's filing gives them.</summary>
-    private void Given(bool holdsTheProject, Guid? matter = null)
+    private void Given(bool holdsTheProject, Guid? matter = null, CommunicationType? type = null)
     {
         var primary = matter ?? OldMatter;
         var columns = new List<(string, object)>
@@ -78,6 +79,8 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         };
         if (holdsTheProject)
             columns.Add(("sprk_regardingproject", ProjectRef(BuTwoProject)));
+        if (type is { } communicationType)
+            columns.Add(("sprk_communicationtype", new OptionSetValue((int)communicationType)));
         _world.EmailCommunication(columns.ToArray());
 
         var filing = holdsTheProject
@@ -229,6 +232,61 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
         OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.SecureNamedTeam,
             "C is still filed under the Secure matter");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // K7 (uac-r2 ruling): the primary-unit owner rule is ONE rule for every sprk_communication type, not email only
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData(CommunicationType.TeamsMessage)]
+    [InlineData(CommunicationType.SMS)]
+    [InlineData(CommunicationType.Notification)]
+    [InlineData(CommunicationType.Message)]
+    public async Task ANonEmailCommunication_WithParentsInTwoUnits_IsOwnedByTheUnitOfItsPair(CommunicationType type)
+    {
+        // Must fire. C (a chat, ACS message, SMS or notification) holds the BU1 matter (its primary) and the BU2 project; the
+        // re-file makes the project its pair, so C is owned by the project's unit, as an email is.
+        Given(holdsTheProject: true, type: type);
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
+
+        var result = await FilingPatchAsync(User(holdsTheProject: true));
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Body(result));
+        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.CustomerChildTeam,
+            $"a {type} is owned by its primary record's unit, the one rule for every communication type");
+    }
+
+    [Theory]
+    [InlineData(CommunicationType.TeamsMessage)]
+    [InlineData(CommunicationType.Message)]
+    public async Task ANonEmailCommunication_PlainPatchOfThePairAlone_IsOwnedByTheUnitOfItsPair(CommunicationType type)
+    {
+        // Must fire. The pair alone, through the plain write: the routed owner path runs for every type, not for email only.
+        Given(holdsTheProject: true, type: type);
+
+        var result = await FilingPatchAsync(User(holdsTheProject: true), MakeTheProjectPrimaryByThePairAlone());
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Body(result));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.CustomerChildTeam,
+            $"a {type}'s pair decides its owner, as an email's does");
+    }
+
+    [Theory]
+    [InlineData(CommunicationType.TeamsMessage)]
+    [InlineData(CommunicationType.Message)]
+    public async Task ANonEmailCommunication_ReFiledKeepingItsPair_StaysInThePairsUnit(CommunicationType type)
+    {
+        // Must not fire. The project is added in BU2 but the pair stays on the BU1 matter: C stays in BU1 (lineage order would
+        // give the same answer here; the must-fire tests above are the ones it would not).
+        Given(holdsTheProject: false, type: type);
+
+        var result = await FilingPatchAsync(User(holdsTheProject: false), AddTheProjectKeepingThePrimary());
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Body(result));
+        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(OldMatter.ToString("D"));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam, "the pair is unchanged");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
