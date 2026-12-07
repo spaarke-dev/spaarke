@@ -33,10 +33,14 @@
         in: `git -C <the script's repo root> rev-parse HEAD`, where the repo root is found from the script's own folder, so the
         current directory does not matter. A copy of the script outside a git checkout is refused, in every mode, before any
         call. It prints that commit (and its own git blob SHA) first.
-      - -Apply sends mode 'apply' and needs a TYPED confirmation: -ConfirmApply "APPLY <commit, first 12 characters>" (the
-        commit printed at the start), or the same text typed at the prompt. The owner's Apply go is for that exact commit.
-        -Apply is refused when the script has local changes against that commit (the commit would not name the script that
-        runs).
+      - -Apply runs ONLY FROM A CLEAN CHECKOUT OF A COMMIT ON origin/master (an Apply never runs from an unmerged branch), and
+        is confirmed with `APPLY <first 12 characters of the commit>` (-ConfirmApply, or typed at the prompt); the owner's
+        Apply go is for that exact commit. Before any call, -Apply is refused when:
+          - the script has local changes against the commit (the commit would not name the script that runs);
+          - the commit is not on origin/master (`git -C <root> fetch origin master --quiet`, then
+            `git -C <root> merge-base --is-ancestor <commit> origin/master`);
+          - origin/master cannot be fetched or the check cannot be made (fail closed).
+        Report mode makes none of these checks and fetches nothing.
       - The BFF's manual run writes only when EmailDocumentFilingAlignment:WritesEnabled is exactly true on the app (absent
         or unparsable = off); otherwise -Apply is answered 409 writes_disabled.
       - Idempotent and resumable: every step is keyed on observed state in the BFF; a re-run changes nothing already done.
@@ -51,7 +55,7 @@
     BFF_API_CLIENT_ID environment variable.
 
 .PARAMETER Apply
-    Write. Needs the typed confirmation (see -ConfirmApply).
+    Write. Runs only from a clean checkout of a commit on origin/master, and needs the typed confirmation (see -ConfirmApply).
 
 .PARAMETER ConfirmApply
     The typed confirmation for -Apply: "APPLY <first 12 characters of the checkout's commit>". Without it the script asks.
@@ -109,6 +113,22 @@ function Get-ScriptRepoRoot {
         throw "Repair-EmailDocumentFiling.ps1 must be run from a git checkout of the deployed commit; no git repository was found at '$PSScriptRoot' (or git is not installed). Nothing was sent."
     }
     return $root
+}
+
+function Assert-CommitOnOriginMaster([string] $Root, [string] $Commit) {
+    # uac-r2 (2026-12-07): an Apply never runs from an unmerged branch. Fail closed: a failed fetch or check refuses.
+    & git -C $Root fetch origin master --quiet 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Apply refused: origin/master could not be fetched (git fetch origin master exited $LASTEXITCODE), so commit $Commit cannot be checked as merged. Nothing was sent."
+    }
+    & git -C $Root merge-base --is-ancestor $Commit origin/master 2>$null | Out-Null
+    $code = $LASTEXITCODE
+    if ($code -eq 1) {
+        throw "Apply refused: commit $Commit is not on origin/master. Apply runs only from a clean checkout of a commit on origin/master. Nothing was sent."
+    }
+    if ($code -ne 0) {
+        throw "Apply refused: whether commit $Commit is on origin/master could not be checked (git merge-base exited $code). Nothing was sent."
+    }
 }
 
 function Get-ScriptIdentity([string] $Root) {
@@ -352,7 +372,8 @@ function New-Summary($M) {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------------
-$identity = Get-ScriptIdentity (Get-ScriptRepoRoot)
+$repoRoot = Get-ScriptRepoRoot
+$identity = Get-ScriptIdentity $repoRoot
 $sha = $identity.BlobSha
 Write-Host "Repair-EmailDocumentFiling.ps1 commit: $($identity.Commit)"
 Write-Host "Repair-EmailDocumentFiling.ps1 git blob SHA: $sha$(if ($identity.Modified) { ' (the script has local changes against that commit)' })"
@@ -362,6 +383,7 @@ if ($Apply) {
     if ($identity.Modified) {
         throw "Apply refused: the script has local changes against commit $($identity.Commit), so that commit does not name it. Run from a clean checkout of the deployed commit. Nothing was sent."
     }
+    Assert-CommitOnOriginMaster $repoRoot $identity.Commit
     $expected = "APPLY $($identity.Commit.Substring(0, 12))"
     $typed = if ($ConfirmApply) { $ConfirmApply } else { Read-Host "Apply WRITES to the documents of existing email communications. Type '$expected' to continue" }
     if ($typed -cne $expected) { throw "Apply was not confirmed (expected exactly '$expected'). Nothing was sent." }

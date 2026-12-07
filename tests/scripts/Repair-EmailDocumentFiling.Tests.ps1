@@ -5,7 +5,9 @@
 # prove, with no live call (az and Invoke-RestMethod are mocked):
 #   1. the default run sends mode 'report'; -Apply sends mode 'apply' and only after the typed confirmation, which names the
 #      commit of the checkout the script sits in (git -C <its repo root> rev-parse HEAD, whatever the current directory); a copy
-#      outside a git checkout is refused, and -Apply from a script with local changes is refused (issue #3877);
+#      outside a git checkout is refused, and -Apply from a script with local changes is refused (issue #3877); -Apply from a
+#      commit not on origin/master, or when origin/master cannot be fetched, is refused (uac-r2 2026-12-07; git's fetch and
+#      merge-base are mocked, never the real remote);
 #   2. no Dataverse URL is ever called, and the script holds no Dataverse Web API address;
 #   3. afterId paging continues with the previous run's resumeAfter until passComplete; a failed listing is an error;
 #   4. the counts-only summary holds no GUID (and no name); the full report carries the ids, the counts and the columns.
@@ -105,10 +107,26 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
         # A copy outside a checkout must find none above it either (the temp folder is under no repository; this makes sure).
         $script:PriorCeiling = $env:GIT_CEILING_DIRECTORIES
         $env:GIT_CEILING_DIRECTORIES = ([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+
+        # git stand-in: 'fetch' and 'merge-base' answer the exit codes a test sets (recorded, never the real remote); every other
+        # call goes to the real git (the throwaway checkouts, rev-parse, hash-object, status).
+        $global:RealGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        function global:git {
+            if ($args -contains 'fetch' -or $args -contains 'merge-base') {
+                $global:RepairGitAsked.Add(($args -join ' '))
+                $global:LASTEXITCODE = if ($args -contains 'fetch') { $global:RepairFetchExit } else { $global:RepairMergeBaseExit }
+                return
+            }
+            & $global:RealGit @args
+        }
     }
 
     BeforeEach {
         Mock Start-Sleep { }
+        # Default: origin/master fetches and holds the commit (a merged checkout).
+        $global:RepairGitAsked = New-Object System.Collections.Generic.List[string]
+        $global:RepairFetchExit = 0
+        $global:RepairMergeBaseExit = 0
         Mock Invoke-RestMethod {
             $global:RepairCalls.Add([pscustomobject]@{ Method = $Method; Uri = [string]$Uri; Body = $Body })
             if ($Method -eq 'Post') {
@@ -125,6 +143,9 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
         Remove-Item function:global:az -ErrorAction SilentlyContinue
         Remove-Variable -Scope Global -Name RepairCalls, RepairQueue, RepairCurrent, RepairRunSeq -ErrorAction SilentlyContinue
         $env:GIT_CEILING_DIRECTORIES = $script:PriorCeiling
+        # (function:global:git does not remove a global function from this scope; the Function: drive path does.)
+        Remove-Item -Path Function:\git -ErrorAction SilentlyContinue
+        Remove-Variable -Scope Global -Name RealGit, RepairGitAsked, RepairFetchExit, RepairMergeBaseExit -ErrorAction SilentlyContinue
         foreach ($dir in $script:CopyDirs) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
@@ -210,6 +231,57 @@ Describe 'Repair-EmailDocumentFiling.ps1' {
             } finally { Pop-Location }
 
             $global:RepairCalls.Count | Should -Be 0
+        }
+
+        It '-Apply from a commit on origin/master proceeds, after fetching origin master and asking about that commit' {
+            $copy = New-ScriptCopy -InACheckout
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy | Out-Null
+
+            @($global:RepairCalls | Where-Object Method -eq 'Post').Count | Should -Be 1
+            @($global:RepairGitAsked | Where-Object { $_ -like '-C *repair-email-repo-* fetch origin master --quiet' }).Count | Should -Be 1
+            @($global:RepairGitAsked | Where-Object { $_ -like "-C *repair-email-repo-* merge-base --is-ancestor $($script:CopyCommit) origin/master" }).Count |
+                Should -Be 1
+        }
+
+        It 'refuses -Apply from a commit not on origin/master, before any call' {
+            $copy = New-ScriptCopy -InACheckout
+            $global:RepairMergeBaseExit = 1
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy } |
+                Should -Throw '*is not on origin/master*'
+
+            $global:RepairCalls.Count | Should -Be 0
+        }
+
+        It 'refuses -Apply when the merge check itself fails (fail closed), before any call' {
+            $copy = New-ScriptCopy -InACheckout
+            $global:RepairMergeBaseExit = 128
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy } |
+                Should -Throw '*could not be checked*'
+
+            $global:RepairCalls.Count | Should -Be 0
+        }
+
+        It 'refuses -Apply when origin/master cannot be fetched (fail closed), before any call; report mode fetches nothing and runs' {
+            $copy = New-ScriptCopy -InACheckout
+            $global:RepairFetchExit = 128
+            Initialize-Bff @(New-Result 'apply' @(New-Communication $script:A) $script:A $true)
+
+            { Invoke-Script @{ Apply = $true; ConfirmApply = "APPLY $($script:CopyCommit.Substring(0, 12))" } $copy } |
+                Should -Throw '*could not be fetched*'
+            $global:RepairCalls.Count | Should -Be 0
+            @($global:RepairGitAsked | Where-Object { $_ -like '*merge-base*' }).Count | Should -Be 0 -Because 'nothing is checked against a stale origin/master'
+
+            $global:RepairGitAsked.Clear()
+            Initialize-Bff @(New-Result 'report' @(New-Communication $script:A) $script:A $true)
+            Invoke-Script @{} $copy | Out-Null
+            @($global:RepairCalls | Where-Object Method -eq 'Post').Count | Should -Be 1
+            $global:RepairGitAsked.Count | Should -Be 0 -Because 'report mode makes no origin check'
         }
 
         It 'refuses -Apply when the script has local changes against the commit, before any call' {
