@@ -40,4 +40,4 @@ merged to master 2026-12-07T02:17Z as `538434d248`; issue #3806 closed by the me
 ## Pending
 
 - Dev BFF deploy rides uac-r2's candidate 65 (requested 2026-12-07).
-- Office add-in deploy to dev: owner decision.
+- Office add-in: already live. `deploy-office-addins.yml` publishes `spaarke-office-addins` on every master push touching the add-in, so the merge deployed it (02:17Z). Until candidate 65 is live on the dev BFF, the template picker shows "Could not load templates."
