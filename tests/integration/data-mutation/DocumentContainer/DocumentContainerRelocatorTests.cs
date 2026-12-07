@@ -617,7 +617,7 @@ public class DocumentContainerRelocatorTests
 
         await Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
             DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
-            rig.Relocator, resolver.Object, NullLogger<Program>.Instance, context, CancellationToken.None);
+            rig.Relocator, NullLogger<Program>.Instance, context, CancellationToken.None, resolver.Object);
 
         var fields = world.Updates.Should().ContainSingle().Subject.Fields;
         if (callerResolves)

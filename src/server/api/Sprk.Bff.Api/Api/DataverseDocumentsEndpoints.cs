@@ -111,9 +111,11 @@ public static class DataverseDocumentsEndpoints
             Spaarke.Core.Auth.AuthorizationService authorization,
             [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
             [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
-            Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver callerResolver,
             ILogger<Program> logger,
-            HttpContext context) =>
+            HttpContext context,
+            // Explicit and optional (#3677): an un-attributed interface parameter is inferred as a second body when a host does not
+            // register it, and the route then fails to map. Absent -> the change records no modifier person.
+            [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null) =>
         {
             var traceId = context.TraceIdentifier;
 
@@ -1023,10 +1025,11 @@ public static class DataverseDocumentsEndpoints
         string id,
         [FromBody] AttachDocumentFileRequest? request,
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
-        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver callerResolver,
         ILogger<Program> logger,
         HttpContext context,
-        CancellationToken ct)
+        CancellationToken ct,
+        // Explicit and optional (#3677): see the PUT route. Absent -> the attach records no modifier person.
+        [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null)
     {
         var traceId = context.TraceIdentifier;
         if (!Guid.TryParse(id, out var documentId) || documentId == Guid.Empty)

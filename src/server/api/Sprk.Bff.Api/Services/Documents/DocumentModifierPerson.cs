@@ -25,12 +25,18 @@ public static class DocumentModifierPerson
 {
     /// <summary>
     /// The caller's <c>systemuserid</c>, or <c>null</c> when the caller does not resolve to a person (or the lookup faulted).
+    /// A <c>null</c> <paramref name="resolver"/> (a host that does not register one; the routes take it as an optional service so
+    /// they always map) also answers <c>null</c>: the change records nobody.
     /// </summary>
     public static async Task<Guid?> ResolveAsync(
-        ICallerSystemUserResolver resolver, ClaimsPrincipal? caller, ILogger logger, CancellationToken ct)
+        ICallerSystemUserResolver? resolver, ClaimsPrincipal? caller, ILogger logger, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(logger);
+        if (resolver is null)
+        {
+            logger.LogDebug("No caller resolver is registered; the document change records no modifier person.");
+            return null;
+        }
 
         try
         {
