@@ -601,3 +601,14 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **Known limits accepted:** a concurrent entry dropped after a faulted pass that moved C (logged Critical), and the {M}→{M,P} faulted pass that leaves the marker as it was.
 - **158 round 5d, secure-source copy after a re-file (2026-12-07):** option (a). "Left as built" applies at create only. Once a person re-files the email through C's gate, the copy follows C like any follower, together with the .eml (which carries the same bytes), and `RecordOwnershipResolver` decides its owner again. This replaces uac-r2's earlier test (1). (b), which drops the source type, and (c), which exempts secure-only documents from rule B and contradicts round 84, are rejected.
 - **158 round 5d, secure C re-filed during a create (2026-12-07):** (A), a known limit that fails closed. The document stays on the secure record with its marker pending until the next person action on C or the owner-gated backfill. Conditions: the retry logs a Warning naming the document and C, the backfill dry run counts these documents, and an issue is filed. (B), where a no-person retry acts on a person's gate decision stored in the marker, is rejected: that is stale delegated authority.
+- **field-mapping-r1 create-latency design (019108539a), uac-r2 review 2026-12-07:**
+  - **(4) Inline maker grant skipped when the maker already holds the share's exact mask** (incl. Share and AppendTo): accepted. Conditions:
+    - skip only when the queued pass was submitted;
+    - unknown, fault or 403 means not held, so the grant runs;
+    - the skip is logged;
+    - must-not-fire tests cover secure and Restricted records;
+    - the 049b promise is tested on both paths.
+  - **(2) Request access window for every create:** accepted, but the window must stop answering at the write, enforced by a guard, because post-write steps would read stale access. The other rules: open only when none exists, never over a commit window, same off switch, keyed to the caller.
+  - **Single-flight:** a failure reaches every waiter and is never cached.
+  - **Ownership-type-first:** if that read fails, fall back to today's order.
+  - **Dev facts:** `sprk_matter` cascades Share only on 3 system relationships (`sharepointdocument`, `sharepointdocumentlocation`, `team`) and has no active processes. GrantAccess latency is unexplained; the virtual-entity cascade is the hypothesis.
