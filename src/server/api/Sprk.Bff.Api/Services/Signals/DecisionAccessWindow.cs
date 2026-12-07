@@ -408,8 +408,13 @@ internal sealed class DecisionAccessWindow : IDisposable
                 token => inner.GetAsync(relativePath, token),
                 response =>
                 {
-                    if (response.IsSuccess && IsServing && GenerationOf(kind) == generation)
-                        Keep(store, key, response);
+                    if (!response.IsSuccess || !IsServing || GenerationOf(kind) != generation)
+                        return;
+
+                    // A reset (ForgetRecordAccess) that lands between the check above and the store would otherwise leave this
+                    // pre-reset answer behind: re-read the generation after storing and take back the entry this read stored.
+                    if (Keep(store, key, response) is { } kept && GenerationOf(kind) != generation)
+                        store.TryRemove(new KeyValuePair<(Guid Caller, string Path), (int StatusCode, string? RawJson)>(key, kept));
                 },
                 ct)
             .ConfigureAwait(false);
@@ -452,17 +457,19 @@ internal sealed class DecisionAccessWindow : IDisposable
     /// <summary>
     /// Keeps <paramref name="response"/> only when its own status is 2xx. A second, independent guard beside the caller's
     /// <c>IsSuccess</c> check: <see cref="Answer"/> replays a kept entry as a success, so a stored 400 or 403 would read back as an
-    /// allow if that check were ever lost.
+    /// allow if that check were ever lost. Returns the entry stored, or null when nothing was stored.
     /// </summary>
-    private static void Keep(
+    private static (int StatusCode, string? RawJson)? Keep(
         ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)> store,
         (Guid Caller, string Path) key,
         DataverseUserResponse response)
     {
         if (response.StatusCode is < 200 or > 299)
-            return;
+            return null;
 
-        store[key] = (response.StatusCode, response.Body?.GetRawText());
+        (int StatusCode, string? RawJson) kept = (response.StatusCode, response.Body?.GetRawText());
+        store[key] = kept;
+        return kept;
     }
 
     private static DataverseUserResponse Answer((int StatusCode, string? RawJson) known)
