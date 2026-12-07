@@ -33,7 +33,7 @@
 
 1. **Read privilege depth on the profile tables (task 040).** Recommended: User/Basic, not Global.
 2. ~~How a user gets a role layer~~ **Decided 2026-12-07: lookup on the person row** (`sprk_roleprofile`); implemented in the store, see `notes/decisions.md`.
-3. **One firm row or one per practice (`sprk_practicekey`).** Today two active firm rows make every profile `PROFILE_INVALID`. Recommended: one firm row for Phase 1, enforced by task 030.
+3. ~~One firm row or one per practice~~ **Decided 2026-12-07: one firm row for Phase 1**; task 030 enforces it.
 
 ---
 
