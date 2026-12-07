@@ -566,3 +566,9 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
 - **Finding 12:** filling an empty `sprk_relatedcommunication` on archive children of an unconfirmed email is allowed under (k). It is fill-only, through the BFF app path only (task 188), and touches no owner, access flag or record lookup.
 - **K7 (subject-first scope):** one rule for every `sprk_communication` type, not only email. The pair means "primary" for every type, and a type split would be the special case that condition 1 forbids. 158 adds a test with a non-email type (chat/ACS). #3866 follows the same rule. (Main session, round 75: consistent with the owner's rule.)
 - **K5 (status writers outside the caller's PATCH):** `InquiryDispositionService` is fixed in 158 (the person goes on the mirror, so documents follow, with a test). `ReconciledEmailFiling` stays as it is: it is the owner-ruled 2026-11-25 Office confirm and uses the sanctioned G5 pattern (a caller Write check, then an app write). It is recorded as a known exception and filed as an issue for whether its documents should follow.
+- **Inbound create path (pre-existing defect found in the 158 fix round 3):** a resolved inbound email's `.eml` archive and attachment documents are created after the mirror runs, with no record lookup, so they stay filed to nothing. Ruling: fix it in 158 by filing at create (Option A shape).
+  - One computation, shared with the mirror and the backfill. One write, no create-then-patch.
+  - The owner comes from `RecordOwnershipResolver` with C's pair; access comes from the shared stamp path. An internal-only C's documents stay hidden externally.
+  - An undecidable case is created unfiled with the retry marker, logged, and never fails the inbound email. Not Resolved means nothing is written.
+  - Tests: resolved, secure, internal-only, unresolved, idempotence with the backfill, and the undecidable case.
+  - Existing rows stay for the backfill (condition n).
