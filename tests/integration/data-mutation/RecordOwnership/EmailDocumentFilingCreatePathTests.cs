@@ -551,6 +551,39 @@ public sealed class EmailDocumentFilingCreatePathTests
             .Should().BeNull("never shared with the people of the secure record C has left");
     }
 
+    [Fact]
+    public async Task Round5e_TheRetryThatCannotTakeAPendingDocumentOffASecureRecord_LeavesIt_AndSaysSoInAWarningWithTheIds()
+    {
+        // Round 5e item 1 (uac-r2: a known limit that fails closed, never silent). A secure C is re-filed onto an ordinary matter
+        // during a document's create: the document is created on the secure matter and marked pending. The */2 retry has no
+        // person, so the core refuses the secure exit (F3): the document stays where it is, the marker stays pending, and the
+        // mirror's per-document Warning (EmailDocumentFilingMirror.WriteDocumentAsync, "was not re-filed ({Code})") names the
+        // document and C, ids and the refusal code only. Pins existing behaviour (no second Warning is added).
+        var world = World(matter: SecureMatter);
+        world.Shares.OrdinaryRoot("sprk_project", Project);
+        world.Shares.OrdinaryRoot("sprk_matter", NewMatter);
+        CreateIn(world, NewAttachment, []);
+        ReFiledDuringTheCreate(world, NewMatter);
+        await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+        StoredMarker(world).Pending.Should().Equal(NewAttachment);
+        var version = world.Directory.Version("sprk_document", NewAttachment);
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.StillPending, "fails closed: unfinished, never cleared");
+        world.Directory.Version("sprk_document", NewAttachment).Should().Be(version, "never written");
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(SecureMatter, "left on the secure record");
+        StoredMarker(world).Pending.Should().Contain(NewAttachment, "still pending");
+        var left = world.MirrorLog.Entries
+            .Where(e => e.Level == LogLevel.Warning && e.Message.Contains("was not re-filed")
+                        && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()))
+            .ToList();
+        left.Should().NotBeEmpty("never silent: the case can be found by the ids (one per attempt of the run)");
+        left.Should().OnlyContain(e => e.Message.Contains(SecureDesignationRemoval.PermissionUnverifiableReasonCode),
+            "the code says why: the secure exit needs a person (F3)");
+        left.Should().OnlyContain(e => !e.Message.Contains("exhibit.pdf"), "ids only");
+    }
+
     [Theory]
     [InlineData("sprk_matter", "sprk_matter")]
     [InlineData("sprk_project", "sprk_project")]
