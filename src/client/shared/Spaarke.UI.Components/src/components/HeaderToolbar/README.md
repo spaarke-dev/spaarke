@@ -12,6 +12,7 @@ interface IHeaderToolbarSlot {
   tooltip: string;                 // REQUIRED a11y label
   badge?: number;                  // rendered only when > 0
   disabled?: boolean;
+  disabledFocusable?: boolean;     // unavailable but focusable (aria-disabled, clicks ignored)
 }
 
 interface IHeaderToolbarProps {

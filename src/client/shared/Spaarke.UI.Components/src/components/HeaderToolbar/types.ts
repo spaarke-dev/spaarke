@@ -39,6 +39,14 @@ export interface IHeaderToolbarSlot {
   badge?: number;
   disabled?: boolean;
   /**
+   * Unavailable but still focusable: the button keeps its place in the tab
+   * order and its focus, announces `aria-disabled`, and ignores clicks (Fluent
+   * `disabledFocusable`). Use for a state that changes while the user is on the
+   * button (busy, unsaved changes), so focus is not lost. Omit for today's
+   * behaviour (ebilling-r1 task 200).
+   */
+  disabledFocusable?: boolean;
+  /**
    * Optional forwarded ref for the button element. Consumers that need to
    * anchor a Popover, Menu, or Dialog against a specific icon (e.g. the
    * sparkle → AI summary popover) attach a ref via this field and read

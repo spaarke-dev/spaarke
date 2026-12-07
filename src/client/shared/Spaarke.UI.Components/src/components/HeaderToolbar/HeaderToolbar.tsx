@@ -245,6 +245,9 @@ export const HeaderToolbar: React.FC<IHeaderToolbarProps> = ({ title, iconSlots,
                   icon={slot.icon}
                   onClick={slot.onClick}
                   disabled={slot.disabled === true}
+                  // Additive (ebilling-r1 task 200): only an explicit `disabledFocusable: true`
+                  // adds the prop, so a slot without it renders exactly as before.
+                  {...(slot.disabledFocusable === true ? { disabledFocusable: true } : {})}
                   aria-label={slot.tooltip}
                   data-testid={`header-toolbar-button-${slot.key}`}
                   ref={slot.buttonRef}
