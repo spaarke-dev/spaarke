@@ -10,7 +10,7 @@
 | Field | Value |
 |---|---|
 | **Session / worktree** | `field-mapping-r1`, `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, on `work/field-mapping-server-write-path-r1`. Pushed; nothing uncommitted. |
-| **Active task** | None in progress. Track B is DONE. The 081 follow-up is DONE. Next is Track A, which needs the owner's go. |
+| **Active task** | **Track A** (owner go "Yes, start Track A", 2026-12-07). Results: `notes/track-a-results.md` (commits fe2543e9e0, 8cb04ac5a8, 9eeeac5fc5). Done: Q1 (dev = candidate 64, has 076c); 076c 1a/1b/1d pass; 036 2a, 2c, 2e, 2f, 2g pass (2b not runnable: event route has no Assigned-To field); 053 3a pass, 3c baseline. Waiting: 1c, 2d and 2f's playbook leg need testuser1 (asked uac-r2 at ~04:20Z for its AFTER); 053 3b and 3d–3g wait for the owner's B1 decision (go-live). Filed DI-061 / #3862 (family read 10–25 s). Then 021 (owner clicks), the 061 census, 062, 090. |
 | **Track B (done 2026-12-06/07)** | All merged: #3795 DI-038 (4fad3de935), #3799 DI-060 (6f3aa9d1c7), #3802 task 061 guards (e3041fde1f), #3803 DI-024 (883097ea92), #3804 DI-058 (96b370e6e3). defer-issues, TASK-INDEX and the status report are updated (7770565f65), and the issues are closed. Task 061 stays 🔲 until the census is re-run after 036. DI-025 moves to the next release unless 090 picks it up. |
 | **081 follow-up (done)** | Owner: "After Refresh on all". #3820 merged as 1b1a336c01: form New in `MainTab.ModernClient` at 18 on the 8 redirected tables. Imported on dev (owner go "Yes, import it") through the two ribbon-only solutions SpaarkeAccessRibbons and SpaarkeSecureChildRibbons, not SpaarkeMaster: 22:04–22:09Z, PublishXml for the 8 tables only. Then the owner's Regenerate at 02:58Z. -Verify PASS on 23 tables at 03:11Z. Bars read at 03:17Z: New is right after Refresh on all 8 forms; Matter and Project match the owner's order. Notes: `notes/task-081-notes.md`, `notes/command-bar-walkthrough-2026-12-06.md` (f3d69b87d9). Apply helper: `C:\tmp\fm081c\Apply-081c.ps1`; rollback zips: `C:\tmp\fm081c\live\*.pre.zip`. |
 | **Command-bar ownership** | Agreed with theme r3 (decisions.md 2026-12-06). Theme r3 owns layout questions and walk-throughs, and I forward any bar answer the owner gives here. This project is the only writer of `sprk.NativeCreate.*` and Push Updates. An import of a NativeCreate change still needs the owner's go in THIS session. Theme r3's SpaarkeMaster re-export will commit the RibbonDiffs; it will send the commit, and I check that our nodes are in ModernClient at 18. |
@@ -21,7 +21,8 @@
 ## Open owner questions
 
 1. May I add the command-bar ownership agreement to this project's `CLAUDE.md` (§4 Coordination)? Asked 2026-12-06, no answer yet.
-2. Track A go (live writes on dev): 076(c), 036, 053, and the rest of 021. See status report §5.
+2. B1: 053's repair half needs `RecordRepair:Pass:GoLive` set on dev (it also lets the pass fill other sessions' new rows). Recommended: keep it unset and defer 3b–3g. Asked 2026-12-07.
+3. May I delete the Track A test rows when Track A ends (list in `notes/track-a-results.md`)?
 
 ## Next action
 
