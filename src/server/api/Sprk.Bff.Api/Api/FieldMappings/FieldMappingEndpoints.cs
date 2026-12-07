@@ -1971,6 +1971,9 @@ public static class FieldMappingEndpoints
                                         targetEntity, updatePayload),
                                     UnfileRuleColumnsWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.UnfileRuleColumnsWrittenIn(
                                         targetEntity, updatePayload),
+                                    // Task 158 part 3d: the regarding pair the push writes (a switch of the primary runs the mirror).
+                                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(
+                                        targetEntity, updatePayload),
                                     // A move out of a secure root (owner round 10 item 7) is asked of the person this push acts as.
                                     SecureExitCaller = secureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
                                         callerSystemUserId,

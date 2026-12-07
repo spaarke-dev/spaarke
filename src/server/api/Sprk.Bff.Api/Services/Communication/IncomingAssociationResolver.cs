@@ -556,6 +556,9 @@ public sealed class IncomingAssociationResolver
                     RecordId = communicationId,
                     ParentChanges = parentChanges,
                     WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                    // Task 158 part 3d: the regarding pair the decision writes (a decision that makes a lookup C already holds
+                    // its primary moves no parent, and runs the mirror for the pair).
+                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
                     SecureExitCaller = secureExitCaller,
                 },
                 token => _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token),
@@ -617,6 +620,8 @@ public sealed class IncomingAssociationResolver
                 ParentChanges = parentChanges,
                 RegardingLinksSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn("sprk_communication", fields),
                 AssociationStatusSet = status,
+                // Task 158 part 3d: the regarding pair the decision writes, so M5 is judged against the primary it leaves.
+                RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
                 WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
                 SecureExitCaller = secureExitCaller,
             },

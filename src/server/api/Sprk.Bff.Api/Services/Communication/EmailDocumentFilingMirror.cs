@@ -294,8 +294,9 @@ public sealed class EmailDocumentFilingMirror
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(write);
 
+        // Task 158 part 3d: the regarding pair too — its id picks C's primary record, which governs the documents' direct column.
         var writesFiling = request.ParentChanges.Count > 0 || request.RegardingLinksSet.Count > 0
-                           || request.AssociationStatusSet is not null;
+                           || request.AssociationStatusSet is not null || request.RegardingPairWritten.SetsEither;
         if (!AppliesTo(request.EntityLogicalName) || !writesFiling)
         {
             await write(ct).ConfigureAwait(false);
@@ -2040,7 +2041,9 @@ public sealed class EmailDocumentFilingMirror
         /// <summary>
         /// C as the change leaves it, for <see cref="TargetsOf"/>: its regarding lookups as read, with the change's regarding
         /// columns (ParentChanges and RegardingLinksSet, any key spelling) laid over them, and its association status and
-        /// regarding pair as read (the pair only picks which record is governing; the records asked about are the same).
+        /// regarding pair as read, each with the change's own laid over it. Task 158 part 3d: the pair's id picks the governing
+        /// record, so a switch of the primary is judged (M5) against the NEW governing record, the one AlignAsync moves the
+        /// documents to.
         /// </summary>
         private static Entity RowAfterChange(Entity current, RecordReparent request)
         {
@@ -2056,8 +2059,15 @@ public sealed class EmailDocumentFilingMirror
                 after[AssociationStatusColumn] = new OptionSetValue(statusSet);
             else if (current.GetAttributeValue<OptionSetValue>(AssociationStatusColumn) is { } status)
                 after[AssociationStatusColumn] = status;
-            if (current.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair)
+            if (request.RegardingPairWritten.SetsId)
+            {
+                if (!string.IsNullOrWhiteSpace(request.RegardingPairWritten.IdText))
+                    after[RegardingRecordIdColumn] = request.RegardingPairWritten.IdText;
+            }
+            else if (current.GetAttributeValue<string>(RegardingRecordIdColumn) is { } pair)
+            {
                 after[RegardingRecordIdColumn] = pair;
+            }
 
             foreach (var (key, value) in request.ParentChanges.Select(c => (c.Key, (EntityReference?)c.Value))
                          .Concat(request.RegardingLinksSet.Select(c => (c.Key, (EntityReference?)c.Value))))

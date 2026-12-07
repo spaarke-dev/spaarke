@@ -1349,6 +1349,63 @@ public sealed record RecordReparent
     }
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 3d: the ADR-024 regarding pair (<c>sprk_regardingrecordid</c>,
+    /// <c>sprk_regardingrecordtype</c>) the change writes onto a communication, read from the payload by
+    /// <see cref="RegardingPairWrittenIn{TValue}"/>. The pair's id picks the communication's PRIMARY record, which governs its
+    /// email documents' direct column (<c>EmailDocumentFilingMap.GoverningOf</c>), so a change of the pair alone (making another
+    /// lookup the communication already holds its primary) runs the email-document mirror's session: through
+    /// <see cref="IRecordOwnershipResolver.ReparentAsync"/> when it moves the pair the row holds
+    /// (<see cref="MovesTheRegardingPair"/>), and around a plain write (<c>EmailDocumentFilingMirror.AroundPlainWriteAsync</c>)
+    /// when it writes either half. Decides no owner. The default (<see cref="RegardingPairWrite.SetsEither"/> false): the change
+    /// writes neither half.
+    /// </summary>
+    public RegardingPairWrite RegardingPairWritten { get; init; }
+
+    /// <summary>
+    /// Task 158 part 3d: the regarding pair <paramref name="fields"/> writes onto a communication, through THE existing reading of a
+    /// payload's pair (<see cref="RegardingPairWrite.Of"/>: any key spelling, a type as an <see cref="EntityReference"/> or an
+    /// <c>@odata.bind</c>, a <c>null</c> clears). The default (writes neither half) for any other table. The ONE reader every writer of
+    /// a communication passes to <see cref="RegardingPairWritten"/>.
+    /// </summary>
+    public static RegardingPairWrite RegardingPairWrittenIn<TValue>(
+        string entityLogicalName, IEnumerable<KeyValuePair<string, TValue>> fields)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(entityLogicalName))
+            return default;
+
+        return RegardingPairWrite.Of(
+            entityLogicalName, fields.Select(field => KeyValuePair.Create(field.Key, (object?)field.Value)).ToList());
+    }
+
+    /// <summary>
+    /// Task 158 part 3d: whether the change moves the regarding pair <paramref name="current"/> (the row as read before the change)
+    /// holds — writes an id that names another record (or clears a held one), or a type that names another catalog row (or clears
+    /// a held one). A pair written as the row holds it moves nothing.
+    /// </summary>
+    internal bool MovesTheRegardingPair(Entity current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        var pair = RegardingPairWritten;
+        if (pair.SetsId && !SamePairId(pair.IdText, current.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn)))
+            return true;
+
+        return pair.SetsType
+               && (pair.TypeId ?? Guid.Empty)
+               != (current.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn)?.Id ?? Guid.Empty);
+    }
+
+    /// <summary>Whether two pair ids (text) name the same record: as ids when both are, else as trimmed text (blank: none).</summary>
+    private static bool SamePairId(string? left, string? right) =>
+        Guid.TryParse(left?.Trim(), out var l) && Guid.TryParse(right?.Trim(), out var r)
+            ? l == r
+            : string.Equals(
+                string.IsNullOrWhiteSpace(left) ? null : left.Trim(),
+                string.IsNullOrWhiteSpace(right) ? null : right.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// fm task 054 piece 3b: the other columns of a communication the unfile rule reads that the change WRITES: its type
     /// (<c>sprk_communicationtype</c>) and its stamped pair (<c>sprk_sentby</c>, <c>sprk_directrecipient</c>), read from the
     /// payload by <see cref="UnfileRuleColumnsWrittenIn{TValue}"/>. The unfile rule judges the row as the change leaves it
@@ -3038,8 +3095,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // organization, a contact), which the resolver writes as a change that sets no parent — a filing PATCH that clears the
         // organization reaches only this method. One session per write: such a change is never also a plain write
         // (OwnedChildWrite.PlainUpdateAsync runs only when no change reaches this method). A change that moves none of C's filing
-        // runs no session, so its outcome is as before.
-        var mirrors = mirror is not null && (movesAnOwnParentLookup || MovesARegardingLookup(request, current));
+        // runs no session, so its outcome is as before. Task 158 part 3d: and when it moves the regarding pair (another lookup C
+        // already holds made its primary, which governs the documents' direct column) — a client's switch re-sends the lookup C
+        // holds with the pair, a re-bind that moves no parent.
+        var mirrors = mirror is not null
+                      && (movesAnOwnParentLookup || MovesARegardingLookup(request, current) || request.MovesTheRegardingPair(current));
 
         // Task 154 (review M5) — the last check before the change is written — and review F2 / uac-r2 gate K1 around the write. A
         // caller changing a communication's filing must hold Read and AppendTo on every record its email documents would be filed

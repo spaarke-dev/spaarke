@@ -442,6 +442,8 @@ internal sealed class UpdateRecordActionCore
                         input.EntityLogicalName, actsForAPerson: input.ImpersonateSystemUserId is not null, directOwner),
                     RegardingLinksSet = RecordReparent.RegardingLinksSetIn(input.EntityLogicalName, updatePayload),
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(input.EntityLogicalName, updatePayload),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload),
                     // Task 146 c1-r1, owner round 13 item 8: a move out of a secure root (F3) is asked of the user this
                     // update IMPERSONATES — the person it acts for — with RetrievePrincipalAccess asked as that user. An
                     // update that impersonates nobody (a system run's playbook node) passes no caller and is refused such

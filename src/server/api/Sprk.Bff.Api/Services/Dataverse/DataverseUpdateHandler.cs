@@ -248,6 +248,8 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                         entityLogicalName, actsForAPerson: impersonateSystemUserId is not null, _directOwner),
                     RegardingLinksSet = RecordReparent.RegardingLinksSetIn(entityLogicalName, fields),
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(entityLogicalName, fields),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields),
                     SecureExitCaller = secureExitCaller = impersonateSystemUserId is { } person
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,

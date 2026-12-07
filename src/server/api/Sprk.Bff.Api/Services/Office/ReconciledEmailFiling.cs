@@ -367,6 +367,8 @@ public sealed class ReconciledEmailFiling
                         RecordId = communicationId,
                         ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
                         AssociationStatusSet = AssociationStatusCodes.Resolved,
+                        // Task 158 part 3d: the pair this write leaves (status only: none), read from its payload.
+                        RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(CommunicationEntity, statusOnly),
                         WhenUnfiled = UnfiledOwnership.KeepCreator,
                         SecureExitCaller = SecureRemovalCaller.ForBearerToken(_accessProbe, callerBearerToken),
                     },

@@ -2497,6 +2497,8 @@ internal static class OwnedChildWrite
                     // Piece 3b: and every other column the unfile rule reads that the update writes (its type, its stamped pair),
                     // so the rule judges the row as the update leaves it.
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(table, WrittenFieldsOf(item)),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item)),
                     SecureExitCaller = secureExitCaller,
                 },
                 async token =>
@@ -2578,7 +2580,7 @@ internal static class OwnedChildWrite
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): an update that is no re-file (<see cref="RefileOutcome.NotARefile"/>)
     /// — the caller's own PATCH, authorized by Dataverse — of a communication's filing that is no ownership parent (an organization,
-    /// an account, a contact) or of its association status runs the email-document mirror's session around it
+    /// an account, a contact), of its association status or of its regarding pair (task 158 part 3d) runs the email-document mirror's session around it
     /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>), with the caller as
     /// the person (Read and AppendTo on every record the documents would be filed to, before the write; Write on each document).
     /// A refusal writes nothing and is answered through <see cref="RefusalOf"/>, as the re-file's is. Any other update, or a host
@@ -2604,9 +2606,11 @@ internal static class OwnedChildWrite
             table, item.Lookups.Select(l => KeyValuePair.Create(
                 l.Column, (object?)new Microsoft.Xrm.Sdk.EntityReference(l.RelatedTable, l.RecordId))));
         var status = AssociationStatusWrittenIn(table, item);
+        // Task 158 part 3d: and the regarding pair (another lookup C holds made its primary) runs the session too.
+        var pair = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item));
         if (mirror is not null
             && Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table)
-            && (regardingLinks.Count > 0 || status is not null))
+            && (regardingLinks.Count > 0 || status is not null || pair.SetsEither))
         {
             var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
             if (me.Failure is { } whoAmIFailure)
@@ -2620,6 +2624,7 @@ internal static class OwnedChildWrite
                     ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
                     RegardingLinksSet = regardingLinks,
                     AssociationStatusSet = status,
+                    RegardingPairWritten = pair,
                     SecureExitCaller = PersonCaller(user, me.SystemUserId),
                 },
                 current: null,

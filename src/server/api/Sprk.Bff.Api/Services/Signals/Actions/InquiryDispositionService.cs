@@ -565,7 +565,8 @@ public sealed class InquiryDispositionService(
         if (status != AssociationSuggested)
             return;
 
-        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["sprk_associationstatus"] = AssociationResolved });
+        var confirm = new Dictionary<string, object> { ["sprk_associationstatus"] = AssociationResolved };
+        var body = JsonSerializer.Serialize(confirm);
         async Task<bool> ConfirmAsync(CancellationToken token)
         {
             var response = await user.PatchAsync($"sprk_communications({replyCommunicationId:D})", body, token).ConfigureAwait(false);
@@ -591,6 +592,8 @@ public sealed class InquiryDispositionService(
                 RecordId = replyCommunicationId,
                 ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
                 AssociationStatusSet = AssociationResolved,
+                // Task 158 part 3d: the pair this write leaves (status only: none), read from its payload.
+                RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", confirm),
                 WhenUnfiled = UnfiledOwnership.KeepCreator,
             },
             current: null,
