@@ -79,6 +79,7 @@
     <criterion testable="true">Negative: when the roll-up throws, the verb's result is identical to the no-refresh result and a Warning with ids only is logged; a cancelled request propagates cancellation (test).</criterion>
     <criterion testable="true">An invoice with no matter or project calls no refresh; an invoice with both refreshes both (test).</criterion>
     <criterion testable="true">Budget create, edit and delete on the matter and project forms call the recalculate route for the parent, or the exact handler XML is recorded for task 153 (notes).</criterion>
+    <criterion testable="true">Found by task 198's review: a matter or project with counted spend and NO budget row stores Remaining Budget = -spend (and the utilization and over-budget reading that follows). The roll-up stores Remaining Budget 0 (and utilization 0) when there is no budget row, using the row count task 198 added (FinanceRollupService.QueryBudgetAsync); a budget that sums to 0 with spend above it still reads as over budget. ontology-r1 confirms no Signal reads the stored remaining-budget column before the change (test for both cases).</criterion>
     <criterion testable="true">No second roll-up computation; the 198 log guard and FinanceBaseValues guards pass; build has no new warning; publish delta stated.</criterion>
     <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
