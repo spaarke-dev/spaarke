@@ -485,6 +485,7 @@ export class WorkAssignmentService {
     // `EntityAccessFilter.EntitySetByType` by item 7 (`f85796f70`) with its `sprk_document` lookup
     // column verified present against live Dataverse metadata, so the record-keyed route resolves
     // rather than denying for this type.
+    let documentIdByFileId: Record<string, string> = {};
     if (uploadedFiles.length > 0) {
       const uploadResult = await this._entityService.uploadFilesToSpe(
         'sprk_workassignment',
@@ -522,6 +523,7 @@ export class WorkAssignmentService {
           if (createResult.warnings.length > 0) {
             warnings.push(...createResult.warnings);
           }
+          documentIdByFileId = createResult.documentIdByClientFileId ?? {};
 
           // Trigger RAG indexing per file (canonical sync OBO path via
           // SdapApiClient.indexFile in services/sdap). Non-fatal.
@@ -560,6 +562,7 @@ export class WorkAssignmentService {
       workAssignmentId,
       workAssignmentName: form.name.trim(),
       warnings,
+      documentIdByFileId,
     };
   }
 

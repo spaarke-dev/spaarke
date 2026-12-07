@@ -95,14 +95,28 @@ export interface ISpeFileMetadata {
    * Optional for backwards compatibility with response payloads that pre-date the field.
    */
   driveId?: string;
+  /**
+   * The `IUploadedFile.id` of the file this upload came from, set by {@link EntityCreationService.uploadFilesToSpe}.
+   * An upload or a document create that fails drops its file from the result lists, so a result's position is NOT the
+   * input's position: this is the only key that says which input file a result belongs to.
+   */
+  clientFileId?: string;
 }
 
 /** Result of creating sprk_document records. */
 export interface IDocumentLinkResult {
   success: boolean;
   linkedCount: number;
-  /** GUIDs of successfully created sprk_document records. */
+  /**
+   * GUIDs of successfully created sprk_document records. A file whose create failed has no entry, so this list is
+   * NOT index-aligned with the files passed in: map a file to its document with `documentIdByClientFileId`.
+   */
   createdDocumentIds: string[];
+  /**
+   * `sprk_document` GUID by `ISpeFileMetadata.clientFileId` (the wizard's `IUploadedFile.id`), for the files whose
+   * document was created. Optional for results built by callers and test doubles that pre-date the field.
+   */
+  documentIdByClientFileId?: Record<string, string>;
   warnings: string[];
 }
 
@@ -499,6 +513,7 @@ export class EntityCreationService {
           size: item.size ?? 0,
           webUrl: item.webUrl,
           driveId: item.driveId,
+          clientFileId: file.id,
         });
 
         onProgress?.({
@@ -610,6 +625,7 @@ export class EntityCreationService {
     const warnings: string[] = [];
     let linkedCount = 0;
     const createdDocumentIds: string[] = [];
+    const documentIdByClientFileId: Record<string, string> = {};
 
     const containerId = options?.containerId;
 
@@ -696,6 +712,7 @@ export class EntityCreationService {
         }
 
         createdDocumentIds.push(documentId);
+        if (file.clientFileId) documentIdByClientFileId[file.clientFileId] = documentId;
         linkedCount++;
       } catch (err) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -715,6 +732,7 @@ export class EntityCreationService {
       success: linkedCount > 0 || uploadedFiles.length === 0,
       linkedCount,
       createdDocumentIds,
+      documentIdByClientFileId,
       warnings,
     };
   }
