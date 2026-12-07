@@ -624,7 +624,7 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3897 |
 | **Class** | Feature gap, user-visible. The "Send Notification Email" follow-on step lists none of the files added in the same wizard run, so they cannot be attached; the email goes out without them. |
 | **Need** | The step lists the wizard's files with an include/exclude choice; at Finish the chosen files' new documents are attached through the send route's document-attachment path. One shared helper for every create wizard with a files step. |
-| **Status** | In progress in this project (owner 2026-12-07: "these need to be reviewed and fixed/implemented"). |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (also fixes positional document-id mapping in `indexUploadedFiles`). Browser check on dev waits on the next Console deploy. |
 
 ## DI-064 — Project filing banner overlaps the Create Matter "Enter Info" heading
 
@@ -634,4 +634,4 @@ Two-write rule: every entry here has a GitHub issue, and every issue has an entr
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3898 |
 | **Class** | Defect, user-visible layout. |
 | **Need** | The banner and its keep/move options sit in normal flow without overlapping the step heading. |
-| **Status** | In progress in this project (same owner direction as DI-063). |
+| **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (wizard shell keeps a direct-child MessageBar at content height). Browser check on dev waits on the next Console deploy. |
