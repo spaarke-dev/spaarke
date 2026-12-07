@@ -32,6 +32,9 @@ public class DocumentCheckoutService
     private readonly RecordContainerResolver _containerResolver;
     private AccessToken? _currentToken;
 
+    /// <summary>Whether <c>sprk_modifiedbyperson</c> exists in this environment (GitHub #3677); shared process-wide by default.</summary>
+    private readonly Spaarke.Dataverse.DocumentModifierPersonAvailability _modifierColumn;
+
     // Dataverse entity set names
     private const string DocumentEntitySet = "sprk_documents";
     private const string FileVersionEntitySet = "sprk_fileversions";
@@ -45,6 +48,8 @@ public class DocumentCheckoutService
     private const int StatusCheckedIn = 659490001; // State: Active
     private const int StatusDiscarded = 2;        // State: Inactive
 
+    // The 7-argument form stays (a separate overload, not an optional parameter) so a test double that constructs this class by
+    // position (Moq's Mock<DocumentCheckoutService>(args...)) keeps working; it uses the process-wide column latch.
     public DocumentCheckoutService(
         HttpClient httpClient,
         SpeFileStore speFileStore,
@@ -53,7 +58,24 @@ public class DocumentCheckoutService
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         ILogger<DocumentCheckoutService> logger,
         RecordContainerResolver containerResolver)
+        : this(httpClient, speFileStore, configuration, credential, ownership, logger, containerResolver,
+            Spaarke.Dataverse.DocumentModifierPersonAvailability.Shared)
     {
+    }
+
+    // internal on purpose: the typed-client factory (ActivatorUtilities) only considers public constructors, so DI keeps using the
+    // 7-argument one and never needs the availability type registered. Tests reach this one through InternalsVisibleTo.
+    internal DocumentCheckoutService(
+        HttpClient httpClient,
+        SpeFileStore speFileStore,
+        IConfiguration configuration,
+        TokenCredential credential,
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
+        ILogger<DocumentCheckoutService> logger,
+        RecordContainerResolver containerResolver,
+        Spaarke.Dataverse.DocumentModifierPersonAvailability modifierColumn)
+    {
+        _modifierColumn = modifierColumn ?? throw new ArgumentNullException(nameof(modifierColumn));
         _httpClient = httpClient;
         _speFileStore = speFileStore;
         _logger = logger;
@@ -1440,7 +1462,9 @@ public class DocumentCheckoutService
             // GitHub #3677: a check-in is a change the person made, and this PATCH is app-side (modifiedby is the application user),
             // so the person is recorded as the modifier. Only here: a discard, a stale release and a heartbeat pass no user and are
             // not changes a person made.
-            Spaarke.Dataverse.DocumentModifierPersonColumn.BindIfKnown(payload, checkInUserId);
+            // Left out while the column is latched absent (BFF deployed before the schema script).
+            if (!_modifierColumn.IsAbsent)
+                Spaarke.Dataverse.DocumentModifierPersonColumn.BindIfKnown(payload, checkInUserId);
         }
 
         var response = await _httpClient.PatchAsJsonAsync(
@@ -1448,6 +1472,21 @@ public class DocumentCheckoutService
             payload,
             ct
         );
+
+        // A refusal that says the modifier column does not exist: record that, and make the check-in once more without it, so the
+        // document is not left checked out for want of an informational column. Any other refusal falls through to the throw below.
+        var modifierKey = Spaarke.Dataverse.DocumentModifierPersonColumn.NavigationProperty + "@odata.bind";
+        if (!response.IsSuccessStatusCode && payload.ContainsKey(modifierKey)
+            && _modifierColumn.OnFaultText(await response.Content.ReadAsStringAsync(ct), _logger))
+        {
+            payload.Remove(modifierKey);
+            response = await _httpClient.PatchAsJsonAsync(
+                $"{DocumentEntitySet}({documentId})",
+                payload,
+                ct
+            );
+        }
+
         response.EnsureSuccessStatusCode();
 
         // Disassociate checkout user (separate call for lookup null)

@@ -1023,6 +1023,7 @@ public static class DataverseDocumentsEndpoints
         string id,
         [FromBody] AttachDocumentFileRequest? request,
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
+        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver callerResolver,
         ILogger<Program> logger,
         HttpContext context,
         CancellationToken ct)
@@ -1040,9 +1041,15 @@ public static class DataverseDocumentsEndpoints
 
         try
         {
+            // GitHub #3677: attaching the file is the signed-in caller's change, written app-only; the caller is recorded as the
+            // modifier person (unresolvable -> nobody; never the request body).
+            var modifier = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                callerResolver, context.User, logger, ct);
+
             var result = await relocator.AttachFileAsync(
                 documentId, CallerResolution.ResolveObjectId(context.User), request.DriveId, request.ItemId, ct,
-                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User));
+                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User),
+                callerSystemUserId: modifier);
 
             if (result.Outcome == Sprk.Bff.Api.Services.Documents.PointerAttachOutcome.Attached)
             {

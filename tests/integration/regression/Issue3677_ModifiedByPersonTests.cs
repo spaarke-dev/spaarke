@@ -52,6 +52,8 @@ public sealed class Issue3677_ModifiedByPersonTests
         row.FormattedValues["modifiedby"] = modifierName;
         row[Alias("systemuserid")] = new AliasedValue("systemuser", "systemuserid", modifierId);
         row[Alias("fullname")] = new AliasedValue("systemuser", "fullname", modifierName);
+        // accessmode comes with the link: 0 = Read-Write (an interactive person); an application user is Non-interactive (4).
+        row[Alias("accessmode")] = new AliasedValue("systemuser", "accessmode", new OptionSetValue(modifiedByIsPerson ? 0 : 4));
         if (!modifiedByIsPerson)
         {
             row[Alias("applicationid")] = new AliasedValue("systemuser", "applicationid", Guid.NewGuid());

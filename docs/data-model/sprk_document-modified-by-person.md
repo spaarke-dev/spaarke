@@ -34,6 +34,9 @@ ownership code uses), on the changes a person makes through the BFF:
 | Office save, new document | `OfficeDocumentPersistence` follow-up update | the person who asked for the save |
 | Office save, new version of an existing document | `OfficeService.CompleteVersionSaveAsync` -> `RecordNewVersionAsync` | the person who asked for the save |
 | Check-in | `DocumentCheckoutService.ClearDocumentCheckoutStatusAsync` | the person who checked it in (a discard does not stamp) |
+| Compose save of an existing document (and the first save that creates it) | `ComposeCreateOnSavePromoter` | the person who saved, resolved from the signed-in caller |
+| Document create through the BFF (`CreateDocumentAsync`) | `DataverseServiceClientImpl` | the creating person, beside `sprk_createdbyperson` |
+| File attach (`POST /documents/{id}/file`) | `DocumentContainerRelocator.AttachFileAsync` | the caller, when they resolve (a relocation stamps nobody) |
 
 The SDK write (`UpdateDocumentAsync`) uses `DocumentModifierPersonColumn.StampIfKnown`; the Web API write (check-in) uses
 `BindIfKnown`. A person who cannot be resolved leaves the column untouched (the write itself still succeeds).
@@ -47,9 +50,9 @@ never replaces the person who last changed it.
 ## How it is read (document search "Modified by")
 
 One round trip: the details query selects `modifiedby` and `sprk_modifiedbyperson`, and left-outer joins the `modifiedby` user
-(`systemuserid`, `applicationid`, `fullname`; alias `modifier`). The name shown is:
+(`systemuserid`, `applicationid`, `accessmode`, `fullname`; alias `modifier`). The name shown is:
 
-1. the `modifiedby` user's name when that user is a person (the join returns a `systemuserid` and no `applicationid`): a person's
+1. the `modifiedby` user's name when that user is a person (the join returns a `systemuserid`, no `applicationid`, and an access mode other than 3 or 4): a person's
    own form or client edit is the latest change, so it wins;
 2. otherwise the name in `sprk_modifiedbyperson`;
 3. otherwise nothing. The application user is never shown.
@@ -65,6 +68,9 @@ modifier's name: `SemanticSearchAuthorizationFilter` clears both in the same wit
   write by a background job) does not replace it; the column keeps the last person the BFF stamped.
 - If a person edits a document on a form after an Office save, rule 1 shows that person, even though the stamped person is older;
   that is intended (the form edit is the latest change).
-- The deploy order is a hard gate: the column must exist in an environment before a BFF carrying this change is deployed there
-  (the search query selects it, and a Dataverse query naming a missing column fails). Gate: `Set-DocumentModifiedByPersonSchema.ps1 -Verify`
-  exits 0.
+- The column is needed for the feature, not for the BFF to work: a read or write that names a missing column is repeated once without
+  it (`DocumentModifierPersonAvailability`, shared, about ten minutes) and logs one Warning (event 36771
+  `DocumentModifiedByPersonColumnMissing`) per latch. Run `Set-DocumentModifiedByPersonSchema.ps1 -Verify` before and after a BFF deploy
+  carrying this change; exit 0 means the column is there.
+- A modifier that is a Support User (access mode 3) or Non-interactive (4) account is not a person, the same rule as the thread read
+  (`SystemUserPerson`); disabled people still show.

@@ -13,8 +13,9 @@ namespace Sprk.Bff.Api.Services.Documents;
 /// resolve for <c>sprk_createdbyperson</c> through <c>RecordRequester.OfCaller</c>, without the owner decision a create needs and an
 /// update does not. This static only maps that answer to a <see cref="Guid"/>.</para>
 /// <para><b>Fails to nobody.</b> A caller that does not resolve (no oid, a workforce-home token, no active systemuser) or a lookup
-/// that faults answers <c>null</c>, and the writer records nobody: never the application user, and never a refused or failed change
-/// (the person is informational, so a hiccup in finding them must not undo the edit). Caller cancellation propagates.</para>
+/// that faults (or times out inside the lookup) answers <c>null</c>, and the writer records nobody: never the application user, and never
+/// a refused or failed change (the person is informational, so a hiccup in finding them must not undo the edit). Only the
+/// caller's own cancellation propagates.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="ICallerSystemUserResolver"/>; the creates' person
 /// comes out of <c>IRecordOwnershipResolver.ResolveOwnerAsync</c>, which also decides an owner team (a rule an update must not
 /// run). (2) Extension: the resolver answers a string-typed union; three callers would each repeat the parse and the fault
@@ -46,8 +47,10 @@ public static class DocumentModifierPerson
                 resolution.UnresolvedReason ?? "unknown");
             return null;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // A cancellation the CALLER did not ask for (an inner lookup timeout) is a failed lookup like any other: the change is
+            // still made and records nobody. Only the caller's own cancellation propagates.
             logger.LogWarning(ex, "The caller's systemuser could not be read; the document change records no modifier person.");
             return null;
         }

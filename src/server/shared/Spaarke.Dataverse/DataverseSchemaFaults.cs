@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Sprk.Bff.Api.Infrastructure.Dataverse;
+namespace Spaarke.Dataverse;
 
 /// <summary>
 /// Classifiers for the Dataverse faults that mean "this environment's schema has no such column / table" (extracted from
@@ -59,6 +59,14 @@ public static class DataverseSchemaFaults
                 || message.Contains("Could not find a property named", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("Invalid property", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("does not exist on type", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // A Web API write that binds a lookup through a navigation property the table does not declare
+            // ("An undeclared property 'x' which only has property annotations in the payload ..."; Microsoft Learn,
+            // "Troubleshoot Dataverse Web API client errors": an invalid navigation property name).
+            if (message.Contains("An undeclared property", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

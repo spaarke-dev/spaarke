@@ -1088,11 +1088,14 @@ skips the ontology writer unit's default team and fails if that team is on the r
 ArchTest `CreatorPersonColumnSecuredGuardTests` fails a build where a stamped table's `Entity.xml` does not declare
 the column `<IsSecured>1</IsSecured>`; it cannot see the environment, so the `-Verify` run is the deploy gate.
 
-**Dataverse prerequisite — apply BEFORE deploying a BFF that carries the document "Modified by" change (#3677):
-`scripts/Set-DocumentModifiedByPersonSchema.ps1 -Verify` must exit 0.** That BFF selects `sprk_modifiedbyperson` (a lookup
-to `systemuser` on `sprk_document` only) in every document search details query and stamps it with the calling person on a
-document PUT, an Office save and a check-in. Dataverse refuses a query or write naming a column it does not have, so until
-the column exists document search and those writes fail: schema first, BFF second. Run it with `-EnvironmentUrl` only —
+**Dataverse prerequisite for the document "Modified by" change (#3677): run
+`scripts/Set-DocumentModifiedByPersonSchema.ps1 -Verify` before and after deploying a BFF that carries it; it must exit 0.**
+That BFF selects `sprk_modifiedbyperson` (a lookup to `systemuser` on `sprk_document` only) in the document search details
+read, the record documents list and Find Similar, and stamps it with the calling person on a document create, a document
+PUT, a file attach, an Office save, a Compose save and a check-in. Dataverse refuses a query or write naming a column it
+does not have; the BFF recognises that refusal, repeats the read or write once without the column, and leaves the column
+out for about ten minutes (one Warning, event `DocumentModifiedByPersonColumnMissing`, per latch). So deploy order is no
+longer an outage, but the column is still needed for the feature: until it exists no person shows as "Modified by". Run it with `-EnvironmentUrl` only —
 dry run, then `-Apply`, then `-Verify`. Unlike `sprk_createdbyperson` this column is **not** field-secured, on purpose: it is
 informational (nothing decides access from it) and `-Verify` FAILs if it is secured. Details:
 `docs/data-model/sprk_document-modified-by-person.md`.

@@ -163,7 +163,10 @@ public sealed class DocumentModifierPersonWriteShapeTests
         resolver.Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
 
-        var act = () => DocumentModifierPerson.ResolveAsync(resolver.Object, new ClaimsPrincipal(), NullLogger.Instance, CancellationToken.None);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var act = () => DocumentModifierPerson.ResolveAsync(resolver.Object, new ClaimsPrincipal(), NullLogger.Instance, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }

@@ -41,6 +41,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     private ServiceClient _serviceClient => _lazyServiceClient.Value;
 
     /// <summary>
+    /// Whether <c>sprk_modifiedbyperson</c> exists in this environment, learned from the faults that say it does not (GitHub #3677):
+    /// the BFF can be deployed before <c>scripts/Set-DocumentModifiedByPersonSchema.ps1</c> runs. Process-wide by default; a test
+    /// hands its own (with a fake clock).
+    /// </summary>
+    internal DocumentModifierPersonAvailability ModifierColumn { get; init; } = DocumentModifierPersonAvailability.Shared;
+
+    /// <summary>
+    /// A test seam for the document reads and writes that name <c>sprk_modifiedbyperson</c>: the organization service they call
+    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production.
+    /// </summary>
+    internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
+
+    private IOrganizationServiceAsync2 DocumentCalls => OrganizationServiceOverride ?? _serviceClient;
+
+    /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
     /// Used by domain services (e.g., SpendSnapshotService) that need generic entity operations
     /// beyond what IDataverseService provides. Triggers the lazy connect on first access.
@@ -331,7 +346,20 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
-        var documentId = await _serviceClient.CreateAsync(document, ct);
+        // GitHub #3677: a document created on a person's behalf is also last changed by that person ("Modified by" is not empty on a
+        // row that was only ever created). Same person as sprk_createdbyperson; a writer that acts for nobody stamps neither. Retried
+        // once without the column when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var documentId = await ModifierColumn.RunAsync(
+            includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.CreatedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                return DocumentCalls.CreateAsync(document, ct);
+            },
+            _logger,
+            usesColumn: request.CreatedByPersonId is { } creator && creator != Guid.Empty);
         _logger.LogInformation("Document created with ID: {DocumentId}", documentId);
         return documentId.ToString();
     }
@@ -569,7 +597,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             return Array.Empty<DocumentEntity>();
         }
 
-        var results = await _serviceClient.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids), ct);
+        // A fault that says sprk_modifiedbyperson does not exist (BFF deployed before the schema script) is retried once without the
+        // column, so the page still gets its names, sizes and summaries; any other fault propagates.
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids, includeModifierPerson), ct),
+            _logger);
         return results.Entities.Select(MapToDocumentEntity).ToList();
     }
 
@@ -579,7 +611,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// <see cref="GetDocumentAsync"/>. Internal and pure (InternalsVisibleTo the BFF tests): the column set is pinned without a
     /// Dataverse connection.
     /// </summary>
-    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids)
+    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids, bool includeModifierPerson = true)
     {
         var query = new QueryExpression("sprk_document")
         {
@@ -588,10 +620,13 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             // sprk_modifiedbyperson (see AddModifierLink / ModifierName); never modifiedonbehalfby / createdonbehalfby.
             ColumnSet = new ColumnSet(
                 "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
-                "modifiedby", DocumentModifierPersonColumn.LogicalName,
+                "modifiedby",
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
             TopCount = ids.Count,
         };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
         AddModifierLink(query);
         query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
         return query;
@@ -610,7 +645,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     {
         var link = query.AddLink("systemuser", "modifiedby", "systemuserid", JoinOperator.LeftOuter);
         link.EntityAlias = ModifierLinkAlias;
-        link.Columns = new ColumnSet("systemuserid", "applicationid", "fullname");
+        // accessmode: SYSTEM and the other non-interactive accounts have no applicationid either (SystemUserPerson).
+        link.Columns = new ColumnSet("systemuserid", "applicationid", "accessmode", "fullname");
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -1415,9 +1451,20 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         // GitHub #3677: the person whose change this is (modifiedby is the BFF application user for these app-only writes).
         // Only a caller that writes a change a person made sets it; a system write leaves it null and the column untouched.
-        DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
-
-        await _serviceClient.UpdateAsync(document, ct);
+        // Retried once without the column when the environment does not have it yet (DocumentModifierPersonAvailability), so the
+        // rest of the update still lands.
+        await ModifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                await DocumentCalls.UpdateAsync(document, ct);
+                return true;
+            },
+            _logger,
+            usesColumn: request.ModifiedByPersonId is { } modifier && modifier != Guid.Empty);
         _logger.LogInformation("Document updated: {DocumentId} ({FieldCount} fields)", id, document.Attributes.Count);
     }
 
@@ -1590,9 +1637,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     {
         _logger.LogDebug("Querying documents by {EntityDisplayName}: {LookupValue}", entityDisplayName, lookupValue);
 
-        var query = BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit);
-
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        // Retried once without sprk_modifiedbyperson when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(
+                BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit, includeModifierPerson), ct),
+            _logger);
 
         _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
             results.Entities.Count, entityDisplayName, lookupValue);
@@ -1606,7 +1655,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// keeps the same rows every time; GitHub #3206), at most <paramref name="limit"/> rows. Internal and pure (InternalsVisibleTo the BFF
     /// tests): the order and the cut are pinned without a Dataverse connection.
     /// </summary>
-    internal static QueryExpression BuildDocumentsByLookupQuery(string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit)
+    internal static QueryExpression BuildDocumentsByLookupQuery(
+        string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit, bool includeModifierPerson = true)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IDocumentDataverseService.DocumentsByRecordMaxLimit);
@@ -1620,7 +1670,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
                 // "Created by" and "Modified by" of an associated-only search row (GitHub #3677).
-                RecordCreatorPersonColumn.LogicalName, "modifiedby", DocumentModifierPersonColumn.LogicalName,
+                RecordCreatorPersonColumn.LogicalName, "modifiedby",
                 "statuscode", "statecode", "createdon", "modifiedon"),
             TopCount = limit,
             Criteria = new FilterExpression
@@ -1631,6 +1681,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 }
             }
         };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
         AddModifierLink(query);
 
         if (excludeDocumentId.HasValue)
@@ -2297,8 +2350,16 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     private static string? ModifierName(Entity entity)
     {
         var linked = entity.Contains(ModifierLinkAlias + ".systemuserid");
-        var isApplication = entity.Contains(ModifierLinkAlias + ".applicationid");
-        if (linked && !isApplication)
+        var hasApplicationId = entity.Contains(ModifierLinkAlias + ".applicationid");
+        var accessMode = entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".accessmode")?.Value switch
+        {
+            OptionSetValue option => option.Value,
+            int number => number,
+            _ => (int?)null,
+        };
+        // A person is a user with no applicationid AND an interactive access mode: SYSTEM / INTEGRATION and the other non-interactive
+        // service accounts have no applicationid either (SystemUserPerson, owner rule 2026-10-13). A disabled person still shows.
+        if (linked && SystemUserPerson.IsPerson(hasApplicationId, accessMode))
         {
             var person = LookupName(entity, "modifiedby")
                          ?? (entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".fullname")?.Value as string);

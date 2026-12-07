@@ -55,13 +55,21 @@ internal sealed class ComposeCreateOnSavePromoter
     private readonly ComposeRecordResolution _recordResolution;
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
 
+    // GitHub #3677: who a save is made by, for "Modified by". Null in a bare test constructor (no modifier person is recorded).
+    private readonly Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? _callerResolver;
+    private readonly DocumentModifierPersonAvailability _modifierColumn;
+
     internal ComposeCreateOnSavePromoter(
         IGenericEntityService dataverse,
         ILogger logger,
         ContentDedupDetector? dedupDetector,
         ComposeRecordResolution recordResolution,
-        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership)
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
+        Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null,
+        DocumentModifierPersonAvailability? modifierColumn = null)
     {
+        _callerResolver = callerResolver;
+        _modifierColumn = modifierColumn ?? DocumentModifierPersonAvailability.Shared;
         _dataverse = dataverse;
         _logger = logger;
         _dedupDetector = dedupDetector;
@@ -144,12 +152,41 @@ internal sealed class ComposeCreateOnSavePromoter
             {
                 refreshFields[ComposeService.FilePathAttribute] = request.FilePath!;
             }
+
+            // GitHub #3677: every save after the first lands here and writes app-only, so modifiedby is the BFF application user.
+            // The saving person is recorded as the modifier. Unresolvable -> nothing is written (never the application user).
+            var modifierPerson = _callerResolver is null
+                ? null
+                : await DocumentModifierPerson.ResolveAsync(_callerResolver, httpContext.User, _logger, cancellationToken)
+                    .ConfigureAwait(false);
+            if (modifierPerson is not null)
+            {
+                refreshFields[DocumentModifierPersonColumn.LogicalName] =
+                    new EntityReference(DocumentModifierPersonColumn.TargetEntity, modifierPerson.Value);
+            }
+
             if (refreshFields.Count > 0)
             {
                 try
                 {
-                    await _dataverse.UpdateAsync(ComposeService.DocumentLogicalName, existingId, refreshFields, cancellationToken)
-                        .ConfigureAwait(false);
+                    // When the environment does not have the modifier column yet, the write is made once more without it, so the
+                    // size and path refresh still lands (DocumentModifierPersonAvailability).
+                    await _modifierColumn.RunAsync(
+                        async includeModifierPerson =>
+                        {
+                            if (!includeModifierPerson)
+                                refreshFields.Remove(DocumentModifierPersonColumn.LogicalName);
+                            if (refreshFields.Count > 0)
+                            {
+                                await _dataverse.UpdateAsync(
+                                    ComposeService.DocumentLogicalName, existingId, refreshFields, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+
+                            return true;
+                        },
+                        _logger,
+                        usesColumn: modifierPerson is not null).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -395,7 +432,19 @@ internal sealed class ComposeCreateOnSavePromoter
         bool rowCreatedThisCall;
         try
         {
-            (newId, rowCreatedThisCall) = await _dataverse.UpsertAsync(entity, cancellationToken).ConfigureAwait(false);
+            // GitHub #3677: the saving person is also the row's last modifier, so "Modified by" is not empty on a document that
+            // was only ever saved once. Left out (and the write repeated once) when the environment does not have the column yet.
+            (newId, rowCreatedThisCall) = await _modifierColumn.RunAsync(
+                includeModifierPerson =>
+                {
+                    if (includeModifierPerson)
+                        DocumentModifierPersonColumn.StampIfKnown(entity, owner.CreatedByPerson);
+                    else
+                        entity.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                    return _dataverse.UpsertAsync(entity, cancellationToken);
+                },
+                _logger,
+                usesColumn: owner.CreatedByPerson is { } creator && creator != Guid.Empty).ConfigureAwait(false);
 
             _logger.LogInformation(
                 "Compose promote: upserted sprk_document {DocumentRecordId} for driveItem={DocumentSpeId} (created={Created})",
