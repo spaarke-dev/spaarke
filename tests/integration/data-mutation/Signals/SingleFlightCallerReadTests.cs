@@ -152,7 +152,7 @@ public sealed class SingleFlightCallerReadTests
         _inner.Gets.Should().Be(2, "only a success is kept");
     }
 
-    /// <summary>The cancellation choice: the shared read runs with no waiter's token, so a waiter that leaves ends only its own wait.</summary>
+    /// <summary>The cancellation choice: the shared read runs on its own token, so a waiter that leaves ends only its own wait.</summary>
     [Fact]
     public async Task MetadataMemo_AWaitersOwnCancellation_EndsOnlyItsWait_NotTheSharedRead()
     {
@@ -168,7 +168,30 @@ public sealed class SingleFlightCallerReadTests
         await FluentActions.Awaiting(() => leaver).Should().ThrowAsync<OperationCanceledException>();
         (await stayer).IsSuccess.Should().BeTrue();
         _inner.Gets.Should().Be(1);
-        _inner.Tokens.Should().OnlyContain(t => !t.CanBeCanceled, "no waiter's token is handed to the shared read");
+        _inner.Tokens.Should().ContainSingle().Which.IsCancellationRequested.Should().BeFalse("one waiter leaving never cancels the read another waits on");
+    }
+
+    [Fact]
+    public async Task MetadataMemo_WhenEveryWaiterLeaves_TheSharedReadIsCancelled_AndTheNextAskerStartsANewRead()
+    {
+        var memo = new CallerMetadataReadMemo(_inner);
+        using var first = new CancellationTokenSource();
+        using var second = new CancellationTokenSource();
+
+        var a = memo.GetAsync(Metadata, first.Token);
+        var b = memo.GetAsync(Metadata, second.Token);
+        first.Cancel();
+        _inner.Tokens[0].IsCancellationRequested.Should().BeFalse("one waiter is still waiting");
+        second.Cancel();
+
+        await FluentActions.Awaiting(() => a).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => b).Should().ThrowAsync<OperationCanceledException>();
+        _inner.Tokens[0].IsCancellationRequested.Should().BeTrue("a read nobody waits on is cancelled, as a lone read was");
+
+        var next = memo.GetAsync(Metadata, default);
+        _inner.Gets.Should().Be(2, "the cancelled read is never joined");
+        _inner.Release();
+        (await next).IsSuccess.Should().BeTrue();
     }
 
     // ── DecisionAccessWindow.RouteGetAsync ─────────────────────────────────────────────────────────────────────────────
@@ -223,7 +246,7 @@ public sealed class SingleFlightCallerReadTests
         await FluentActions.Awaiting(() => leaver).Should().ThrowAsync<OperationCanceledException>();
         (await stayer).IsSuccess.Should().BeTrue();
         _inner.Gets.Should().Be(1);
-        _inner.Tokens.Should().OnlyContain(t => !t.CanBeCanceled);
+        _inner.Tokens.Should().ContainSingle().Which.IsCancellationRequested.Should().BeFalse();
     }
 
     [Fact]

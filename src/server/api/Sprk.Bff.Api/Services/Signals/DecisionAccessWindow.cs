@@ -79,7 +79,7 @@ internal sealed class DecisionAccessWindow : IDisposable
     private readonly ConcurrentDictionary<(Guid Caller, string Path), (int StatusCode, string? RawJson)> _routeCommitLong = new();
 
     // Single flight: the route core's reads in flight, per store, record-access generation, caller and path.
-    private readonly ConcurrentDictionary<(Store Kind, long Generation, Guid Caller, string Path), Lazy<Task<CallerMetadataReadMemo.SharedRead>>> _routeInFlight = new();
+    private readonly ConcurrentDictionary<(Store Kind, long Generation, Guid Caller, string Path), CallerMetadataReadMemo.SharedFlight> _routeInFlight = new();
     private long _recordAccessGeneration;
 
     private volatile bool _suspended;

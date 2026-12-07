@@ -48,7 +48,7 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
 {
     private readonly IDataverseUserClient inner;
     private readonly ConcurrentDictionary<string, (int StatusCode, string? RawJson)> _answers;
-    private readonly ConcurrentDictionary<string, Lazy<Task<SharedRead>>> _inFlight;
+    private readonly ConcurrentDictionary<string, SharedFlight> _inFlight;
     private readonly bool _forgetOnWrite;
 
     /// <summary>A memo of its own: answers kept by this instance only, and forgotten on any write (the per-create behaviour).</summary>
@@ -56,7 +56,7 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
         : this(
             inner,
             new ConcurrentDictionary<string, (int StatusCode, string? RawJson)>(StringComparer.Ordinal),
-            new ConcurrentDictionary<string, Lazy<Task<SharedRead>>>(StringComparer.Ordinal),
+            new ConcurrentDictionary<string, SharedFlight>(StringComparer.Ordinal),
             forgetOnWrite: true)
     {
     }
@@ -64,7 +64,7 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     private CallerMetadataReadMemo(
         IDataverseUserClient inner,
         ConcurrentDictionary<string, (int StatusCode, string? RawJson)> answers,
-        ConcurrentDictionary<string, Lazy<Task<SharedRead>>> inFlight,
+        ConcurrentDictionary<string, SharedFlight> inFlight,
         bool forgetOnWrite)
     {
         this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
@@ -182,7 +182,7 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
         internal ConcurrentDictionary<string, (int StatusCode, string? RawJson)> Store { get; } = new(StringComparer.Ordinal);
 
         /// <summary>The request's metadata reads in flight, joined by an identical read (<see cref="ReadOnceForAllAsync{TKey}"/>).</summary>
-        internal ConcurrentDictionary<string, Lazy<Task<SharedRead>>> InFlight { get; } = new(StringComparer.Ordinal);
+        internal ConcurrentDictionary<string, SharedFlight> InFlight { get; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>One read's answer as every waiter of it receives it: the response and its body as text, so each waiter parses its own copy.</summary>
@@ -210,46 +210,105 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// answer. <paramref name="keep"/> sees the answer once, before any waiter, and decides whether to remember it (only a
     /// success is ever remembered; a fault reaches no <paramref name="keep"/> at all). Once the read ends, the in-flight entry is
     /// removed, so the next identical read asks again unless <paramref name="keep"/> remembered the answer.</para>
-    /// <para><b>Cancellation.</b> The shared read runs with no waiter's token, so one waiter's cancellation never ends the read
-    /// the others wait on; that waiter alone stops waiting (<see cref="OperationCanceledException"/> on its own token). A read every
-    /// waiter has left still finishes (bounded by the client's own timeout), and its fault, if any, is observed here.</para>
+    /// <para><b>Cancellation.</b> The shared read runs on a token of its own, not any waiter's, so one waiter's cancellation never
+    /// ends the read the others wait on: that waiter alone stops waiting (<see cref="OperationCanceledException"/> on its own
+    /// token). When EVERY waiter has left before the answer, the shared read is cancelled (as a lone read was before single
+    /// flight), and an asker that arrives after that starts a new read rather than joining the cancelled one. A fault of a read
+    /// no waiter is left to see is observed here.</para>
     /// </remarks>
     internal static async Task<DataverseUserResponse> ReadOnceForAllAsync<TKey>(
-        ConcurrentDictionary<TKey, Lazy<Task<SharedRead>>> inFlight,
+        ConcurrentDictionary<TKey, SharedFlight> inFlight,
         TKey key,
         Func<CancellationToken, Task<DataverseUserResponse>> read,
         Action<DataverseUserResponse> keep,
         CancellationToken waiterToken)
         where TKey : notnull
     {
-        Lazy<Task<SharedRead>>? flight = null;
-        flight = new Lazy<Task<SharedRead>>(() => RunAsync(), LazyThreadSafetyMode.ExecutionAndPublication);
-        var pending = inFlight.GetOrAdd(key, flight).Value;
+        SharedFlight flight;
+        while (true)
+        {
+            flight = inFlight.GetOrAdd(key, static _ => new SharedFlight());
+            if (flight.TryJoin())
+                break;
+            inFlight.TryRemove(new KeyValuePair<TKey, SharedFlight>(key, flight)); // every waiter left it: start a new read
+        }
+
+        var joined = flight;
+        var pending = joined.Start(token => RunAsync(joined, token));
         try
         {
             return (await pending.WaitAsync(waiterToken).ConfigureAwait(false)).Copy();
         }
         catch (OperationCanceledException) when (waiterToken.IsCancellationRequested && !pending.IsCompleted)
         {
-            // This waiter left; the read goes on for the others. A later fault of it is observed, never left unobserved.
+            // This waiter left. A later fault of the read is observed, never left unobserved.
             _ = pending.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             throw;
         }
+        finally
+        {
+            joined.Leave();
+        }
 
-        async Task<SharedRead> RunAsync()
+        async Task<SharedRead> RunAsync(SharedFlight self, CancellationToken flightToken)
         {
             try
             {
-                var response = await read(CancellationToken.None).ConfigureAwait(false);
+                var response = await read(flightToken).ConfigureAwait(false);
                 var answer = new SharedRead(response, response.Body?.GetRawText());
                 keep(response);
                 return answer;
             }
             finally
             {
-                inFlight.TryRemove(new KeyValuePair<TKey, Lazy<Task<SharedRead>>>(key, flight!));
+                inFlight.TryRemove(new KeyValuePair<TKey, SharedFlight>(key, self));
             }
+        }
+    }
+
+    /// <summary>
+    /// One read in flight for <see cref="ReadOnceForAllAsync{TKey}"/>: started once, joined by every identical asker, and cancelled
+    /// only when the last of its waiters leaves before the answer.
+    /// </summary>
+    internal sealed class SharedFlight
+    {
+        private readonly object _gate = new();
+        private readonly CancellationTokenSource _cancel = new();
+        private Task<SharedRead>? _task;
+        private int _waiters;
+        private bool _abandoned;
+
+        /// <summary>Joins the read; <see langword="false"/> when every earlier waiter has left it (it is being cancelled).</summary>
+        internal bool TryJoin()
+        {
+            lock (_gate)
+            {
+                if (_abandoned)
+                    return false;
+                _waiters++;
+                return true;
+            }
+        }
+
+        /// <summary>The read's task, started by the first waiter to get here.</summary>
+        internal Task<SharedRead> Start(Func<CancellationToken, Task<SharedRead>> run)
+        {
+            lock (_gate)
+                return _task ??= run(_cancel.Token);
+        }
+
+        /// <summary>A waiter is done (answered, failed or cancelled); the last one out before the answer cancels the read.</summary>
+        internal void Leave()
+        {
+            lock (_gate)
+            {
+                if (--_waiters > 0 || _task is null || _task.IsCompleted)
+                    return;
+                _abandoned = true;
+            }
+
+            _cancel.Cancel();
         }
     }
 
