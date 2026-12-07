@@ -374,3 +374,18 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - [ ] On a matter with spend and no budget row: "Remaining Budget" shows 0, not a negative amount, after an approve or a Recalculate.
 - [ ] Ask Copilot for the matter's finance figures on a matter with spend and no budget: remaining budget is 0, not a negative amount (the AI finance tool now uses the same rule).
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
+
+## AM. Financials section control (task 200, PR #3915): open, not deployed. Test after the dev deploy and form placement (both need your go)
+
+New control `RecordSection` 1.0.0. RecordHeader is unchanged (your ruling 2026-12-07).
+
+- [ ] On a matter's Billing tab, the Financials section shows the nine figures read only. Spend, budget, remaining and average show as currency; the invoice count as a number; utilization and velocity as "12.50%"; the monthly timeline as a bar chart, not JSON text.
+- [ ] On a matter with no invoices: the timeline shows "No timeline".
+- [ ] Click the section title: the body collapses and the toolbar stays. Enter and Space do the same. Reload the form: it stays collapsed for you, and another user is not affected.
+- [ ] Click Refresh: the figures re-read without the section flashing, and focus stays on the button.
+- [ ] Change a field so the form has unsaved changes: Refresh is greyed out, and its tooltip says "Save your changes, then refresh".
+- [ ] Add an invoice row in the invoice subgrid: within a few seconds the figures update by themselves.
+- [ ] As a user without finance access, Refresh says "You can't refresh these figures."
+- [ ] The AI summary, Notepad and to-do buttons work as on the record header.
+- [ ] Switch to dark mode and look at the chart: the axis text and bars must be readable. This is a known risk: the chart library uses older theming.
+- [ ] Same checks on a project's Financials section.

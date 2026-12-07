@@ -30,6 +30,7 @@ Stored shapes, from `FinanceRollupService` and `FinanceBaseValues`:
 - **Shared additions kept** (all additive; the default markup is unchanged, and tests pin it):
   - the `HeaderToolbar` `collapse` prop and the collapsed body in `RecordHeaderShell`;
   - the `NumberField` `suffix` prop;
+  - the optional `IHeaderToolbarSlot.disabledFocusable` flag (Fluent `disabledFocusable`; a slot without it renders as before);
   - `utils/timelineSeries.ts`.
 
 ## 3. Configuration contract
@@ -55,7 +56,7 @@ Stored shapes, from `FinanceRollupService` and `FinanceBaseValues`:
 { _version: '1.0'; title?: string; columns?: 2 | 3;
   fields: { name: string; label?: string;
             renderer?: 'text'|'number'|'currency'|'percent'|'date'|'datetime'|'boolean'|'optionset'|'lookup'|'timeline';
-            span?: number; timeline?: { labelKey?; valueKey?; valueKind? } }[] }
+            span?: number; timeline?: { labelKey?; valueKey? } }[] }
 ```
 
 - **Read-only by design.** There is no `readOnly` or `required` key, and nothing is staged or written.
@@ -80,7 +81,8 @@ Stored shapes, from `FinanceRollupService` and `FinanceBaseValues`:
   - anything else → text.
 - **Currency:** the symbol comes from the record's formatted value.
 - **`percent`:** `NumberField`, read-only, with a `%` suffix. The value is shown as stored (0–100 scale).
-- **`timeline`:** parses a JSON array and draws `BarChart` from `@spaarke/visuals` (ADR-012). The optional `timeline: { labelKey, valueKey, valueKind }` defaults to `month` / `spend` / `money`.
+- **`timeline`:** parses a JSON array and draws `BarChart` from `@spaarke/visuals` (ADR-012). The optional `timeline: { labelKey, valueKey }` defaults to `month` / `spend`.
+  - There is no value format. `BarChart` shows raw numbers in its axis and tooltip (it ignores per-point formats), and changing `@spaarke/visuals` is out of scope.
   - A value that is empty, not an array, or has rows without a string label and a finite number shows "No timeline". It never throws.
   - The parser is the pure shared helper `utils/timelineSeries.ts`, unit-tested. It names no table or field.
 
@@ -113,17 +115,25 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 ## 5. Refresh
 
 - **Bootstrap:** `@spaarke/auth` `initAuth` runs lazily on the first refresh, never at load. The configuration copies `SemanticSearchControl/authInit.ts`. The BFF host comes from `getApiBaseUrl` (host only), and the call is `authenticatedFetch(relativePath, { method: 'POST' })` (ADR-028). There is no new BFF endpoint: the route is the existing `RecalculateMatterFinance` / project route.
-- **Path:** `{entityPath}` comes from the map, `{entityId}` is the record id without braces.
+- **Path:**
+  - `{entityPath}` comes from the map, and `{entityId}` is the record id without braces. Both are URL-encoded.
+  - `refreshApiPath` must start with exactly one "/". "//host", "/\host", "http:", "https:" and paths without a leading "/" count as not configured: there is no Refresh button and no auth, and a console warning is logged. The bearer token only ever goes to the BFF host.
 - **Outcomes:**
 
   | Response | What the user sees |
   |---|---|
-  | 2xx | The control re-reads its values (re-key of the field view). If the form is not dirty, `formContext.data.refresh(false)` runs, so the rest of the form matches |
-  | 403 | "You can't refresh these figures." |
+  | 2xx on a clean form | The control re-reads its values in place (`useRecordFieldValues` `refresh({ silent: true })`, with no remount and no skeleton), then `formContext.data.refresh(false)` runs so the rest of the form matches |
+  | 2xx while the form is dirty | Nothing yet. The re-read and `data.refresh(false)` run once the dirty check sees the form clean (after a save) |
+  | 403 or 404 | "You can't refresh these figures." The finance route denies with a uniform 404, so both mean no access. The status goes to the console only |
   | Anything else, or a network or auth failure | "The figures could not be refreshed. Try again later." No status code or internal reason appears in the UI |
 
-- **Dirty form:** the Refresh button is disabled, with the tooltip "Save your changes, then refresh". This stops a re-read from showing stored values over staged edits.
-- **Subgrid auto-refresh:** this ports the form script's behaviour: the row-count watch, the debounce and the stop on unmount. While the form is dirty it POSTs but does not re-read.
+- **Dirty form:** the Refresh button is unavailable but still focusable (`aria-disabled`, through the shared toolbar slot flag `disabledFocusable`), with the tooltip "Save your changes, then refresh", and it ignores clicks. The same applies while a refresh runs, so focus stays on the button. This stops a re-read from showing stored values over unsaved edits.
+- **Overlapping requests:** a refresh asked for while one is in flight (for example a subgrid change) runs exactly once more when the first one ends.
+- **Record change:** the busy state and the message are cleared, and the outcome of a call started for the previous record is ignored.
+- **Subgrid auto-refresh:** this ports the form script's behaviour: the row-count watch, the debounce and the stop on unmount.
+  - The baseline row count is the count when the watch attaches, as the replaced form script did. A lazily loaded subgrid reads 0 until it loads, so its first load with rows sends one recalculation, which is harmless because it writes the same figures. Taking the baseline from the first load event instead was tried and rejected: it would swallow the first invoice added to an empty matter.
+  - While the form is dirty it POSTs, and the re-read waits as above.
+- **Values read failure:** the body shows "The figures could not be loaded." instead of rows of dashes.
 - **Removing the form handlers:** the Matter SubgridRollup handlers are removed only together with placing the control, in the same form change (acceptance criterion 7).
 
 ## 6. Component justification (root CLAUDE.md §11)
@@ -135,6 +145,7 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 | `percent` and `timeline` cells, `NumberField` `suffix` | `NumberField`, `@spaarke/visuals` `BarChart` | Extends both: `percent` is `NumberField` plus a suffix; `timeline` reuses `BarChart` | Utilization and velocity read as bare decimals ("12.5"), and the timeline shows as a JSON string |
 | `utils/timelineSeries.ts` (pure parser) | None for `[{label, value}]` JSON memo fields (Grep `timeline` in `src/utils`) | Too small to fold into `BarChart`, which is data-agnostic by design | Without it the parse is inline in the PCF, where it cannot be unit-tested for malformed input |
 | `collapse` prop on `HeaderToolbar` / `RecordHeaderShell` | `HeaderToolbar` (FR-01, "one shared toolbar") | Is the extension | A hand-rolled title bar, which the HeaderToolbar invariants forbid |
+| `disabledFocusable` flag on `IHeaderToolbarSlot` | `IHeaderToolbarSlot.disabled` | Is the extension: one optional flag passed to the Fluent `Button` | A `disabled` Refresh button drops keyboard focus to the page each time it runs or the form gets dirty |
 | `@spaarke/auth` and `@spaarke/visuals` dependencies in RecordSection | Used by the Communication* PCFs and VisualHost | — | Refresh cannot call the BFF; no chart |
 
 ## 7. Risks and checks
@@ -147,4 +158,6 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
    - RecordHeader's PCF folder is byte-identical to master 3c611e76a2, and its jest suite passes (99 tests).
    - The shared RecordHeader and HeaderToolbar suites pass (582 tests), including the tests that the default markup is unchanged without `collapse` or `suffix`.
 4. **React 16/17.** No React 18 APIs. RTL 12 in the PCF; the shared lib's own test setup.
-5. **Form placement.** No open PR edits the Matter or Project form XML (checked 2026-12-07). Placement is a live Dataverse change: it needs the owner's go and solution import via `scripts/Import-SolutionScoped.ps1`. Without the go, the form XML goes to task 153 (acceptance criterion 7).
+5. **Main forms only.** The control reaches the form through `Xrm.Page`: the dirty check, `data.refresh(false)` and the subgrid watch all use it. Place it on a main form, not in a dialog, quick-create form or side pane, where `Xrm.Page` is not that form. Values, labels and the toolbar do not depend on it.
+6. **Dark mode chart.** `BarChart` is `@fluentui/react-charting` (Fluent v8 theming) under a Fluent v9 `FluentProvider`. Neither `@spaarke/visuals` nor VisualHost applies a v8 theme bridge, so the chart may keep light colours in dark mode. This is checked in the UI test; `@spaarke/visuals` is not changed here.
+7. **Form placement.** No open PR edits the Matter or Project form XML (checked 2026-12-07). Placement is a live Dataverse change: it needs the owner's go and solution import via `scripts/Import-SolutionScoped.ps1`. Without the go, the form XML goes to task 153 (acceptance criterion 7).
