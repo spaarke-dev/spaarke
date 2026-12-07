@@ -23,7 +23,7 @@
      - Commits, oldest first: 6d147f6114 6f10011ab9, merge 62679745a9, fef8282eae dec5e87e79 (logs+guard), e829c89660 407787240c 6e8f71e93b 14653030fa (review round 1), 3a20e847c6 (re-check PASS K1-K4), d3724ddfd1 fd98359a82 (EB-D-275), 65c3697e85 583881fccd (EB-D-277), 8ec11aab78 (velocityBasis).
      - Tests: 547 unit, 245 Arch, 0 warnings.
      - Re-check of rounds 2-4 PASS. Master merged in (34b3237357, includes #3848); 9,828 filtered unit + 157 filtered ArchTests pass; pushed.
-     - **PR #3886 OPEN** (closes #3832); sent to ontology-r1 for review; checklist AK. Master merge = owner's go (merge commit). After merge: POML 198 completed, TASK-INDEX ✅, devops sync, remove C:\wtfix2; then task 199 can start.
+     - **PR #3886 OPEN** (closes #3832); **ontology-r1 PASS, no findings** (tip 34b3237357, 2026-12-07); CI was running at last check (24 pass, 21 pending, 0 fail); checklist AK. Master merge = owner's go (merge commit). After merge: POML 198 completed, TASK-INDEX ✅, devops sync, remove C:\wtfix2; then task 199 can start.
      - Owner decisions: EB-D-275 (velocity labelled month-to-date; budget-only matter = budget + $0 spend), EB-D-277 (alerts "not available here"; read in 201).
   4. **New tasks (all 🔲, POMLs pushed):**
      - 199 (EB-D-274): roll-up refresh after approve/cancel, plus remaining budget 0 when there is no budget row.
