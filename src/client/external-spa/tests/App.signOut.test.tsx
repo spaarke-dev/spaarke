@@ -59,4 +59,48 @@ describe('App sign-out', () => {
       expect(JSON.parse(localStorage.getItem('spaarke.ext.knownCustomers') as string)).toEqual(['contoso']);
     }
   );
+
+  // D-59 (#3813): the grid's configuration / metadata cache ends with the session.
+  it('clears a primed grid cache: the next read after sign-out fetches again', { timeout: 60000 }, async () => {
+    const selection = await import('../src/auth/backend-selection');
+    const realm = await import('../src/auth/realm');
+    const msalAuth = await import('../src/auth/msal-auth');
+    const { gridDataverseClient } = await import('../src/services/gridDataverseClient');
+    const { App } = await import('../src/App');
+
+    const metadataFetches: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        // Only the grid's metadata reads: the rendered App makes its own calls through the same fetch.
+        if (String(url).includes('/api/dataverse/metadata/')) metadataFetches.push(String(url));
+        return new Response(JSON.stringify({ primaryIdAttribute: 'id', primaryNameAttribute: 'n', attributes: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+    msalAuth.setActiveBffTokenAcquirer(async () => 'test-token');
+    try {
+      realm.setStoredRealm('ciam');
+      selection.activateBackend('ciam', { ...CONTOSO });
+
+      // Primed: a second read is a cache hit.
+      await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+      await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+      expect(metadataFetches).toHaveLength(1);
+
+      render(React.createElement(App, { teamsHost: false }));
+      fireEvent.click(await screen.findByRole('button', { name: /Jane Partner/ }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: /Sign out/ }));
+      expect(h.logoutRedirect).toHaveBeenCalledTimes(1);
+
+      // The same customer signs in again (the page would have reloaded; here the module state is still alive).
+      selection.activateBackend('ciam', { ...CONTOSO });
+      await gridDataverseClient.retrieveEntityMetadata('sprk_matter');
+      expect(metadataFetches).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
