@@ -268,7 +268,7 @@ JSON array of monthly spend data points for trend visualization. The keys are `m
 ]
 ```
 
-The RecordHeader control's `timeline` renderer reads this shape by default (`labelKey` `month`, `valueKey` `spend`).
+The RecordSection control's `timeline` renderer reads this shape by default (`labelKey` `month`, `valueKey` `spend`).
 
 ---
 
