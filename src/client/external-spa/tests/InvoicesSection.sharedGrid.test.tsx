@@ -12,7 +12,7 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { INVOICES_GRID_FILE, INVOICES_GRID_ID, documentRow, gridQueries } from './documentsGridHarness';
+import { INVOICES_GRID_FILE, INVOICES_GRID_ID, documentRow, gridQueries, reportCutOff } from './documentsGridHarness';
 
 const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
 
@@ -255,27 +255,51 @@ describe('the Invoices list is the shared grid on the committed configuration', 
   );
 });
 
-describe('the host-drawn Review detail cell is cut with an ellipsis and keeps its full text (D-25 review F1)', () => {
+describe("the host-drawn Review detail cell is the grid's own truncated cell (D-25 review F1)", () => {
   const LONGEST = 'Waiting for the firm to be confirmed';
   const FIRM = 659490002;
 
   it(
-    'must-fire: the longest label is in an ellipsis cell that carries the full text (title) and clips overflow',
+    'must-fire: the longest label is in a truncated cell that clips overflow, keeps the full text, and shows it in the tooltip when cut off',
     async () => {
       fetchAnswers({ entities: [invoice(1, 'INV-LONG', { sprk_reviewdetail: sdk(FIRM) })] });
       renderSection();
 
       const body = await documentRow('INV-LONG');
-      const cell = within(body).getByTestId('invoice-review-detail');
+      const host = within(body).getByTestId('invoice-review-detail');
+      const cell = host.querySelector('[data-truncate-cell]') as HTMLElement;
+      expect(cell).not.toBeNull();
       expect(cell.textContent).toBe(LONGEST);
-      expect(cell.getAttribute('title')).toBe(LONGEST);
-      expect(cell.hasAttribute('data-ellipsis-cell')).toBe(true);
       const style = getComputedStyle(cell);
       expect(style.textOverflow).toBe('ellipsis');
       expect(style.overflow).toBe('hidden');
       expect(style.whiteSpace).toBe('nowrap');
       // It is the Review detail column's cell.
-      expect(cell.closest('[role="gridcell"]')).toBe(within(body).getAllByRole('gridcell')[2]);
+      expect(host.closest('[role="gridcell"]')).toBe(within(body).getAllByRole('gridcell')[2]);
+
+      // Cut off: the themed tooltip carries the full text (hover), and so does keyboard focus of the grid cell.
+      reportCutOff(cell);
+      fireEvent.pointerEnter(cell);
+      fireEvent.mouseEnter(cell);
+      expect((await screen.findByRole('tooltip', undefined, { timeout: 15000 })).textContent).toBe(LONGEST);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: a cell that fits shows no tooltip on hover or on focus of its grid cell',
+    async () => {
+      fetchAnswers({ entities: [invoice(1, 'INV-LONG', { sprk_reviewdetail: sdk(FIRM) })] });
+      renderSection();
+
+      const body = await documentRow('INV-LONG');
+      const host = within(body).getByTestId('invoice-review-detail');
+      const cell = host.querySelector('[data-truncate-cell]') as HTMLElement;
+      fireEvent.pointerEnter(cell);
+      fireEvent.mouseEnter(cell);
+      fireEvent.focusIn(host.closest('[role="gridcell"]') as HTMLElement);
+      await new Promise(resolve => setTimeout(resolve, 700));
+      expect(screen.queryByRole('tooltip')).toBeNull();
     },
     SLOW
   );
@@ -510,7 +534,7 @@ describe('opening an invoice, and focus returning to its row', () => {
   it(
     "a click on the name opens that invoice's record over this one and names the Invoices section to re-read",
     async () => {
-      const opener = vi.fn<Parameters<OpenChildRecord>, void>();
+      const opener = vi.fn<OpenChildRecord>();
       fetchAnswers({ entities: [invoice(1, 'INV-1'), invoice(2, 'INV-2')] });
       renderSection(opener);
 

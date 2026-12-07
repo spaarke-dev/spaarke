@@ -462,6 +462,9 @@ const NO_ROWS: ReadonlyArray<Record<string, unknown>> = [];
 /** What the grid's own banner says when the list could not be read (this list shows the detailed message itself). */
 const LIST_LOAD_FAILED = 'Events could not be loaded just now.';
 
+/** What a failed re-read says right after a successful delete: the event is gone, only the list could not be refreshed. */
+const DELETED_RELOAD_FAILED = 'The event was deleted, but the list could not be reloaded.';
+
 const REGARDING_KIND_OF_ROOT: Readonly<Record<EventsRoot, ODataEventRegarding['kind']>> = {
   projects: 'project',
   matters: 'matter',
@@ -554,10 +557,15 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
   useOfferCreateAction(onCreateActionChange, canAddEvent && loaded, showCreate, addEventRight);
 
   // Delete-own (task 054): the event leaves the list on the server's 204 (the grid re-reads); any refusal keeps it and is shown.
+  // True from a successful delete until a read answers: a failed re-read must not read as if the event were still there.
+  const deletedAwaitingReload = React.useRef(false);
   const delEvent = useDeleteOwn<ODataEvent>({
     noun: 'event',
     remove: event => deleteOwnEvent(event.sprk_eventid),
-    onRemoved: (): void => setReloadSeq(n => n + 1),
+    onRemoved: (): void => {
+      deletedAwaitingReload.current = true;
+      setReloadSeq(n => n + 1);
+    },
   });
   const askDelete = delEvent.ask;
 
@@ -581,6 +589,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
           setAccessFailure(null);
           setLoadError(null);
         }
+        deletedAwaitingReload.current = false;
         return { rows, hasMore: false, truncated: data.truncated };
       } catch (err) {
         if (!signal.aborted) {
@@ -589,7 +598,7 @@ export const EventsCalendar: React.FC<EventsCalendarProps> = ({
             setAccessFailure(failure);
           } else {
             // The server's ProblemDetails `detail` when it wrote one; never the raw response body.
-            setLoadError(problemMessage(err, LIST_LOAD_FAILED));
+            setLoadError(deletedAwaitingReload.current ? DELETED_RELOAD_FAILED : problemMessage(err, LIST_LOAD_FAILED));
           }
         }
         throw new Error(LIST_LOAD_FAILED);

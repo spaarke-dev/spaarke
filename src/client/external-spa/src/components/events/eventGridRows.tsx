@@ -17,12 +17,23 @@ import { Badge } from '@fluentui/react-components';
 import { parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import { isCreatedByCaller, rowDeleteAllowed, type CallerIdentity } from '../../api/delete-own';
 import type { ODataEvent } from '../../api/web-api-client';
-import { EllipsisCell } from '../EllipsisCell';
+import { TruncatedCellText } from '@spaarke/ui-components/components/DataGrid/TruncatedCellText';
 import { getEventPriorityLabel, getEventStatusColor, getEventStatusLabel } from './eventFields';
 
-/** An event as a grid row: the route's own members, with `canDelete` stamped as the list's and the row's answers combined. */
+/**
+ * An event as a grid row: the route's own members, with `canDelete` stamped as the list's and the row's answers combined, and
+ * the display labels of the two option sets in `@formattedValues` (the shape the grid reads), so a click on Status or Priority
+ * sorts by the label the cell shows, not by the option code (Open 659490001 would otherwise sort after Cancelled 659490003 ...).
+ */
 export function eventGridRowOf(event: ODataEvent, listCanDelete: boolean | null): Record<string, unknown> {
-  return { ...event, canDelete: listCanDelete === true && rowDeleteAllowed(event) };
+  const formatted: Record<string, string> = { sprk_status: getEventStatusLabel(event.sprk_status) };
+  const priority = getEventPriorityLabel(event.sprk_priority);
+  if (priority) formatted.sprk_priority = priority;
+  return {
+    ...event,
+    canDelete: listCanDelete === true && rowDeleteAllowed(event),
+    '@formattedValues': formatted,
+  };
 }
 
 /** The event a grid row stands for (the row is `eventGridRowOf`'s). */
@@ -49,13 +60,20 @@ export function dueDateText(due: string | null | undefined): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** The day an event was added, as the old list showed it: "February 1, 2026" (the local day of the instant), or '' when unknown. */
+export function addedDateText(createdOn: string | null | undefined): string {
+  const d = parseDueDate(createdOn);
+  if (!d) return '';
+  return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
 /** The badge's own style: it may not be wider than its column, so its text is cut with an ellipsis (full text in `title`). */
 const BADGE_FITS_COLUMN = { maxWidth: '100%', minWidth: 0 } as const;
 
 /**
  * Host renderers for the Events grid (a module constant: the grid does not re-resolve its configuration per render). A
- * host-drawn cell bypasses the grid's own ellipsis and tooltip, so every one wraps its text in `EllipsisCell`: cut at the
- * column width, the full text in `title`.
+ * host-drawn cell bypasses the grid's own ellipsis and tooltip, so every one wraps its text in the grid's own
+ * `TruncatedCellText`: cut at the column width, the full text in a themed tooltip on hover or cell focus, shown only when cut.
  */
 export const EVENT_COLUMN_RENDERERS: Record<string, (value: unknown, row: Record<string, unknown>) => unknown> = {
   // Every event has a type (an untyped older event has none: no badge).
@@ -63,7 +81,7 @@ export const EVENT_COLUMN_RENDERERS: Record<string, (value: unknown, row: Record
     const name = eventOfRow(row).eventTypeName;
     return name ? (
       <Badge appearance="tint" color="important" size="small" style={BADGE_FITS_COLUMN} data-testid="event-type-badge">
-        <EllipsisCell text={name} />
+        <TruncatedCellText text={name} />
       </Badge>
     ) : null;
   },
@@ -78,7 +96,7 @@ export const EVENT_COLUMN_RENDERERS: Record<string, (value: unknown, row: Record
         style={BADGE_FITS_COLUMN}
         data-testid="event-status"
       >
-        <EllipsisCell text={label} />
+        <TruncatedCellText text={label} />
       </Badge>
     );
   },
@@ -86,11 +104,24 @@ export const EVENT_COLUMN_RENDERERS: Record<string, (value: unknown, row: Record
     const label = getEventPriorityLabel(eventOfRow(row).sprk_priority);
     return label ? (
       <Badge appearance="outline" size="small" style={BADGE_FITS_COLUMN} data-testid="event-priority">
-        <EllipsisCell text={label} />
+        <TruncatedCellText text={label} />
       </Badge>
     ) : null;
   },
   sprk_duedate: (_value, row) => (
-    <EllipsisCell text={dueDateText(eventOfRow(row).sprk_duedate)} data-testid="event-due" />
+    <div data-testid="event-due">
+      <TruncatedCellText text={dueDateText(eventOfRow(row).sprk_duedate)} />
+    </div>
   ),
+  // `createdon` is an instant; the column shows its local DAY only (the grid's own date column would add the time).
+  createdon: (_value, row) => {
+    const text = addedDateText(eventOfRow(row).createdon);
+    return text ? (
+      <div data-testid="event-added">
+        <TruncatedCellText text={text} />
+      </div>
+    ) : (
+      ''
+    );
+  },
 };

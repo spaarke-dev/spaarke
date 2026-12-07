@@ -14,7 +14,7 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { EVENTS_GRID_FILE, EVENTS_GRID_ID, documentRow, gridQueries } from './documentsGridHarness';
+import { EVENTS_GRID_FILE, EVENTS_GRID_ID, documentRow, gridQueries, reportCutOff } from './documentsGridHarness';
 import { EVENT_TYPES, eventGuid, eventRow } from './eventFixtures';
 
 const { bffApiCall } = vi.hoisted(() => ({ bffApiCall: vi.fn() }));
@@ -133,6 +133,9 @@ afterEach(() => {
 });
 
 const MINE = { _sprk_createdbycontact_value: ME };
+// A row the BFF says the caller may delete carries an explicit `canDelete: true` (the only value that offers Delete).
+const MINE_CAN = { ...MINE, canDelete: true };
+const THEIRS_CAN = { _sprk_createdbycontact_value: OTHER, canDelete: true };
 const THEIRS = { _sprk_createdbycontact_value: OTHER };
 
 describe('the Events list is the shared grid on the committed configuration', () => {
@@ -181,7 +184,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
               sprk_duedate: '2026-03-05',
               assignedToName: 'Pat Doe',
               sprk_description: 'Sign the engagement letter',
-              createdon: '2026-02-01T09:00:00Z',
+              createdon: '2026-02-01T12:00:00Z',
             }),
           ],
         },
@@ -201,10 +204,9 @@ describe('the Events list is the shared grid on the committed configuration', ()
       expect(within(body).getByTestId('event-due').textContent).toBe('Mar 5, 2026');
       expect(within(body).getByText('Pat Doe')).toBeTruthy();
       expect(within(body).getByText('Sign the engagement letter')).toBeTruthy();
-      // Added is drawn by the grid from the DTO's `createdon` (its date, not the raw ISO text).
-      const added = within(body).getAllByRole('gridcell')[7].textContent ?? '';
-      expect(added).not.toBe('');
-      expect(added).not.toContain('2026-02-01T09');
+      // Added is the local DAY of the DTO's `createdon`, as the old list showed it (no time of day).
+      expect(within(body).getByTestId('event-added').textContent).toBe('February 1, 2026');
+      expect(within(body).getAllByRole('gridcell')[7].textContent).toBe('February 1, 2026');
       // One read of the events route, nothing else: the grid's configuration and metadata come from the stubbed client.
       expect(eventListReads()).toBe(1);
       expect(bffApiCall).toHaveBeenCalledTimes(1);
@@ -224,6 +226,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
               sprk_priority: null,
               sprk_duedate: null,
               sprk_status: null,
+              createdon: null,
             }),
           ],
         },
@@ -233,6 +236,9 @@ describe('the Events list is the shared grid on the committed configuration', ()
       const body = await documentRow('Bare event');
       expect(within(body).queryByTestId('event-type-badge')).toBeNull();
       expect(within(body).queryByTestId('event-priority')).toBeNull();
+      // No createdon: an empty Added cell, not a date or a dash.
+      expect(within(body).queryByTestId('event-added')).toBeNull();
+      expect(within(body).getAllByRole('gridcell')[7].textContent).toBe('');
       expect(within(body).getByTestId('event-due').textContent).toBe('No date');
       // An unknown status is shown as such, never defaulted to "Open".
       expect(within(body).getByTestId('event-status').textContent).toBe('Unknown');
@@ -260,33 +266,64 @@ describe('the Events list is the shared grid on the committed configuration', ()
   );
 });
 
-describe('the host-drawn cells are cut with an ellipsis and keep their full text (D-25 review F1)', () => {
+describe("the host-drawn cells are the grid's own truncated cell: an ellipsis, and the full text in the themed tooltip only when cut off (D-25 review F1)", () => {
   const LONG_TYPE = 'A very long event type name that cannot fit in a one hundred and forty pixel column';
   const LONG_DESCRIPTION = 'x'.repeat(400);
 
-  it(
-    'must-fire: a long type is in an ellipsis cell carrying the full text, and the Due cell is an ellipsis cell too',
-    async () => {
-      install({ list: { value: [eventRow(5, 'Long type', { eventTypeName: LONG_TYPE })] } });
-      renderList();
+  async function longTypeCell(): Promise<{ body: HTMLElement; cell: HTMLElement }> {
+    install({ list: { value: [eventRow(5, 'Long type', { eventTypeName: LONG_TYPE })] } });
+    renderList();
+    const body = await documentRow('Long type');
+    const cell = within(body).getByTestId('event-type-badge').querySelector('[data-truncate-cell]') as HTMLElement;
+    return { body, cell };
+  }
 
-      const body = await documentRow('Long type');
-      const badge = within(body).getByTestId('event-type-badge');
-      const cell = badge.querySelector('[data-ellipsis-cell]') as HTMLElement;
+  it(
+    'must-fire: a long type, status, priority and due date are truncated cells holding their full text and clipping overflow',
+    async () => {
+      const { body, cell } = await longTypeCell();
       expect(cell).not.toBeNull();
-      expect(cell.getAttribute('title')).toBe(LONG_TYPE);
       expect(cell.textContent).toBe(LONG_TYPE);
       const style = getComputedStyle(cell);
       expect(style.textOverflow).toBe('ellipsis');
       expect(style.whiteSpace).toBe('nowrap');
       expect(style.overflow).toBe('hidden');
-      expect(within(body).getByTestId('event-due').hasAttribute('data-ellipsis-cell')).toBe(true);
-      expect(
-        within(body).getByTestId('event-status').querySelector('[data-ellipsis-cell]')?.getAttribute('title')
-      ).toBe('Open');
-      expect(
-        within(body).getByTestId('event-priority').querySelector('[data-ellipsis-cell]')?.getAttribute('title')
-      ).toBe('Normal');
+      for (const id of ['event-due', 'event-status', 'event-priority', 'event-added']) {
+        expect(within(body).getByTestId(id).querySelector('[data-truncate-cell]'), id).not.toBeNull();
+      }
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire: a cut-off cell shows the full text in the tooltip on hover, and on keyboard focus of its grid cell',
+    async () => {
+      const { cell } = await longTypeCell();
+      reportCutOff(cell);
+
+      fireEvent.pointerEnter(cell);
+      fireEvent.mouseEnter(cell);
+      expect((await screen.findByRole('tooltip', undefined, LOAD)).textContent).toBe(LONG_TYPE);
+      fireEvent.pointerLeave(cell);
+      fireEvent.mouseLeave(cell);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull(), LOAD);
+
+      // The grid uses composite focus: the focus lands on the grid cell, not on the text.
+      fireEvent.focusIn(cell.closest('[role="gridcell"]') as HTMLElement);
+      expect((await screen.findByRole('tooltip', undefined, LOAD)).textContent).toBe(LONG_TYPE);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: a cell that fits shows no tooltip on hover or on focus of its grid cell',
+    async () => {
+      const { cell } = await longTypeCell();
+      fireEvent.pointerEnter(cell);
+      fireEvent.mouseEnter(cell);
+      fireEvent.focusIn(cell.closest('[role="gridcell"]') as HTMLElement);
+      await new Promise(resolve => setTimeout(resolve, 700));
+      expect(screen.queryByRole('tooltip')).toBeNull();
     },
     SLOW
   );
@@ -368,6 +405,79 @@ describe('sorting', () => {
 
       fireEvent.click(screen.getByRole('columnheader', { name: /Event/ }));
       await waitFor(() => expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie']), LOAD);
+    },
+    SLOW
+  );
+});
+
+describe('the Status and Priority columns sort by the label they show, not by the option code (D-25 review item 10)', () => {
+  const namesInOrder = (): string[] =>
+    screen
+      .getAllByRole('row')
+      .filter(r => r.querySelector('[role="gridcell"]') !== null)
+      .map(r => r.querySelector('button')?.textContent ?? '');
+
+  it(
+    'must-fire: a click on Status orders by label (Cancelled, Draft, No Further Action, Open), where the codes would give Draft, No Further Action, Open, Cancelled',
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Open one', { sprk_status: 659490001 }),
+            eventRow(2, 'Cancelled one', { sprk_status: 659490004 }),
+            eventRow(3, 'Draft one', { sprk_status: 1 }),
+            eventRow(4, 'No further one', { sprk_status: 2 }),
+          ],
+        },
+      });
+      renderList();
+
+      await documentRow('Open one');
+      fireEvent.click(screen.getByRole('columnheader', { name: /Status/ }));
+      await waitFor(
+        () => expect(namesInOrder()).toEqual(['Cancelled one', 'Draft one', 'No further one', 'Open one']),
+        LOAD
+      );
+    },
+    SLOW
+  );
+
+  it(
+    'must-fire: a click on Priority orders by label (High, Low, Normal), where the codes would give Low, Normal, High',
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Normal one', { sprk_priority: 100000001 }),
+            eventRow(2, 'Low one', { sprk_priority: 100000000 }),
+            eventRow(3, 'High one', { sprk_priority: 100000002 }),
+          ],
+        },
+      });
+      renderList();
+
+      await documentRow('Normal one');
+      fireEvent.click(screen.getByRole('columnheader', { name: /Priority/ }));
+      await waitFor(() => expect(namesInOrder()).toEqual(['High one', 'Low one', 'Normal one']), LOAD);
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: before any click the rows are in the order the route listed them',
+    async () => {
+      install({
+        list: {
+          value: [
+            eventRow(1, 'Open one', { sprk_status: 659490001 }),
+            eventRow(2, 'Cancelled one', { sprk_status: 659490004 }),
+          ],
+        },
+      });
+      renderList();
+
+      await documentRow('Open one');
+      expect(namesInOrder()).toEqual(['Open one', 'Cancelled one']);
     },
     SLOW
   );
@@ -500,7 +610,7 @@ describe('opening an event, and focus returning to its row', () => {
   it(
     "a click on the title opens that event's record over this one from this row's data, and names the Tasks and events section",
     async () => {
-      const opener = vi.fn<Parameters<OpenChildRecord>, void>();
+      const opener = vi.fn<OpenChildRecord>();
       install({ list: { value: [eventRow(1, 'First'), eventRow(2, 'Second', { sprk_description: 'Seeded text' })] } });
       renderList({ opener });
 
@@ -526,7 +636,7 @@ describe('opening an event, and focus returning to its row', () => {
   it(
     'its Refresh read finds the row by id in the list, and a row no longer listed is the not-found state',
     async () => {
-      const opener = vi.fn<Parameters<OpenChildRecord>, void>();
+      const opener = vi.fn<OpenChildRecord>();
       install({ list: { value: [eventRow(1, 'First')], canDelete: true } });
       renderList({ opener });
       fireEvent.click(within(await documentRow('First')).getByRole('button', { name: 'First' }));
@@ -571,6 +681,84 @@ describe('opening an event, and focus returning to its row', () => {
   );
 });
 
+describe('after a successful delete a failed re-read says the event WAS deleted (D-25 review item 9)', () => {
+  async function deleteMyHearing(reads: (n: number) => ListAnswer): Promise<void> {
+    install({ list: reads });
+    renderList();
+    await documentRow('My hearing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete event My hearing' }, LOAD));
+    const heading = await screen.findByText('Delete event');
+    const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+  }
+
+  it(
+    'must-fire: the re-read after the 204 fails, so the error says the event was deleted; Try again lists the rest and clears it',
+    async () => {
+      await deleteMyHearing(read => {
+        if (read === 1)
+          return {
+            canDelete: true,
+            value: [eventRow(1, 'My hearing', MINE_CAN), eventRow(2, 'Their hearing', THEIRS)],
+          };
+        if (read === 2) return { throws: new ApiError(500, problem(500)) };
+        return { canDelete: true, value: [eventRow(2, 'Their hearing', THEIRS)] };
+      });
+
+      const bar = await screen.findByTestId('events-refresh-error', undefined, LOAD);
+      expect(bar.textContent).toContain('The event was deleted, but the list could not be reloaded.');
+      expect(bar.textContent).not.toContain('Events could not be loaded just now.');
+
+      await waitFor(() => expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull(), LOAD);
+      fireEvent.click(await screen.findByRole('button', { name: 'Try again' }, LOAD));
+      expect(await screen.findByRole('button', { name: 'Their hearing' }, LOAD)).toBeTruthy();
+      expect(screen.queryByTestId('events-refresh-error')).toBeNull();
+    },
+    SLOW
+  );
+
+  it(
+    'must-not-fire: a failed read that did not follow a delete keeps the generic message',
+    async () => {
+      install({ list: { throws: new ApiError(500, problem(500)) } });
+      renderList();
+      const bar = await screen.findByText('Events could not be loaded just now.', undefined, LOAD);
+      expect(bar.textContent).not.toContain('deleted');
+    },
+    SLOW
+  );
+});
+
+describe('the name-link row tags never land on a row action (D-25 review item 11)', () => {
+  it(
+    'must-fire: an event with no name does not get its Delete icon button marked as the row link; a named row keeps its mark',
+    async () => {
+      const opener = vi.fn<OpenChildRecord>();
+      install({
+        list: { canDelete: true, value: [eventRow(1, '', MINE_CAN), eventRow(2, 'Named hearing', MINE_CAN)] },
+      });
+      renderList({ opener });
+
+      const named = await documentRow('Named hearing');
+      await waitFor(
+        () =>
+          expect(within(named).getByRole('button', { name: 'Named hearing' }).hasAttribute('data-child-record')).toBe(
+            true
+          ),
+        LOAD
+      );
+      const deletes = await screen.findAllByRole('button', { name: /^Delete/ }, LOAD);
+      expect(deletes).toHaveLength(2);
+      for (const button of deletes) expect(button.hasAttribute('data-child-record')).toBe(false);
+      // Must-not-fire pair: no button of the nameless row carries a mark at all.
+      const rows = screen.getAllByRole('row').filter(r => r.querySelector('[role="gridcell"]') !== null);
+      expect(rows[0].querySelector('[data-child-record]')).toBeNull();
+    },
+    SLOW
+  );
+});
+
 describe('Delete is a row action behind ONE gate: an explicit row canDelete AND an event the caller created', () => {
   const deleteButtons = (): HTMLElement[] => screen.queryAllByRole('button', { name: /^Delete event / });
 
@@ -581,9 +769,9 @@ describe('Delete is a row action behind ONE gate: an explicit row canDelete AND 
         list: {
           canDelete: true,
           value: [
-            eventRow(1, 'My hearing', MINE),
-            eventRow(2, 'Their hearing', THEIRS),
-            eventRow(3, 'Unstamped hearing'),
+            eventRow(1, 'My hearing', MINE_CAN),
+            eventRow(2, 'Their hearing', THEIRS_CAN),
+            eventRow(3, 'Unstamped hearing', { canDelete: true }),
           ],
         },
       });
@@ -630,7 +818,7 @@ describe('Delete is a row action behind ONE gate: an explicit row canDelete AND 
   it(
     'a caller whose identity is unknown is offered no Delete at all',
     async () => {
-      install({ list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE)] } });
+      install({ list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE_CAN)] } });
       renderList({ callerIdentity: null });
 
       await documentRow('My hearing');
@@ -661,7 +849,7 @@ describe('Delete is a row action behind ONE gate: an explicit row canDelete AND 
           canDelete: true,
           value: deleted
             ? [eventRow(2, 'Their hearing', THEIRS)]
-            : [eventRow(1, 'My hearing', MINE), eventRow(2, 'Their hearing', THEIRS)],
+            : [eventRow(1, 'My hearing', MINE_CAN), eventRow(2, 'Their hearing', THEIRS_CAN)],
         }),
         onDelete: () => {
           deleted = true;
@@ -694,7 +882,7 @@ describe('Delete is a row action behind ONE gate: an explicit row canDelete AND 
     'a refused delete (403) shows the error and the row stays; cancelling the confirmation deletes nothing',
     async () => {
       install({
-        list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE)] },
+        list: { canDelete: true, value: [eventRow(1, 'My hearing', MINE_CAN)] },
         onDelete: () => {
           throw new ApiError(
             403,

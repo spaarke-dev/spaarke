@@ -29,8 +29,9 @@
  * ADR-021: Fluent v9 semantic tokens only. The shared `EmptyState` shows an invoice with no files.
  */
 import * as React from 'react';
-import { Button, MessageBar, MessageBarBody, makeStyles, tokens } from '@fluentui/react-components';
+import { Button, MessageBar, MessageBarBody, Text, makeStyles, tokens } from '@fluentui/react-components';
 import { ArrowDownloadRegular, DocumentRegular } from '@fluentui/react-icons';
+import { TruncatedCellText } from '@spaarke/ui-components/components/DataGrid/TruncatedCellText';
 import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import {
   getInvoiceFileContent,
@@ -44,7 +45,6 @@ import {
 import { gridDataverseClient } from '../../../services/gridDataverseClient';
 import { ApiError } from '../../../types';
 import { ExternalDataGrid } from '../../../widgets/ExternalDataGrid';
-import { EllipsisCell } from '../../EllipsisCell';
 import { useAmbientTheme } from '../../../widgets/useAmbientTheme';
 import { useGridSettings } from '../../../widgets/useGridSettings';
 import {
@@ -94,28 +94,53 @@ function isServed(file: InvoiceFileItem): boolean {
   return file.scanStatus === 'Clean' || file.scanStatus === 'NotScanned';
 }
 
-/** A file as a grid row: the route's own members, the name it is shown under, and `served` (the Download gate). */
+/** What the Status column shows for a file that is not served; the sort label of a served file (whose cell is blank). */
+const CHECKING_TEXT = 'Checking file…';
+const READY_SORT_LABEL = 'Ready';
+
+/**
+ * A file as a grid row: the route's own members, the name it is shown under, `served` (the Download gate), and the Status label
+ * in `@formattedValues` so a sort of the Status column orders by what the column says ("Checking file…" before the served
+ * files, which share one label), not by the raw scan codes (Clean and NotScanned are both served).
+ */
 function fileGridRowOf(file: InvoiceFileItem, checking: ReadonlySet<string>): Record<string, unknown> {
-  return { ...file, fileName: invoiceFileDisplayName(file), served: isServed(file) && !checking.has(file.id) };
+  const served = isServed(file) && !checking.has(file.id);
+  return {
+    ...file,
+    fileName: invoiceFileDisplayName(file),
+    served,
+    '@formattedValues': { scanStatus: served ? READY_SORT_LABEL : CHECKING_TEXT },
+  };
 }
 
 /** Host renderers: the size and date as this list always showed them, and "Checking file…" where there is no Download. */
 const FILE_LIST_OVERRIDES = {
   columnRenderers: {
     sizeBytes: (_value: unknown, row: Record<string, unknown>) => (
-      <EllipsisCell text={formatFileSize(row.sizeBytes as number | null | undefined)} data-testid="invoice-file-size" />
+      <div data-testid="invoice-file-size">
+        <TruncatedCellText text={formatFileSize(row.sizeBytes as number | null | undefined)} />
+      </div>
     ),
     createdOn: (_value: unknown, row: Record<string, unknown>) => (
-      <EllipsisCell text={formatDate(row.createdOn as string | null | undefined)} data-testid="invoice-file-date" />
+      <div data-testid="invoice-file-date">
+        <TruncatedCellText text={formatDate(row.createdOn as string | null | undefined)} />
+      </div>
     ),
     scanStatus: (_value: unknown, row: Record<string, unknown>) =>
-      row.served === true ? null : <EllipsisCell text="Checking file…" data-testid="invoice-file-checking" />,
+      row.served === true ? null : (
+        <div data-testid="invoice-file-checking">
+          <TruncatedCellText text={CHECKING_TEXT} />
+        </div>
+      ),
   },
 };
 
 type LoadFailure = { status: number | undefined; disabled: boolean };
 
 const INVOICE_FILES_DISABLED_TEXT = "Invoice files aren't available.";
+
+/** Said when a click meets a file whose scan has no verdict yet (the name link is always a link in the grid), and on a 409. */
+export const FILE_CHECKING_NOTICE = 'This file is still being checked. Try again in a few minutes.';
 
 /** What the grid's own banner says if it ever shows one (the list shows the status-specific message itself). */
 const LIST_LOAD_FAILED = "This invoice's files couldn't be loaded. Please try again.";
@@ -147,8 +172,10 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
   // The files the last read returned, by id (a download needs the route's own name and content type, not the shown name).
   const filesById = React.useRef<Map<string, InvoiceFileItem>>(new Map());
   const [notice, setNotice] = React.useState<string | null>(null);
-  // A second click while the bytes are on their way starts nothing.
+  // A second click while the bytes are on their way starts nothing; the status line says so (`waitHint`).
   const downloading = React.useRef(false);
+  const [downloadingName, setDownloadingName] = React.useState<string | null>(null);
+  const [waitHint, setWaitHint] = React.useState(false);
 
   // A new invoice, or Retry, starts clean (a Refresh remounts the list: `FilesSection` keys it).
   React.useEffect(() => {
@@ -161,8 +188,10 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
     async ({ signal }) => {
       try {
         const files = await getInvoiceFiles(invoiceId);
-        filesById.current = new Map(files.map(f => [f.id, f]));
-        if (!signal.aborted) setFailure(null);
+        if (!signal.aborted) {
+          filesById.current = new Map(files.map(f => [f.id, f]));
+          setFailure(null);
+        }
         return { rows: files.map(f => fileGridRowOf(f, checkingIds.current)), hasMore: false };
       } catch (err) {
         console.error(`[InvoiceFilesList] Files list failed: ${downloadFailureLogText(err)}`);
@@ -182,15 +211,22 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
   const download = React.useCallback(
     async (fileId: string) => {
       const file = filesById.current.get(fileId);
-      if (!file || downloading.current) return;
+      if (!file) return;
+      if (downloading.current) {
+        // Not swallowed in silence: the status line says a download is already running.
+        setWaitHint(true);
+        return;
+      }
       downloading.current = true;
+      setDownloadingName(invoiceFileDisplayName(file));
+      setWaitHint(false);
       setNotice(null);
       try {
         saveBlobAs(await getInvoiceFileContent(invoiceId, file.id), invoiceFileSaveName(file));
       } catch (err) {
         if (isFileScanPendingError(err)) {
           checkingIds.current.add(file.id);
-          setNotice('This file is still being checked. Try again in a few minutes.');
+          setNotice(FILE_CHECKING_NOTICE);
           setReloadSeq(n => n + 1);
         } else if (isInvoiceFilesDisabledError(err)) {
           setNotice(INVOICE_FILES_DISABLED_TEXT);
@@ -200,6 +236,8 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
         }
       } finally {
         downloading.current = false;
+        setDownloadingName(null);
+        setWaitHint(false);
       }
     },
     [invoiceId]
@@ -226,11 +264,13 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
     [download]
   );
 
-  // The name is the grid's primary-name link. A file has no record to open, so its name does what the row's Download does (the
-  // same route and errors) while the file is served, and nothing while it is being checked.
+  // The name is the grid's primary-name link, drawn as a link on every row. A file has no record to open, so its name does what
+  // the row's Download does (the same route and errors) while the file is served; on a file that is being checked (or one whose
+  // scan status is unknown) it says so, instead of doing nothing.
   const handleRecordOpen = React.useCallback<FilesRecordOpen>(
     (fileId, row) => {
       if (row?.served === true) void download(fileId);
+      else setNotice(FILE_CHECKING_NOTICE);
     },
     [download]
   );
@@ -243,6 +283,11 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
     const message = filesListFailure(failure.status, failure.disabled);
     return (
       <div className={styles.root} data-testid="record-detail-files">
+        {notice && (
+          <MessageBar intent="warning" data-testid="invoice-files-notice">
+            <MessageBarBody>{notice}</MessageBarBody>
+          </MessageBar>
+        )}
         <MessageBar intent="error" data-testid="invoice-files-error">
           <MessageBarBody>{message.message}</MessageBarBody>
         </MessageBar>
@@ -264,6 +309,16 @@ export const InvoiceFilesList: React.FC<InvoiceFilesListProps> = ({ invoiceId })
           <MessageBarBody>{notice}</MessageBarBody>
         </MessageBar>
       )}
+      {/* Always in the page, so a screen reader announces the text when it appears. */}
+      <div role="status" aria-live="polite" data-testid="invoice-files-status">
+        {downloadingName && (
+          <Text size={200}>
+            {waitHint
+              ? `Downloading ${downloadingName}… Wait for it to finish before starting another download.`
+              : `Downloading ${downloadingName}…`}
+          </Text>
+        )}
+      </div>
       <div className={styles.gridHost}>
         <ExternalDataGrid
           configId={INVOICE_FILES_GRID}

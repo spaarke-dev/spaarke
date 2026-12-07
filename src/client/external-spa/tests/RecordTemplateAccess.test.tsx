@@ -821,8 +821,8 @@ describe('delete-own', () => {
         // The list's own `canDelete` (the delete route would admit the caller) is a separate answer from `canCreate`.
         events: {
           ...mayNot([
-            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
           ]),
           canDelete: true,
         },
@@ -1700,9 +1700,9 @@ describe.each(['matter', 'wa', 'project'] as const)('%s: one Events list, one Ad
         ...all(mayNot()),
         events: {
           ...mayNot([
-            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME }),
-            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME }),
-            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE }),
+            typed(1, 'My hearing', 'Meeting', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            typed(2, 'My memo', 'Task', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            typed(3, 'Their memo', 'Task', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
           ]),
           canDelete: true,
         },

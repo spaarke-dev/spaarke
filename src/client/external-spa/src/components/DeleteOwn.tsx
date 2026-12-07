@@ -13,7 +13,8 @@
  * the control that asked when it closes (task 004, FR-03), or to the record dialog when that control is gone: the shared
  * SprkModal does both (#2707).
  *
- * On success the row is removed through `onRemoved` (no refetch: the server answered 204, which is the end state). On a
+ * On success `onRemoved` runs and the host decides how the row leaves: the Documents list takes it off the screen (the server
+ * answered 204, which is the end state), the shared-grid lists (Events) read the list again. On a
  * failure the dialog closes, the ROW STAYS, and the failure is shown (`deleteFailureOf`): a 403 as an error, never as a
  * hidden row - the server is the authority, and this component only offered the action as a convenience.
  *

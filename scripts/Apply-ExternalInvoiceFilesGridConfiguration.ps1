@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Creates or updates the ONE sprk_gridconfiguration row "External invoice files": the Files list of an Invoice in the external SPA's record template
-    (spaarke-SPA-external-access-platform-r4 D-25, #2960). A sibling of Apply-ExternalInvoiceFilesGridConfiguration.ps1 (same
+    (spaarke-SPA-external-access-platform-r4 D-25, #2960). A sibling of Apply-ExternalRecordInvoicesGridConfiguration.ps1 (same
     parameters, same exit codes).
 
 .DESCRIPTION

@@ -889,7 +889,9 @@ describe('delete own event', () => {
             event(1, 'My call', { _sprk_createdbycontact_value: ME }),
             event(2, 'Their call', { _sprk_createdbycontact_value: SOMEONE }),
             event(3, 'Staff call', { _sprk_createdbyperson_value: STAFF }),
-          ].filter(e => !gone.has(e.sprk_eventid)),
+          ]
+            .map(e => ({ canDelete: true, ...e }))
+            .filter(e => !gone.has(e.sprk_eventid)),
         };
       }
       throw new Error(`unexpected BFF call ${path}`);

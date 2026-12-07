@@ -169,3 +169,12 @@ const ROW_ACTION_NAME: Record<string, RegExp> = {
 /** A row action by its short label: `Download`, `Version history`, `Delete` (matched by its per-row accessible name). */
 export const rowAction = (row: HTMLElement, label: string): HTMLElement | null =>
   within(row).queryByRole('button', { name: ROW_ACTION_NAME[label] ?? label });
+
+/**
+ * jsdom has no layout: makes `el` report content wider than its box, so the grid's truncated cell (`TruncatedCellText`) counts it
+ * as cut off and shows its tooltip. A cell that is not given this fits, and shows none.
+ */
+export function reportCutOff(el: HTMLElement): void {
+  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 500 });
+  Object.defineProperty(el, 'clientWidth', { configurable: true, value: 100 });
+}

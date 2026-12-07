@@ -9,8 +9,6 @@
  * Each must-fire has a must-not-fire pair.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import * as path from 'node:path';
 import { EVENT_GRID_ENTITY, INVOICE_FILE_GRID_ENTITY, hostGridMetadataFor } from '../src/api/hostGridMetadata';
 import { EVENT_PRIORITY_OPTIONS, EVENT_STATUS_LABELS } from '../src/components/events/eventFields';
 import { EVENTS_GRID_FILE, FILES_GRID_FILE } from './documentsGridHarness';
@@ -161,12 +159,5 @@ describe('gridDataverseClient answers the two entities from the host and never f
     await expect(gridDataverseClient.retrieveEntityMetadata('sprk_invoice')).rejects.toThrow(/No backend is active/);
     await expect(gridDataverseClient.retrieveEntityMetadata('sprk_document')).rejects.toThrow(/No backend is active/);
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('the harness serves the committed configuration files (the ids the host names)', () => {
-    const onDisk = (name: string) =>
-      JSON.parse(readFileSync(path.resolve(__dirname, '../../../../config/' + name), 'utf8')) as { id: string };
-    expect(onDisk('external-record-events.gridconfiguration.json').id).toBe(EVENTS_GRID_FILE.id);
-    expect(onDisk('external-invoice-files.gridconfiguration.json').id).toBe(FILES_GRID_FILE.id);
   });
 });

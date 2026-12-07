@@ -40,6 +40,8 @@ export function useChildRecordRowTags(
       const id = row[idAttribute];
       if (typeof id !== 'string' || id === '') continue;
       const label = labelRef.current(row).trim();
+      // A row with no name has no link text to match; a blank label would also match an icon-only button (a row action).
+      if (!label) continue;
       const ids = idsByLabel.get(label);
       if (ids) ids.push(id);
       else idsByLabel.set(label, [id]);
@@ -49,6 +51,7 @@ export function useChildRecordRowTags(
       const drawn = new Map<string, number>();
       container.querySelectorAll<HTMLElement>('[role="gridcell"] button').forEach(button => {
         const label = (button.textContent ?? '').trim();
+        if (!label) return; // an icon-only button (a row action such as Delete) is never a name link
         const ids = idsByLabel.get(label);
         if (!ids) return;
         const index = drawn.get(label) ?? 0;

@@ -44,8 +44,8 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { messageRootFor } from '../src/api/messages-client';
 import { invoiceFileSaveName, type InvoiceFileItem } from '../src/api/web-api-client';
 import { installLayout, uninstallLayout } from './jsdomLayout';
-import { FILES_GRID_FILE, FILES_GRID_ID, documentRow } from './documentsGridHarness';
-import { INVOICE_FILES_GRID } from '../src/components/record/sections/InvoiceFilesList';
+import { FILES_GRID_FILE, FILES_GRID_ID, documentRow, reportCutOff } from './documentsGridHarness';
+import { FILE_CHECKING_NOTICE, INVOICE_FILES_GRID } from '../src/components/record/sections/InvoiceFilesList';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -562,47 +562,82 @@ describe('Invoice files: the shared grid on the committed configuration', () => 
     expect(within(row).queryByTestId('invoice-file-checking')).toBeNull();
   });
 
-  it('F1: the host-drawn cells are cut with an ellipsis and carry their full text', async () => {
+  it("F1: the host-drawn cells are the grid's own truncated cell, with the full text in the tooltip only when cut off", async () => {
     answerFiles([file({ scanStatus: 'Checking' }), file({ id: FILE_B, fileName: 'Done.pdf', scanStatus: 'Clean' })]);
     renderList();
 
     const rows = await allRows();
     const checking = within(rows[0]).getByTestId('invoice-file-checking');
     expect(checking.textContent).toBe('Checking file…');
-    expect(checking.getAttribute('title')).toBe('Checking file…');
-    expect(checking.hasAttribute('data-ellipsis-cell')).toBe(true);
-    const style = getComputedStyle(checking);
+    const cell = checking.querySelector('[data-truncate-cell]') as HTMLElement;
+    expect(cell).not.toBeNull();
+    const style = getComputedStyle(cell);
     expect(style.textOverflow).toBe('ellipsis');
     expect(style.whiteSpace).toBe('nowrap');
     expect(style.overflow).toBe('hidden');
     for (const id of ['invoice-file-size', 'invoice-file-date']) {
-      const cell = within(rows[0]).getByTestId(id);
-      expect(cell.getAttribute('title')).toBe(cell.textContent);
-      expect(cell.hasAttribute('data-ellipsis-cell')).toBe(true);
+      expect(within(rows[0]).getByTestId(id).querySelector('[data-truncate-cell]'), id).not.toBeNull();
     }
     // Must-not-fire: a served row has no Checking cell.
     expect(within(rows[1]).queryByTestId('invoice-file-checking')).toBeNull();
+
+    // Must-not-fire: a cell that fits shows no tooltip (hover, or focus of its grid cell).
+    fireEvent.pointerEnter(cell);
+    fireEvent.mouseEnter(cell);
+    fireEvent.focusIn(cell.closest('[role="gridcell"]') as HTMLElement);
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Must-fire: cut off, hover and keyboard focus of the grid cell show the full text.
+    reportCutOff(cell);
+    fireEvent.pointerEnter(cell);
+    fireEvent.mouseEnter(cell);
+    expect((await screen.findByRole('tooltip', undefined, WAIT)).textContent).toBe('Checking file…');
+    fireEvent.pointerLeave(cell);
+    fireEvent.mouseLeave(cell);
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull(), WAIT);
+    fireEvent.focusIn(cell.closest('[role="gridcell"]') as HTMLElement);
+    expect((await screen.findByRole('tooltip', undefined, WAIT)).textContent).toBe('Checking file…');
   });
 
-  it('the file name does what Download does while the file is served, and nothing while it is being checked', async () => {
+  it('the file name downloads while the file is served, and says it is still being checked while it is not', async () => {
     answerFiles([
       file({ id: FILE_A, fileName: 'Done.pdf', scanStatus: 'Clean' }),
       file({ id: FILE_B, fileName: 'Waiting.pdf', scanStatus: 'Checking' }),
+      file({
+        id: guid(903),
+        fileName: 'Odd.pdf',
+        scanStatus: 'Quarantined' as unknown as InvoiceFileItem['scanStatus'],
+      }),
     ]);
     h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
     renderList();
 
-    // Must-not-fire first: the Checking file's name opens and reads nothing.
+    // Must-not-fire first: no notice and no read before anything is clicked.
     const waiting = await documentRow('Waiting.pdf');
+    expect(screen.queryByTestId('invoice-files-notice')).toBeNull();
+
+    // A Checking file's name reads nothing and says why (the grid draws the name as a link on every row).
     fireEvent.click(within(waiting).getByRole('button', { name: 'Waiting.pdf' }));
-    await new Promise(resolve => setTimeout(resolve, 150));
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(FILE_CHECKING_NOTICE);
+    expect(FILE_CHECKING_NOTICE).toBe('This file is still being checked. Try again in a few minutes.');
     expect(h.bffApiBlob).not.toHaveBeenCalled();
     expect(downloadedAs).toEqual([]);
 
-    // Must-fire: the served file's name downloads it, as the route's own file name.
+    // A status the SPA does not know is treated the same way.
+    cleanup();
+    renderList();
+    fireEvent.click(within(await documentRow('Odd.pdf')).getByRole('button', { name: 'Odd.pdf' }));
+    expect((await screen.findByTestId('invoice-files-notice', undefined, WAIT)).textContent).toBe(FILE_CHECKING_NOTICE);
+    expect(h.bffApiBlob).not.toHaveBeenCalled();
+
+    // Must-fire: the served file's name downloads it, as the route's own file name, with no notice.
+    cleanup();
+    renderList();
     fireEvent.click(within(await documentRow('Done.pdf')).getByRole('button', { name: 'Done.pdf' }));
     await waitFor(() => expect(downloadedAs).toEqual(['Done.pdf']));
     expect(h.bffApiBlob).toHaveBeenCalledWith(contentPath(FILE_A));
+    expect(screen.queryByTestId('invoice-files-notice')).toBeNull();
   });
 
   it('Download is hidden, not disabled, on a Checking row; each Download is named for its own row', async () => {
@@ -621,23 +656,49 @@ describe('Invoice files: the shared grid on the committed configuration', () => 
     expect(document.querySelectorAll('button[disabled][aria-label^="Download"]')).toHaveLength(0);
   });
 
-  it('a second click while the bytes are on their way starts nothing (no double download)', async () => {
+  it('a download shows "Downloading {name}…" in a status line while it runs; a second click starts nothing and the line says so', async () => {
     answerFiles([file()]);
     let release: (b: Blob) => void = () => undefined;
     h.bffApiBlob.mockImplementation(() => new Promise<Blob>(resolve => (release = resolve)));
     renderList();
 
+    // Must-not-fire first: an idle list has an (empty) live region and no download text.
+    const status = await screen.findByTestId('invoice-files-status', undefined, WAIT);
+    expect(status.getAttribute('role')).toBe('status');
+    expect(status.getAttribute('aria-live')).toBe('polite');
+    expect(status.textContent).toBe('');
+
     const button = await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT);
     fireEvent.click(button);
+    await waitFor(() => expect(status.textContent).toBe('Downloading Invoice 501.pdf…'));
+
+    // The second click (the row's Download again, and the name link) is not swallowed in silence.
     fireEvent.click(button);
     fireEvent.click(within(await onlyRow()).getByRole('button', { name: 'Invoice 501.pdf' }));
     expect(h.bffApiBlob).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(status.textContent).toContain('Wait for it to finish before starting another download.')
+    );
+    expect(status.textContent).toContain('Downloading Invoice 501.pdf…');
+
     release(new Blob(['%PDF']));
     await waitFor(() => expect(downloadedAs).toEqual(['Invoice 501.pdf']));
+    await waitFor(() => expect(status.textContent).toBe(''));
+
     // Must-not-fire: once it finished, the next click downloads again.
     h.bffApiBlob.mockResolvedValue(new Blob(['%PDF']));
     fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
     await waitFor(() => expect(h.bffApiBlob).toHaveBeenCalledTimes(2));
+  });
+
+  it('a failed download clears the status line and shows the failure notice', async () => {
+    answerFiles([file()]);
+    h.bffApiBlob.mockRejectedValue(new ApiError(500, problem(500)));
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
+    expect(await screen.findByTestId('invoice-files-notice', undefined, WAIT)).toBeTruthy();
+    expect((await screen.findByTestId('invoice-files-status', undefined, WAIT)).textContent).toBe('');
   });
 
   it('the 409 flow re-reads the list once and marks that file Checking (a later list read of the same file keeps it so)', async () => {
@@ -655,6 +716,50 @@ describe('Invoice files: the shared grid on the committed configuration', () => 
     // The list answered Clean again, yet the row is Checking: the SPA keeps what the content route said.
     expect(reads).toBe(2);
     expect(screen.queryByRole('button', { name: 'Download Invoice 501.pdf' })).toBeNull();
+  });
+
+  it('a 409 whose re-read then fails keeps the "still being checked" notice above the load error (must-not-fire: a plain failed read has no notice)', async () => {
+    let reads = 0;
+    h.bffApiCall.mockImplementation(async (p: string) => {
+      if (p !== filesPath) throw new Error(`unexpected BFF call ${p}`);
+      reads += 1;
+      if (reads === 1) return { value: [file({ scanStatus: 'Clean' })] };
+      throw new ApiError(500, problem(500));
+    });
+    h.bffApiBlob.mockRejectedValue(new ApiError(409, problem(409, { errorCode: 'file_scan_pending' })));
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Invoice 501.pdf' }, WAIT));
+    await screen.findByTestId('invoice-files-error', undefined, WAIT);
+    expect(screen.getByTestId('invoice-files-notice').textContent).toBe(FILE_CHECKING_NOTICE);
+    cleanup();
+
+    h.bffApiCall.mockReset();
+    h.bffApiCall.mockRejectedValue(new ApiError(500, problem(500)));
+    renderList();
+    await screen.findByTestId('invoice-files-error', undefined, WAIT);
+    expect(screen.queryByTestId('invoice-files-notice')).toBeNull();
+  });
+
+  it('the Status column sorts by what it says: Checking first, the served files together in the order listed (not by raw scan code)', async () => {
+    answerFiles([
+      file({ id: FILE_A, fileName: 'Zed.pdf', scanStatus: 'NotScanned' }),
+      file({ id: guid(903), fileName: 'Abe.pdf', scanStatus: 'Clean' }),
+      file({ id: FILE_B, fileName: 'Mid.pdf', scanStatus: 'Checking' }),
+    ]);
+    renderList();
+
+    await documentRow('Mid.pdf');
+    const names = (): string[] =>
+      screen
+        .getAllByRole('row')
+        .filter(r => r.querySelector('[role="gridcell"]') !== null)
+        .map(r => r.querySelector('button')?.textContent ?? '');
+    expect(names()).toEqual(['Zed.pdf', 'Abe.pdf', 'Mid.pdf']);
+    fireEvent.click(screen.getByRole('columnheader', { name: /Status/ }));
+    // By label: "Checking file…" before the served files (which share a label and keep their listed order). By raw code the
+    // order would be Mid, Abe (Clean), Zed (NotScanned).
+    await waitFor(() => expect(names()).toEqual(['Mid.pdf', 'Zed.pdf', 'Abe.pdf']), WAIT);
   });
 
   it("a long file name is the grid's own truncated cell with its full text available", async () => {

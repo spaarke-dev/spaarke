@@ -181,9 +181,13 @@ describe('reviewDetailOf — the one gate', () => {
 // (a) The Invoices grid column
 // ---------------------------------------------------------------------------
 
-/** The text a host-drawn grid cell shows: '' for no cell, else the full text its ellipsis cell carries (R4 D-25 review F1). */
-const cellTextOf = (node: unknown): unknown =>
-  React.isValidElement(node) ? (node.props as { text?: string }).text : node;
+/** The text a host-drawn grid cell shows: '' for no cell, else the full text its truncated cell carries (R4 D-25 review F1). */
+const cellTextOf = (node: unknown): unknown => {
+  if (!React.isValidElement(node)) return node;
+  // The cell is a test-id host around the grid's truncated cell, which carries the full text.
+  const inner = (node.props as { children?: React.ReactElement<{ text?: string }> }).children;
+  return inner?.props.text;
+};
 
 describe('render point (a) — the Invoices grid column', () => {
   beforeEach(() => {

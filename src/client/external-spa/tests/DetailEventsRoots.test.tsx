@@ -88,7 +88,7 @@ const ENTITY = {
 } as const;
 type Key = keyof typeof ENTITY;
 
-const event = (n: number, name: string, stamps: Record<string, string> = {}) => ({
+const event = (n: number, name: string, stamps: Record<string, string | boolean> = {}) => ({
   sprk_eventid: guid(800 + n),
   sprk_name: name,
   sprk_duedate: '2026-03-01',
@@ -421,8 +421,8 @@ describe.each([
       installNet(key, {
         events: {
           value: [
-            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
             event(3, 'Unstamped hearing'),
           ],
           canDelete: true, // the list says the delete route would admit this caller (R4 review F1)
@@ -482,7 +482,10 @@ describe.each([
     'a refused delete (403) shows an error and the row stays',
     async () => {
       installNet(key, {
-        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], canDelete: true },
+        events: {
+          value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true })],
+          canDelete: true,
+        },
         onDelete: () => {
           throw new ApiError(403, problem(403, { reasonCode: 'sdap.access.deny.delete_own' }));
         },
