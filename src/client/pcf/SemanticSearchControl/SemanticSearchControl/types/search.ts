@@ -107,8 +107,9 @@ export interface SearchResult {
    */
   modifiedAt: string | null;
   /**
-   * Name of user who last modified the document. From FR-BFF-01 post-search enrichment
-   * of `_modifiedby_value` formatted-value. Consumed by the list view "Modified by" column.
+   * Name of the person who last modified the document. Null for now: `modifiedby` is usually the
+   * BFF's app user, so the server leaves it empty until a person column exists (GitHub #3677).
+   * Consumed by the list view "Modified by" column.
    */
   modifiedBy: string | null;
   /**
