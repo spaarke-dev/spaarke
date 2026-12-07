@@ -10,6 +10,7 @@
 ## Quick Recovery (READ THIS FIRST)
 
 > **191i:** step 11 is done (parts A and B). Remaining: 191j, then 191 close. AC-8 is #3861; the owner's browser checks (Word edit, the Dataverse MCP tools as a flagged user) wait on it. The 24-hour search re-check (F3) is due 2026-12-07 after ~22:00Z.
+> **158 (in flight 2026-12-07 ~06:35Z):** answering word-add-in-r1 review round: Q1 Undo of a primary un-files the following documents (keep order; copy fix; left-behind count; refuse before any write if no status fn), Q2 fill-empty sprk_relatedcommunication on unconfirmed archive children. Ruling sent = agree both, with conditions (no loosening on un-file; defined outcome if the status reset fails). Gate their PR when asked.
 > **Owner decisions open:** candidate 65 (exact-SHA go here); merges of #3852, #3854 and #3848; confirm #1548 option (a); OQ-2; #1973.
 > - Peer ask resolved: the word-add-in-r1 `RecordOwnershipResolver` defect is fixed in 158 part 3f under the owner's rule (primary record's BU); gate their PR, including the 3f resolver diff.
 
