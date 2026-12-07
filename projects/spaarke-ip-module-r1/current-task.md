@@ -4,11 +4,11 @@
 
 ## Active work
 
-Design phase complete: `design.md` v0.3. **The owner decided every §14 item (D-IP-01 to D-IP-12) on 2026-12-07.** No spec, no tasks. Next is `/design-to-spec`. Sibling `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`, design v0.4) must take in this design's §11.1 fact-contract changes; that session edits its own document.
+Design phase complete: `design.md` v0.3.1. **The owner decided every §14 item (D-IP-01 to D-IP-12) on 2026-12-07.** No spec, no tasks. Next is `/design-to-spec`. Sibling `spaarke-rules-engine-r1` (branch `work/spaarke-rules-engine-r1`, design v0.4) must take in this design's §11.1 fact-contract changes; that session edits its own document.
 
 ## Files
 
-- `design.md` v0.3
+- `design.md` v0.3.1
 - `notes/phase0-helios-column-inventory.md`: Helios columns mapped onto the design (width test passed)
 - `notes/research-ip-record-architecture-2026-12.md`, `notes/codebase-record-structure-inventory.md`, `notes/helios-ip-record-structure-inventory.md`
 
@@ -22,7 +22,7 @@ Design phase complete: `design.md` v0.3. **The owner decided every §14 item (D-
 
 ## Key facts not to re-derive
 
-- Helios rights: the owner holds them (rules engine D-DK-01). Helios data is draft seed content for the rules engine only. This module uses Helios structure as precedent.
+- Helios rights: Spaarke holds them (owner 2026-12-07; rules engine D-DK-01). Schema, attribute lists and reference data (subtypes, treaties, country data, contact types) may be used here as draft seed, reviewed before shipping. Legal content (annuity rules, holidays) stays unverified until it has an official source and belongs to the rules engine.
 - Column inventory: 300/182/148 custom attributes. Real type-specific counts are about 25/9/0, so `sprk_ipright` comes to about 95 custom columns.
 - `CoreAncestorResolver` derives a child's stamp in one hop through an intermediate target's own root columns (as todo → communication → matter).
 - No IP schema on master. No party table. No relationship table. ADR-024 typed lookups per parent.

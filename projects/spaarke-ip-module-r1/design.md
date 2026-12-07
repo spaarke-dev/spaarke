@@ -1,4 +1,4 @@
-# Spaarke IP Module R1 — Design (v0.3, all before-spec decisions taken)
+# Spaarke IP Module R1 — Design (v0.3.1, all before-spec decisions taken)
 
 > **Status**: Draft, 2026-12-07. **The owner has decided every item in §14** (D-IP-01 to D-IP-12). Next: `/design-to-spec`.
 > **Change log**: v0.1 (2026-12-07) initial draft · v0.1.1 (2026-12-07): D-IP-01 decided, one IP right table (§4.4). · v0.2 (2026-12-07, owner review): new §5.5 documents how a right is classified (type, subtype, filing route, filing kind, office, mark form, filing basis, status, lifecycle), how each dimension filters the next, the "right profile" table of allowed combinations, and worked patent, trademark and design examples (D-IP-12). · v0.3 (2026-12-07, owner decisions):
@@ -8,6 +8,7 @@
 >   - **Filing-type lists** for US patents, trademarks and designs, the PCT, EP, Madrid, Hague and EU routes, and the generic national entries, plus the **status vocabulary** (§5.5.4, §5.5.5).
 >   - **Phase 0 column inventory done** from the Helios tables: about 45 shared and fewer than 30 type-specific columns per type, so one table stays manageable (§4.4, [`notes/phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md)).
 >   - **The rules engine's fact contract changes** (§11.1).
+> · v0.3.1 (2026-12-07): the Helios rights answer is recorded. Schema, attribute lists and reference data (subtypes, treaties, country data, contact types) may be used as draft seed; legal content stays unverified until it has an official source.
 > **Created**: 2026-12-07 · branch `work/spaarke-ip-module-r1` · worktree `C:\code_files\spaarke-wt-spaarke-ip-module-r1`
 > **Sibling project**: [`spaarke-rules-engine-r1`](../spaarke-rules-engine-r1/design.md) (branch `work/spaarke-rules-engine-r1`). The two designs are aligned through §11. The rules engine computes deadlines, renewals and family creation; this project owns the records they run on.
 > **Owner input** (2026-12-07):
@@ -25,7 +26,10 @@
 > - [`helios-ip-record-structure-inventory.md`](notes/helios-ip-record-structure-inventory.md): the owner's earlier Dynamics IP platform (HIPC), as lived precedent
 > - [`phase0-helios-column-inventory.md`](notes/phase0-helios-column-inventory.md): every Helios patent, trademark and design column mapped onto this design's tables (Phase 0 width test)
 >
-> **Helios content rights:** the owner holds the rights to the Helios/HIPC files (confirmed 2026-12-07, recorded as rules engine D-DK-01). Helios structure is used here as precedent. Helios data, such as country annuity rules and holidays, is draft seed content for the rules engine, verified before it ships. This module takes no product data from Helios.
+> **Helios content rights (answered):** Spaarke holds the rights to the Helios/HIPC files at `C:\code_files\helios ip platform` (owner, 2026-12-07; rules engine D-DK-01 and its §12). This module may use:
+> - their **schema and attribute lists** as prior art (e.g. the Phase 0 column inventory, §4.4);
+> - their **reference data** as **draft seed**: subtypes and the 33-value Righthub list (a check on the filing types, §5.5.4), treaties (office treaty flags, §5.4), country data (office reference data, §5.4) and contact types (roles, §5.6). Each seed set is reviewed before it ships, like the rules engine's migrated rules.
+> - **Legal content** in them stays unverified until it has an official source. Annuity rules and holidays belong to the rules engine (`CycleSchedule`, calendars) and are not used here.
 >
 > **Tags**: `[Code]` verified in the repo · `[Research]` from the research note (its own source marks apply) · `[Helios]` from the HIPC inventory · `[Judgment]` my recommendation · `[Open]` owner decision · `[Counsel]` legal content to validate. Legal examples are structural illustrations.
 
