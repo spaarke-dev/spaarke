@@ -4,7 +4,7 @@
 
 ## Active work
 
-Design phase: `design.md` v0.5.2 (owner decisions of 2026-12-07 folded in). No spec or tasks yet. Sibling design `spaarke-ip-module-r1` (branch `work/spaarke-ip-module-r1`) owns the IP records; keep aligned (its §11, this §5.3).
+Spec phase: `design.md` v0.5.2 (all decisions taken) and `spec.md` (2026-12-07). No spec or tasks yet. Sibling design `spaarke-ip-module-r1` (branch `work/spaarke-ip-module-r1`) owns the IP records; keep aligned (its §11, this §5.3).
 
 ## Files (committed on `work/spaarke-rules-engine-r1`)
 
@@ -47,6 +47,12 @@ Owner raised:
 - Owner: AI mapping of emails/documents → **§9.0a AI signal interpreter** (D-DK-30): maps to Action type code + right + base date + facts (never to a rule); closed candidate set; engine's expected next steps as prior; per-type calibrated thresholds; R1 never green, always human-confirmed; learns from human confirmations only (like `AffinityConfirmationRecorder`); JPS Action behind a PublicContracts facade (like `ICommunicationTriageAi`).
 - IP module session reports design v0.4 + spec.md (fb44f24467, 865d42d38a); its §11.1 changes still to be checked against this §5.3 / §8.6.
 
+## /design-to-spec done (2026-12-07)
+
+- `spec.md` written: R1 = Phases 0–2, 40 FRs, 13 NFRs, 12 unresolved questions (U-01 executor seams is the Step 5 reuse question). `notes/reuse-scan.md` written.
+- Owner answers: Phases 0–2; rule content in this repo (`content/docketing/`); no counsel gate (dev + demo ASAP); USPTO public APIs (ODP + TSDR) first, yellow. Assumptions A1–A8 accepted (signing deferred, top-10 not an R1 criterion, synthetic corpus, owner provides perf env, fixtures until IP tables exist).
+- design.md §16.2 hot-path declaration uses non-template tags (`bff-api`, `spaarke-ai`); spec has the normalized copy.
+
 ## Next action
 
-Owner answers D-DK-24, D-DK-25, D-DK-27 (revised), D-DK-28, D-DK-29, D-DK-30 (auto docketing signal map, §9.0, added v0.5.1); the spec must carry §9.0 as a first-class requirement (owner: auto docketing is integral) (D-DK-26 done: `spaarke-data-onboarding-r1`); then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
+Owner reviews spec.md and answers U-01 (executor seams); then `/project-pipeline spaarke-rules-engine-r1`.
