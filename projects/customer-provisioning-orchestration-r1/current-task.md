@@ -28,6 +28,8 @@
 | #3776 | ISS-069 columns + field locks into SpaarkeMaster; RemoveLink delete (owner) | fix/iss-069-script-only-columns adca5f032f |
 | #3785 | ISS-078 / #3780 H7b procedure 16 — MERGED 9e99de6868 | fix/h7b-external-collaborators-guard |
 
+**Dev L2 Worker redeployed 2026-12-07** (owner "Yes, redeploy Worker"): master `b531468657` (contains 18c8aa0d1c / H7b procedure 15+), `Deploy-ControlPlane.ps1 -Environment dev -Target Worker -Confirm:$false` from `C:	mp\wt-l2-fd94`. Exit 0, package 26.07 MB, /healthz OK, queue session+dedup OK, config keys OK. The API was NOT redeployed: it is still `fd94b72588`, because every change since is in Core handler code the Worker runs. #3777 order: (a) satisfied, Worker done; next comes (c), a BFF artifact containing 154. ACME still takes only BFF artifacts from before 18c8aa0d1c until it imports a SpaarkeMaster ≥ 1.3.7.0, which is now 1.3.8.0 because of the MatterHeader hold.
+
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
 - `Ebilling__StoredFileReconcileEnabled` is never true.
