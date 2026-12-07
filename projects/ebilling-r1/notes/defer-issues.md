@@ -3184,3 +3184,23 @@ Also: nothing calls `FinanceSummaryService.InvalidateSummaryAsync` (the retired 
 **Estimated effort**: 1-2 hours. **Blockers**: none. **Related**: #2641, #3832, task 197.
 
 ---
+
+### ISS-065 — Monthly spend buckets use the stored UTC value of a user-local invoice date
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-07 |
+| **Source** | ebilling-r1 task 198 adversarial review, finding 4 (found in passing; pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3859 |
+
+**Description**: `sprk_invoice.sprk_invoicedate` is a date-only column with User Local behaviour (`Behavior` 1 in Entity.xml), so Dataverse stores the user's local midnight as a UTC instant. `FinanceRollupService` buckets current-month, prior-month and monthly spend on that UTC value's `yyyy-MM`. Since task 198 the finance summary uses the same buckets. Failure mode: a user east of UTC enters or corrects an invoice date of 1 November. It is stored as 31 October (for example 14:00Z at UTC+10) and counted as October spend, so current-month spend, prior-month spend, velocity and the monthly series are wrong for that invoice. Server-written dates at UTC midnight are not affected. The rollup and the summary agree, so both are wrong the same way.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` (the month bucketing loop, ~428-440, `invoiceDate.Value.ToString("yyyy-MM")`); `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Invoice/Entity.xml` (`sprk_invoicedate`, `<Behavior>1</Behavior>`, `<Format>date</Format>`).
+
+**Suggested fix**: change the column's behaviour to Date Only (Behavior 2; `CanChangeDateTimeBehavior` is 1, and the change is one-way), or bucket on the date as entered. Check which writers set the column (submission/extraction, review corrections) before choosing. ontology-r1 reviews, since the rollup feeds its Signals.
+
+**Estimated effort**: half a day with tests and a schema change. **Blockers**: none. **Related**: task 198, #3832.
+
+---
