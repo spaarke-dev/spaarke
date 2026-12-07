@@ -1,7 +1,7 @@
 # ACS transport assessment (task 020, FR-13)
 
-**Owner confirmation: PENDING.** Tasks 021–024 do not start until the owner confirms this document in writing. The main
-session records the date and the owner's wording here when the confirmation arrives.
+**Owner confirmation: CONFIRMED 2026-12-07.** The owner's words, in the project session: "Yes, confirm 020". Tasks 021–024 may
+start (021 first; 022 after 004 merges; 031's Azure deletion still needs its own owner go).
 
 | | |
 |---|---|
@@ -400,7 +400,7 @@ code-review). "Move" = guards behaviour that continues without ACS and is re-tar
 
 | Step | Task | Content | Gate |
 |---|---|---|---|
-| 0 | **020** | This assessment | **Owner confirmation (pending)** |
+| 0 | **020** | This assessment | **Owner confirmation (confirmed 2026-12-07)** |
 | 1 | **021** | ADR-046 amendment, concise + full (§7), plus `docs/adr/INDEX.md` | Merges **before or with 022** (project CLAUDE.md §2) |
 | 2 | **022** native sender | Rewrite `MessagingChannelSender` (no transport; returns no provider ids; `FromAddress` = sender email) and `MessagingThreadKeyStrategy` (§3.5). `SendMessageAsync` then follows the external post's "same pipeline, no send" path: prepare → create → thread step with no channel key → enrichment → index → Direct owner → arrived. Tests: §5.1 "Move" items for the send path + a native-send seam test. The ingest and reconcile code stays registered but is dormant (nothing sends to ACS, so no echoes arrive). **After the dev deploy, Messages stop depending on ACS, and ACME starts working.** BFF hygiene: placement statement, publish-size delta, `/conflict-check` (`CommunicationService.cs` is a hot file); uac-r2 reviews (access) and deploys | 021 merged; owner confirmed |
 | 3 | **023** BFF removal | Delete §1.2 A, D, E, F and the dead B/C fields; remove the packages; re-target `ParentLineage.cs:1074` (keep the table refused); route-retirement test; the ArchTest updates in §5.2 (BFF ones); delete or move tests per §5.1; comments (G), client wording, architecture docs; decide on `DeriveAuthorizedSetAsync`. Publish size should drop by about 0.22 MB | 022 deployed to dev and verified |

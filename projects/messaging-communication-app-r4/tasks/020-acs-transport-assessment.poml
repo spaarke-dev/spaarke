@@ -4,7 +4,7 @@
     <title>ACS transport assessment (FR-13) — owner confirmation gate</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>startable; OWNER CONFIRMATION GATE: tasks 021–024 start only after the owner confirms this assessment in writing</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new notes file (assessment) that gates code removal; no code changes.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -110,7 +110,9 @@
     <criterion testable="true">The owner's written confirmation is recorded in the document before the task is marked done.</criterion>
   </acceptance-criteria>
 
-  <notes>spec.md FR-13; design.md §12. The ACME answer is also reported to the owner (spec Unresolved Questions).</notes>
+  <notes>spec.md FR-13; design.md §12. The ACME answer is also reported to the owner (spec Unresolved Questions).
+COMPLETED 2026-12-07. notes/acs-transport-assessment.md (owner confirmed 2026-12-07: "Yes, confirm 020"). Neither escalation trigger fired. Counts: 38 BFF files confirmed (+8 real dependents the \bAcs[A-Z] pattern misses), 2 packages confirmed, 33 genuine test files (+5 indirect; the 55 figure counted 19 HMAC/Uac false positives). Thread targeting needs no ACS id; MessagingThreadKeyStrategy is rewritten in place (Skip for the external post, CreateNew otherwise), not deleted. ACME: internal Message sends return 500 CHANNEL_SEND_FAILED and save nothing. Tests: delete 86, move 73, 10 conditional; 7 ArchTests to update. Filed: #3902, #3903, #3904 (notes/defer-issues.md); deviations in notes/task-020-notes.md.
+rework: none task 020</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

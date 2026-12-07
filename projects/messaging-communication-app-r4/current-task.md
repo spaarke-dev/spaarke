@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active task** | **020** ACS transport assessment — written (`notes/acs-transport-assessment.md`), **waiting for the owner's written confirmation** (record date + wording at the top of the document, then mark 020 `✅ [done]`). 021–024 start only after that. **001** ✅ done 2026-12-07 (36 characterization tests; notes in POML + `notes/task-001-notes.md`). |
-| **Next action** | Owner confirms 020 → then 021 (main session, edits `.claude/adr`). Attachments side: 002 (deps 001 ✅) and 003 (no deps) are startable now. |
+| **Active task** | none. **001** ✅ and **020** ✅ done 2026-12-07 (020 owner-confirmed: "Yes, confirm 020"). |
+| **Next action** | Startable: 021 ADR-046 amendment (main session only — edits `.claude/adr`; merge before or with 022), 002 extraction (deps 001 ✅), 003 allow-list (tell word-add-in-r1 before it lands). 022 waits on 004 merged; 004 waits on #3880 for merge. |
 | **Found issues** | #3902 (ACME Message sends 500, fixed by 022), #3903 (raw exception text in ProblemDetails; fix in 004 or 022), #3904 (stale docs/form anchor) — `notes/defer-issues.md`. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` (pushed) in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; no PR yet |
 | **Portfolio** | Project Issue #3887 on Board #2, parent Epic #431, label `messaging-communication-app-r4` |

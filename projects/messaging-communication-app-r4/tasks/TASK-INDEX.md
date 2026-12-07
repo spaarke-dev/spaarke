@@ -17,7 +17,7 @@
 | 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
 | 012 | PCF ConversationModal: upload, picker, open attachment (zip for the owner) | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
 | 013 | sprk_communicationconversationpage: upload, picker, open attachment | 2 | 🔲 [open] | 010 | Group C | FULL | sonnet / high |
-| 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | 🔄 [wip] | none | Group A | STANDARD | opus / high |
+| 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | ✅ [done] | none | Group A | STANDARD | opus / high |
 | 021 | ADR-046 amendment, concise + full (FR-14) — main session only | 3 | 🔲 [open] | 020 (+ owner confirmation) | — (.claude/) | STANDARD | opus / high |
 | 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | 🔲 [open] | 021, 004 (merged) | — | FULL | opus / xhigh |
 | 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |
