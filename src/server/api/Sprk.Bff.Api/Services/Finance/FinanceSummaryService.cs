@@ -38,8 +38,10 @@ public interface IFinanceSummaryService
 /// - Counted invoices: <see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, the one counted-spend reader (D-103 statuses AND the
 ///   approve record, EB-D-208 / 165b-4) that the rollup, the Signal evaluator and the finance tool use. Current spend, velocity and the
 ///   "no financial data" decision come from these rows through <see cref="FinanceRollupService.ComputeSpendFigures"/> and
-///   <see cref="FinanceBaseValues.VelocityPercent"/>, so the figures equal the rollup's.
-/// - Budget: <see cref="FinanceRollupService.QueryBudgetTotalAsync"/> (the sum of the matter's budgets), the rollup's own read.
+///   <see cref="FinanceBaseValues.VelocityPercent"/> rounded as the rollup stores it (<see cref="FinanceBaseValues.AsStoredPercent"/>), so the
+///   figures equal the rollup's. One difference: with no prior-month spend the rollup stores velocity 0 and the summary returns null.
+/// - Budget: <see cref="FinanceRollupService.QueryBudgetAsync"/> (the sum of the matter's budgets), the rollup's own read. Variance is
+///   budget minus counted spend; with no Budget row it is 0, so a consumer reads "no budget recorded", not "over budget" (review F1).
 /// - Active signals: always empty. The retired <c>sprk_spendsignal</c> table has no writer (task 197), and no existing read returns a
 ///   matter's active spend, budget or utilization Threshold Signals (task 198 notes; owner decision pending).
 /// - Recent invoices: last 5 invoices ordered by date descending, any status.
@@ -49,7 +51,7 @@ public interface IFinanceSummaryService
 /// Every read is app-only, through the <see cref="IGenericEntityService"/> members of <see cref="IDataverseService"/> (the same connection
 /// the earlier <c>ServiceClient</c> unwrap reached). Callers authorize the matter first (finance.read).
 ///
-/// Cache key pattern: finance:summary:{matterId}
+/// Cache key (ITenantCache): tenant:{tenantId}:finance-summary:{matterId}:v2 (CacheVersion; Redis adds the instance prefix)
 /// Cache TTL: Configured via FinanceOptions.FinanceSummaryCacheTtlMinutes (default: 5 minutes)
 /// Cache invalidation: TTL only. The summary reads base rows, not the rollup's stored columns, so a rollup write does not change it and
 /// the rollup path does not invalidate it (task 198).
@@ -228,7 +230,8 @@ public class FinanceSummaryService : IFinanceSummaryService
         }
 
         // The rollup's own figures over the same rows (FinanceRollupService.RecalculateForEntityAsync): total spend (D-130 amount rule),
-        // month-over-month velocity (null when the prior month has no counted spend), and remaining budget as the variance.
+        // month-over-month velocity (null when the prior month has no counted spend; rounded as the rollup stores it), and remaining budget
+        // as the variance (0 when the matter has no Budget row: no budget is recorded, not over budget; review round 1 F1).
         var now = _time.GetUtcNow().UtcDateTime;
         var figures = FinanceRollupService.ComputeSpendFigures(data.CountedInvoices, now);
         var summary = new FinanceSummaryDto
@@ -236,8 +239,10 @@ public class FinanceSummaryService : IFinanceSummaryService
             MatterId = matterId,
             CurrentSpend = figures.TotalSpend,
             Budget = data.Budget,
-            BudgetVariance = data.Budget - figures.TotalSpend,
-            VelocityPct = FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend),
+            BudgetVariance = data.BudgetRows > 0 ? data.Budget - figures.TotalSpend : 0m,
+            VelocityPct = FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend) is { } velocity
+                ? FinanceBaseValues.AsStoredPercent(velocity)
+                : null,
             ActiveSignals = [],
             RecentInvoices = data.RecentInvoices,
             GeneratedAt = now
@@ -251,14 +256,15 @@ public class FinanceSummaryService : IFinanceSummaryService
         return summary;
     }
 
-    /// <summary>What a summary is computed from: the matter's counted invoices (with their invoice date), its budget total and its last five
+    /// <summary>What a summary is computed from: the matter's counted invoices (with their invoice date), its budget total, how many Budget
+    /// rows make it (0: no budget is recorded) and its last five
     /// invoices. With no counted invoice the budget and recent invoices are not read (0 and empty).</summary>
-    internal sealed record FinanceData(IReadOnlyList<Entity> CountedInvoices, decimal Budget, List<RecentInvoiceDto> RecentInvoices);
+    internal sealed record FinanceData(IReadOnlyList<Entity> CountedInvoices, decimal Budget, int BudgetRows, List<RecentInvoiceDto> RecentInvoices);
 
     /// <summary>
     /// The Dataverse reads a summary is made of: the counted invoices (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, with the
     /// invoice date the rollup's monthly figures need; none: no financial data, and the other two are not read), the budget total
-    /// (<see cref="FinanceRollupService.QueryBudgetTotalAsync"/>) and the last five invoices. The one seam where the service touches
+    /// and row count (<see cref="FinanceRollupService.QueryBudgetAsync"/>) and the last five invoices. The one seam where the service touches
     /// Dataverse, so a test can drive the summary's own logging without a Dataverse connection.
     /// </summary>
     internal virtual async Task<FinanceData> ReadFinanceDataAsync(Guid matterId, CancellationToken ct)
@@ -268,13 +274,13 @@ public class FinanceSummaryService : IFinanceSummaryService
             [FinanceRollupService.InvoiceDateColumn], _logger).ConfigureAwait(false);
         if (counted.Count == 0)
         {
-            return new FinanceData(counted, 0m, []);
+            return new FinanceData(counted, 0m, 0, []);
         }
 
-        var budgetTask = FinanceRollupService.QueryBudgetTotalAsync(_dataverseService, matterId, FinanceBaseValues.MatterEntity, ct);
+        var budgetTask = FinanceRollupService.QueryBudgetAsync(_dataverseService, matterId, FinanceBaseValues.MatterEntity, ct);
         var recentTask = QueryRecentInvoicesAsync(matterId, ct);
         await Task.WhenAll(budgetTask, recentTask).ConfigureAwait(false);
-        return new FinanceData(counted, budgetTask.Result, recentTask.Result);
+        return new FinanceData(counted, budgetTask.Result.Total, budgetTask.Result.Rows, recentTask.Result);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -345,10 +351,12 @@ public record FinanceSummaryDto
     /// <summary>Budget amount: the sum of the matter's budgets, as the rollup computes it.</summary>
     public decimal Budget { get; init; }
 
-    /// <summary>Budget variance: Budget - CurrentSpend (positive = under budget); the rollup's remaining budget.</summary>
+    /// <summary>Budget variance: Budget - CurrentSpend (positive = under budget), the rollup's remaining budget; 0 when the matter has no
+    /// Budget row (no budget is recorded: not over budget).</summary>
     public decimal BudgetVariance { get; init; }
 
-    /// <summary>Velocity percentage (month-over-month change of counted spend; null when the prior month has none).</summary>
+    /// <summary>Velocity percentage (month-over-month change of counted spend, rounded to 2 places as the rollup's stored column holds
+    /// it; null when the prior month has none, where the rollup stores 0).</summary>
     public decimal? VelocityPct { get; init; }
 
     /// <summary>Active spend signals. Empty since task 198: no writer feeds them (see FinanceSummaryService remarks).</summary>

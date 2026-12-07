@@ -112,8 +112,9 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
 
     // ---- review F1: the budget sentence says what the figures say -----------------------------------------------------------------------
 
-    // The service reports a matter with no budget record as Budget 0 and BudgetVariance 0 (FinanceSummaryService), so a variance of 0 beside a
-    // budget of 0 is "no budget", never "under budget". Spend and budget are strings because a decimal is not an attribute argument.
+    // The service reports a matter with no Budget row as Budget 0 and BudgetVariance 0 (FinanceSummaryService, ebilling-r1 task 198 review F1;
+    // pinned on the real service by Issue3832_FinanceSummaryCountedSpendTests), so a variance of 0 beside a budget of 0 is "no budget", never
+    // "under budget". Spend and budget are strings because a decimal is not an attribute argument.
     [Theory]
     [InlineData("5000", "0", "0", "No budget is recorded for this matter.", "Budget variance")]
     [InlineData("120000", "100000", "-20000", "Budget variance: -20,000.00 (over budget)", "under budget")]

@@ -68,8 +68,8 @@ public class FinanceSummaryLogTests
             TimeProvider.System, logger);
     }
 
-    /// <summary>The service with its one Dataverse seam answering (task 198): one counted invoice carrying the spend, the budget total and no
-    /// recent invoices.</summary>
+    /// <summary>The service with its one Dataverse seam answering (task 198): one counted invoice carrying the spend, the budget total (one
+    /// Budget row) and no recent invoices.</summary>
     private sealed class SeededService(
         IDataverseService dataverse, BillingDecisionRecorder recorder, ITenantCache cache, IHttpContextAccessor accessor, IOptions<FinanceOptions> options,
         TimeProvider time, ILogger<FinanceSummaryService> logger)
@@ -79,6 +79,7 @@ public class FinanceSummaryLogTests
             Task.FromResult(new FinanceData(
                 [new Microsoft.Xrm.Sdk.Entity(FinanceBaseValues.InvoiceEntity, Guid.NewGuid()) { [FinanceBaseValues.InvoiceApprovedTotal] = new Microsoft.Xrm.Sdk.Money(Spend) }],
                 Budget,
+                1,
                 []));
     }
 

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Services.Finance;
@@ -79,7 +80,7 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         summary!.CurrentSpend.Should().Be(rollup.TotalSpendToDate).And.Be(950m, "800 + 400 - 250");
         summary.Budget.Should().Be(rollup.TotalBudget).And.Be(1500m);
         summary.BudgetVariance.Should().Be(rollup.RemainingBudget).And.Be(550m);
-        summary.VelocityPct.Should().Be(FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend))
+        summary.VelocityPct.Should().Be(FinanceBaseValues.AsStoredPercent(FinanceBaseValues.VelocityPercent(figures.CurrentMonthSpend, figures.PriorMonthSpend)!.Value))
             .And.Be(37.5m, "(550 this month - 400 last month) / 400 * 100, the rollup's formula at the same instant");
         summary.ActiveSignals.Should().BeEmpty("no writer feeds spend signals; the retired table is not read");
         summary.RecentInvoices.Should().HaveCount(3);
@@ -126,5 +127,73 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
         var harness = new DecisionRecordWriterTests.Harness { WhoAmIFault = new InvalidOperationException("WhoAmI failed") };
 
         await FluentActions.Awaiting(() => Summary(world, harness).GetSummaryAsync(MatterId)).Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    // ---- review round 1 -------------------------------------------------------------------------------------------------------------------
+
+    // F1: with no Budget row the summary reported Budget 0 and BudgetVariance = -spend, which the Copilot tool reads as "over budget". The
+    // service now reports variance 0, the pair the tool reads as "no budget". Driven through the tool's own text, on the real service.
+    [Fact]
+    public async Task GetSummary_CountedSpendAndNoBudgetRow_ReportsNoBudget_AndTheToolSaysSo()
+    {
+        var world = new SpendWorld();
+        Dated(world.Approved(Matter, MatterId, 300m), CurrentMonth);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary.Should().NotBeNull();
+        summary!.CurrentSpend.Should().Be(300m);
+        summary.Budget.Should().Be(0m);
+        summary.BudgetVariance.Should().Be(0m, "no budget is recorded: the matter is not over budget");
+        var text = GetMatterFinanceTool.BuildText(summary);
+        text.Should().Contain("No budget is recorded for this matter.").And.NotContain("over budget");
+    }
+
+    // F1 (the other side): a matter whose spend passes its budget reads as over budget through the tool, from the real service's figures.
+    [Fact]
+    public async Task GetSummary_SpendAboveTheBudget_TheToolSaysOverBudget()
+    {
+        var world = new SpendWorld();
+        Dated(world.Approved(Matter, MatterId, 300m), CurrentMonth);
+        world.Budget(Matter, MatterId, 200m);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary!.BudgetVariance.Should().Be(-100m).And.Be((await RollupAsync(world)).RemainingBudget);
+        GetMatterFinanceTool.BuildText(summary).Should().Contain("Budget variance: -100.00 (over budget)").And.NotContain("No budget is recorded");
+    }
+
+    // Velocity is rounded as the rollup's stored column holds it (FinanceBaseValues.AsStoredPercent), not returned with 26 decimal places.
+    [Fact]
+    public async Task GetSummary_Velocity_IsRoundedAsTheRollupStoresIt()
+    {
+        var world = new SpendWorld();
+        Dated(world.Approved(Matter, MatterId, 400m), CurrentMonth);
+        Dated(world.Approved(Matter, MatterId, 300m), PriorMonth);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary!.VelocityPct.Should().Be(33.33m, "(400 - 300) / 300 * 100 = 33.333..., stored to 2 places")
+            .And.Be(FinanceBaseValues.AsStoredPercent(FinanceBaseValues.VelocityPercent(400m, 300m)!.Value));
+    }
+
+    // The no-data rule (task 198 notes): a budget alone, or only In Review invoices, is no finance position yet.
+    [Fact]
+    public async Task GetSummary_BudgetOnly_ReturnsNoData()
+    {
+        var world = new SpendWorld();
+        world.Budget(Matter, MatterId, 5000m);
+
+        (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("a budget alone is not a finance position (the tool's description)");
+    }
+
+    [Fact]
+    public async Task GetSummary_InReviewOnly_ReturnsNoData()
+    {
+        var world = new SpendWorld();
+        world.Pending(Matter, MatterId, 700m);
+        world.Budget(Matter, MatterId, 5000m);
+
+        (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("In Review spend is pending, not counted");
     }
 }

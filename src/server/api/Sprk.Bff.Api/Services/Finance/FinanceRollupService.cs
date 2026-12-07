@@ -447,9 +447,23 @@ public class FinanceRollupService
 
     /// <summary>
     /// Query all Budget records for a parent entity and return the sum of sprk_totalbudget (app-only, through
-    /// <see cref="IGenericEntityService"/>; task 165b-4: no <c>ServiceClient</c> unwrap). Internal: the finance summary reads its budget here (task 198).
+    /// <see cref="IGenericEntityService"/>; task 165b-4: no <c>ServiceClient</c> unwrap).
     /// </summary>
-    internal static async Task<decimal> QueryBudgetTotalAsync(
+    private static async Task<decimal> QueryBudgetTotalAsync(
+        IGenericEntityService entities,
+        Guid parentId,
+        string lookupField,
+        CancellationToken ct) =>
+        (await QueryBudgetAsync(entities, parentId, lookupField, ct).ConfigureAwait(false)).Total;
+
+    /// <summary>A parent's budget read: the sum of sprk_totalbudget and how many Budget rows it has (0: no budget is recorded).</summary>
+    internal readonly record struct BudgetRead(decimal Total, int Rows);
+
+    /// <summary>
+    /// The budget read with its row count. Internal: the finance summary reads its budget here (task 198); the row count tells "no budget
+    /// recorded" (variance 0, review round 1 F1) apart from budgets that sum to 0.
+    /// </summary>
+    internal static async Task<BudgetRead> QueryBudgetAsync(
         IGenericEntityService entities,
         Guid parentId,
         string lookupField,
@@ -463,6 +477,6 @@ public class FinanceRollupService
         query.Criteria.AddCondition(lookupField, ConditionOperator.Equal, parentId);
 
         var results = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        return FinanceBaseValues.SumMoney(results.Entities, Budget_TotalBudget);
+        return new BudgetRead(FinanceBaseValues.SumMoney(results.Entities, Budget_TotalBudget), results.Entities.Count);
     }
 }

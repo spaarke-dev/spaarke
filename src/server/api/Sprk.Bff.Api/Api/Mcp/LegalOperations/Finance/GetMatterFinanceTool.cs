@@ -71,7 +71,7 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
         "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, the month-over-month "
         + "spend velocity, and the active spend signals (budget exceeded, budget warning, velocity spike) with their severity. Needs the "
         + "matter's id. Available to internal Spaarke users who can read the matter. A matter has no finance position until Spaarke records "
-        + "its first spend (an invoice); until then the answer is not found, even when the matter has a budget. "
+        + "its first approved invoice; until then the answer is not found, even when the matter has a budget. "
         + "Not for: invoices, invoice review or approval, or searching invoices; matters across a portfolio (use spaarke_get_portfolio); "
         + "changing anything. A user who may not read the matter's finance information is refused with a reason.";
 
@@ -242,8 +242,9 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
         var inv = CultureInfo.InvariantCulture;
         var lines = new List<string>();
 
-        // FinanceSummaryService reports a matter with no budget record as Budget 0 and BudgetVariance 0, so that pair is "no budget", not
-        // "under budget". structuredContent keeps the raw figures (REST parity) and carries no label.
+        // FinanceSummaryService reports a matter with no Budget row as Budget 0 and BudgetVariance 0 (it does not subtract the spend from a
+        // missing budget; ebilling-r1 task 198 review F1), so that pair is "no budget", not "under budget". Budget rows that sum to 0 give
+        // Budget 0 and a negative variance: "over budget". structuredContent keeps the raw figures (REST parity) and carries no label.
         if (s.Budget == 0m && s.BudgetVariance == 0m)
         {
             lines.Add($"Current spend: {s.CurrentSpend.ToString("N2", inv)}");

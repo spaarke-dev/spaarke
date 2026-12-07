@@ -82,7 +82,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         var code = CodeOf("Services/Finance/FinanceSummaryService.cs");
         Assert.Contains("FinanceBaseValues.ReadCountedInvoicesAsync(", code, StringComparison.Ordinal);
         Assert.Contains("FinanceRollupService.ComputeSpendFigures(", code, StringComparison.Ordinal);
-        Assert.Contains("FinanceRollupService.QueryBudgetTotalAsync(", code, StringComparison.Ordinal);
+        Assert.Contains("FinanceRollupService.QueryBudgetAsync(", code, StringComparison.Ordinal);
         var violations = Violations(code).Where(v => !v.StartsWith("names an invoice amount column", StringComparison.Ordinal)).ToList();
         Assert.True(violations.Count == 0, "Services/Finance/FinanceSummaryService.cs: " + string.Join("; ", violations));
         Assert.DoesNotContain("sprk_spendsnapshot", code, StringComparison.Ordinal);
