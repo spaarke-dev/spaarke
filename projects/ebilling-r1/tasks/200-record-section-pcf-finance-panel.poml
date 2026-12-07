@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="200" project="ebilling-r1">
+  <metadata>
+    <title>Configurable record-section PCF (header, toolbar, collapsible body, Refresh); first use: the Financials section on Matter and Project</title>
+    <phase>3 R1 fix (owner 2026-12-07 "yes add the PCF task", EB-D-276)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>pcf tag; new or extended PCF control plus shared @spaarke/ui-components changes (.ts/.tsx).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Design judgment on reuse (extend the RecordHeader PCF vs a sibling control on the same shared components) and a shared-library change consumed by every RecordHeader host.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits src/client/shared/Spaarke.UI.Components (RecordHeader / HeaderToolbar family) used by 14+ PCF controls; one writer at a time.</parallel-reason>
+    <deps>199</deps>
+    <tags>pcf, react, fluent-ui, frontend, testing</tags>
+    <estimated-effort>2 to 3 days</estimated-effort>
+  </metadata>
+
+  <prompt>Replace the Matter and Project "Financials" form section (plain OOB fields, raw JSON timeline, two Spaarke.SubgridRollup.onLoad script handlers) with a configuration-driven record-section PCF. It uses the same shared layout as the RecordHeader PCF: header with title and toolbar (AI summary, Notepad, plus a Refresh button), a field body laid out from JSON, and a body that expands and collapses when the user clicks the title. Refresh calls the BFF's existing recalculate route for the record, then reloads the values. The control must be placeable on any record type by configuration alone; Matter and Project are the first two.</prompt>
+  <role>SPAARKE frontend developer. Default to reuse: the RecordHeader PCF and @spaarke/ui-components (RecordHeaderShell, FieldGrid, field renderers, HeaderToolbar, AiSummaryPopover, useRecordHeaderToolbarActions, RecordHeaderConfiguration v1.0) are the layout; do not fork them.</role>
+  <goal>On Matter and Project main forms the Financials section shows the stored roll-up fields formatted (currency, percent, count), the monthly timeline as a small chart instead of JSON, a toolbar with AI summary, Notepad and Refresh, and a title that collapses and expands the body; Refresh updates the stored values through the BFF and the panel shows them; the same control can be put on another table by setting only its configuration; the subgrid script handlers are removed from the forms it replaces.</goal>
+
+  <context>
+    <background>Owner 2026-12-07, on the Matter Billing tab: "we should have a shared UI component layout for PCF; look at the latest Record Header PCF for the proper layout of the header and toolbar and use of json for the fields/layout; the toolbar should also have the AI summary, and Notepad; ensure that the PCF configuration fields give the flexibility so it can be added to any record type ... is it possible to make the body expand/collapse by clicking the Title in the header? this would allow us to expand/collapse main form sections." The stored fields stay the single source (read by workspace PortfolioService / BriefingService, InvoiceContextService, VisualHost, views); task 199 keeps them current on the server; this control displays them and offers Refresh. Recalculate routes: POST /api/finance/matters/{id}/recalculate and /api/finance/projects/{id}/recalculate (FinanceRollupEndpoints.cs). The current form wiring is two Spaarke.SubgridRollup.onLoad handlers (sprk_subgrid_parent_rollup.js) with parameters subgridName (subgrid_invoice, subgrid_budgets), apiPathTemplate "/api/finance/{entityPath}/{entityId}/recalculate", entityPathMap {sprk_matter: matters, sprk_project: projects}, refreshDelayMs 2000.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/client/pcf/RecordHeader/control/ (ControlManifest.Input.xml: boundField, title, showVersion, layoutJson of-type Multiple; RecordHeaderHost.tsx; RecordHeaderView.tsx; entityContext.ts; useHeaderFormMetadata.ts)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/RecordHeader/ (RecordHeaderShell, FieldGrid, configResolution, fields/*), components/HeaderToolbar/, components/AiSummaryPopover/, hooks/useRecordHeaderToolbarActions.ts, hooks/toolbarLaunchDefaults.ts, types/RecordHeaderConfiguration.ts</file>
+      <file role="canonical-reference">src/solutions/webresources/sprk_subgrid_parent_rollup.js (the behaviour Refresh and the optional subgrid auto-refresh replace)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Visuals (existing chart rendering; reuse for the timeline before writing a chart)</file>
+      <file role="canonical-reference">projects/record-header-and-notepad-r2/notes/decisions/001-layoutjson-of-type.md (why layoutJson is of-type Multiple)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="CLAUDE.md section 11">First decide, in notes/200-record-section-pcf.md, between (a) extending the RecordHeader PCF with section options and (b) a sibling PCF on the same shared components. Answer the three §11 questions for whatever new surface results (new control, new config keys, new renderer, new shared props). Do not copy RecordHeader code into a new control.</constraint>
+    <constraint source="project">Configuration, all optional except the bound field, all in manifest properties or layoutJson (any table, no table names in code): title; layoutJson (RecordHeaderConfiguration, extended additively and still validated by isValidRecordHeaderConfiguration; a v1.0 header config keeps working unchanged); which toolbar slots show (AI summary, Notepad, Refresh); collapsible and initial state (expanded/collapsed); refresh action (an API path template with {entityPath}/{entityId} plus an entity-path map, like the script's parameters; absent means no Refresh button); optional subgrid names whose row-count change triggers the same refresh. Entity and record are self-detected from form context as RecordHeader does.</constraint>
+    <constraint source="project">Collapse: clicking the title (and Enter/Space on it) toggles the body; the title is a button with aria-expanded and aria-controls; the toolbar stays visible when collapsed; the state is remembered per user, table and control instance in localStorage. This collapses the control's own body; native form sections are collapsed by placing this control as the section's only content (document that pattern; do not hide or show other form sections from the control).</constraint>
+    <constraint source="project">Refresh calls the configured route through @spaarke/auth authenticatedFetch (ADR-028; no raw fetch with tokens), shows busy state and a plain error message on failure (no internal codes), then refreshes the form data so the bound fields re-read. A 403 shows "You can't refresh these figures" and leaves the values. No new BFF endpoint.</constraint>
+    <constraint source="project">Values are read-only stored fields; the control never computes a figure itself (no second definition of spend). The timeline renders the stored JSON (month, spend) as a chart via a renderer added to the shared field renderers or to Spaarke.Visuals; a malformed value shows a short "No timeline" state, not raw JSON.</constraint>
+    <constraint source="ADR-012 / ADR-021">Shared changes go into @spaarke/ui-components additively (existing RecordHeader hosts render byte-identical: snapshot or render tests prove it); Fluent v9 tokens only, dark mode works; React 16/17 platform library rules for PCF.</constraint>
+    <constraint source="docs/guides/PCF-DEPLOYMENT-GUIDE.md">npm run build:prod; bump the version in every location the pcf-deploy table lists; deploy through the pcf-deploy skill; a solution import only via scripts/Import-SolutionScoped.ps1. Form placement (SpaarkeMaster form XML) follows the serial rule in project CLAUDE.md section 3: done in this task only if no other open task or PR edits those forms, otherwise the exact form XML (control on the section, the two SubgridRollup handlers removed) goes into the notes for deploy task 153.</constraint>
+    <constraint source="project">If record-header-and-notepad-r2 (or another session) is active on the shared RecordHeader family, send it the design note before changing shared files and wait for its answer.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the RecordHeader PCF and the shared RecordHeader / HeaderToolbar family on master; write the reuse decision (a vs b), the config contract (manifest properties and layoutJson additions with an example for Matter and Project) and the collapse pattern in notes/200-record-section-pcf.md; send the note to record-header-and-notepad-r2 if active.</step>
+    <step order="2">Shared library: collapsible header/body, Refresh slot, timeline renderer, additively, with tests; existing hosts unchanged.</step>
+    <step order="3">PCF: config parsing, Refresh through authenticatedFetch, optional subgrid auto-refresh, collapse state; jest tests.</step>
+    <step order="4">build:prod, version bump, deploy to dev through pcf-deploy; place on Matter and Project Financials sections (or hand the form XML to 153); remove the two SubgridRollup handlers where it is placed.</step>
+    <step order="5">UI test on dev (light and dark): layout, collapse by click and keyboard, Refresh success and 403, timeline chart; one Opus adversarial pass; PR; add an owner checklist section.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If extending RecordHeaderConfiguration or the shared shell would change how an existing RecordHeader host renders, STOP and escalate with options.</trigger>
+    <trigger>If collapsing native form sections needs anything beyond the control collapsing its own body (for example the control hiding other sections), STOP and ask the owner.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">The PCF (extended or new) and the shared component changes, with tests</output>
+    <output type="docs">projects/ebilling-r1/notes/200-record-section-pcf.md (decision, config contract, Matter/Project layoutJson, collapse pattern); owner checklist section</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With Matter and Project layoutJson, the body shows the nine Financials fields with currency, percent and count formats and the timeline as a chart; a malformed timeline shows "No timeline" (test).</criterion>
+    <criterion testable="true">Clicking the title or pressing Enter/Space on it toggles the body; aria-expanded follows; the toolbar stays visible; the state survives a form reload for the same user, table and instance (test).</criterion>
+    <criterion testable="true">Refresh POSTs the configured route with the record's entity path and id through authenticatedFetch, then refreshes the form data; failure shows a plain message and leaves the values; 403 shows "You can't refresh these figures"; with no refresh config there is no Refresh button (test).</criterion>
+    <criterion testable="true">AI summary and Notepad slots behave exactly as in the RecordHeader toolbar and can each be turned off by config (test).</criterion>
+    <criterion testable="true">The control works on a table with no finance fields given only a layoutJson (test with a non-finance table); no table names appear in control code.</criterion>
+    <criterion testable="true">Existing RecordHeader hosts render unchanged (snapshot or render test); dark mode and light mode render with Fluent tokens only.</criterion>
+    <criterion testable="true">On dev, Matter and Project Financials sections use the control and no longer carry the two SubgridRollup handlers, or the exact form XML is recorded for task 153 (notes).</criterion>
+    <criterion testable="true">Cover the stated contract plus the negative cases named above; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <ui-tests>
+    <test name="Financials panel renders on Matter">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>Open a matter with approved invoices and a budget; go to the Billing tab</step>
+        <step>Verify the Financials panel shows a header row (title left, toolbar icons right, same spacing as the record header), currency values right-aligned with currency symbol, utilization and velocity as percentages, and the monthly timeline as a bar chart (no JSON text)</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Panel renders with the RecordHeader look; no console errors</expected>
+    </test>
+    <test name="Collapse by title">
+      <steps>
+        <step>Click the panel title; verify the body hides and the toolbar stays; tab to the title and press Enter, then Space</step>
+        <step>Reload the form; verify the collapsed or expanded state is kept</step>
+      </steps>
+      <expected>Body toggles by click and keyboard; aria-expanded follows; state persists per user</expected>
+    </test>
+    <test name="Refresh">
+      <steps>
+        <step>Change a budget amount on the matter's Budgets subgrid, then click Refresh in the panel</step>
+        <step>Verify a busy indicator, then updated Total Budget, Remaining Budget and utilization</step>
+        <step>Repeat on a Project record</step>
+      </steps>
+      <expected>Values update within 5 seconds on both tables; no error message</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the app to dark mode and reopen the matter</step>
+        <step>Verify panel background, text, chart bars and icons adapt (no white panel, no black text)</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <notes>Task 199 (server-side refresh on approve/cancel and the no-budget remaining-budget fix) lands first; its form-script items (project form handlers, budget OnSave) are superseded by this task's Refresh and optional subgrid auto-refresh. Master merge is the owner's go; the PCF reaches dev through pcf-deploy.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
