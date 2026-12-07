@@ -14,16 +14,19 @@
   - R4a (1211ebe831, b2b3361b81): shared create-time helper `EmailDocumentFilingMirror.CreateFiling.cs` (TargetsOf → owner ForChild(document) → access in the create); send .eml/attachments + on-demand archive paths on it; "unfiled at create" marker entries + retry (F1 amendment).
   - R4b (11442e2b0d, fcc0198714, e15372ea82): inbound steps 5/6 on the helper; only the retry consumes valid entries; hook test.
   - Latest gates (R4b): BFF filtered 8063 pass/2 skipped; uac-r2 three 3/3; ArchTests 3097/3097; jest Communication.Components 465; tsc 0.
-- **Running now:** #3866 fix (RecordFamilyReader orders a communication by its pair, reusing SubjectColumnOf), sonnet implementer, brief `scratchpad\brief158-3866.md`.
+- **#3866 fixed** (7cd83ec191, "Fixes #3866"): the reader selects the pair for every communication type; same SubjectColumnOf rule; no access change.
+- **RegardingResolver 1.6.12** (e581599529; dev 1.6.9, master 1.6.11). CommunicationConnections stays 1.8.0 (dev 1.7.9).
+- **Publish size:** branch 42.157 MB vs fresh master 42.086 MB (+0.071 MB; Release, linux-x64 framework-dependent, Compress-Archive Optimal, PDBs included); no vulnerable packages either side.
+- **Round-4 adversarial review (opus, extra pass: new create-time owner/access writes + F1 amendment):** 3 F + 8 K. **Running now: round 5** (agent continues from round 4; brief `scratchpad\brief158fix5.md`): secure-source copy LEFT AS BUILT (2026-10-06 ruling), stale-C re-read + post-create binding check → marker, test fixes, retry consumption before RunAsync, overflow keeps entries, helper calls app-only create itself (no delegate), sharee sync on filed create, plan_fault → Undecided, CoreAncestorRestamper doc/surface. uac-r2 told (FYI) incl. 3 known limits: file-then-unfile within one */2 window; retry = mirror core two writes; entry-only marker triggers full retry over C.
 - **Rulings (2026-12-07), all recorded in scratchpad `uac-r2-undo-rulings.md`, `uac-r2-create-path-conditions.md`:** Undo keeps order with 4 conditions; archive-children stamp limits; K7 all types; K5 fix; -Apply token = 12-char commit + clean tree + on origin/master; file-at-create (option 1) with 8 conditions; Q1 option A (narrow F1 amendment, 6 limits); Q2 owner from the document (ForChild).
 - **Guard-list edits uac-r2 must see in the PR:** `DocumentAccessPermissionWriterGuardTests` (+CreateFiling.PlanAsync writer of sprk_accesspermission), `ExternalDocumentNarrowingGuardTests` (WriteMarkerAtVersionAsync), `InvoiceFamilyCoreLookupWriterGuardTests` (+CreateEmailDocumentAsync), `InboundIngestionCreatorsGuardTests`.
 - **Known limits for the PR:** 42000-char marker overflow (Critical log, backfill); documents hidden externally while an entry is pending (fails closed); field-mapping push cannot clear a status (source null skipped); #3880 message attachments (owner decided: follow; do after 158); #3878 ReconciledEmailFiling; #3879 Office save (field-mapping-r1, DI-062).
 - **Dev counts** (scratchpad `dev-count-unfiled-email-docs.md`): ~46 incoming + 20 outgoing follower docs of Resolved emails unfiled (backfill, owner go); 0 send .eml would change unit.
 
 ## NEXT ACTIONS
-1. When #3866 reports: verify commit, then ONE scoped re-check of R4a+R4b+#3866 (sonnet adversarial-reviewer, read-only).
-2. Main session: PCF version bumps (CommunicationConnections beyond 1.8.0 — check dev's version; RegardingResolver) in all version locations + Solution.xml; rebuild with build:prod.
-3. Re-run full gates on the final tree; BFF publish-size delta vs a fresh master build.
+1. When round 5 reports: verify commits (`git -C C:\wt158 log --oneline e581599529..HEAD`), then a scoped re-check of the round-5 diff only (sonnet adversarial-reviewer, read-only; brief like `scratchpad\recheck158.md`).
+2. (done) PCF version bumps.
+3. Re-run full gates on the final tree (filtered BFF incl. create-path classes, uac-r2's three, ArchTests, jest Communication.Components + both PCFs, tsc, Pester). Publish size done (re-measure only if a package changes).
 4. Open the PR to uac-r2's gate: R3-1 amendment, F1 amendment, guard-list edits, known limits, issues #3876/#3877 (Fixes), #3866 (Fixes), #3878/#3879/#3880, deploy checklist (PCF build:prod + version; EmailPage, CommunicationReconciliation, LegalWorkspace, SpaarkeAi code pages; `EmailDocumentFilingAlignment__WritesEnabled=true` separate owner go on candidate 66), dev counts. Send ontology-r1 the R3-1 test diff.
 5. After merge: send the merge SHA to provisioning-r1 (H4b app setting) and field-mapping-r1 (#3879 helper name `EmailDocumentFilingMirror.CreateFiling` / `CreateEmailDocumentAsync`); start #3880 follow-up.
 
