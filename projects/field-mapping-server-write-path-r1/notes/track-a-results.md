@@ -54,7 +54,7 @@ Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): ev
 | 3a | **Pass.** `scripts/Test-NativeCreateSurfaces.ps1 -Verify -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` at ~04:19Z: PASS on 23 tables, exit 0. |
 | 3b | **Held, not run.** The pass is forward-only: a row created before `RecordRepair:Pass:GoLive` is never written. Rows created now would be pre-go-live for good and could never show a repair. They are created only after the owner chooses B1 (go-live set first). |
 | 3c | **Baseline recorded (read-only).** `sprk_event` `7300ed8f-8fbf-f111-aaaf-0022482913fc`, created 2026-10-03 21:04:38Z, modified 2026-10-13 16:18:10Z, `versionnumber` 29353138, owned by the BFF application user (type user). A pass must leave it unchanged. |
-| 3d–3g | Blocked on B1 (go-live unset; the on-demand route answers 409 `not_configured`). |
+| 3d–3g | Run after go-live; see "053 — second half" below. |
 
 ### 053 pre-enable conditions (2026-12-07, after the owner's "take the most efficient technical approach … get this done correctly")
 
@@ -62,6 +62,22 @@ Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): ev
 - **Auditing:** organization `isauditenabled` = true. The 052d audit read itself runs only inside a pass run, windowed from go-live. The first run after go-live has nothing to repair (no row is newer than go-live yet), so it exercises the audit read without writing; its report fields (`reportFailures`, audit faults) are read before the 5 rows are created.
 - **8b — pass (uac-r2, report-only `Invoke-SecureChildBackfill.ps1 -Verify`).** 1 run, passComplete. 9 secure records and 36 children examined: 36 already correct, 0 would change, 0 refused, 0 failed; needsF3 0; no `owner_left_to_secure_pass` row.
 - **Go-live:** uac-r2 sets `RecordRepair__Pass__GoLive` only on the owner's go in its own session, after candidate 65 passes its gate (two restarts). Pending.
+
+### 053 — second half (go-live set, 2026-12-07)
+
+Go-live: `RecordRepair__Pass__GoLive` = `2026-12-07T06:13:58.7743309+00:00`, set by uac-r2 at 06:14:13Z on the owner's go in its own session, after candidate 65 (`b841ac0897`) passed its gate. BFF restarted at 06:14:38Z; `/healthz` 200.
+
+| # | Result |
+|---|---|
+| First run | **Pass.** 06:15:00Z tick: `not_configured` (see note below). 06:20:00Z run: `ok`, goLive as above, scanned 0, failed 0, `reportFailures` 0, `reportAuditRowsRead` 0, all 19 table retry sets empty. |
+| 3b | **Pass.** 06:23:11–13Z, Dataverse Web API as the owner (delegated, not through the BFF): `sprk_event` `27991eaa-06f2-f111-a5eb-7ced8d1afc2e`, `73ff43ab-06f2-f111-a5ed-00224829aef9`, `76ff43ab-06f2-f111-a5ed-00224829aef9`; `sprk_todo` `cb0ff7ac-06f2-f111-a5ed-002248359bb2`, `bd9ab8ad-06f2-f111-a5ed-3833c5eb8024`; named "TEST fm-trackA 053-import-1..5 20261207-0623", filed under MAT-000113 (`sprk_regardingmatter` + the regarding pair). Baseline: owner = the creator (a user), `createdby` = a person, no Assigned-To value. |
+| 3d | **Pass, 7 minutes after create.** 06:25Z tick: nothing (rows inside the settle window). 06:30:00Z run: scanned 5, repaired 5, failed 0, `reportFailures` 0. Each row was "repaired (ownerid)" and re-owned to team "Spaarke Business Unit 1" (family root MAT-000113) at 06:30:05–15Z. **Mapping: none, by design.** Every active Matter→Event rule targets an Assigned-To column. Repair never fills one (`ColumnsRepairNeverMaps`, reason `record_repair.mapped_value_assigns_access`, UAC-r2 condition (b) F1-1: a value there grants access). Matter→To Do has no active profile. **Stamp: not applicable.** The rows are filed straight under a core record; `sprk_regardingmatter` was set at create and the stamp topology (`CoreAncestorResolver.StampSourceColumns`) applies only to rows filed under an intermediate. No search-index column was written. |
+| 3e | **Pass.** 06:35:00Z run: scanned 5, repaired 0, noOp 5, failed 0. The 5 rows' `versionnumber` and `modifiedon` were unchanged from after the 06:30Z run. |
+| 3f | **Pass.** Row 3c `7300ed8f-…` after three passes: `versionnumber` 29353138, `modifiedon` 2026-10-13 16:18:10Z, owner unchanged. |
+
+Note on the 06:15:00Z tick: the job reads go-live from `IConfiguration` on every run (`RecordRepairPassJob.cs:216`). At 06:15:00Z two job hosts ticked on the same instance: one ran and logged `not_configured`, the other logged "tick skipped, another run holds its lease". The new process's `ScheduledJobHost` started at 06:14:34Z, so the run that saw no setting was the old process, still draining after the restart. This is ordinary App Service restart overlap, not a defect. Nothing is missed, because the pass windows from go-live. Sent to uac-r2.
+
+Rows removed: 06:36:02–09Z, Dataverse Web API delete (owner token), each name checked first. Read-back: no "TEST fm-trackA" event or To Do remains.
 
 ### Test rows removed (owner: "Yes, delete them", 2026-12-07)
 
