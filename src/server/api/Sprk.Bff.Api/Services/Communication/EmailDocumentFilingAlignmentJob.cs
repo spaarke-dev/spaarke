@@ -81,11 +81,17 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
     /// #3876: whether <see cref="WritesEnabledKey"/> lets this job write — <see langword="true"/> only for a value that parses to
     /// <c>true</c>. Absent, empty or <c>false</c> is off; any other value is off too, with a Warning (naming the key, not the value),
     /// so a typo such as <c>0</c> or <c>no</c> never leaves writes on. The one reading of the switch: the scheduled retry, the
-    /// manual run and the manual run route all ask it.
+    /// manual run and the manual run route all ask it. Task 158 fix round 3: an ABSENT key is logged once per process at
+    /// Information ("writes are off because the key is not set"), so an environment that never set it can see why the retry
+    /// only reports; <paramref name="absentLogged"/> is that once (the process-wide one unless a caller passes its own).
     /// </summary>
-    public static bool WritesEnabled(IConfiguration configuration, ILogger? logger = null)
+    public static bool WritesEnabled(IConfiguration configuration, ILogger? logger = null) =>
+        WritesEnabled(configuration, logger, AbsentLoggedOnce);
+
+    internal static bool WritesEnabled(IConfiguration configuration, ILogger? logger, Once absentLogged)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(absentLogged);
         var value = configuration[WritesEnabledKey];
         if (bool.TryParse(value, out var enabled))
             return enabled;
@@ -95,8 +101,23 @@ public sealed partial class EmailDocumentFilingAlignmentJob : IScheduledJob
             logger?.LogWarning(
                 "{Key} holds a value that is neither true nor false; writes are off (fail closed).", WritesEnabledKey);
         }
+        else if (value is null && logger is not null && absentLogged.First())
+        {
+            logger.LogInformation("Email-document filing: writes are off because {Key} is not set.", WritesEnabledKey);
+        }
 
         return false;
+    }
+
+    /// <summary>The process-wide once for the "not set" Information line.</summary>
+    private static readonly Once AbsentLoggedOnce = new();
+
+    /// <summary>True for the first caller only (thread-safe).</summary>
+    internal sealed class Once
+    {
+        private int _done;
+
+        public bool First() => Interlocked.Exchange(ref _done, 1) == 0;
     }
 
     internal const int DefaultMaxPerRun = 50;

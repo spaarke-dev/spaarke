@@ -417,6 +417,36 @@ public sealed class EmailDocumentFilingAlignmentJobTests
             warnings.Should().BeEmpty();
     }
 
+    [Fact]
+    public void AnAbsentSwitch_IsLoggedOncePerProcess_AtInformation_NamingTheKey()
+    {
+        // Fix round 3, item 5: an environment that never set the key sees why the retry only reports. Once per process (this
+        // test passes its own once, so other tests' calls cannot use it up), never as a Warning.
+        var absent = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
+        var once = new EmailDocumentFilingAlignmentJob.Once();
+
+        EmailDocumentFilingAlignmentJob.WritesEnabled(absent, _log, once).Should().BeFalse();
+        EmailDocumentFilingAlignmentJob.WritesEnabled(absent, _log, once).Should().BeFalse();
+
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information)
+            .Which.Message.Should().Be($"Email-document filing: writes are off because {EmailDocumentFilingAlignmentJob.WritesEnabledKey} is not set.");
+        _log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("false")]
+    [InlineData("true")]
+    public void ASetSwitch_LogsNoNotSetLine(string configured)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [EmailDocumentFilingAlignmentJob.WritesEnabledKey] = configured }).Build();
+
+        EmailDocumentFilingAlignmentJob.WritesEnabled(config, _log, new EmailDocumentFilingAlignmentJob.Once());
+
+        _log.Entries.Should().NotContain(e => e.Message.Contains("is not set", StringComparison.Ordinal));
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Faults: counted, the run goes on; an unreadable listing is a failed run, never "nothing to do"
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
