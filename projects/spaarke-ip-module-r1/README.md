@@ -1,5 +1,7 @@
 # Spaarke IP Module R1
 
+> **Portfolio**: [Project #3910](https://github.com/spaarke-dev/spaarke/issues/3910) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#535](https://github.com/spaarke-dev/spaarke/issues/535) — _registered 2026-12-07 by /project-pipeline_
+
 > **Last Updated**: 2026-12-07
 >
 > **Status**: In Progress (initialized via `/project-pipeline`; tasks generated, execution not started)
