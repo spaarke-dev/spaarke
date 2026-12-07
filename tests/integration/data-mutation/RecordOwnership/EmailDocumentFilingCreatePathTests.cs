@@ -614,6 +614,10 @@ public sealed class EmailDocumentFilingCreatePathTests
         // A malformed row (a lookup column holding text) makes the staging throw: not one of the planned refusals.
         var row = NewAttachmentRow();
         row["sprk_matter"] = "not-a-lookup";
+        // Dataverse never stores text in a lookup column: the row the entry write reads back holds none there (round 5d item 2
+        // reads the document before writing its entry).
+        OnTheReadAfterTheCreate(world, () => world.Directory.Write(
+            "sprk_document", NewAttachment, new Dictionary<string, object?> { ["sprk_matter"] = null }));
 
         var result = await world.NewMirror().AtCreate.CreateAsync(row, CommunicationId, null, null, CancellationToken.None);
 
@@ -624,6 +628,99 @@ public sealed class EmailDocumentFilingCreatePathTests
         log.Entries.Should().Contain(e => e.Level == LogLevel.Error
             && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString())
             && e.Message.Contains(EmailDocumentFilingMirror.CreateFiling.PlanFault));
+    }
+
+    // ── round 5d item 2: the entry is bound to C as the entry write reads it, and written only for a Resolved C ────────────
+
+    /// <summary>The double: <paramref name="change"/> runs just before the helper's FIRST read of C after the create (the read with
+    /// C's row version and pair: the entry write's, or the not-confirmed create's look, or the re-filed-meanwhile check); every
+    /// read answers the world's row as it is then.</summary>
+    private static void OnTheReadAfterTheCreate(EmailFilingMirrorWorld world, Action change)
+    {
+        var fired = false;
+        world.AppOnly
+            .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                if (!fired && table == "sprk_communication" && columns.Contains("versionnumber") && columns.Contains("sprk_regardingrecordid"))
+                {
+                    fired = true;
+                    change();
+                }
+
+                return Task.FromResult(Copy(world.Directory.Row(table, id)));
+            });
+    }
+
+    private static void SetStatus(EmailFilingMirrorWorld world, int status) =>
+        world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+        {
+            ["sprk_associationstatus"] = new OptionSetValue(status),
+        });
+
+    /// <summary>A person files the new document to <see cref="OtherProject"/> (every world sees it).</summary>
+    private static void APersonFilesIt(EmailFilingMirrorWorld world)
+    {
+        world.Directory.Write("sprk_document", NewAttachment, new Dictionary<string, object?> { ["sprk_project"] = ProjectRef(OtherProject) });
+        world.Stamps.Set("sprk_document", NewAttachment, "sprk_project", ProjectRef(OtherProject));
+        world.Shares.Set("sprk_document", NewAttachment, "sprk_project", ProjectRef(OtherProject));
+    }
+
+    [Fact]
+    public async Task Item2_CReFiledBetweenThePlanAndTheEntryWrite_TheEntryIsBoundToTheNewBinding_AndTheRetryFilesTheDocumentThere()
+    {
+        var world = World();
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => ReFile(world, NewMatter));
+
+        var result = await UndecidableOwner(world, world.MirrorLog)
+            .CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        StoredMarker(world).Created.Should().ContainKey(NewAttachment)
+            .WhoseValue.Should().Be(EmailDocumentFilingMirror.CreateFiling.BindingOf(world.CommunicationRow), "C as the entry write read it");
+
+        var outcome = await world.NewMirror().RetryMarkedAsync(CommunicationId, CancellationToken.None);
+
+        outcome.Should().Be(EmailDocumentFilingMirror.MarkerRetryOutcome.Aligned);
+        Held(world.Row(NewAttachment), "sprk_matter").Should().Be(NewMatter, "filed to C's new filing");
+        Held(world.Row(NewAttachment), "sprk_relatedproject").Should().Be(Project);
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Item2_CUnConfirmedBetweenThePlanAndTheEntryWrite_NoEntry_AndTheErrorSaysLeftUnfiled_CNotResolved()
+    {
+        var world = World();
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => SetStatus(world, AssociationStatusCodes.Suggested));
+
+        var result = await UndecidableOwner(world, log).CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled);
+        world.MarkerWrites.Should().BeEmpty("no entry");
+        world.CommunicationRow.GetAttributeValue<string>(Marker).Should().BeNull();
+        var error = log.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle().Subject;
+        error.Message.Should().Contain(NewAttachment.ToString()).And.Contain(CommunicationId.ToString())
+            .And.Contain("left unfiled").And.Contain("C not resolved").And.NotContain("marked for the alignment pass")
+            .And.NotContain("exhibit.pdf", "ids and reasons only");
+    }
+
+    [Fact]
+    public async Task Item2_APersonFiledTheDocumentBeforeTheEntryWrite_NoEntry_ItIsLeftAlone_AndTheErrorSaysDocumentAlreadyFiled()
+    {
+        var world = World();
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        CreateIn(world, NewAttachment, []);
+        OnTheReadAfterTheCreate(world, () => APersonFilesIt(world));
+
+        await UndecidableOwner(world, log).CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        world.MarkerWrites.Should().BeEmpty("no entry");
+        Held(world.Row(NewAttachment), "sprk_project").Should().Be(OtherProject, "left as the person filed it");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Which.Message
+            .Should().Contain("left unfiled").And.Contain("document already filed").And.Contain(NewAttachment.ToString());
     }
 
     [Fact]

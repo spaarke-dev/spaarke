@@ -51,8 +51,9 @@ public sealed partial class EmailDocumentFilingMirror
     /// source's copy; round 5d item 6: to any record, C's own included) is created as built (<see cref="CreateFilingOutcome.LeftAsBuilt"/>, round 5b). When filing
     /// cannot be decided (an owner refused or not read, a secure placement refused, an Access Permission not decided, a read
     /// fault, a staged column already naming another of C's records): the document is created unfiled exactly as the caller built it, C's retry marker gets an "unfiled at create" entry
-    /// bound to C's filing then (<see cref="BindingOf"/>; Q1 limits 1-2, this class alone writes one), and an Error naming the
-    /// ids and a reason code is logged (condition 5). It never throws for any of that: only the caller's own create can throw.
+    /// bound to C's filing as the entry write reads it (<see cref="BindingOf"/>; Q1 limits 1-2, this class alone writes one; round
+    /// 5d: only while C is a Resolved email with a pair and the document an unfiled follower), and an Error naming the ids and a
+    /// reason code is logged (condition 5). It never throws for any of that: only the caller's own create can throw.
     /// </summary>
     /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <c>CommunicationService.StageArchiveRecordLink</c> staged
     /// the filing columns of the send's .eml only, with its owner from C and its Access Permission patched after the create. (2)
@@ -168,8 +169,8 @@ public sealed partial class EmailDocumentFilingMirror
             if (plan.Outcome == CreateFilingOutcome.LeftAsBuilt)
             {
                 _logger.LogInformation(
-                    "Email-document create: document {DocumentId} of communication {CommunicationId} already held a record link "
-                    + "outside the communication's filing; it was created as built, not filed like the communication.",
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} already held a filing link "
+                    + "of its own; it was created as built, not filed like the communication.",
                     documentId, communicationId);
             }
 
@@ -184,11 +185,31 @@ public sealed partial class EmailDocumentFilingMirror
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
 
-            _logger.LogError(
-                "Email-document create: document {DocumentId} of communication {CommunicationId} was created unfiled because its "
-                + "filing could not be decided ({ReasonCode}); it is marked for the alignment pass.",
-                documentId, communicationId, plan.ReasonCode);
-            await AddCreateEntryAsync(communicationId, documentId, current).ConfigureAwait(false);
+            // Round 5d item 2: the entry is bound to C as the entry write reads it, and written only when that read shows C
+            // Resolved with a pair and the document still an unfiled follower; the Error says which way it went (ids + reasons).
+            var entry = await AddCreateEntryAsync(communicationId, documentId, raceCheck: false).ConfigureAwait(false);
+            if (entry == CreateEntryOutcome.Marked)
+            {
+                _logger.LogError(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created unfiled because "
+                    + "its filing could not be decided ({ReasonCode}); it is marked for the alignment pass.",
+                    documentId, communicationId, plan.ReasonCode);
+            }
+            else if (ReasonOf(entry) is { } why)
+            {
+                _logger.LogError(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created unfiled because "
+                    + "its filing could not be decided ({ReasonCode}), and it is left unfiled, not marked: {LeftUnfiledReason}.",
+                    documentId, communicationId, plan.ReasonCode, why);
+            }
+            else
+            {
+                _logger.LogError(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created unfiled because "
+                    + "its filing could not be decided ({ReasonCode}), and it could not be marked (see the Critical).",
+                    documentId, communicationId, plan.ReasonCode);
+            }
+
             return new CreateFilingResult(documentId, CreateFilingOutcome.CreatedUnfiled, plan.ReasonCode);
         }
 
@@ -438,14 +459,48 @@ public sealed partial class EmailDocumentFilingMirror
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
         }
 
+        /// <summary>How <see cref="AddCreateEntryAsync"/> ended.</summary>
+        private enum CreateEntryOutcome
+        {
+            /// <summary>The entry is in C's marker.</summary>
+            Marked,
+
+            /// <summary>C as the entry write read it is no Resolved email with a pair: no entry.</summary>
+            CommunicationNotResolved,
+
+            /// <summary>The document is filed to a record already (a person filed it): no entry, it is left alone.</summary>
+            DocumentAlreadyFiled,
+
+            /// <summary>The document is no email document of C (the classifier's LinkedOnly, or an invoice submission): no entry.</summary>
+            DocumentNotAFollower,
+
+            /// <summary>The entry could not be written (a read or write fault, an unreadable marker, no row version, no room): logged.</summary>
+            NotMarked,
+        }
+
+        /// <summary>The reason an entry was not written, for the log; <see langword="null"/> for a written or a failed one.</summary>
+        private static string? ReasonOf(CreateEntryOutcome outcome) => outcome switch
+        {
+            CreateEntryOutcome.CommunicationNotResolved => "C not resolved",
+            CreateEntryOutcome.DocumentAlreadyFiled => "document already filed",
+            CreateEntryOutcome.DocumentNotAFollower => "document not an email document of C",
+            _ => null,
+        };
+
         /// <summary>
         /// Q1 limit 1: the ONE writer of an "unfiled at create" entry — C's marker, conditional on C's row version (the mirror's
-        /// marker write), keeping what it holds (since, prior, pending, other entries) and adding this document's entry, bound to
-        /// C's filing at create time (C as read for the create; as read here when it could not be read then). A marker this
-        /// mirror cannot read is never overwritten. Never throws: a failure is CRITICAL (nothing else would name the document).
+        /// marker write), keeping what it holds (since, prior, pending, other entries) and adding this document's entry. Round 5d
+        /// (items 1 and 2, uac-r2): the entry is written only when C, as read HERE, is a Resolved email with a pair, and the
+        /// document, as read here, is still filed to nothing and a classifier follower of C; it is bound to C's binding as read
+        /// here (<see cref="BindingOf"/>), so a re-file of C between the plan and this write binds it to C's new filing, and an
+        /// un-confirm writes none. A marker this mirror cannot read is never overwritten. Never throws: a failure is CRITICAL
+        /// (nothing else would name the document) — for <paramref name="raceCheck"/> (the not-confirmed create's one look after the
+        /// create, item 1) a fault before the entry was found due is a Warning, as that create owes no entry otherwise.
         /// </summary>
-        private async Task AddCreateEntryAsync(Guid communicationId, Guid documentId, Entity? atCreate)
+        private async Task<CreateEntryOutcome> AddCreateEntryAsync(Guid communicationId, Guid documentId, bool raceCheck)
         {
+            Entity? document = null;
+            var due = false;
             for (var attempt = 1; attempt <= MaxMarkerSetAttempts; attempt++)
             {
                 try
@@ -455,10 +510,41 @@ public sealed partial class EmailDocumentFilingMirror
                         .ConfigureAwait(false);
                     if (row is null)
                     {
-                        _logger.LogCritical(
+                        _logger.Log(raceCheck && !due ? LogLevel.Warning : LogLevel.Critical,
                             "Email-document create: communication {CommunicationId} was not found, so document {DocumentId}, created "
                             + "unfiled, is not marked.", communicationId, documentId);
-                        return;
+                        return CreateEntryOutcome.NotMarked;
+                    }
+
+                    if (!IsEmail(row) || !IsConfirmed(row)
+                        || !Guid.TryParse(row.GetAttributeValue<string>(RegardingRecordIdColumn)?.Trim(), out var pair) || pair == Guid.Empty)
+                    {
+                        return CreateEntryOutcome.CommunicationNotResolved;
+                    }
+
+                    // The document as it is now, read once (Q1 limit 4 at its birth: a person may have filed it since the create).
+                    if (document is null)
+                    {
+                        document = await _appOnly
+                            .RetrieveAsync(DocumentTable, documentId, DocumentColumns, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        if (document is null)
+                        {
+                            _logger.Log(raceCheck ? LogLevel.Warning : LogLevel.Critical,
+                                "Email-document create: document {DocumentId} of communication {CommunicationId} was not found after "
+                                + "its create, so it is not marked.", documentId, communicationId);
+                            return CreateEntryOutcome.NotMarked;
+                        }
+
+                        if (FiledRecordsOf(document).Count > 0)
+                            return CreateEntryOutcome.DocumentAlreadyFiled;
+                        if (IsSubmissionDocument(document)
+                            || EmailDocumentClassifier.Classify([document], communicationId)[document.Id] == EmailDocumentClass.LinkedOnly)
+                        {
+                            return CreateEntryOutcome.DocumentNotAFollower;
+                        }
+
+                        due = true;
                     }
 
                     var held = EmailDocumentFilingPendingMarker.Parse(row.GetAttributeValue<string>(PendingMarkerColumn));
@@ -467,7 +553,7 @@ public sealed partial class EmailDocumentFilingMirror
                         _logger.LogCritical(
                             "Email-document create: communication {CommunicationId} carries a retry marker this mirror cannot read; it "
                             + "is not overwritten, and document {DocumentId}, created unfiled, is not marked.", communicationId, documentId);
-                        return;
+                        return CreateEntryOutcome.NotMarked;
                     }
 
                     if (VersionOf(row) is not { } version)
@@ -475,13 +561,13 @@ public sealed partial class EmailDocumentFilingMirror
                         _logger.LogCritical(
                             "Email-document create: communication {CommunicationId} carries no row version, so document {DocumentId}, "
                             + "created unfiled, is not marked.", communicationId, documentId);
-                        return;
+                        return CreateEntryOutcome.NotMarked;
                     }
 
                     var valid = held.State == EmailDocumentFilingPendingMarker.MarkerState.Valid;
                     var created = new Dictionary<Guid, string>(valid ? held.Created : EmailDocumentFilingPendingMarker.EmptyCreated)
                     {
-                        [documentId] = BindingOf(atCreate ?? row),
+                        [documentId] = BindingOf(row),
                     };
                     var result = EmailDocumentFilingPendingMarker.Serialize(
                         valid ? held.Since : DateTime.UtcNow,
@@ -491,35 +577,38 @@ public sealed partial class EmailDocumentFilingMirror
                     if (result.Outcome != EmailDocumentFilingPendingMarker.SerializeOutcome.Written)
                     {
                         // Known limit (the marker's length bound): the entry is lost and the document is left for the backfill.
-                        // The Critical names C and the count only (the create's Error above names the document).
+                        // The Critical names C and the count only (the create's Error names the document).
                         _logger.LogCritical(
                             "Email-document create: the retry marker of communication {CommunicationId} cannot hold another "
                             + "unfiled-at-create entry; {LostEntries} entry was lost and the marker is left as it is.",
                             communicationId, 1);
-                        return;
+                        return CreateEntryOutcome.NotMarked;
                     }
 
                     await WriteMarkerAtVersionAsync(_appOnly, communicationId, version, result.Value).ConfigureAwait(false);
-                    return;
+                    return CreateEntryOutcome.Marked;
                 }
                 catch (System.Data.DBConcurrencyException) when (attempt < MaxMarkerSetAttempts)
                 {
-                    // C changed since it was read: read it again and add the entry to what it holds now.
+                    // C changed since it was read: read it again, decide again on what it holds now, and add the entry to it.
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogCritical(ex,
+                    _logger.Log(raceCheck && !due ? LogLevel.Warning : LogLevel.Critical, ex,
                         "Email-document create: document {DocumentId}, created unfiled, could not be marked on communication "
                         + "{CommunicationId}.", documentId, communicationId);
-                    return;
+                    return CreateEntryOutcome.NotMarked;
                 }
             }
+
+            return CreateEntryOutcome.NotMarked; // unreachable: the last attempt's conflict is caught by the general catch
         }
 
-        /// <summary>What <see cref="AddCreateEntryAsync"/> reads: the marker, the row version and the columns of the binding.</summary>
+        /// <summary>What <see cref="AddCreateEntryAsync"/> reads: the marker, the row version, the columns of the binding and the
+        /// communication's type.</summary>
         private static readonly string[] CreateEntryColumns = RegardingFieldMap.AllRegardingFields
             .Append(RegardingRecordIdColumn).Append(AssociationStatusColumn).Append(PendingMarkerColumn).Append(VersionNumberColumn)
-            .ToArray();
+            .Append(CommunicationTypeColumn).ToArray();
     }
 
     /// <summary>One conditional write of C's marker (<see langword="null"/>: clear) at <paramref name="version"/>: THE marker write
