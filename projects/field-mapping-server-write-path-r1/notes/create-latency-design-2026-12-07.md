@@ -66,3 +66,34 @@ Proposed scope (its own project or work item):
 2. BFF-wide sweep: repeated metadata reads, per-call senders/clients, independent awaits run in series, in-request work
    that can be queued.
 3. Turn the step trace and call profile into a standing per-route latency budget check.
+
+## 5. uac-r2 review (2026-12-07) — accepted with conditions (binding on the build)
+
+**Item 4 (inline maker grant only when needed):**
+- The superset check uses the exact mask the share would write (ShareAccess and AppendTo included). A maker with Read
+  and Write through role depth but no Share still gets the inline grant; tested.
+- Skip only when the queued full pass was actually submitted; a failed submit runs the inline grant as today.
+- Unknown, faulted or 403 0x80048306 = not held → grant runs.
+- Information log per skip (record, maker, rights seen) so App Insights shows the skip rate.
+- Must-not-fire tests: a secure record owned by the Secure Record Owners team with a non-member maker (grant runs); a
+  flagged external maker on a Restricted record (eligibility still decides; a skip never grants).
+- The 049b promise is tested on both paths: when the create returns, the maker can open the row.
+
+**Item 2 (access window for every create):**
+- The window stops answering at the write (closed or suspended before the first post-write step), not when the create
+  returns; an ArchTest or test fails if a post-write step reads through it.
+- Opens only when none exists; never over a suspended commit window; same off switch; keyed to the one caller; the
+  second opener is in the guard with must-fire / must-not-fire controls. Rename to `CallerAccessWindow` or document both.
+
+**Item 1 (single-flight):** only successful answers kept; a fault or cancel of the shared read reaches every waiter as a
+failure (fail closed), never a cached allow or deny.
+**Item 3 (ownership type first):** if the ownership-type read fails, fall back to today's order.
+**Item 5 (sender cache):** no access concern.
+
+**Sequencing:** word-add-in-r1 task 158 changes the create-time filing path; check its diff against
+`RecordCreationService.GrantAssignedAccessAsync` before starting and land after it if they overlap.
+
+**GrantAccess 3.7 s:** not share cascade from custom code (no processes; 3 system Share cascades on `sprk_matter`:
+`sharepointdocument`, `sharepointdocumentlocation`, `team`). Leading guess: the cascade onto the SharePoint-backed
+virtual `sharepointdocument`. Confirming needs a timed GrantAccess on dev (a write; owner OK needed); changing the
+cascade is an owner schema decision, out of scope.
