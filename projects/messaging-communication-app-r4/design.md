@@ -1,8 +1,7 @@
 # Messaging Communication App R4 — Message Attachments (design)
 
-> **Status**: design draft, 2026-12-07. Owner round 1 answered (§9): Q1–Q3 decided; Q4 (ACS Chat retirement) asked for
-> an explanation and to be handled in this project, so §12 adds a transport workstream and one follow-up decision (Q5).
-> Next step: Q5, then `/design-to-spec`.
+> **Status**: design decided, 2026-12-07. Owner rounds 1 and 2 answered (§9): new r4 project; files and documents; wider
+> file types; the ACS Chat retirement handled here with a Spaarke-native channel (§12, #3885). Next step: `/design-to-spec`.
 > **Requested by**: the owner, 2026-12-07 (referred here by unified-access-control-r2 as out of its scope).
 > **Predecessors**: `projects/messaging-communication-app-r1`–`r3`. r3 task 042 built email attach-on-compose and the
 > attachment chips this project reuses.
@@ -64,8 +63,8 @@ shared `ConversationView`. A user cannot attach a file to one, and a recipient c
   (`CommunicationThreadReadService.cs:834` returns no attachments to contacts) stay as they are. Opening attachments to
   contacts is a later owner decision with unified-access-control-r2's review (§10).
 - **Inbound chat files**: ACS-only threads carry no files (§4.1), so there is nothing to materialize on the inbound path.
-  The ACS Event Grid path is unchanged.
-- ACS transport changes beyond the message text (§4.1), the live channel, Teams interop (messages-enhancements-r1 MR-3/MR-4).
+  The ACS ingest path retires with ACS (§12.5).
+- The live channel (typing, read receipts) and Teams interop (messages-enhancements-r1 MR-3/MR-4).
 - Widening the SprkChat (AI chat) allow-list: its gate feeds text extraction for the model and is unchanged (§4.5).
 
 ## 4. Design
@@ -221,12 +220,16 @@ All BFF work extends the existing Message send path in `CommunicationService`; i
   `DownloadAndBuildAttachmentsAsync` (shared by email and message); an additive `attachmentsNotAttached` field on the send response.
   1. Existing: email's `DownloadAndBuildAttachmentsAsync` and the materializer. 2. Extension: both are extended, not
   forked. 3. Cost of doing nothing: #3881, a success response for files that were silently dropped.
-- **Size impact**: about 0 MB (no packages). Measured per task against a fresh master build.
+- **Size impact**: attachments about 0 MB (no packages); the ACS removal is negative (two `Azure.Communication.*` packages and
+  about 38 source files leave). Measured per task against a fresh master build.
+- **Native channel (§12.5)**: the native Message sender replaces `MessagingChannelSender` behind the existing
+  `ICommunicationChannelSender` seam (a replacement, not a new seam); ACS services, the Event Grid endpoint and job, and their
+  DI registrations are removed. Its own §11 answers go in the assessment task's output.
 - **Boundaries**: no CRUD→AI dependency; feature-module DI unchanged; endpoint-filter authorization unchanged (ADR-008).
 
 ```xml
 <hot-path-declaration>
-  <bff-api>YES — Services/Communication/CommunicationService.cs (SendMessageAsync; DownloadAndBuildAttachmentsAsync extraction), the send response model. No edits to MessageAttachmentMaterializer's create block (word-add-in-r1 owns it), no new endpoints or registrations.</bff-api>
+  <bff-api>YES — Services/Communication/CommunicationService.cs (SendMessageAsync; DownloadAndBuildAttachmentsAsync extraction), the send response model, MessageAttachmentMaterializer's allow-list constant only (its create block is word-add-in-r1's). ACS removal: Services/Communication/Acs/**, Channels/Messaging*, Engine/AcsEventNormalizer.cs, Api/AcsEventGridEndpoints.cs, Membership/**, Services/Registration/CommunicationProvisioning/Acs*, Infrastructure/DI/CommunicationModule.cs + RegistrationModule.cs, Sprk.Bff.Api.csproj (two packages removed), IncomingMessagingJobHandler. No new endpoints.</bff-api>
   <spaarke-ai>NO — the workspace widget lives in src/client/shared/Spaarke.Communication.Components; SpaarkeAi is rebuilt and redeployed to pick it up, but src/solutions/SpaarkeAi/** is not edited.</spaarke-ai>
   <ci-workflows>NO</ci-workflows>
   <skill-directives>NO</skill-directives>
@@ -239,8 +242,11 @@ branches). Each BFF task runs `/conflict-check` before its PR.
 
 ## 8. ADR tensions
 
-No ADR tensions surfaced at design time. ADR-045 (one send path): attachments ride the existing send request and dispatcher.
-ADR-046 (ACS channel): unchanged; the retirement is a separate platform question (§9 Q4), not a conflict with this design.
+| ADR | Tension | Path |
+|---|---|---|
+| ADR-046 (ACS Chat is the messaging transport) | ACS Chat retires 2028-09-30; the owner chose a Spaarke-native channel (Q5) | **B, amendment**: concise + full ADR-046 amendment written after the assessment task, merged before or with the transport code |
+
+ADR-045 (one send path, channel seams): no tension; attachments ride the existing send request and dispatcher, and the native sender sits behind the existing seam.
 
 ## 9. Open decisions for the owner (one batched round)
 
@@ -253,11 +259,11 @@ ADR-046 (ACS channel): unchanged; the retirement is a separate platform question
 | Q3 | File types | **Widen now**, for messages and email together (§4.5) |
 | Q4 | ACS Chat retirement | **Explain it, and address it in this project** ("did we build to outdated technology?"). Answer and workstream: §12 |
 
-**Round 2 (pending)**
+**Round 2 (owner, 2026-12-07)**
 
-| # | Decision | Options | Recommendation |
-|---|---|---|---|
-| Q5 | Transport direction after ACS Chat (§12.4) | (a) assess, then replace ACS with a Spaarke-native message channel in this project; (b) assess only, decide the transport later; (c) move to Microsoft Graph / Teams chat | (a), confirmed by the task-001 assessment before any ACS code is removed |
+| # | Decision | Owner's answer |
+|---|---|---|
+| Q5 | Transport direction after ACS Chat (§12.4) | **(a) Spaarke-native channel, drop ACS**, after the assessment task, which the owner confirms before any ACS code is removed (§12.5) |
 
 Decided in this design without an owner question (say if any should change):
 - The ACS message carries no file reference; it gets a fallback text line (§4.1).
@@ -276,10 +282,13 @@ Decided in this design without an owner question (say if any should change):
 - **Deploys**: none from this project's sessions. unified-access-control-r2 runs every dev deploy (BFF, SpaarkeAi, conversation
   code page; PCF zip imported by the owner) and reviews the access-related PR. No live Dataverse or Azure change without
   the owner's go in this project's session.
-- **Order**: BFF caller after #3880 is on master (§5); client tasks in parallel, button hidden until the BFF is live.
+- **Order**: BFF caller after #3880 is on master (§5); client tasks in parallel, button hidden until the BFF is live. The
+  transport workstream starts with its assessment task in parallel with the attachment work; code removal waits for the owner's
+  confirmation of the assessment and the ADR-046 amendment. Provisioning edits are reviewed by customer-provisioning-orchestration-r1.
 - **Rough tasks**: characterize the Message send and the email attachment read (tests first); extract the shared check-and-read;
   BFF pre-flight + materialize + defined outcomes (#3881); composer attach UI; host wiring (upload + open) × 3; access tests;
-  deploy request to uac-r2 + UAT; wrap-up.
+  file-type policy amendment; transport assessment; ADR-046 amendment; native sender; ACS removal (BFF, provisioning, dev resource with
+  the owner's go); deploy request to uac-r2 + UAT; wrap-up.
 
 ## 12. ACS Chat retirement and the message transport (owner Q4)
 
@@ -319,20 +328,30 @@ two packages (`Azure.Communication.Identity` 1.3.1, `Azure.Communication.Chat` 1
 
 ### 12.3 Exposure
 
-- **Existing environments** keep working until 2028-09-30.
-- **New customers, now**: provisioning creates an ACS resource per customer; with onboarding limited, a new customer's
-  deployment may fail or be refused at that step. customer-provisioning-orchestration-r1 is told.
+- **Existing environments with ACS** (dev) keep working until 2028-09-30.
+- **Provisioning is not blocked** (corrected by customer-provisioning-orchestration-r1, 2026-12-07, verified):
+  `customer.bicep` deploys `acs-communication.bicep` only when `deployAcsMessaging` is true; the default is false and no
+  intake key or handler sets it, so new customers (ACME included) get no ACS resource. Microsoft's guide currently limits
+  phone-number acquisition, not resource creation. The only ACS step in provisioning is registering the
+  `Microsoft.Communication` / `Microsoft.EventGrid` providers (H1).
+- **The sharper consequence**: the BFF builds its ACS clients lazily and throws on the first ACS call when
+  `Communication:Acs:Endpoint` is empty (`AcsServiceCollectionExtensions.cs` 36-45, 81-93). So in an environment provisioned
+  with the default, sending a Message most likely fails today. The assessment task confirms this on ACME's configuration;
+  a native channel (option a) removes the dependency.
 - Attachments are not exposed: by §4.1 nothing about a file is stored in ACS.
+- Provisioning items to remove with ACS (customer-provisioning-orchestration-r1 reviews that part of the PR): the
+  `deployAcsMessaging` / `acs*` parameters and module call in `customer.bicep` and `customer.json`; the `Microsoft.Communication`
+  entry in `SubscriptionReadinessOptions` and its H1 tests; ACS rows in `docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md`.
 
 ### 12.4 Options (owner Q5)
 
 | Option | What it means | For | Against |
 |---|---|---|---|
 | **(a) Spaarke-native channel** (recommended) | A message is sent by persisting it, behind the existing ADR-045 channel seam; no external transport. Remove ACS: packages, identities, tokens, Event Grid ingress, echo dedupe, membership reconcile, Bicep module. ADR-046 is amended or superseded (Path B) | No licences; contacts included; matches how external posts already work; smaller BFF and provisioning; nothing user-visible is lost | A future live channel (typing, read receipts) would use Azure Web PubSub/SignalR or the spine rather than ACS |
-| (b) Assess only | This project writes the assessment and ADR proposal; the transport change is a later project | Smaller r4 | New-customer provisioning risk stays open |
+| (b) Assess only | This project writes the assessment and ADR proposal; the transport change is a later project | Smaller r4 | Messages keep depending on a retiring service, and stay broken where ACS is not deployed |
 | (c) Graph / Teams chat | Messages become Teams chats | Native Teams presence | Teams licence per user; Entra-only (no contacts); conflicts with ADR-046's "no native Teams chat" and record ownership; Teams belongs to messages-enhancements-r1 MR-3 as a surface |
 
-### 12.5 Workstream in this project (if Q5 = a)
+### 12.5 Workstream in this project (owner Q5 = a)
 
 1. **Assessment task first**: confirm the inventory above, list every ACS dependency (including data columns such as
    `sprk_acsmessageid` / `sprk_acsthreadid` that stay as history), what each removal breaks, and the order. The owner confirms
