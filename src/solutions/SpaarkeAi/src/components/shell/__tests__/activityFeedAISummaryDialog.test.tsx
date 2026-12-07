@@ -1,5 +1,5 @@
 /**
- * LegalWorkspace's activity-feed `AISummaryDialog` — behaviour pin (#3122).
+ * LegalWorkspace's activity-feed `AISummaryDialog` — behaviour pin (#3122, #3835).
  *
  * LegalWorkspace has no Jest setup of its own; its source is bundled into this solution (the Console), so
  * its components are tested from here (same route as `workspaceGrid.launchSites.test.tsx`).
@@ -8,11 +8,14 @@
  * sees and does in the feed dialog — text, buttons and their order, and the loading / error / empty /
  * result states — so a change to the shared frame that alters this dialog fails here. The frame's own
  * contract is tested next to it in `@spaarke/ui-components`.
+ *
+ * #3835: no control in the dialog may do nothing. Suggested actions arrive from the BFF as plain strings
+ * and render as a plain list; there is no "Add to To Do" button (the feed has no flag-as-to-do path).
  */
 
 import "@testing-library/jest-dom";
 import * as React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import {
   AISummaryDialog,
@@ -23,19 +26,12 @@ import {
 const RESULT: IAISummaryResult = {
   summary: "The vendor invoice is 30 days overdue.",
   confidence: 0.9,
-  isMockData: false,
-  suggestedActions: [
-    { label: "Reply to vendor", type: "reply", iconKey: "ArrowReplyRegular" },
-    { label: "Create a task", type: "create-task", iconKey: "TaskListSquareRegular" },
-  ],
+  suggestedActions: ["Reply to vendor", "Create a task"],
 };
-
-const MOCK_NOTICE = "Preview data — connect to BFF for live AI analysis";
 
 function renderDialog(overrides: Partial<IAISummaryDialogProps> = {}) {
   const props: IAISummaryDialogProps = {
     isOpen: true,
-    eventId: "evt-1",
     eventType: "invoice",
     eventTitle: "Invoice 1042 overdue",
     result: RESULT,
@@ -43,7 +39,6 @@ function renderDialog(overrides: Partial<IAISummaryDialogProps> = {}) {
     error: null,
     onClose: jest.fn(),
     onRetry: jest.fn(),
-    onAddToTodo: jest.fn(),
     ...overrides,
   };
   render(
@@ -75,28 +70,28 @@ describe("AISummaryDialog (activity feed)", () => {
     expect(dialog().querySelector("[title]")).toBeNull();
   });
 
-  it("orders the buttons: header dismiss, then the suggested actions, then Add to To Do", () => {
+  it("has one button, the header dismiss: suggested actions are not controls and there is no Add to To Do", () => {
     renderDialog();
     const buttons = within(dialog()).getAllByRole("button");
-    expect(buttons[0]).toHaveAttribute("aria-label", "Close AI Summary dialog");
-    expect(buttons.slice(1, 3).map(b => b.textContent)).toEqual(["Reply to vendor", "Create a task"]);
-    expect(buttons[buttons.length - 1]).toHaveTextContent("Add to To Do");
-    expect(buttons[buttons.length - 1]).toHaveAttribute("aria-label", "Add this event to your To Do list");
+    expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Close AI Summary dialog"]);
+    expect(dialog()).not.toHaveTextContent("Add to To Do");
   });
 
-  it("shows the analysis, the confidence pill and the suggested actions", () => {
+  it("shows the analysis, the confidence pill and the suggested actions as a plain list", () => {
     renderDialog();
     const text = dialog().textContent ?? "";
     expect(text).toContain("Analysis");
     expect(text).toContain(RESULT.summary);
     expect(within(dialog()).getByLabelText("AI confidence: 90%")).toHaveTextContent("90% confidence");
     expect(text.indexOf("Analysis")).toBeLessThan(text.indexOf("Suggested actions"));
-    expect(text).not.toContain(MOCK_NOTICE);
+    const items = within(within(dialog()).getByLabelText("Suggested actions")).getAllByRole("listitem");
+    expect(items.map(li => li.textContent)).toEqual(["Reply to vendor", "Create a task"]);
+    expect(within(dialog()).queryByRole("button", { name: /reply to vendor|create a task/i })).toBeNull();
   });
 
-  it("shows the preview notice only for mock data", () => {
-    renderDialog({ result: { ...RESULT, isMockData: true } });
-    expect(dialog()).toHaveTextContent(MOCK_NOTICE);
+  it("never shows the preview-data notice (the result always comes from the live BFF)", () => {
+    renderDialog();
+    expect(dialog()).not.toHaveTextContent("Preview data");
   });
 
   it("hides the suggested-actions section when the result has none", () => {
@@ -104,21 +99,12 @@ describe("AISummaryDialog (activity feed)", () => {
     expect(dialog()).not.toHaveTextContent("Suggested actions");
   });
 
-  it("clicking a suggested action leaves the dialog open", () => {
-    const props = renderDialog();
-    jest.spyOn(console, "info").mockImplementation(() => undefined);
-    fireEvent.click(within(dialog()).getByText("Reply to vendor"));
-    expect(props.onClose).not.toHaveBeenCalled();
-    expect(props.onAddToTodo).not.toHaveBeenCalled();
-  });
-
-  it("shows only the busy indicator while loading, and disables Add to To Do", () => {
+  it("shows only the busy indicator while loading", () => {
     renderDialog({ isLoading: true, error: "ignored" });
     expect(dialog()).toHaveTextContent("Analyzing…");
     expect(dialog().querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(dialog()).not.toHaveTextContent("Analysis");
     expect(dialog()).not.toHaveTextContent("ignored");
-    expect(within(dialog()).getByText("Add to To Do").closest("button")).toBeDisabled();
   });
 
   it("shows the error with a working Retry and no result", () => {
@@ -136,22 +122,12 @@ describe("AISummaryDialog (activity feed)", () => {
     expect(dialog()).not.toHaveTextContent("Analyzing");
     expect(within(dialog()).getAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual([
       "Close AI Summary dialog",
-      "Add this event to your To Do list",
     ]);
   });
 
   it("closes from the header dismiss button", () => {
     const props = renderDialog();
     fireEvent.click(within(dialog()).getByLabelText("Close AI Summary dialog"));
-    expect(props.onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("Add to To Do flags the event, then closes", () => {
-    const props = renderDialog();
-    act(() => {
-      fireEvent.click(within(dialog()).getByText("Add to To Do"));
-    });
-    expect(props.onAddToTodo).toHaveBeenCalledWith("evt-1");
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 });

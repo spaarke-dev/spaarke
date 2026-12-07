@@ -209,8 +209,8 @@ export interface IAISummaryDialogFrameProps {
   titleAddon?: React.ReactNode;
   /** Rendered inside the dialog content, above the body area (always shown). */
   beforeBody?: React.ReactNode;
-  /** Footer row content (the dialog's own buttons). */
-  footer: React.ReactNode;
+  /** Footer row content (the dialog's own buttons). Omit it and the footer row is not rendered. */
+  footer?: React.ReactNode;
   /** The result body. Rendered only when not loading and there is no error. */
   children?: React.ReactNode;
 }
@@ -303,9 +303,11 @@ export const AISummaryDialogFrame: React.FC<IAISummaryDialogFrameProps> = ({
           </DialogContent>
 
           {/* ── Actions ───────────────────────────────────────────────── */}
-          <DialogActions>
-            <div className={styles.footerDivider}>{footer}</div>
-          </DialogActions>
+          {footer != null && (
+            <DialogActions>
+              <div className={styles.footerDivider}>{footer}</div>
+            </DialogActions>
+          )}
         </DialogBody>
       </DialogSurface>
     </Dialog>

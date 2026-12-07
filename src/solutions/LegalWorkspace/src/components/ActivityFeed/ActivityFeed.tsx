@@ -39,6 +39,7 @@ import { ActivityFeedEmptyState } from "./EmptyState";
 import { isFeedEventOverdue } from "./feedDueAccent";
 import { useEvents, sortEvents } from "../../hooks/useEvents";
 import { useActivityFeedFilters } from "../../hooks/useActivityFeedFilters";
+import { useAISummary } from "../../hooks/useAISummary";
 import { EventFilterCategory } from "../../types/enums";
 import { IEvent } from "../../types/entities";
 import { createXrmNavigationService } from "@spaarke/ui-components";
@@ -47,9 +48,9 @@ import type { IWebApi } from "../../types/xrm";
 // ---------------------------------------------------------------------------
 // Lazy-loaded AI Summary dialog (bundle-size optimization — Task 033)
 //
-// AISummaryDialog is a large modal with AI result cards and icon resolution
-// logic. Loading it lazily means users who never open AI summaries pay no
-// bundle cost for this code at initial page load.
+// AISummaryDialog is a large modal with AI result cards. Loading it lazily
+// means users who never open AI summaries pay no bundle cost for this code at
+// initial page load. It is mounted only while an item's "AI Summary" is open.
 // ---------------------------------------------------------------------------
 
 const LazyAISummaryDialog = React.lazy(() => import("./AISummaryDialog"));
@@ -72,10 +73,6 @@ const AISummaryFallback: React.FC = () => (
     <Spinner size="medium" label="Loading AI summary..." labelPosition="below" />
   </div>
 );
-
-// Expose lazy dialog + fallback as named exports so ActivityFeedList or other
-// consumers can mount them when they wire up the AI Summary dialog (task 013).
-export { LazyAISummaryDialog, AISummaryFallback };
 
 // ---------------------------------------------------------------------------
 // Client-side filter predicates
@@ -334,6 +331,22 @@ export const ActivityFeed: React.FC<IActivityFeedProps> = ({
     [setFilter]
   );
 
+  // ── AI Summary (#3835) ───────────────────────────────────────────────
+  // The event whose "AI Summary" menu item was chosen (a snapshot, so the dialog
+  // title stays put if the feed refetches underneath it). The dialog is mounted
+  // only while one is chosen; closing it aborts the request.
+  const [summaryEvent, setSummaryEvent] = React.useState<IEvent | null>(null);
+  const aiSummary = useAISummary(summaryEvent?.sprk_eventid ?? null);
+
+  const handleAISummary = React.useCallback(
+    (eventId: string) => {
+      setSummaryEvent(allEvents.find((e) => e.sprk_eventid === eventId) ?? null);
+    },
+    [allEvents]
+  );
+
+  const handleCloseAISummary = React.useCallback(() => setSummaryEvent(null), []);
+
   // ── Action handlers for FeedItemCard ─────────────────────────────────
   const handleEmail = React.useCallback((eventId: string) => {
     console.info(`[ActivityFeed] Email action for event ${eventId} — will connect to Communication Service`);
@@ -444,11 +457,28 @@ export const ActivityFeed: React.FC<IActivityFeedProps> = ({
             onEmail={handleEmail}
             onTeams={handleTeams}
             onEdit={handleEdit}
+            onAISummary={handleAISummary}
             gridLayout={gridLayout}
             hideOverflowMenu={hideOverflowMenu}
           />
         )}
       </div>
+
+      {/* AI Summary dialog — mounted only while an item is chosen */}
+      {summaryEvent && (
+        <React.Suspense fallback={<AISummaryFallback />}>
+          <LazyAISummaryDialog
+            isOpen
+            eventType={summaryEvent.eventTypeName}
+            eventTitle={summaryEvent.sprk_eventname}
+            result={aiSummary.result}
+            isLoading={aiSummary.isLoading}
+            error={aiSummary.error}
+            onClose={handleCloseAISummary}
+            onRetry={aiSummary.retry}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };
