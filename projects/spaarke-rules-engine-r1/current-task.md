@@ -26,7 +26,7 @@ Design phase: `design.md` v0.4 (owner decisions of 2026-12-07 folded in). No spe
 ## Open owner questions (design.md §17, bold = before /design-to-spec)
 
 - D-DK-24 (closure modes), D-DK-25 (admin controls), D-DK-26 (onboarding project name/owner).
-- Depends on `spaarke-ip-module-r1` D-IP-01 (record shape) for the fact resolver.
+- `spaarke-ip-module-r1` D-IP-01 decided 2026-12-07: one `sprk_ipright` table with a type; the fact resolver reads one table.
 
 ## Key facts not to re-derive
 
@@ -37,4 +37,4 @@ Design phase: `design.md` v0.4 (owner decisions of 2026-12-07 folded in). No spe
 
 ## Next action
 
-Owner answers D-DK-24/25/26 and the IP module's D-IP-01; then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).
+Owner answers D-DK-24/25/26; then `/design-to-spec` for the rules engine (IP module can follow once its shape is decided).

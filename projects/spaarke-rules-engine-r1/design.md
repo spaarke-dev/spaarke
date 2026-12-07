@@ -184,7 +184,7 @@ No patent, trademark or design entity exists on master. Jurisdiction exists only
 
 **Decided (D-DK-16, 2026-12-07):** the IP records are designed in the separate project **`spaarke-ip-module-r1`** (branch `work/spaarke-ip-module-r1`), whose §11 is the alignment table between the two designs. Its v0.1 proposes:
 - a family for every right, of every type;
-- one right per office (`sprk_ipright`), whether as one table with a type or, per the owner's lean, separate tables per type (its D-IP-01, the decision that most affects this engine's fact resolver);
+- one right per office in **one `sprk_ipright` table with a type** for patents, trademarks, designs and utility models (its D-IP-01, decided by the owner 2026-12-07), so this engine's fact resolver reads one table;
 - one procedural parent per right, plus a typed link table for priority claims and other relationships, whose **link-type flags** (affects term, affects filing deadline, inherits dates, renewal at parent) this engine reads;
 - trademark class and design item child rows;
 - an `sprk_iprenewal` record that `CycleSchedule` creates for the next one or two periods, with its dates also written as tasks;
