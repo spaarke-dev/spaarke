@@ -9,6 +9,7 @@ Design phase complete: `design.md` v0.4. **The owner decided every §14 item (D-
 ## Files
 
 - `design.md` v0.4
+- `spec.md` (R1 scope phases 0–3), `notes/reuse-scan.md`
 - `notes/phase0-helios-column-inventory.md`: Helios columns mapped onto the design (width test passed)
 - `notes/research-ip-record-architecture-2026-12.md`, `notes/codebase-record-structure-inventory.md`, `notes/helios-ip-record-structure-inventory.md`
 
@@ -31,4 +32,4 @@ Design phase complete: `design.md` v0.4. **The owner decided every §14 item (D-
 
 ## Next action
 
-`/design-to-spec` running (owner asked 2026-12-07); then review spec.md with the owner. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
+`spec.md` written 2026-12-07 (R1 = phases 0–3; 28 FRs; 6 unresolved questions). Next: owner reviews spec.md; then `/project-pipeline spaarke-ip-module-r1`. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
