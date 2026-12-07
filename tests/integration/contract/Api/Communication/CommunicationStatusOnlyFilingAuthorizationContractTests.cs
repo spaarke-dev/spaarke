@@ -17,7 +17,9 @@ namespace Sprk.Bff.Api.Tests.Api.Communication;
 /// takes ONE alternative to a filing body — <c>sprk_associationstatus</c> alone, a defined option value or null — on the same
 /// route value (<see cref="CommunicationRecordRoute.Refile"/>). The shape is decided first, with no Dataverse call: the status
 /// beside anything else stays 400 <c>child_record.not_filing</c>, and any other value is 400. Then Write on the communication, as
-/// the caller: a Read-only caller gets the family's 403, an unknown or unreadable communication 404. Exercised through the REAL
+/// the caller, on the SAME filter path as a filing body (task 158 part 3c, uac-r2's corrected condition a, NFR-01): an unknown, an
+/// unreadable and a Read-only caller all get the filing body's one 403, status and body alike, so the status-only body cannot be
+/// used to learn whether an id exists. Exercised through the REAL
 /// endpoint mappers (<see cref="CommunicationRecordAuthorizationHost"/>); what a permitted status change writes is
 /// <c>CommunicationStatusOnlyFilingPatchTests</c>.
 /// </summary>
@@ -60,18 +62,46 @@ public class CommunicationStatusOnlyFilingAuthorizationContractTests : IClassFix
         AssertNothingDownstream();
     }
 
-    [Fact]
-    public async Task StatusOnly_AnUnknownOrUnreadableCommunication_Is404_AndNothingIsPatched()
+    private static readonly Dictionary<string, object?> FilingBody = new()
     {
-        // Not visible to the caller (unknown and unreadable read alike): the family's not-found, before any Write question.
-        var id = Guid.NewGuid();
+        ["sprk_RegardingMatter@odata.bind"] = null,
+        ["sprk_regardingrecordid"] = null,
+    };
 
-        var response = await _host.SendAsync(
-            Request(HttpMethod.Patch, $"/api/communications/{id}/filing", StatusOnly(AssociationStatusCodes.Resolved)));
+    /// <summary>
+    /// Task 158 part 3c (uac-r2's corrected condition a, NFR-01): an unknown id, an unreadable id and a Read-only caller each get,
+    /// for a status-only body, exactly the filing body's denial — the same status and the same body, never a 404 — and nothing is
+    /// patched.
+    /// </summary>
+    [Fact]
+    public async Task StatusOnly_UnknownUnreadableAndReadOnly_GetTheFilingBodysOne403_SameStatusAndBody_Never404()
+    {
+        // The reference: a filing body from a Read-only caller.
+        var readOnly = Guid.NewGuid();
+        VisibleCommunication(readOnly);
+        _host.Probe.Grant(CommunicationSet, readOnly, AccessRights.Read | AccessRights.AppendTo);
+        var filingDenied = await _host.SendAsync(Request(HttpMethod.Patch, $"/api/communications/{readOnly}/filing", FilingBody));
+        filingDenied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var expected = await NormalizedBodyAsync(filingDenied);
+        expected.Should().Contain(CommunicationRecordAuthorizationFilter.RefileDenyCode);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("COMMUNICATION_NOT_FOUND");
-        _host.Probe.Calls.Should().NotContain(c => c.StartsWith("rights " + CommunicationSet, StringComparison.Ordinal), "no Write question is asked of a record the caller cannot see");
+        // An unknown id: never seen, no rights.
+        var unknown = Guid.NewGuid();
+
+        // An unreadable id: it exists, but the caller cannot see it.
+        var unreadable = Guid.NewGuid();
+        _host.Probe.Grant(CommunicationSet, unreadable, AccessRights.None);
+
+        foreach (var (id, label) in new[] { (readOnly, "Read-only"), (unknown, "unknown"), (unreadable, "unreadable") })
+        {
+            var response = await _host.SendAsync(
+                Request(HttpMethod.Patch, $"/api/communications/{id}/filing", StatusOnly(AssociationStatusCodes.Resolved)));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"a {label} id answers as a filing body does");
+            (await NormalizedBodyAsync(response)).Should().Be(expected, $"a {label} id gets the filing body's denial, word for word");
+            (await response.Content.ReadAsStringAsync()).Should().NotContain("COMMUNICATION_NOT_FOUND");
+        }
+
         AssertNothingDownstream();
     }
 

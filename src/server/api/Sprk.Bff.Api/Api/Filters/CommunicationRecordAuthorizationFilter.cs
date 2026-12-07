@@ -319,8 +319,10 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             CommunicationRecordRoute.ThreadRename
                 or CommunicationRecordRoute.ThreadPin
                 or CommunicationRecordRoute.ThreadDeactivate => await gate.AuthorizeThreadWriteAsync(),
-            CommunicationRecordRoute.MessageDeactivate => await gate.AuthorizeMessageWriteAsync(),
-            CommunicationRecordRoute.Refile => await gate.AuthorizeRefileAsync(),
+            // Task 158 part 3c (uac-r2's corrected condition a, NFR-01): the filing route's status-only body takes this same path as
+            // a filing body, so an unknown, unreadable or Read-only caller gets the one 403 either way (no existence oracle).
+            CommunicationRecordRoute.MessageDeactivate
+                or CommunicationRecordRoute.Refile => await gate.AuthorizeMessageWriteAsync(),
             _ => Denial.Problem(new SdapProblemException("COMMUNICATION_ROUTE_UNDECLARED", "Forbidden", "Access denied", 403)),
         };
 
@@ -724,20 +726,6 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         public async Task<Denial?> AuthorizeMessageWriteAsync()
         {
             var id = RouteGuid("id");
-            return await HasRightsAsync(CommunicationEntitySet, id, AccessRights.Write) ? null : RouteDenial();
-        }
-
-        /// <summary>
-        /// The filing route (task 147 r1c): Write on the communication, as the caller. Task 158 part 3b (uac-r2 condition a): for a
-        /// status-only body an unknown or unreadable communication is 404 (the family's not-found) and a Read-only caller 403 (the
-        /// family's refile deny); a filing body keeps the one 403 for all three.
-        /// </summary>
-        public async Task<Denial?> AuthorizeRefileAsync()
-        {
-            var id = RouteGuid("id");
-            if (ChildRecordEndpoints.IsAssociationStatusOnly(FilingBody) && !await CanSeeCommunicationAsync(id))
-                return Denial.Problem(CommunicationNotFound(id));
-
             return await HasRightsAsync(CommunicationEntitySet, id, AccessRights.Write) ? null : RouteDenial();
         }
 

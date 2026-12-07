@@ -8,7 +8,7 @@
 //     counted in the 200 body); an Undo value moves nothing; a PATCH Dataverse refuses is the route's own 403 and runs no mirror.
 //
 // The REAL filing route, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse, the index queue and the
-// caller's rights are the only doubles, ADR-038 §4). The filter-level cases (403 / 404 / 400 before any write) are in
+// caller's rights are the only doubles, ADR-038 §4). The filter-level cases (the one 403, the 400s, before any write) are in
 // CommunicationStatusOnlyFilingAuthorizationContractTests.
 
 using System.Security.Claims;
