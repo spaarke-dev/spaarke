@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Options;
-using Microsoft.PowerPlatform.Dataverse.Client;
+using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -13,17 +13,16 @@ namespace Sprk.Bff.Api.Services.Finance;
 public interface IFinanceSummaryService
 {
     /// <summary>
-    /// Get financial summary for a matter, aggregating snapshots, signals, and recent invoices.
-    /// Results are cached in Redis for configured TTL (default: 5 minutes).
+    /// Get financial summary for a matter: its counted spend, budget, variance and velocity (the figures the matter rollup computes),
+    /// and its recent invoices. Results are cached in Redis for configured TTL (default: 5 minutes).
     /// </summary>
     /// <param name="matterId">The matter ID to retrieve summary for.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>Financial summary DTO, or null if no financial data exists for the matter.</returns>
+    /// <returns>Financial summary DTO, or null if the matter has no counted invoice (no financial data).</returns>
     Task<FinanceSummaryDto?> GetSummaryAsync(Guid matterId, CancellationToken ct = default);
 
     /// <summary>
-    /// Invalidate cached summary for a matter.
-    /// Call this after snapshot generation or signal updates.
+    /// Invalidate cached summary for a matter. No caller today: the summary refreshes when its TTL ends.
     /// </summary>
     /// <param name="matterId">The matter ID to invalidate cache for.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -31,96 +30,81 @@ public interface IFinanceSummaryService
 }
 
 /// <summary>
-/// Aggregates financial data for a matter: latest snapshots, active signals, and recent invoices.
+/// Aggregates financial data for a matter: counted spend, budget, variance, velocity and recent invoices.
 /// Results are cached in Redis following ADR-009 Redis-First Caching patterns.
 /// </summary>
 /// <remarks>
-/// Summary composition:
-/// - Latest ToDate snapshot: current spend, budget variance, velocity
-/// - Active signals: BudgetExceeded, BudgetWarning, VelocitySpike (last 30 days, not dismissed)
-/// - Recent invoices: last 5 invoices ordered by date descending
+/// Summary composition (ebilling-r1 task 198, ISS-063, EB-D-273):
+/// - Counted invoices: <see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, the one counted-spend reader (D-103 statuses AND the
+///   approve record, EB-D-208 / 165b-4) that the rollup, the Signal evaluator and the finance tool use. Current spend, velocity and the
+///   "no financial data" decision come from these rows through <see cref="FinanceRollupService.ComputeSpendFigures"/> and
+///   <see cref="FinanceRollupService.ComputeVelocityPct"/>, so the figures equal the rollup's.
+/// - Budget: <see cref="FinanceRollupService.QueryBudgetTotalAsync"/> (the sum of the matter's budgets), the rollup's own read.
+/// - Active signals: always empty. The retired <c>sprk_spendsignal</c> table has no writer (task 197), and no existing read returns a
+///   matter's active spend, budget or utilization Threshold Signals (task 198 notes; owner decision pending).
+/// - Recent invoices: last 5 invoices ordered by date descending, any status.
+/// A matter with no counted invoice has no financial data (null), even with a budget (the Copilot tool's description says so).
+/// A read fault, or counted invoices with no usable writer identity, throws: the summary is never "no data" because spend is unknown.
+///
+/// Every read is app-only, through the <see cref="IGenericEntityService"/> members of <see cref="IDataverseService"/> (the same connection
+/// the earlier <c>ServiceClient</c> unwrap reached). Callers authorize the matter first (finance.read).
 ///
 /// Cache key pattern: finance:summary:{matterId}
 /// Cache TTL: Configured via FinanceOptions.FinanceSummaryCacheTtlMinutes (default: 5 minutes)
-/// Cache invalidation: Explicit via InvalidateSummaryAsync after snapshot generation
+/// Cache invalidation: TTL only. The summary reads base rows, not the rollup's stored columns, so a rollup write does not change it and
+/// the rollup path does not invalidate it (task 198).
 ///
 /// Per ADR-009: Redis-first caching with graceful degradation (cache failures don't break functionality)
-/// Per ADR-015: No content logging - only IDs, statuses, and metrics
+/// Per ADR-015: No content logging - only IDs, statuses, and counts; never a spend amount
 /// </remarks>
 public class FinanceSummaryService : IFinanceSummaryService
 {
-    // INTENTIONAL: Keeps IDataverseService — casts to DataverseServiceClientImpl for FetchXML queries.
-    // Cannot use narrow interface until FetchXML support is added to IFieldMappingDataverseService.
+    // The application identity's IDataverseService, read through its IGenericEntityService members (task 198: no ServiceClient unwrap).
     private readonly IDataverseService _dataverseService;
+
+    // Task 198: the source of the writer identity only (BillingDecisionRecorder.WriterUserIdAsync), as FinanceRollupService takes it.
+    private readonly BillingDecisionRecorder _recorder;
     private readonly ITenantCache _cache;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly FinanceOptions _options;
+    private readonly TimeProvider _time;
     private readonly ILogger<FinanceSummaryService> _logger;
 
     // Resource identifier for ITenantCache (FR-05). Cached value is per-matter financial
     // summary data — not an authorization decision.
     private const string FinanceSummaryResource = "finance-summary";
-    private const int CacheVersion = 1;
+
+    // Task 198: 2, so a summary cached from the retired snapshot read is never served after the change.
+    private const int CacheVersion = 2;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Entity and Field Constants
     // ═══════════════════════════════════════════════════════════════════════════
 
-    // SpendSnapshot entity
-    private const string SnapshotEntity = "sprk_spendsnapshot";
-    private const string Snapshot_Matter = "sprk_matter";
-    private const string Snapshot_PeriodType = "sprk_periodtype";
-    private const string Snapshot_InvoicedAmount = "sprk_invoicedamount";
-    private const string Snapshot_BudgetAmount = "sprk_budgetamount";
-    private const string Snapshot_BudgetVariance = "sprk_budgetvariance";
-    private const string Snapshot_VelocityPct = "sprk_velocitypct";
-    private const string Snapshot_GeneratedAt = "sprk_generatedat";
-
-    // SpendSignal entity
-    private const string SignalEntity = "sprk_spendsignal";
-    private const string Signal_Matter = "sprk_matter";
-    private const string Signal_SignalType = "sprk_signaltype";
-    private const string Signal_Severity = "sprk_severity";
-    private const string Signal_Message = "sprk_message";
-    private const string Signal_GeneratedAt = "sprk_generatedat";
-    private const string Signal_IsActive = "sprk_isactive";
-
     // Invoice entity
-    private const string InvoiceEntity = "sprk_invoice";
-    private const string Invoice_Matter = "sprk_matter";
+    private const string InvoiceEntity = FinanceBaseValues.InvoiceEntity;
+    private const string Invoice_Matter = FinanceBaseValues.MatterEntity;
     private const string Invoice_InvoiceNumber = "sprk_invoicenumber";
     private const string Invoice_InvoiceDate = "sprk_invoicedate";
     private const string Invoice_TotalAmount = "sprk_totalamount";
     private const string Invoice_VendorOrg = "sprk_vendororg";
     private const string Invoice_StatusCode = FinanceBaseValues.InvoiceStatusCodeColumn;
 
-    // Period type option set values
-    private const int PeriodType_ToDate = 100000003;
-
-    // Signal type option set values
-    private const int SignalType_BudgetExceeded = 100000000;
-    private const int SignalType_BudgetWarning = 100000001;
-    private const int SignalType_VelocitySpike = 100000002;
-
-    // Severity option set values
-    private const int Severity_Info = 100000000;
-    private const int Severity_Warning = 100000001;
-    private const int Severity_Critical = 100000002;
-
-    // Active signal threshold (signals created in last 30 days)
-    private static readonly TimeSpan ActiveSignalThreshold = TimeSpan.FromDays(30);
-
     public FinanceSummaryService(
         IDataverseService dataverseService,
+        BillingDecisionRecorder recorder,
         ITenantCache cache,
         IHttpContextAccessor httpContextAccessor,
         IOptions<FinanceOptions> options,
+        TimeProvider time,
         ILogger<FinanceSummaryService> logger)
     {
         _dataverseService = dataverseService ?? throw new ArgumentNullException(nameof(dataverseService));
+        _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -229,59 +213,68 @@ public class FinanceSummaryService : IFinanceSummaryService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Generate financial summary by aggregating Dataverse data.
-    /// Returns null if no financial data exists for the matter.
+    /// Generate financial summary from the matter's counted invoices and budgets, with the rollup's formulas.
+    /// Returns null if the matter has no counted invoice (no financial data).
     /// </summary>
     private async Task<FinanceSummaryDto?> GenerateSummaryAsync(Guid matterId, CancellationToken ct)
     {
         _logger.LogInformation("Generating finance summary for matter {MatterId}", matterId);
 
-        var (snapshot, signals, recentInvoices) = await ReadFinanceDataAsync(matterId, ct);
-        if (snapshot == null)
+        var data = await ReadFinanceDataAsync(matterId, ct);
+        if (data.CountedInvoices.Count == 0)
         {
-            // No snapshot means no financial data yet
+            // No counted invoice means no financial data yet (a budget alone is not a finance position).
             return null;
         }
 
+        // The rollup's own figures over the same rows (FinanceRollupService.RecalculateForEntityAsync): total spend (D-130 amount rule),
+        // month-over-month velocity (null when the prior month has no counted spend), and remaining budget as the variance.
+        var now = _time.GetUtcNow().UtcDateTime;
+        var figures = FinanceRollupService.ComputeSpendFigures(data.CountedInvoices, now);
         var summary = new FinanceSummaryDto
         {
             MatterId = matterId,
-            CurrentSpend = snapshot.InvoicedAmount,
-            Budget = snapshot.BudgetAmount ?? 0m,
-            BudgetVariance = snapshot.BudgetVariance ?? 0m,
-            VelocityPct = snapshot.VelocityPct,
-            ActiveSignals = signals,
-            RecentInvoices = recentInvoices,
-            GeneratedAt = DateTime.UtcNow
+            CurrentSpend = figures.TotalSpend,
+            Budget = data.Budget,
+            BudgetVariance = data.Budget - figures.TotalSpend,
+            VelocityPct = FinanceRollupService.ComputeVelocityPct(figures.CurrentMonthSpend, figures.PriorMonthSpend),
+            ActiveSignals = [],
+            RecentInvoices = data.RecentInvoices,
+            GeneratedAt = now
         };
 
         // ADR-015 / NFR-05: ids and counts only; never a spend amount.
         _logger.LogInformation(
-            "Finance summary generated for matter {MatterId}. ActiveSignals={SignalCount}, RecentInvoices={InvoiceCount}",
-            matterId, signals.Count, recentInvoices.Count);
+            "Finance summary generated for matter {MatterId}. CountedInvoices={CountedInvoiceCount}, ActiveSignals={SignalCount}, RecentInvoices={InvoiceCount}",
+            matterId, data.CountedInvoices.Count, summary.ActiveSignals.Count, data.RecentInvoices.Count);
 
         return summary;
     }
 
-    /// <summary>
-    /// The three Dataverse reads a summary is made of: the latest ToDate snapshot (null: no financial data yet, and the other two are not
-    /// read), the active signals (last 30 days, not dismissed) and the last five invoices. The one seam where the service touches Dataverse,
-    /// so a test can drive the summary's own logging without a Dataverse connection.
-    /// </summary>
-    internal virtual async Task<(SpendSnapshotData? Snapshot, List<SpendSignalDto> Signals, List<RecentInvoiceDto> RecentInvoices)> ReadFinanceDataAsync(
-        Guid matterId, CancellationToken ct)
-    {
-        var serviceClient = _dataverseService.UnwrapServiceClient(nameof(FinanceSummaryService));
+    /// <summary>What a summary is computed from: the matter's counted invoices (with their invoice date), its budget total and its last five
+    /// invoices. With no counted invoice the budget and recent invoices are not read (0 and empty).</summary>
+    internal sealed record FinanceData(IReadOnlyList<Entity> CountedInvoices, decimal Budget, List<RecentInvoiceDto> RecentInvoices);
 
-        var snapshot = await QueryLatestToDateSnapshotAsync(serviceClient, matterId, ct);
-        if (snapshot == null)
+    /// <summary>
+    /// The Dataverse reads a summary is made of: the counted invoices (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, with the
+    /// invoice date the rollup's monthly figures need; none: no financial data, and the other two are not read), the budget total
+    /// (<see cref="FinanceRollupService.QueryBudgetTotalAsync"/>) and the last five invoices. The one seam where the service touches
+    /// Dataverse, so a test can drive the summary's own logging without a Dataverse connection.
+    /// </summary>
+    internal virtual async Task<FinanceData> ReadFinanceDataAsync(Guid matterId, CancellationToken ct)
+    {
+        var counted = await FinanceBaseValues.ReadCountedInvoicesAsync(
+            _dataverseService, FinanceBaseValues.MatterEntity, [matterId], _recorder.WriterUserIdAsync, ct,
+            [FinanceRollupService.InvoiceDateColumn], _logger).ConfigureAwait(false);
+        if (counted.Count == 0)
         {
-            return (null, [], []);
+            return new FinanceData(counted, 0m, []);
         }
 
-        var signals = await QueryActiveSignalsAsync(serviceClient, matterId, ct);
-        var recentInvoices = await QueryRecentInvoicesAsync(serviceClient, matterId, ct);
-        return (snapshot, signals, recentInvoices);
+        var budgetTask = FinanceRollupService.QueryBudgetTotalAsync(_dataverseService, matterId, FinanceBaseValues.MatterEntity, ct);
+        var recentTask = QueryRecentInvoicesAsync(matterId, ct);
+        await Task.WhenAll(budgetTask, recentTask).ConfigureAwait(false);
+        return new FinanceData(counted, budgetTask.Result, recentTask.Result);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -289,106 +282,11 @@ public class FinanceSummaryService : IFinanceSummaryService
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Query the latest ToDate snapshot for a matter.
-    /// Returns null if no ToDate snapshot exists.
-    /// </summary>
-    private async Task<SpendSnapshotData?> QueryLatestToDateSnapshotAsync(
-        ServiceClient serviceClient,
-        Guid matterId,
-        CancellationToken ct)
-    {
-        var query = new QueryExpression(SnapshotEntity)
-        {
-            ColumnSet = new ColumnSet(
-                Snapshot_InvoicedAmount,
-                Snapshot_BudgetAmount,
-                Snapshot_BudgetVariance,
-                Snapshot_VelocityPct,
-                Snapshot_GeneratedAt),
-            Criteria = new FilterExpression(LogicalOperator.And)
-            {
-                Conditions =
-                {
-                    new ConditionExpression(Snapshot_Matter, ConditionOperator.Equal, matterId),
-                    new ConditionExpression(Snapshot_PeriodType, ConditionOperator.Equal, PeriodType_ToDate)
-                }
-            },
-            Orders =
-            {
-                new OrderExpression(Snapshot_GeneratedAt, OrderType.Descending)
-            },
-            TopCount = 1
-        };
-
-        var results = await serviceClient.RetrieveMultipleAsync(query, ct);
-        var entity = results.Entities.FirstOrDefault();
-
-        if (entity == null)
-        {
-            return null;
-        }
-
-        return new SpendSnapshotData
-        {
-            InvoicedAmount = entity.GetAttributeValue<Microsoft.Xrm.Sdk.Money>(Snapshot_InvoicedAmount)?.Value ?? 0m,
-            BudgetAmount = entity.GetAttributeValue<Microsoft.Xrm.Sdk.Money>(Snapshot_BudgetAmount)?.Value,
-            BudgetVariance = entity.GetAttributeValue<Microsoft.Xrm.Sdk.Money>(Snapshot_BudgetVariance)?.Value,
-            VelocityPct = entity.Contains(Snapshot_VelocityPct) ? entity.GetAttributeValue<decimal?>(Snapshot_VelocityPct) : null
-        };
-    }
-
-    /// <summary>
-    /// Query active signals for a matter (created in last 30 days, IsActive = true).
-    /// </summary>
-    private async Task<List<SpendSignalDto>> QueryActiveSignalsAsync(
-        ServiceClient serviceClient,
-        Guid matterId,
-        CancellationToken ct)
-    {
-        var cutoffDate = DateTime.UtcNow.Subtract(ActiveSignalThreshold);
-
-        var query = new QueryExpression(SignalEntity)
-        {
-            ColumnSet = new ColumnSet(
-                Signal_SignalType,
-                Signal_Severity,
-                Signal_Message,
-                Signal_GeneratedAt),
-            Criteria = new FilterExpression(LogicalOperator.And)
-            {
-                Conditions =
-                {
-                    new ConditionExpression(Signal_Matter, ConditionOperator.Equal, matterId),
-                    new ConditionExpression(Signal_IsActive, ConditionOperator.Equal, true),
-                    new ConditionExpression(Signal_GeneratedAt, ConditionOperator.GreaterEqual, cutoffDate)
-                }
-            },
-            Orders =
-            {
-                new OrderExpression(Signal_GeneratedAt, OrderType.Descending)
-            }
-        };
-
-        var results = await serviceClient.RetrieveMultipleAsync(query, ct);
-
-        return results.Entities.Select(e => new SpendSignalDto
-        {
-            SignalType = MapSignalType(e.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(Signal_SignalType)?.Value ?? 0),
-            Severity = MapSeverity(e.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(Signal_Severity)?.Value ?? 0),
-            Message = e.GetAttributeValue<string>(Signal_Message) ?? string.Empty,
-            GeneratedAt = e.GetAttributeValue<DateTime>(Signal_GeneratedAt)
-        }).ToList();
-    }
-
-    /// <summary>
     /// Query recent invoices for a matter (last 5, ordered by invoice date descending).
     /// </summary>
-    private async Task<List<RecentInvoiceDto>> QueryRecentInvoicesAsync(
-        ServiceClient serviceClient,
-        Guid matterId,
-        CancellationToken ct)
+    private async Task<List<RecentInvoiceDto>> QueryRecentInvoicesAsync(Guid matterId, CancellationToken ct)
     {
-        var results = await serviceClient.RetrieveMultipleAsync(BuildRecentInvoicesQuery(matterId), ct);
+        var results = await _dataverseService.RetrieveMultipleAsync(BuildRecentInvoicesQuery(matterId), ct).ConfigureAwait(false);
 
         return results.Entities.Select(ToRecentInvoice).ToList();
     }
@@ -418,56 +316,15 @@ public class FinanceSummaryService : IFinanceSummaryService
         };
 
     /// <summary>One invoice row as a <see cref="RecentInvoiceDto"/>; <c>Status</c> is the invoice's <c>statuscode</c>.</summary>
-    internal static RecentInvoiceDto ToRecentInvoice(Microsoft.Xrm.Sdk.Entity e) => new()
+    internal static RecentInvoiceDto ToRecentInvoice(Entity e) => new()
     {
         InvoiceId = e.Id,
         InvoiceNumber = e.GetAttributeValue<string>(Invoice_InvoiceNumber) ?? string.Empty,
         InvoiceDate = e.GetAttributeValue<DateTime?>(Invoice_InvoiceDate),
-        TotalAmount = e.GetAttributeValue<Microsoft.Xrm.Sdk.Money>(Invoice_TotalAmount)?.Value ?? 0m,
-        VendorOrgId = e.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(Invoice_VendorOrg)?.Id,
-        Status = e.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(Invoice_StatusCode)?.Value ?? 0
+        TotalAmount = e.GetAttributeValue<Money>(Invoice_TotalAmount)?.Value ?? 0m,
+        VendorOrgId = e.GetAttributeValue<EntityReference>(Invoice_VendorOrg)?.Id,
+        Status = e.GetAttributeValue<OptionSetValue>(Invoice_StatusCode)?.Value ?? 0
     };
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Helper Methods
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Map signal type option set value to string name.
-    /// </summary>
-    private static string MapSignalType(int signalType) => signalType switch
-    {
-        SignalType_BudgetExceeded => "BudgetExceeded",
-        SignalType_BudgetWarning => "BudgetWarning",
-        SignalType_VelocitySpike => "VelocitySpike",
-        _ => "Unknown"
-    };
-
-    /// <summary>
-    /// Map severity option set value to string name.
-    /// </summary>
-    private static string MapSeverity(int severity) => severity switch
-    {
-        Severity_Info => "Info",
-        Severity_Warning => "Warning",
-        Severity_Critical => "Critical",
-        _ => "Unknown"
-    };
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Internal Data Transfer Types
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Internal DTO for snapshot data used in summary composition.
-    /// </summary>
-    internal record SpendSnapshotData
-    {
-        public decimal InvoicedAmount { get; init; }
-        public decimal? BudgetAmount { get; init; }
-        public decimal? BudgetVariance { get; init; }
-        public decimal? VelocityPct { get; init; }
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -475,26 +332,26 @@ public class FinanceSummaryService : IFinanceSummaryService
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// <summary>
-/// Financial summary for a matter, aggregating snapshots, signals, and recent invoices.
+/// Financial summary for a matter: counted spend, budget, variance, velocity, active signals and recent invoices.
 /// </summary>
 public record FinanceSummaryDto
 {
     /// <summary>The matter ID this summary is for.</summary>
     public Guid MatterId { get; init; }
 
-    /// <summary>Current spend amount (from latest ToDate snapshot).</summary>
+    /// <summary>Current spend: the matter's counted spend (D-103 statuses with the approve record, D-130 amount rule), as the rollup computes it.</summary>
     public decimal CurrentSpend { get; init; }
 
-    /// <summary>Budget amount (from latest ToDate snapshot).</summary>
+    /// <summary>Budget amount: the sum of the matter's budgets, as the rollup computes it.</summary>
     public decimal Budget { get; init; }
 
-    /// <summary>Budget variance: Budget - CurrentSpend (positive = under budget).</summary>
+    /// <summary>Budget variance: Budget - CurrentSpend (positive = under budget); the rollup's remaining budget.</summary>
     public decimal BudgetVariance { get; init; }
 
-    /// <summary>Velocity percentage (month-over-month change, nullable).</summary>
+    /// <summary>Velocity percentage (month-over-month change of counted spend; null when the prior month has none).</summary>
     public decimal? VelocityPct { get; init; }
 
-    /// <summary>Active spend signals (last 30 days, not dismissed).</summary>
+    /// <summary>Active spend signals. Empty since task 198: no writer feeds them (see FinanceSummaryService remarks).</summary>
     public List<SpendSignalDto> ActiveSignals { get; init; } = new();
 
     /// <summary>Recent invoices (last 5, ordered by date descending).</summary>

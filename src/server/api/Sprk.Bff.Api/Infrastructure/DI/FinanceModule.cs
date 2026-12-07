@@ -347,13 +347,17 @@ public static class FinanceModule
         }
 
         // ============================================================================
-        // Finance Summary Service (aggregates snapshots, signals, and invoices with caching)
+        // Finance Summary Service (counted spend, budget and recent invoices, with caching)
         // ============================================================================
         // Scoped: composes financial summary for a matter from multiple sources
-        // Sources: latest ToDate snapshot, active signals (last 30 days), recent invoices (last 5)
+        // Sources (ebilling-r1 task 198, ISS-063 #3832): the counted invoices from FinanceBaseValues.ReadCountedInvoicesAsync (D-103
+        // statuses with the approve record, EB-D-208), the budget sum and the spend/velocity formulas of FinanceRollupService, so the
+        // figures equal the rollup's; recent invoices (last 5). Active signals: always empty (no writer; owner decision pending).
+        // sprk_spendsnapshot and sprk_spendsignal are no longer read. Takes BillingDecisionRecorder (writer id) and TimeProvider,
+        // both already registered.
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)
-        // Invalidation: TTL only. InvalidateSummaryAsync has no caller (the retired snapshot job never called it either);
-        // nothing writes snapshots any more, tracked as ISS-063 (#3832).
+        // Invalidation: TTL only. InvalidateSummaryAsync has no caller; the summary reads base rows, not the rollup's stored columns,
+        // so the rollup path does not invalidate it.
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
         // ============================================================================

@@ -72,6 +72,23 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         Assert.Contains("FinanceBaseValues.ReadCountedInvoicesAsync(", code, StringComparison.Ordinal);
     }
 
+    // ebilling-r1 task 198 (ISS-063, #3832): the matter finance summary reports the rollup's counted spend. It reads the invoices through the
+    // shared counted reader and computes with the rollup's own figures, and keeps no copy of the status set, the formula or the held
+    // predicate. Its recent-invoices listing names the billed total (AmountColumnBaseline), so the amount-rule check is not applied to it.
+    // It no longer reads the retired spend snapshot or spend signal tables.
+    [Fact(DisplayName = "ebilling-r1 198: the finance summary reads counted spend through the shared reader and the rollup's figures, with no copy and no snapshot read")]
+    public void TheFinanceSummary_UsesTheSharedCountedReader_AndReadsNoSnapshot()
+    {
+        var code = CodeOf("Services/Finance/FinanceSummaryService.cs");
+        Assert.Contains("FinanceBaseValues.ReadCountedInvoicesAsync(", code, StringComparison.Ordinal);
+        Assert.Contains("FinanceRollupService.ComputeSpendFigures(", code, StringComparison.Ordinal);
+        Assert.Contains("FinanceRollupService.QueryBudgetTotalAsync(", code, StringComparison.Ordinal);
+        var violations = Violations(code).Where(v => !v.StartsWith("names an invoice amount column", StringComparison.Ordinal)).ToList();
+        Assert.True(violations.Count == 0, "Services/Finance/FinanceSummaryService.cs: " + string.Join("; ", violations));
+        Assert.DoesNotContain("sprk_spendsnapshot", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("sprk_spendsignal", code, StringComparison.Ordinal);
+    }
+
     // ebilling-r1 D-130 (ontology-r1 review): widened from the three named consumers to ALL of src/server/**. A new reader that names an
     // invoice amount column can be a second copy of the spend rule (and drift back to the billed total). The files below already name a
     // column and are NOT spend sums (reasons from projects/ebilling-r1/notes/049-spend-approved-total.md "Paths left alone"); FinanceBaseValues

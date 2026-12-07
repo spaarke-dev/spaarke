@@ -48,7 +48,9 @@ public class FinanceRollupService
     private const string Invoice_Matter = FinanceBaseValues.MatterEntity;
     private const string Invoice_Project = FinanceBaseValues.ProjectEntity;
     private const string Invoice_StatusCode = FinanceBaseValues.InvoiceStatusCodeColumn;
-    private const string Invoice_InvoiceDate = "sprk_invoicedate";
+    /// <summary>The invoice date the monthly figures bucket on; the finance summary reads it with the counted invoices (task 198).</summary>
+    internal const string InvoiceDateColumn = "sprk_invoicedate";
+    private const string Invoice_InvoiceDate = InvoiceDateColumn;
 
     private const string BudgetEntity = FinanceBaseValues.BudgetEntity;
     private const string Budget_Matter = FinanceBaseValues.MatterEntity;
@@ -458,9 +460,9 @@ public class FinanceRollupService
 
     /// <summary>
     /// Query all Budget records for a parent entity and return the sum of sprk_totalbudget (app-only, through
-    /// <see cref="IGenericEntityService"/>; task 165b-4: no <c>ServiceClient</c> unwrap).
+    /// <see cref="IGenericEntityService"/>; task 165b-4: no <c>ServiceClient</c> unwrap). Internal: the finance summary reads its budget here (task 198).
     /// </summary>
-    private static async Task<decimal> QueryBudgetTotalAsync(
+    internal static async Task<decimal> QueryBudgetTotalAsync(
         IGenericEntityService entities,
         Guid parentId,
         string lookupField,
