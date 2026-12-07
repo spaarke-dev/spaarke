@@ -127,6 +127,24 @@ public sealed class DocumentModifierPersonAvailabilityTests
     }
 
     [Fact]
+    public void TheFaultsDataverseReturnedOnDev_BeforeTheColumnExisted_AreRecognised()
+    {
+        // Captured from spaarkedev1 on 2026-12-07, before the schema script ran: an SDK update and a Web API bind naming the column.
+        var sdk = new FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault
+            {
+                ErrorCode = unchecked((int)0x80041103),
+                Message = "'sprk_document' entity doesn't contain attribute with Name = 'sprk_modifiedbyperson' and NameMapping = 'Logical' (look up attribute by name is case-sensitive).",
+            },
+            new FaultReason("'sprk_document' entity doesn't contain attribute with Name = 'sprk_modifiedbyperson' and NameMapping = 'Logical' (look up attribute by name is case-sensitive)."));
+        var webApi = new HttpRequestException(
+            "{\"error\":{\"code\":\"0x80048d19\",\"message\":\"Error identified in Payload provided by the user for Entity :'', For more information on this error please follow this help link https://go.microsoft.com/fwlink/?linkid=2195293  ---->  InnerException : Microsoft.OData.ODataException: An undeclared property 'sprk_ModifiedByPerson' which only has property annotations in the payload but no property value was found in the payload. In OData, only declared navigation properties and declared named streams can be represented as properties without values.\"}}");
+
+        DataverseSchemaFaults.IsMissingColumnFault(sdk, DocumentModifierPersonColumn.LogicalName).Should().BeTrue();
+        DataverseSchemaFaults.IsMissingColumnFault(webApi, DocumentModifierPersonColumn.LogicalName).Should().BeTrue();
+    }
+
+    [Fact]
     public void AnUndeclaredBindForALongerName_IsNotAFaultForAColumnWhoseNameItMerelyContains()
     {
         var text = "An undeclared property 'sprk_matterlink' which only has property annotations in the payload but no property value was found in the payload.";

@@ -11,14 +11,17 @@
     Application"), never the person who changed the document. #3677's first fix filled "Created by" from sprk_createdbyperson but
     could not name a modifier. The BFF now stamps sprk_modifiedbyperson with the calling person (the resolved systemuserid) on the
     changes a person makes through it:
+      - a document create on a person's behalf,
       - the document PUT route (rename / refile / metadata edit),
+      - a file attach (POST /documents/{id}/file),
+      - a Compose save of an existing document,
       - an Office save (new document follow-up and a new file version),
       - a check-in (the person who checked the document back in).
     Writers that act for nobody (background jobs: RAG indexing, inbound mail) never stamp it.
 
-    The search reads, in ONE round trip (a left-outer link on modifiedby that returns the user's applicationid):
-      (a) the modifiedby user's name when that user is a person (no applicationid) -- a person's own form or client edit is the
-          latest change;
+    The search reads, in ONE round trip (a left-outer link on modifiedby that returns the user's applicationid and accessmode):
+      (a) the modifiedby user's name when that user is a person (no applicationid, and an access mode that is not Support User
+          or Non-interactive) -- a person's own form or client edit is the latest change;
       (b) otherwise the name in sprk_modifiedbyperson;
       (c) otherwise nothing. The application user is never shown as who modified a document.
     A caller who is not an internal user gets neither the creator's nor the modifier's name (SemanticSearchAuthorizationFilter).
@@ -42,10 +45,11 @@
     there is nobody to backfill, so their "Modified by" shows the modifiedby user's name only when that user is a person, else
     nothing (known limit).
 
-    DEPLOY ORDER -- a HARD pre-deploy gate. A BFF build carrying this change READS sprk_modifiedbyperson in every document search
-    details query and WRITES it on every stamped document update. Dataverse refuses a query or a create/update naming a column that
-    does not exist, so document search and those writes FAIL until (a) has run. Apply this script -- and see -Verify exit 0 -- in an
-    environment BEFORE deploying such a BFF to it.
+    DEPLOY ORDER -- either order is safe. A BFF build carrying this change reads sprk_modifiedbyperson in the document search
+    queries and writes it on stamped document changes. Where the column does not exist yet, Dataverse refuses those; the BFF then
+    repeats each one without the column and remembers "absent" for 10 minutes (DocumentModifierPersonAvailability), so searches
+    and saves keep working and "Modified by" stays empty until this script has run. Run it -- and see -Verify exit 0 -- in every
+    environment that gets such a BFF.
 
 .PARAMETER EnvironmentUrl
     e.g. https://spaarkedev1.crm.dynamics.com
