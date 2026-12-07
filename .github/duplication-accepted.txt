@@ -26,21 +26,8 @@ src/solutions/CommunicationReconciliation/src/main.tsx | src/solutions/EmailPage
 
 
 # --- Tracked: code-page scaffolding, more pairs (#3052) ---
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/vite.wizard.shared.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/CommunicationReconciliation/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/DailyBriefing/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/LegalWorkspace/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/Reporting/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/SpaarkeAi/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CalendarSidePane/vite.config.ts | src/solutions/Notepad/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/CommunicationReconciliation/vite.config.ts | src/solutions/EmailPage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/DocumentUploadWizard/vite.config.ts | src/solutions/PlaybookLibrary/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_communicationspage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_invoicespage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/EventDetailSidePane/vite.config.ts | src/solutions/sprk_kpiassessmentspage/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 src/solutions/LegalWorkspace/src/config/publicConfig.ts | src/solutions/SpaarkeAi/src/config/publicConfig.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 src/solutions/LegalWorkspace/src/App.tsx | src/solutions/SpeAdminApp/src/App.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
-src/solutions/Reporting/vite.config.ts | src/solutions/SpeAdminApp/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 src/solutions/sprk_invoicespage/src/main.tsx | src/solutions/sprk_kpiassessmentspage/src/main.tsx | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
 
 # --- Deliberate: PCF ReactControl lifecycle skeleton (#3095, closed as a record) ---
@@ -49,6 +36,5 @@ src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/p
 # --- Deliberate: two SecureRecordOwnerRoleSet readers (#3103, closed as a record) ---
 src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/SecureRecordOwnerRoleSet.cs | src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordOwnerRoleSet.cs | #3103 | Two readers by design (control plane has no BFF reference); SecureRecordOwnerRoleSetParityTests keeps them in step.
 
-# --- Tracked: SmartTodo leftovers after #3060 (#3097, #3052) ---
+# --- Tracked: SmartTodo leftovers after #3060 (#3097) ---
 src/client/pcf/CommunicationConnections/CommunicationConnections/bffWrites.ts | src/solutions/SmartTodo/src/services/childRecordWrites.ts | #3097 | Same lazy MSAL wrapper around a BFF write; one shared provider planned.
-src/solutions/Notepad/vite.config.ts | src/solutions/SmartTodo/vite.config.ts | #3052 | Copied code-page scaffolding; one code-page config factory and bootstrap planned.
