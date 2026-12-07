@@ -397,15 +397,20 @@ public sealed class EmailDocumentFilingMirror
     /// <see langword="false"/> (the caller's own change was refused, nothing written) is carried out as
     /// <see cref="PlainWriteNotWrittenException"/>, which the resolver treats as a caller's change not written (nothing is aligned
     /// and no owner is decided), and answered as before (<see cref="PlainWriteDone"/>). Any other failure is the resolver's, rethrown
-    /// as a re-file's is.
+    /// as a re-file's is. #2091: a re-file that moved C's primary (<see cref="RecordOwnerResolution.ParentsUnchanged"/> false) runs
+    /// THE one step after a re-file (<see cref="SecureChildReconciler.AfterRefileAsync(string, Guid, Func{Task{bool}}, RefileThreadStep, SecureRemovalCaller?, RecordOwnerResolution?, CancellationToken)"/>),
+    /// with whether C was isolated read BEFORE the write, as every other re-file writer does.
     /// </summary>
     private async Task<RecordOwnerResolution> ReparentPairMoveAsync(
         RecordReparent request, Func<CancellationToken, Task<bool>> write, CancellationToken ct)
     {
+        var wasIsolated = await RefileIsolationRead.BeforeWriteAsync(_children, CommunicationTable, request.RecordId, ct)
+            .ConfigureAwait(false);
+        RecordOwnerResolution answer;
         try
         {
-            return await _ownership.ReparentAsync(
-                request,
+            answer = await _ownership.ReparentAsync(
+                request with { EntityLogicalName = "sprk_communication" },
                 async token =>
                 {
                     if (!await write(token).ConfigureAwait(false))
@@ -417,6 +422,16 @@ public sealed class EmailDocumentFilingMirror
         {
             return PlainWriteDone;
         }
+
+        // #2091: never throws; the write stands.
+        if (!answer.IsRefused && !answer.ParentsUnchanged)
+        {
+            await _children.AfterRefileAsync(
+                CommunicationTable, request.RecordId, wasIsolated, RefileThreadStep.Reconcile, request.SecureExitCaller, answer,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return answer;
     }
 
     /// <summary>Task 158 part 3f, defect a: a plain writer's own change was refused inside a routed pair move; nothing was written.</summary>
