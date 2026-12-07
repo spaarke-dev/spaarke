@@ -322,6 +322,36 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
         return runId;
     }
 
+    /// <summary>
+    /// #3178: a coded Binding run row (no playbook id) that this process does not hold, as a restart leaves it: <paramref name="state"/>,
+    /// started at <paramref name="startedOn"/>, last modified at <paramref name="modifiedOn"/> (omitted when null), started by <paramref name="oid"/>.
+    /// The engine does not know it (its status read answers null), so the run reads through the Binding record path.
+    /// </summary>
+    public Guid SeedStoredCodedRun(PlaybookRunState state, string oid, DateTime startedOn, DateTime? modifiedOn = null)
+    {
+        var runId = Guid.NewGuid();
+        var systemUser = Guid.NewGuid();
+        var row = new Microsoft.Xrm.Sdk.Entity(PlaybookRunRecordStore.RunEntity, runId)
+        {
+            [PlaybookRunRecordStore.RunKindColumn] = new Microsoft.Xrm.Sdk.OptionSetValue((int)PlaybookRunKind.Coded),
+            [PlaybookRunRecordStore.BindingColumn] = new Microsoft.Xrm.Sdk.EntityReference(PlaybookRunRecordStore.BindingEntity, Guid.NewGuid()),
+            [PlaybookRunRecordStore.StatusColumn] = new Microsoft.Xrm.Sdk.OptionSetValue(PlaybookRunRecordStore.ToRunOption(state)),
+            [PlaybookRunRecordStore.StartedOnColumn] = startedOn,
+            [PlaybookRunRecordStore.TriggeredByColumn] = new Microsoft.Xrm.Sdk.EntityReference(PlaybookRunRecordStore.SystemUserEntity, systemUser),
+        };
+        if (modifiedOn is { } modified)
+        {
+            row[PlaybookRunRecordStore.ModifiedOnColumn] = modified;
+        }
+
+        _storedRows[runId] = row;
+        _systemUsers[systemUser] = Guid.Parse(oid);
+        RunRecords
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => AnswerRecordQuery(query));
+        return runId;
+    }
+
     private readonly ConcurrentDictionary<Guid, Microsoft.Xrm.Sdk.Entity> _storedRows = new();
     private readonly ConcurrentDictionary<Guid, Guid> _systemUsers = new();
 

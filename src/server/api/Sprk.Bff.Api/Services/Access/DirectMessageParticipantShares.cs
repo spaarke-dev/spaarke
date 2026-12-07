@@ -648,7 +648,7 @@ internal sealed class DirectMessageParticipantShares
     }
 
     /// <summary>A column names something: a lookup to a non-empty id, non-blank text, or any other value.</summary>
-    private static bool Names(Entity row, string column) =>
+    internal static bool Names(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value) && value switch
         {
             null => false,

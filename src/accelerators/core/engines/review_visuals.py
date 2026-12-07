@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import playbook_parse  # noqa: E402  (collapse_repeated_version for the standards line)
 import xlsx_lite  # noqa: E402
 
-VERSION = "0.1.2-poc"
+VERSION = "1.0.0-rc.1"  # the build stamps the accelerator version here (gates.stamp_version); this value is for runs from source
 RATINGS = ["RED", "YELLOW", "GREEN", "N/A"]
 STATUSES = {"compliant", "fallback", "deviation", "missing", "not-applicable", "undetermined", "silent"}
 ACTIONS = {"none", "edit", "comment", "escalate"}
@@ -233,7 +233,7 @@ def render_html(review, plan, catalogue, counts, doc_link=None):
          f"<p class='sub'>{esc(standards_text(prov, plan))} · Skill: "
          f"{esc(prov.get('skill', 'spaarke-nda-review'))} v{esc(prov.get('skill_version', ''))} · Side: {esc(basis.get('side'))}"
          f" · Approach: {esc(basis.get('posture'))}</p>",
-         "<p class='note'>Draft for attorney review; not legal advice. Numbers come from the edit plan and the "
+         "<p class='note'>Numbers come from the edit plan and the "
          "review result that built the redline.</p>"]
     r = counts["rating"]
     b.append('<div class="tiles">' + tile(r["RED"], "RED topics") + tile(r["YELLOW"], "YELLOW topics")
@@ -291,7 +291,6 @@ def render_xlsx(review, plan, catalogue, counts, path, doc_link=None):
     s.append(["Standards", standards_text(prov, plan)])
     s.append(["Skill", f"{prov.get('skill', 'spaarke-nda-review')} v{prov.get('skill_version', '')}"])
     s.append(["Generated", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")])
-    s.append(["Note", "Draft for attorney review; not legal advice."])
     s.append([])
     h1 = s.append(["Rating", "Topics"], style="header")
     for k in RATINGS:

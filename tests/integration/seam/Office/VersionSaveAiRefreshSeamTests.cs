@@ -401,7 +401,10 @@ public sealed class VersionSaveAiRefreshSeamTests : IDisposable
                     return AppOnlyDocumentAnalysisResult.Success(documentId, null);
                 });
             _profileHandler = new AppOnlyDocumentAnalysisJobHandler(
-                analysis.Object, Idempotency, _documentTelemetry, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance);
+                analysis.Object, Idempotency, _documentTelemetry, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
+                new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
         }
 
         public Dictionary<string, string> SpeText { get; } = new(StringComparer.Ordinal);

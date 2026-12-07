@@ -14,21 +14,16 @@
  * and supply the host-specific (Xrm-backed) adapters `ReconciliationWorkspace`
  * expects as props (ADR-012 — the shared component stays Xrm-agnostic).
  *
- * Host adapters resolved here:
- *   - `dataverseClient` — `XrmDataverseClient` (ADR-012), the real client the
- *     embedded reconciliation grid uses within the authenticated MDA session.
+ * Host adapters: the Xrm-backed client, `resolveReview(row)` (the reused ADR-024 single write path, with the BFF re-file),
+ * `resolveRegarding(row)` (the NFR-10 gate) and the "New record" chooser hand-off come from
+ * `useXrmReconciliationHostProps` (`@spaarke/communication-components`), the same wiring the SpaarkeAi widget uses (#3099).
+ * This file supplies what differs per host:
+ *   - `webApi` — the lazy `Xrm.WebApi` bridge below (`EmailWorkspaceWebApi = IResolverWriteContext['webApi'] &
+ *     IPolymorphicPickerWebApi`).
  *   - `authenticatedFetch` — from `services/authInit` (ADR-028); threaded into
  *     the browse reader's `.eml` render + the Fields/Tasks tabs' queue-feed and
  *     apply/dismiss BFF calls. No raw Bearer.
- *   - `resolveReview(row)` — the row's `EmailConnectionsReview` props (the reused
- *     ADR-024 single write path), built exactly like `EmailWorkspace`'s inline
- *     `EmailConnectionsReview` wiring: an Xrm.WebApi-backed `writeContext` +
- *     `pickerWebApi` (`EmailWorkspaceWebApi = IResolverWriteContext['webApi'] &
- *     IPolymorphicPickerWebApi`).
- *   - `resolveRegarding(row)` — the row's CONFIRMED regarding (NFR-10 gate),
- *     derived by the SHIPPED pure `derivePrimaryReview` over the row's
- *     `sprk_associationprovenance` + `sprk_associationstatus` + denorm regarding
- *     fields (no bespoke fetch — the same reducer the resolver uses).
+ *   - `bffBaseUrl` — the runtime-config getter, read lazily.
  *
  * `configId` is intentionally NOT passed — `ReconciliationGrid` defaults to its
  * `NEEDS_REVIEW_CONFIG_ID` placeholder, which task 059 seeds + sets. Fail-closed
@@ -46,28 +41,20 @@ import {
   setupCodePageThemeListener,
   AppErrorBoundary,
   AppInsightsService,
-  XrmDataverseClient,
   getXrm,
   ensureNavigatorSidePane,
   ThemeToggle,
   CreateRecordChooserModal,
-  type ChooserFileArgs,
 } from '@spaarke/ui-components';
 import { resolveRuntimeConfig, getAuthProvider, getTelemetryConnectionString } from '@spaarke/auth';
 import {
   ReconciliationWorkspace,
   RECONCILIATION_VIEWS,
-  buildResolveReview,
-  bffRefile,
-  resolveRegarding,
+  useXrmReconciliationHostProps,
   type EmailWorkspaceWebApi,
-  type CreatedRecordRef,
-  type EmlSource,
 } from '@spaarke/communication-components';
 import { setRuntimeConfig, getBffBaseUrl } from './config/runtimeConfig';
 import { ensureAuthInitialized, authenticatedFetch } from './services/authInit';
-
-const PRIMARY_ID_FIELD = 'sprk_communicationid';
 
 const useStyles = makeStyles({
   centered: {
@@ -102,12 +89,6 @@ const useStyles = makeStyles({
   },
 });
 
-/** Read a string field off an untyped grid row. */
-function str(record: Record<string, unknown>, field: string): string | null {
-  const v = record[field];
-  return typeof v === 'string' ? v : v == null ? null : String(v);
-}
-
 /**
  * Builds the `EmailWorkspaceWebApi` bridge from `Xrm.WebApi` — lazily resolved
  * at call time (mirrors EmailPage's `buildXrmWebApi`) so construction never
@@ -137,11 +118,8 @@ function buildXrmWebApi(): EmailWorkspaceWebApi {
   };
 }
 
-// `buildResolveReview` (row → EmailConnectionsReview props, ADR-024 write path) and
-// `resolveRegarding` (row → confirmed ReconcileRegarding | null, NFR-10 gate) were
-// extracted to `@spaarke/communication-components` (UAT Fix #6) so this code page, the
-// SpaarkeAi widget, AND the LegalWorkspace `reconciliation` section share ONE copy.
-// Imported above; only the host-specific `buildXrmWebApi` bridge stays here.
+// Row → review props and row → confirmed regarding live in `@spaarke/communication-components` (UAT Fix #6) and reach this
+// page through `useXrmReconciliationHostProps`; only the host-specific `buildXrmWebApi` bridge stays here.
 
 /**
  * Bootstrap auth (config + MSAL + tenant ID). `ReconciliationWorkspace` waits on
@@ -235,103 +213,23 @@ function Root() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
 
-  // Host-specific (Xrm-backed) adapters `ReconciliationWorkspace` expects as
-  // props (ADR-012 — the shared component stays Xrm-agnostic; this mount
-  // resolves the concrete implementations).
-  const dataverseClient = React.useMemo(() => new XrmDataverseClient(), []);
+  // Host-specific adapter: the lazy Xrm.WebApi bridge. The Xrm-backed client, review / regarding wiring and the
+  // "New record" chooser hand-off come from the shared hook (#3099; ADR-012 — the shared component stays Xrm-agnostic).
   const webApi = React.useMemo(() => buildXrmWebApi(), []);
   // UAT Fix #3: association-confirm no longer remounts the workspace (which closed the
   // browse shell). ReconciliationWorkspace now refreshes the confirmed row in-place
   // (targeted re-fetch via `dataverseClient`), so the host callback is a no-op — kept only
   // to satisfy the review/workspace `onAssociationsChanged` contract.
   const handleAssociationsChanged = React.useCallback(() => {}, []);
-  const resolveReview = React.useMemo(
-    // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
-    // The getter is passed, not called: this memo runs on the first render, before bootstrapAuth() sets the runtime
-    // config, and calling it then throws and blanks the page (owner UAT 2026-10-11).
-    () => buildResolveReview(webApi, handleAssociationsChanged, bffRefile(authenticatedFetch, getBffBaseUrl)),
-    [webApi, handleAssociationsChanged]
-  );
-
-  // ── Task 064 (E1b/E1c): "New record" → full Quick Start menu → confirmable candidate ──
-  // Mounts the SHARED CreateRecordChooserModal (relocated to @spaarke/ui-components in task
-  // 064 Option C, so this standalone code page gets the full menu with no ai-widgets dep).
-  const [chooserOpen, setChooserOpen] = React.useState(false);
-  const [chooserFileArgs, setChooserFileArgs] = React.useState<ChooserFileArgs | undefined>(undefined);
-  const chooserResolveRef = React.useRef<((ref: CreatedRecordRef | null) => void) | null>(null);
-  // Ephemeral chat session for the E1c .eml hand-off (the code page has no AiSessionProvider).
-  const sessionIdRef = React.useRef<string | null>(null);
-
-  // E1c: materialize the reconciled email's archived .eml into a chat session so the launched
-  // wizard opens pre-seeded. Best-effort (NFR-04): any failure → undefined (wizard opens un-seeded).
-  const buildEmlFileArgs = React.useCallback(
-    async (emlSource?: EmlSource): Promise<ChooserFileArgs | undefined> => {
-      const idBody = emlSource?.communicationId
-        ? { communicationId: emlSource.communicationId }
-        : emlSource?.documentId
-          ? { documentId: emlSource.documentId }
-          : null;
-      const bffBaseUrl = getBffBaseUrl();
-      if (!idBody || !bffBaseUrl) return undefined;
-      try {
-        if (!sessionIdRef.current) {
-          const created = await authenticatedFetch(`${bffBaseUrl}/api/ai/chat/sessions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-          });
-          if (!created.ok) return undefined;
-          sessionIdRef.current = ((await created.json()) as { sessionId?: string }).sessionId ?? null;
-        }
-        const sid = sessionIdRef.current;
-        if (!sid) return undefined;
-        const res = await authenticatedFetch(
-          `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(sid)}/documents/from-document`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(idBody),
-          }
-        );
-        if (!res.ok) return undefined;
-        const { fileId, fileName } = (await res.json()) as { fileId: string; fileName: string };
-        return {
-          fileIds: [fileId],
-          source: { sessionId: sid },
-          provenance: { sourceFiles: fileName ? [fileName] : [] },
-        };
-      } catch {
-        return undefined;
-      }
-    },
-    []
-  );
-
-  const onLaunchCreateRecord = React.useCallback(
-    async (ctx: { emlSource?: EmlSource }): Promise<CreatedRecordRef | null> => {
-      const fileArgs = await buildEmlFileArgs(ctx.emlSource);
-      return new Promise<CreatedRecordRef | null>(resolve => {
-        chooserResolveRef.current = resolve;
-        setChooserFileArgs(fileArgs);
-        setChooserOpen(true);
-      });
-    },
-    [buildEmlFileArgs]
-  );
-
-  // Pass the row's sprk_communicationid — the BFF resolves its archived .eml server-side (E1c).
-  const resolveEmlSource = React.useCallback((record: Record<string, unknown>): EmlSource | undefined => {
-    const communicationId = str(record, PRIMARY_ID_FIELD);
-    return communicationId ? { communicationId } : undefined;
-  }, []);
-
-  const handleChooserResult = React.useCallback((ref: CreatedRecordRef | null): void => {
-    chooserResolveRef.current?.(ref);
-    chooserResolveRef.current = null;
-    setChooserOpen(false);
-  }, []);
-  const handleChooserClose = React.useCallback((): void => setChooserOpen(false), []);
-
+  // The BFF base URL is passed as the getter, not called: the hook's `resolveReview` memo runs on the first render,
+  // before bootstrapAuth() sets the runtime config, and calling it then throws and blanks the page (owner UAT 2026-10-11).
+  // No `chatSession`: the code page has no AiSessionProvider, so the hook keeps an ephemeral chat session for the E1c hand-off.
+  const { workspaceProps, chooserProps } = useXrmReconciliationHostProps({
+    authenticatedFetch,
+    bffBaseUrl: getBffBaseUrl,
+    onAssociationsChanged: handleAssociationsChanged,
+    webApi,
+  });
   const handleRetry = React.useCallback(() => setAttempt(n => n + 1), []);
 
   let body: React.ReactNode;
@@ -346,21 +244,9 @@ function Root() {
       <>
         <ReconciliationWorkspace
           views={RECONCILIATION_VIEWS}
-          dataverseClient={dataverseClient}
-          authenticatedFetch={authenticatedFetch}
-          resolveReview={resolveReview}
-          resolveRegarding={resolveRegarding}
-          onAssociationsChanged={handleAssociationsChanged}
-          onLaunchCreateRecord={onLaunchCreateRecord}
-          resolveEmlSource={resolveEmlSource}
+          {...workspaceProps}
         />
-        <CreateRecordChooserModal
-          open={chooserOpen}
-          bffBaseUrl={getBffBaseUrl() ?? ''}
-          fileArgs={chooserFileArgs}
-          onResult={handleChooserResult}
-          onClose={handleChooserClose}
-        />
+        <CreateRecordChooserModal {...chooserProps} bffBaseUrl={getBffBaseUrl() ?? ''} />
       </>
     );
   }

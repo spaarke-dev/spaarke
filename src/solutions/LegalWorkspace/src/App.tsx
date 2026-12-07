@@ -6,7 +6,7 @@ import {
   Text,
 } from "@fluentui/react-components";
 import { resolveTheme, setupThemeListener } from "./providers/ThemeProvider";
-import { getWebApi, getUserId } from "./services/xrmProvider";
+import { getWebApi, getUserId } from "@spaarke/ui-components";
 import { PageHeader } from "./components/Shell/PageHeader";
 import { WorkspaceGrid } from "./components/Shell/WorkspaceGrid";
 import type { WorkspaceHeaderState } from "./components/Shell/WorkspaceGrid";

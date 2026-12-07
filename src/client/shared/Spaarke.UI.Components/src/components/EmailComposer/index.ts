@@ -52,6 +52,10 @@ export {
   EMAIL_RECORD_LOOKUP_CATALOG,
 } from './createXrmEmailComposeHandlers';
 export type { XrmEmailComposeHandlers, IRecipientPick, RetrieveRecipientRecord } from './createXrmEmailComposeHandlers';
+// Xrm-free template list + render + AI draft over the BFF (ontology task 189): for a host without Xrm (the Office
+// add-ins); the Xrm factory above reuses its render and draft.
+export { createBffEmailComposeHandlers } from './createBffEmailComposeHandlers';
+export type { BffEmailComposeHandlers, BffEmailComposeHandlersOptions } from './createBffEmailComposeHandlers';
 // The whole Xrm-backed host wiring for an Email surface mount (adapters + compose handlers + From + org URL), so
 // the widget, the LegalWorkspace section and the code page cannot drift (#2973).
 export { useXrmEmailHostProps } from './useXrmEmailHostProps';
@@ -159,6 +163,7 @@ export type {
   IRecordLookupTarget,
   IPickedRecord,
   IEmailTemplateSummary,
+  IEmailTemplateList,
   IEmailTemplateRenderResult,
   IEmailAiDraftAction,
   IEmailAiDraftRequest,

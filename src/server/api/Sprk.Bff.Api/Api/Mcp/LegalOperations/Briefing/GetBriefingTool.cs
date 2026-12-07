@@ -44,9 +44,12 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 /// most <see cref="MaxTextLength"/> characters, every value on one line. The per-channel detail (record names, descriptions) is in
 /// <c>structuredContent</c> for the widget. When the response would not fit under 64 KiB the descriptions, then the trailing highlights, are left
 /// out (<see cref="BriefingSizeBound"/>) and the text says how many; a briefing that fits is returned exactly as the route answers it.</para>
-/// <para><b>Windows.</b> The Console always sends windows (the user's saved Daily Digest preferences, or its defaults: 5 days, 168 hours). A call
-/// with no argument gets those defaults (<see cref="DefaultDueWithinDays"/>, <see cref="DefaultRecencyHours"/>), not the collector's own 120 hours,
-/// which the email and scheduled paths keep. The user's SAVED preferences are not applied: no BFF service reads them as the caller (D-034-2).</para>
+/// <para><b>Windows and channels (issue #3232).</b> The Console always sends windows: the user's saved Daily Digest preferences, or its defaults (5 days,
+/// 168 hours), and it drops the channels the user disabled. The tool does the same, per window: an argument the call gives wins, an omitted one is the
+/// user's saved window, and with no saved row it is the Console's default (<see cref="DefaultDueWithinDays"/>, <see cref="DefaultRecencyHours"/>), not the
+/// collector's own 120 hours, which the email and scheduled paths keep. The saved preferences are read as the caller by
+/// <c>DailyBriefingEndpoints.RenderForCallerAsync</c> (a read that fails is the defaults, never a failed briefing), which also drops the disabled
+/// channels from <c>channelNarratives</c>.</para>
 /// <para><b>Caller (ADR-028, FR-10).</b> The request context is <c>IHttpContextAccessor.HttpContext</c>, passed through unchanged to the route's
 /// rules: no caller is <c>UserContextRequired</c> before anything is read, and nothing falls back to app-only.</para>
 /// <para><b>30 seconds (FR-14).</b> The rules run under a budget of <see cref="McpLongRunning.Budget"/> minus a margin. A briefing that has not
@@ -76,8 +79,8 @@ internal sealed class GetBriefingTool : McpToolDefinition
     public const int MaxRecencyHours = 744;
 
     /// <summary>
-    /// The due-soon look-ahead used when the call gives none: the Console's own default preference (<c>DEFAULT_DAILY_DIGEST_PREFERENCES.dueWithinDays</c>),
-    /// which the Console sends on every render. FR-09: a call with no arguments shows what the Console shows a user with no saved preferences.
+    /// The due-soon look-ahead used when the call gives none and the user has no saved one: the Console's own default preference
+    /// (<c>DEFAULT_DAILY_DIGEST_PREFERENCES.dueWithinDays</c>). FR-09: a call with no arguments shows what the Console shows a user with no saved preferences.
     /// </summary>
     public const int DefaultDueWithinDays = 5;
 
@@ -113,8 +116,9 @@ internal sealed class GetBriefingTool : McpToolDefinition
         "Use for: showing the signed-in user's Spaarke AI Daily Briefing, the same briefing the Spaarke Console shows them: a short summary "
         + "and key takeaways, and per section (tasks, documents, matters and so on) the items that need attention. Where the host shows widgets, "
         + "the briefing widget lists every section. Use it when the user asks for their briefing, what needs their attention today across their "
-        + "work, or what changed in their matters. The optional dueWithinDays (1 to 31, default 5) and recencyHours (1 to 744, default 168, one week) set how far ahead and "
-        + "back it looks. It can take up to half a minute. "
+        + "work, or what changed in their matters. The optional dueWithinDays (1 to 31) and recencyHours (1 to 744) set how far ahead and back it looks; leave them out "
+        + "to use the user's saved briefing settings (5 days and 168 hours, one week, when none are saved), and the user's switched-off sections stay out. "
+        + "It can take up to half a minute. "
         + "Not for: listing tasks or to-dos, or which of them are due or overdue (use spaarke_list_tasks); one matter's summary or "
         + "finances; searching records or documents; the Decide lane (use spaarke_show_decisions); "
         + "emailing or changing the briefing.";
@@ -131,14 +135,14 @@ internal sealed class GetBriefingTool : McpToolDefinition
                 ["type"] = "integer",
                 ["minimum"] = 1,
                 ["maximum"] = MaxDueWithinDays,
-                ["description"] = "Optional. How many days ahead to look for due items. Default: 5.",
+                ["description"] = "Optional. How many days ahead to look for due items. Default: the user's saved setting, else 5.",
             },
             [RecencyHoursArgument] = new JsonObject
             {
                 ["type"] = "integer",
                 ["minimum"] = 1,
                 ["maximum"] = MaxRecencyHours,
-                ["description"] = "Optional. How many hours back to look for changed records. Default: 168 (one week).",
+                ["description"] = "Optional. How many hours back to look for changed records. Default: the user's saved setting, else 168 (one week).",
             },
         },
         ["additionalProperties"] = false,
@@ -342,8 +346,9 @@ internal sealed class GetBriefingTool : McpToolDefinition
     private static bool TryReadArguments(
         IDictionary<string, JsonElement>? arguments, string? correlationId, out RenderDailyBriefingRequest? windows, out CallToolResult? error)
     {
-        // An absent window is the Console's default (5 days, 168 hours), not the collector's (120 hours): FR-09, same briefing as the Console.
-        windows = new RenderDailyBriefingRequest { DueWithinDays = DefaultDueWithinDays, RecencyHours = DefaultRecencyHours };
+        // An absent window stays null: the render rules fill it with the user's saved window, else the Console's default (5 days, 168 hours), never the
+        // collector's 120 hours (FR-09, issue #3232: same briefing as the Console).
+        windows = new RenderDailyBriefingRequest();
         error = null;
         if (arguments == null || arguments.Count == 0)
         {
@@ -364,8 +369,8 @@ internal sealed class GetBriefingTool : McpToolDefinition
 
         windows = new RenderDailyBriefingRequest
         {
-            DueWithinDays = dueWithinDays ?? DefaultDueWithinDays,
-            RecencyHours = recencyHours ?? DefaultRecencyHours,
+            DueWithinDays = dueWithinDays,
+            RecencyHours = recencyHours,
         };
         return true;
     }

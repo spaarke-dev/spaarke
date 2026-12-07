@@ -502,7 +502,6 @@
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.SpaarkeGridCustomizer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.TrackingFieldTrio" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount" behavior="0" />
-      <RootComponent type="66" schemaName="sprk_Spaarke.Records.MatterHeader" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Records.RecordHeader" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.SpeDocumentViewer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Visuals.VisualHost" behavior="0" />

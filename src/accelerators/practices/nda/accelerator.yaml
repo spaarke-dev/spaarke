@@ -1,20 +1,26 @@
 # NDA accelerator: what the build assembles (design §5.5). Paths are relative to src/accelerators/.
 id: nda
-version: 0.1.5-poc # 0.1.5: skill descriptions name no Legal for Cowork skill (D-A13: Legal for Cowork off for Spaarke users). 0.1.4: house positions from the profile override the playbook (D7). 0.1.3: audit-pack chart colours (POC gap #17). POC build for the end-to-end walk-through (notes/poc-e2e/runbook.md)
+version: 1.0.0-rc.1 # the one version stamp: the build writes it into every built skill (SKILL.md metadata.version, {{version}} in skill text, the review_visuals footer) and a gate fails on any other
 wave: 1
-status: mvp-test # positions are test positions, not attorney-approved (design §8.4)
+status: release-candidate # mvp-test | release-candidate | release. 'release' makes the build fail on a playbook topic with no model language (gates.model_language_gate); release-candidate and release name the package as a product (no "test" in it)
+
+# The one NDA standard (mutual), declared once. Every entry below names it as 'standard' (from: standard, source:
+# standard); the build resolves it here. The build fails if this file names or ships any other mutual playbook.
+# The BFF embeds a pinned copy of the standard. Its contract test (AgreementEditPlanPinnedStandardContractTests) reads
+# the accelerator's file at a fixed path, not this key, and compares the text (line endings ignored), the version and
+# the topic ids; when this line changes, move that path and the pinned copy in the same change.
+standard: { source: 'practices/nda/positions/Spaarke NDA – Mutual v1.2.md' }
 
 plugin:
-  package: spaarke-nda-mvp
-  name_short: Spaarke NDA (MVP)
-  name_full: Spaarke NDA Accelerator (MVP test build)
+  package: spaarke-nda
+  name_short: Spaarke NDA
+  name_full: Spaarke NDA Accelerator
   description_short: Packaged NDA redlines against your playbook, checked by script.
   description_full: >-
-    Spaarke NDA Accelerator, MVP test build. spaarke-nda-review produces an internal redline with a linked
+    Spaarke NDA Accelerator. spaarke-nda-review produces an internal redline with a linked
     summary and one comment per change, an external redline and a clean copy, against the user's NDA
-    playbook or the Spaarke baseline positions, and verifies them by script. spaarke-accelerator-setup records
-    the attorney's defaults and runs a trial review. Drafts for attorney review; not legal advice.
-    Test positions, not attorney-approved.
+    playbook or the Spaarke baseline positions, and verifies them by script. spaarke-accelerator-setup
+    records the attorney's defaults and runs a trial review.
   accent_color: '#1F3864'
   developer:
     name: Spaarke
@@ -22,6 +28,9 @@ plugin:
     privacy: https://spaarke.com/privacy
     terms: https://spaarke.com/terms
 
+# The skills' fallback standard is the declared standard, the same file the package ships as its library playbook,
+# under the name the skill texts use (baseline-mutual.md). The review skills also ship the one-sided baselines
+# (baseline-receiving.md, baseline-disclosing.md): with no customer playbook, the side the user represents picks one.
 skills:
   - name: spaarke-nda-review
     source: practices/nda/skills/spaarke-nda-review
@@ -37,15 +46,17 @@ skills:
         xlsx_lite,
         review_visuals,
       ]
+    # 20 companion files, the per-skill cap: no playbook-format.md (setup and library review ship it) and no
+    # review-checklist.md (topics.json carries every checklist field)
     references:
       - core/shared-references/guardrails.md
       - core/shared-references/standards-protocol.md
-      - core/shared-references/playbook-format.md
       - core/schemas/edit-plan.schema.json
       - core/schemas/review-result.schema.json
-      - practices/nda/positions/baseline-mutual.md
+      - { from: standard, as: baseline-mutual.md }
+      - { from: 'practices/nda/positions/Spaarke NDA – Receiving v1.0.md', as: baseline-receiving.md }
+      - { from: 'practices/nda/positions/Spaarke NDA – Disclosing v1.0.md', as: baseline-disclosing.md }
       - generated/topics.json
-      - generated/review-checklist.md
 
   - name: spaarke-accelerator-setup
     source: core/skills/spaarke-accelerator-setup
@@ -53,15 +64,14 @@ skills:
     references:
       - core/shared-references/guardrails.md
       - core/shared-references/playbook-format.md
-      - practices/nda/positions/baseline-mutual.md # a valid playbook for step 4's house-positions check
+      - { from: standard, as: baseline-mutual.md } # a valid playbook for step 4's house-positions check
       - generated/topics.json
       - { from: practices/nda/onboarding.md, as: onboarding-nda.md }
     assets:
       - { from: practices/nda/evals/corpus/nda-01-bluefin-harbor-mutual.docx, as: sample-nda.docx }
 
-  - name: spaarke-nda-library-review # POC: personal skill folder, not in the plugin (runbook Act 6)
+  - name: spaarke-nda-library-review # in the plugin since OD-20 (it was a personal skill folder during the POC)
     source: practices/nda/skills/spaarke-nda-library-review
-    in_plugin: false
     engines: [probe, safe_docx, segment_clauses, playbook_parse, ooxml_redline, xlsx_lite, review_visuals, library_grid] # segment_clauses --anchor-text imports ooxml_redline
     references:
       - core/shared-references/guardrails.md
@@ -69,12 +79,19 @@ skills:
       - core/shared-references/playbook-format.md
       - core/schemas/review-result.schema.json
       - core/schemas/edit-plan.schema.json
-      - practices/nda/positions/baseline-mutual.md
+      - { from: standard, as: baseline-mutual.md }
+      - { from: 'practices/nda/positions/Spaarke NDA – Receiving v1.0.md', as: baseline-receiving.md }
+      - { from: 'practices/nda/positions/Spaarke NDA – Disclosing v1.0.md', as: baseline-disclosing.md }
       - generated/topics.json
       - generated/review-checklist.md
 
-playbooks: # validated against topics.yaml at build; rendered for the Word legal plugin
-  - source: practices/nda/positions/baseline-mutual.md
+playbooks: # validated against topics.yaml at build; rendered for the Word legal plugin; the package ships the non-sample ones
+  - source: standard
     word: Spaarke NDA Playbook - Mutual (baseline).docx
+  - source: 'practices/nda/positions/Spaarke NDA – Receiving v1.0.md'
+    word: Spaarke NDA Playbook - Receiving (baseline).docx
+  - source: 'practices/nda/positions/Spaarke NDA – Disclosing v1.0.md'
+    word: Spaarke NDA Playbook - Disclosing (baseline).docx
   - source: practices/nda/samples/acme-nda-disclosing.md
     word: Acme NDA Playbook - Disclosing (sample).docx
+    sample: true # a sample customer playbook, not a standard we ship: the model-language gate skips it

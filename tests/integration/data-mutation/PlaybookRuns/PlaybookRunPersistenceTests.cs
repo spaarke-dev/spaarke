@@ -122,7 +122,7 @@ public sealed class PlaybookRunPersistenceTests
 
         var row = _dataverse.Row("sprk_playbookrun", runId);
         row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(3);
-        row.GetAttributeValue<string>("sprk_errorcode").Should().Be("playbook_node_failed");
+        row.GetAttributeValue<string>("sprk_errorcode").Should().Be("playbook_node_failed:MODEL_ERROR", "the failing node's own code rides on the run row (#3615)");
         row.GetAttributeValue<string>("sprk_errormessage").Should().Be("Node 'Extract' failed: model refused");
         row.GetAttributeValue<DateTime?>("sprk_completedon").Should().NotBeNull();
 
@@ -603,7 +603,7 @@ public sealed class PlaybookRunPersistenceTests
     /// (Equal on a column, a lookup, or the primary key), honours a caller-set primary key on create and upserts on the
     /// primary key, as Dataverse does. Like Dataverse it keeps a DateTime to the second (task-005 notes §4).
     /// </summary>
-    private sealed class InMemoryDataverse : IGenericEntityService
+    internal sealed class InMemoryDataverse : IGenericEntityService
     {
         private readonly Dictionary<(string Entity, Guid Id), Entity> _rows = new();
         private readonly object _gate = new();

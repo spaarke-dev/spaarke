@@ -177,7 +177,10 @@ public class Intake10_1_Item5a_DocumentProfileIdempotencyKeyTests
                 return AppOnlyDocumentAnalysisResult.Success(id, null);
             });
         var handler = new AppOnlyDocumentAnalysisJobHandler(
-            analysis.Object, new InMemoryIdempotency(), new DocumentTelemetry(), NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance);
+            analysis.Object, new InMemoryIdempotency(), new DocumentTelemetry(), NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
+            new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
 
         var viaEmail = await SubmittedByCommunicationService(DocumentId);
         var viaInbound = await SubmittedByIncomingProcessor(DocumentId);
