@@ -1,5 +1,7 @@
 # Messaging Communication App R4 — Message Attachments and a Spaarke-Native Message Channel
 
+> **Portfolio**: [Project #3887](https://github.com/spaarke-dev/spaarke/issues/3887) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#431](https://github.com/spaarke-dev/spaarke/issues/431) — _registered 2026-12-07_
+
 **Quick links**: [plan.md](plan.md) · [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md) · [spec.md](spec.md) · [design.md](design.md) · [CLAUDE.md](CLAUDE.md)
 
 **Status**: initialized 2026-12-07; tasks created, none started. Epic #431 (EMAIL & MESSAGING).
