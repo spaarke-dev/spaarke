@@ -79,3 +79,7 @@ No package, file or endpoint added. The branch forks from master 935a483025, old
 | 9 | Pending Spend failure logged the exception (message may echo an amount; ADR-015), now on every approve | F (found in passing) | Fixed: exception type only |
 | 10 | Remaining 0 cannot tell "no budget" from "fully spent" (Invoice Review Context tab shows $0 / $0 / 0%) | K4 | Product choice (task 198 F1, EB-D-275); no other reader of `sprk_remainingbudget` |
 | 11 | DI comment did not list the new callers | F2 | Fixed |
+
+## 9. ontology-r1 review
+
+PASS 2026-12-07 on ac8167b05e (a–d OK; known limits accepted). Nit N1 (guard the refresh at both call sites, since it is a delegate) applied in 9061901dc1 with two tests; unit 8,848 pass, ArchTests 320 pass.
