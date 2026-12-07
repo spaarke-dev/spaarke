@@ -55,6 +55,10 @@ public sealed class Issue3677_SearchCreatedByPersonTests
     private const string AppUserName = "Spaarke BFF Application";
     private const string PersonName = "Pat Person";
 
+    // The name the person reference itself carries, different from the formatted value: the mapper prefers the formatted value, so a
+    // test that reads PersonName proves the formatted value won and one that reads ReferenceName proves the fallback.
+    private const string ReferenceName = "Reference Name Pat";
+
     private static readonly Guid PersonId = Guid.Parse("3677aaaa-0000-4000-8000-0000000000a1");
     private static readonly Guid AppUserId = Guid.Parse("3677aaaa-0000-4000-8000-0000000000b2");
 
@@ -76,7 +80,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
         row.FormattedValues["modifiedonbehalfby"] = "Someone Else";
         if (person is not null)
         {
-            row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", PersonId) { Name = person };
+            row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", PersonId) { Name = ReferenceName };
             row.FormattedValues[RecordCreatorPersonColumn.LogicalName] = person;
         }
 
@@ -91,8 +95,10 @@ public sealed class Issue3677_SearchCreatedByPersonTests
 
         var row = await host.SearchOnlyRowAsync(id);
 
-        row["createdBy"]?.GetValue<string>().Should().Be(PersonName);
-        row["createdBy"]?.GetValue<string>().Should().NotBe(AppUserName);
+        // Not `?.GetValue<string>()`: that asserts nothing when the field is missing, which is the very failure under test.
+        row["createdBy"].Should().NotBeNull("the search service copies the creator person onto the row");
+        row["createdBy"]!.GetValue<string>().Should().Be(PersonName, "the formatted value of the lookup wins over the reference's own name");
+        row["createdBy"]!.GetValue<string>().Should().NotBe(AppUserName);
     }
 
     [Fact]
@@ -161,7 +167,7 @@ public sealed class Issue3677_SearchCreatedByPersonTests
 
         var document = DataverseServiceClientImpl.MapToDocumentEntity(row);
 
-        document.CreatedBy.Should().Be(PersonName);
+        document.CreatedBy.Should().Be(ReferenceName);
         document.ModifiedBy.Should().BeNull();
     }
 

@@ -91,6 +91,14 @@ public sealed record SemanticSearchAuthorization
     /// readable" (GitHub #3699).
     /// </summary>
     public bool AccessCheckIncomplete { get; init; }
+
+    /// <summary>
+    /// Whether the caller is NOT a resolved internal systemuser (<see cref="InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync"/>),
+    /// when the request phase already asked: <c>scope=documentIds</c> runs <see cref="InternalPlaneDocumentNarrowing.ForCallerAsync"/>,
+    /// whose <see cref="CallerDocumentVisibility.Narrowed"/> is exactly that answer. Null when the request phase did not ask (the other
+    /// scopes). The result phase reuses it to decide whether creator names are shown (GitHub #3677) instead of looking the caller up again.
+    /// </summary>
+    public bool? CallerIsExternalOrUnknown { get; init; }
 }
 
 /// <summary>
@@ -446,7 +454,10 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             authorizationService,
             services.GetRequiredService<IRetrievalAccessTrim>(),
             (ILogger?)logger ?? NullLogger.Instance,
-            cancellationToken);
+            cancellationToken,
+            // No creator names for this host: the MCP tool does not emit them, so they are removed without asking who the caller is
+            // (GitHub #3677).
+            includeCreatorNames: false);
     }
 
     /// <summary>
@@ -933,6 +944,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         // limit (what is left of it, so the whole phase never outlasts DocumentIdsCheckTimeLimit). A narrowing that cannot answer
         // (out of time, or faulted) leaves those ids unanswered: withheld, as before (fail closed), and announced. Its token is
         // the limit's: at the limit the narrowing stops, and an abandoned one makes no further read.
+        bool? callerIsExternalOrUnknown = null;
         if (authorized.Count > 0)
         {
             var askedNarrowing = authorized.Select(id => (string?)id).ToList();
@@ -940,6 +952,14 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
                 token => InternalPlaneDocumentNarrowing.ForCallerAsync(
                     httpContext, askedNarrowing, "semantic-search-document-ids", _logger, token),
                 DocumentIdsCheckTimeLimit - clock.GetElapsedTime(checkStarted), clock, ct);
+
+            // Narrowed is the externality answer itself (an internal systemuser is not narrowed; any other caller is). Carried to
+            // the result phase, which shows creator names to internal callers only, so that it asks nothing more (GitHub #3677).
+            // A narrowing that did not answer carries nothing: the result phase then asks within its own time limit.
+            if (narrowedInTime && visibility is { Faulted: false })
+            {
+                callerIsExternalOrUnknown = visibility.Narrowed;
+            }
 
             if (!narrowedInTime || visibility is null || visibility.Faulted)
             {
@@ -1007,6 +1027,7 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             Scope = SearchScope.DocumentIds,
             AuthorizedDocumentIds = authorized,
             AccessCheckIncomplete = unanswered.Count > 0,
+            CallerIsExternalOrUnknown = callerIsExternalOrUnknown,
         }, null);
     }
 
@@ -1241,7 +1262,8 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         AuthorizationService authorizationService,
         IRetrievalAccessTrim accessTrim,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeCreatorNames = true)
     {
         var callerLimit = request.Options?.Limit ?? 20;
 
@@ -1289,9 +1311,44 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         // by the named documents). A restricted or secure document under a readable parent passes them, so
         // every surviving row is also trimmed to documents the CALLER can read (one caller-scoped read per
         // page). Fail closed: a failed check returns no rows.
-        response = await TrimToReadableDocumentsAsync(
-            response, accessTrim, CallerResolution.ResolveObjectId(httpContext.User), logger, cancellationToken,
-            ClockOf(httpContext));
+        //
+        // GitHub #3677: creator names are for internal systemusers only. Who the caller is costs one Dataverse read, so it is asked
+        // only when a row carries a name and the request phase did not already ask (scope=documentIds), and it runs beside the trim
+        // rather than after it.
+        Task<bool>? namesWithheld = null;
+        using var namesRead = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (includeCreatorNames
+            && authorization.CallerIsExternalOrUnknown is null
+            && response.Results.Any(r => !string.IsNullOrEmpty(r.CreatedBy)))
+        {
+            namesWithheld = AreCreatorNamesWithheldAsync(httpContext, logger, namesRead.Token);
+        }
+
+        try
+        {
+            response = await TrimToReadableDocumentsAsync(
+                response, accessTrim, CallerResolution.ResolveObjectId(httpContext.User), logger, cancellationToken,
+                ClockOf(httpContext));
+
+            // Not asked for, or the caller is not an internal systemuser: no name leaves. A caller whose externality is unknown
+            // (a fault, a timeout) is not internal.
+            var withhold = !includeCreatorNames
+                || (authorization.CallerIsExternalOrUnknown ?? (namesWithheld is not null && await namesWithheld));
+            if (withhold && response.Results.Any(r => r.CreatedBy is not null))
+            {
+                response = response with { Results = response.Results.Select(r => r with { CreatedBy = null }).ToList() };
+            }
+        }
+        finally
+        {
+            // A trim that threw, or the caller leaving, abandons the read: stop it, and observe a late fault.
+            namesRead.Cancel();
+            if (namesWithheld is not null)
+            {
+                _ = namesWithheld.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
 
         // GitHub #3699: a scope=documentIds page searched over only the ids confirmed readable says so, so the short page is not
         // read as "the other documents are not readable".
@@ -1299,9 +1356,6 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
         {
             response = WithPartialAccessCheckWarnings(response);
         }
-
-        // GitHub #3677: the creator's name is for internal systemusers only.
-        response = await WithholdCreatorNamesFromNonInternalCallersAsync(httpContext, response, logger, cancellationToken);
 
         return SemanticSearchAccess.SearchAllowed(response);
     }
@@ -1349,26 +1403,27 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
     }
 
     /// <summary>
-    /// Empties <c>createdBy</c> on every row for a caller who is not a resolved internal systemuser (the externality rule of
-    /// <see cref="InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync"/>: flagged external, unresolved, or a failed
-    /// lookup all count as not internal, so a fault withholds the name rather than showing it). The caller is looked up only
-    /// when some row carries a name, so a search that returns none asks nothing.
+    /// True when <c>createdBy</c> is withheld from the request's caller: the caller is not a resolved internal systemuser (the
+    /// externality rule of <see cref="InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync"/>: flagged external,
+    /// unresolved, or a failed lookup all count as not internal). The read has <see cref="AccessStepTimeLimit"/> like the other
+    /// access steps; one that does not finish in time withholds the names (fail closed). The caller's own cancellation propagates.
     /// </summary>
-    private static async Task<SemanticSearchResponse> WithholdCreatorNamesFromNonInternalCallersAsync(
-        HttpContext httpContext, SemanticSearchResponse response, ILogger logger, CancellationToken cancellationToken)
+    private static async Task<bool> AreCreatorNamesWithheldAsync(
+        HttpContext httpContext, ILogger logger, CancellationToken cancellationToken)
     {
-        if (!response.Results.Any(r => !string.IsNullOrEmpty(r.CreatedBy)))
+        var (inTime, external) = await ReadWithinTimeLimitAsync(
+            token => InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync(
+                httpContext, "semantic-search-creator-name", logger, token, withheld: "creator names"),
+            AccessStepTimeLimit, ClockOf(httpContext), cancellationToken);
+        if (!inTime)
         {
-            return response;
+            logger.LogWarning(
+                "Semantic search: the caller lookup for creator names did not finish within {LimitMs} ms; creator names are withheld",
+                (long)AccessStepTimeLimit.TotalMilliseconds);
+            return true;
         }
 
-        if (!await InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync(
-                httpContext, "semantic-search-creator-name", logger, cancellationToken))
-        {
-            return response;
-        }
-
-        return response with { Results = response.Results.Select(r => r with { CreatedBy = null }).ToList() };
+        return external;
     }
 
     /// <summary>
