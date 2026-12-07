@@ -92,7 +92,7 @@ Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they start with anot
 18. **FR-18**: Server code can ask for documents similar to a given document as the caller, through a shared `...AsCallerAsync` check on the existing visualization filter, modelled on `SearchDocumentsAsCallerAsync`. - Acceptance: a test proves the caller sees only documents they can read; the endpoint and the server path share one check.
 19. **FR-19**: The files index carries the organization and people names the profile extracted (`sprk_extractorganization`, `sprk_extractpeople`) as filterable text. - Acceptance: an indexed profiled document is filterable by organization in dev.
 20. **FR-20** (#3656): The records index fills `organizations` and `people` from the record's lookups. - Acceptance: a test of the sync mapping; organization and person filters match in dev.
-21. **FR-21** (#3657): A failed post-upload index attempt is retried through one retry path and never swallowed; a catch-up pass picks up documents that were never indexed. Builds on intake's facade method `IndexBffUploadedDocumentAsync` (#3846). - Acceptance: a test proves a failure is retried and logged with identifiers only; a test of the catch-up selection.
+21. **FR-21** (#3657): A failed post-upload index attempt is retried through the existing single-file index job handler (`RagIndexingJobHandler`) and never swallowed; a catch-up pass, an `IScheduledJob` built like `DeletedDocumentIndexSweepJob`, picks up documents that were never indexed. `ScheduledRagIndexingService` is not extended. Builds on intake's facade method `IndexBffUploadedDocumentAsync` (#3846). - Acceptance: a test proves a failure is retried and logged with identifiers only; a test of the catch-up selection.
 22. **FR-22**: `RecordSync` and the catch-up job are on in dev, through uac-r2 with the owner's go per SHA, with the observed run time recorded. - Acceptance: the run time and row counts are recorded in the project notes.
 
 **Phase 5: convergence pairs**
@@ -207,7 +207,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 | D7-2, D7-4 checks (FR-11, FR-13) | `Sprk.Intake.EngineJob/Dockerfile:74`, `playbook_parse.py`, `legal-playbook.schema.json` | Yes: build on the existing parser and schema | The two editions drift in redlines and review rules without any build failing |
 | Durable-workflow contract and runner core (FR-24, FR-25) | `IIntakeHarness`, `IntakeRunStore`, `IntakeRunJobHandler`; `ICodedWorkflow` | Yes: extract and reuse; no new table, store or runtime | Scheduled work and the specialist agents' automated door stay on the node engine (no waits, lost on restart, no run record), or each builds its own runner |
 | Typed run arguments (FR-24) | `IPlaybookRunAi.StartAsCallerAsync` parameters + `sprk_inputcontextjson`; intake's `initiatedBy` and seed | Yes: extend one of them (owner reuse question, Step 5) | Automated runs cannot say whose behalf they act on; Binding runs keep `"{}"` |
-| Indexing retry path (FR-21) | `RagIndexingJobHandler`; `DeletedDocumentIndexSweepJob` pattern; `ScheduledRagIndexingService` (hand-rolled timer) | Yes: extend one (owner reuse question, Step 5) | A document can stay out of search indefinitely |
+| Indexing retry path (FR-21) | `RagIndexingJobHandler`; `DeletedDocumentIndexSweepJob` pattern; `ScheduledRagIndexingService` (hand-rolled timer) | Yes: retries through `RagIndexingJobHandler`, catch-up as an `IScheduledJob` (owner, 2026-12-07) | A document can stay out of search indefinitely |
 
 ## ADR Tensions (per CLAUDE.md §6.5)
 
@@ -263,6 +263,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 | #3654 | The two unread settings? | Delete, unless a customer stamp sets either to false | FR-17 |
 | D7 | Who builds the D7 checks? | This project builds checks 1–4; content stays with its owners ("Yes, consolidation", 2026-12-04) | FR-10 to FR-13 |
 | Coordination | Fold in copilot-platform-coordination? | Yes (2026-12-04); register-only PRs merge when CI is green | FR-29 |
+| Reuse: indexing retry | Which existing piece carries #3657's retry and catch-up? | Job retry through `RagIndexingJobHandler` plus a scheduled sweep like `DeletedDocumentIndexSweepJob` (2026-12-07) | FR-21; no hand-rolled timer |
 
 ## Assumptions
 
@@ -277,8 +278,7 @@ Searches and candidates: `notes/reuse-scan.md`.
 
 ## Unresolved Questions
 
-- [ ] Typed run arguments: extend `IPlaybookRunAi.StartAsCallerAsync` parameters and `sprk_inputcontextjson`, or intake's `initiatedBy` and seed? - Blocks: FR-24's argument shape (Step 5 reuse question).
-- [ ] Indexing retry vehicle: `RagIndexingJobHandler` retries plus an `IScheduledJob` catch-up like `DeletedDocumentIndexSweepJob`, or the existing `ScheduledRagIndexingService` (a hand-rolled timer ADR-052 forbids adding)? - Blocks: FR-21 (Step 5 reuse question).
+- [ ] Typed run arguments: extend `IPlaybookRunAi.StartAsCallerAsync` parameters and `sprk_inputcontextjson`, or intake's `initiatedBy` and seed? Owner asked for the long-term technical and product implications before deciding (2026-12-07). - Blocks: FR-24's argument shape.
 - [ ] Owner decision C2 (the #3536 fallback rule) - Blocks: shrinking FR-13's baseline, not the check itself.
 - [ ] PR #3665 approval - Blocks: Phase 0b.
 
