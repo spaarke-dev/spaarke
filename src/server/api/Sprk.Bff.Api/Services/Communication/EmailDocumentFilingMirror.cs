@@ -275,9 +275,11 @@ public sealed class EmailDocumentFilingMirror
     /// (<see cref="Session.ParentMoveAttempted"/> just before it, <see cref="Session.ParentMoveWritten"/> once it returns
     /// written, attempted cleared when <paramref name="write"/> answers that the caller's own change was not written), then
     /// <see cref="Session.AlignAsync"/>. Uac-r2 gate F1 applies unchanged (G-1, K-1, <see cref="NoPersonScope"/>,
-    /// <see cref="Follows"/>, <see cref="PriorFiling"/>, the marker).
+    /// <see cref="Follows"/>, <see cref="PriorFiling"/>, the marker). Task 158 part 3f (defect a): a change that moves C's regarding
+    /// pair is routed through <see cref="RecordOwnershipResolver.ReparentAsync"/> instead (the pair picks C's primary record, which
+    /// decides its owner), which runs the same session around the same write.
     /// </summary>
-    /// <param name="request">C's change: <see cref="RecordReparent.RegardingLinksSet"/>, <see cref="RecordReparent.ParentChanges"/>
+    /// <param name="request">C's change:<see cref="RecordReparent.RegardingLinksSet"/>, <see cref="RecordReparent.ParentChanges"/>
     /// and <see cref="RecordReparent.AssociationStatusSet"/> say what it writes; <see cref="RecordReparent.SecureExitCaller"/> is the
     /// person (<see langword="null"/>: no person — an inbound or app-context writer).</param>
     /// <param name="write">The writer's own write: <see langword="true"/> when written, <see langword="false"/> when the caller's
@@ -330,6 +332,16 @@ public sealed class EmailDocumentFilingMirror
             }
         }
 
+        // Task 158 part 3f, defect a (uac-r2 2026-12-07): a change that moves C's regarding pair may change its PRIMARY record,
+        // which decides its owner (RecordOwnershipResolver.InPrimaryOrder), so it is no plain write. It goes through THE one owner
+        // path, ReparentAsync, which runs this mirror's session around the write itself (one session per write, review M5 before
+        // it) and re-decides the owner only when the primary changes; a pair move that keeps the first parent leaves the owner as
+        // it is. Every plain writer reaches here, so none of them decides an owner, or skips one, on its own.
+        if (request.MovesTheRegardingPair(current))
+        {
+            return await ReparentPairMoveAsync(request, write, ct).ConfigureAwait(false);
+        }
+
         if (!IsEmail(current))
         {
             await write(ct).ConfigureAwait(false);
@@ -378,6 +390,37 @@ public sealed class EmailDocumentFilingMirror
             IndexRefreshPending = session.IndexRefreshesPending > 0,
         };
     }
+
+    /// <summary>
+    /// Task 158 part 3f, defect a: a plain writer's change that moves C's regarding pair, through
+    /// <see cref="IRecordOwnershipResolver.ReparentAsync"/> with the writer's own request and write. A write that answers
+    /// <see langword="false"/> (the caller's own change was refused, nothing written) is carried out as
+    /// <see cref="PlainWriteNotWrittenException"/>, which the resolver treats as a caller's change not written (nothing is aligned
+    /// and no owner is decided), and answered as before (<see cref="PlainWriteDone"/>). Any other failure is the resolver's, rethrown
+    /// as a re-file's is.
+    /// </summary>
+    private async Task<RecordOwnerResolution> ReparentPairMoveAsync(
+        RecordReparent request, Func<CancellationToken, Task<bool>> write, CancellationToken ct)
+    {
+        try
+        {
+            return await _ownership.ReparentAsync(
+                request,
+                async token =>
+                {
+                    if (!await write(token).ConfigureAwait(false))
+                        throw new PlainWriteNotWrittenException();
+                },
+                ct).ConfigureAwait(false);
+        }
+        catch (PlainWriteNotWrittenException)
+        {
+            return PlainWriteDone;
+        }
+    }
+
+    /// <summary>Task 158 part 3f, defect a: a plain writer's own change was refused inside a routed pair move; nothing was written.</summary>
+    internal sealed class PlainWriteNotWrittenException() : Exception("The plain writer's own change was not written.");
 
     /// <summary>How <see cref="RetryMarkedAsync"/> ended.</summary>
     public enum MarkerRetryOutcome

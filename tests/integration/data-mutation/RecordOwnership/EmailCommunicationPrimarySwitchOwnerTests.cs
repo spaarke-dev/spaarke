@@ -5,7 +5,9 @@
 //     primary-parent rule): an email communication with parents in more than one business unit is owned by its PRIMARY record's
 //     unit (the regarding pair), not by lineage order — on a re-file that makes another record primary, and on a switch of the
 //     primary between two parents it already holds — so it and its email documents (which follow the pair) end in one unit. A
-//     re-file that keeps the primary, and a secure parent, keep today's answer.
+//     re-file that keeps the primary, and a secure parent, keep today's answer. Defect a (uac-r2 2026-12-07): a PLAIN writer's
+//     change of the pair (EmailDocumentFilingMirror.AroundPlainWriteAsync, which every plain writer runs) re-decides the owner
+//     through the one owner path, RecordOwnershipResolver.ReparentAsync; a pair move that keeps the first parent leaves it.
 //
 // The REAL filing route, the REAL resolver and the REAL mirror run over EmailFilingMirrorWorld (Dataverse and the caller's rights
 // are the only doubles, ADR-038 §4).
@@ -17,10 +19,14 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -217,5 +223,149 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
         _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
         OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.SecureNamedTeam,
             "C is still filed under the Secure matter");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // Defect a (uac-r2 2026-12-07): a PLAIN writer's change of the pair goes through the one owner path (ReparentAsync)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>The pair alone, naming the BU2 project: no lookup moves, so the filing PATCH is no re-file.</summary>
+    private static Dictionary<string, object?> MakeTheProjectPrimaryByThePairAlone() => new()
+    {
+        ["sprk_regardingrecordid"] = BuTwoProject.ToString("D"),
+        ["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({ProjectType:D})",
+    };
+
+    [Fact]
+    public async Task APlainPatchOfThePairAlone_MakingTheHeldBuTwoProjectPrimary_OwnsTheCommunicationInBuTwo()
+    {
+        // Must fire (OwnedChildWrite.PlainUpdateAsync). C holds the BU2 project; a body of the pair alone moves no lookup, so the
+        // route answers it as no re-file and writes it plainly. Before defect a the plain write decided no owner: C stayed in BU1
+        // while its documents moved to BU2 with the pair.
+        Given(holdsTheProject: true);
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
+
+        var result = await FilingPatchAsync(User(holdsTheProject: true), MakeTheProjectPrimaryByThePairAlone());
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Body(result));
+        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
+        TheEmailAndItsDocumentsAreOwnedBy(OwnershipDirectory.CustomerChildTeam,
+            "the plain write of the pair goes through the one owner path, which the new primary governs");
+    }
+
+    private IncomingAssociationResolver Engine() => new(
+        [], Mock.Of<ICommunicationDataverseService>(), _world.AppOnly.Object,
+        new AssociationStatusMapper(
+            new AutoFileGate(Mock.Of<IOptionsMonitor<AutoFileOptions>>(m =>
+                m.CurrentValue == new AutoFileOptions { Enabled = true, Threshold = 0.85 })),
+            NullLogger<AssociationStatusMapper>.Instance),
+        CoreAncestorResolverFixtures.Inert(), _world.Resolver, NullLogger<IncomingAssociationResolver>.Instance,
+        threadResolver: null, scopes: _world.Scopes);
+
+    /// <summary>A Resolved decision filing C to the BU2 project, as its primary.</summary>
+    private static AssociationDecision TheBuTwoProjectAsPrimary() => new()
+    {
+        Status = AssociationStatusCodes.Resolved,
+        RegardingWrites = new Dictionary<string, EntityReference>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_regardingproject"] = ProjectRef(BuTwoProject),
+        },
+        PrimaryRegardingField = "sprk_regardingproject",
+        AutoFiled = true,
+        Provenance = new AssociationProvenance
+        {
+            Direction = "Incoming",
+            Decision = new AssociationDecisionTrace
+            {
+                Status = AssociationStatusCodes.Name(AssociationStatusCodes.Resolved),
+                AutoFiled = false,
+                KillSwitchEnabled = false,
+                AutoFileThreshold = 0.85,
+                TopDeterministicConfidence = 1,
+                TopConfidence = 1,
+                AiInvolved = false,
+                Reason = "test",
+            },
+            RungsFired = ["ExplicitReference"],
+            Candidates = [],
+            Signals = [],
+        },
+    };
+
+    [Fact]
+    public async Task TheEnginesPlainWrite_MakingTheHeldBuTwoProjectPrimary_OwnsTheCommunicationInBuTwo()
+    {
+        // Must fire (IncomingAssociationResolver's plain write, WriteWithEmailDocumentMirrorAsync, reached through
+        // ApplyToNewRecordAsync, which skips its own reparent). C holds the BU1 matter (its primary) and the BU2 project; the
+        // decision makes the project primary. Before defect a the plain write decided no owner and C stayed in BU1.
+        Given(holdsTheProject: true);
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
+
+        await Engine().ApplyToNewRecordAsync(CommunicationId, TheBuTwoProjectAsPrimary(), CancellationToken.None);
+
+        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(BuTwoProject.ToString("D"));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.CustomerChildTeam,
+            "the engine's plain write of the pair goes through the one owner path, which the new primary governs");
+    }
+
+    /// <summary>A plain write of C's pair alone, naming <paramref name="pairId"/>, through the mirror's
+    /// plain-writer entry every plain writer runs (no person: an app-context writer).</summary>
+    private Task<RecordOwnerResolution> PlainPairWriteAsync(Guid pairId, Func<bool> write)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["sprk_regardingrecordid"] = pairId.ToString("D"),
+            ["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", Guid.NewGuid()),
+        };
+        return _world.NewMirror().AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = CommunicationId,
+                ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", payload),
+            },
+            current: null,
+            _ => Task.FromResult(write()),
+            CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task APlainPairChange_ThatKeepsTheFirstParent_LeavesTheOwnerUnchanged()
+    {
+        // Must not fire. C holds the BU1 matter (its primary) and the BU2 project; the pair moves to a person, which is no
+        // ownership parent, so the lineage order stands and the matter is still the first parent: the owner stays in BU1.
+        Given(holdsTheProject: true);
+        var person = Guid.Parse("15415415-0000-4000-8000-000000000904");
+
+        var answer = await PlainPairWriteAsync(person, () =>
+        {
+            _world.Directory.Write("sprk_communication", CommunicationId, new Dictionary<string, object?>
+            {
+                ["sprk_regardingrecordid"] = person.ToString("D"),
+            });
+            return true;
+        });
+
+        answer.IsRefused.Should().BeFalse(answer.Reason);
+        _world.CommunicationRow.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(person.ToString("D"));
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam,
+            "the first parent (the matter) is unchanged, so is the owner");
+    }
+
+    [Fact]
+    public async Task APlainPairChange_WhoseWriteIsRefused_WritesNothing_AndDecidesNoOwner()
+    {
+        // Must not fire: the plain writer's own change was refused (its write answers false), so nothing was written. The routed
+        // re-file treats it as a caller's change not written: no owner is decided and the writer gets the plain answer.
+        Given(holdsTheProject: true);
+        var communication = _world.Directory.Version("sprk_communication", CommunicationId);
+
+        var answer = await PlainPairWriteAsync(BuTwoProject, () => false);
+
+        answer.IsRefused.Should().BeFalse();
+        _world.Directory.Version("sprk_communication", CommunicationId).Should().Be(communication, "nothing is written to C");
+        OwnerOf("sprk_communication", CommunicationId).Should().Be(OwnershipDirectory.ChildTeam);
+        _world.MarkerWrites.Should().BeEmpty();
     }
 }

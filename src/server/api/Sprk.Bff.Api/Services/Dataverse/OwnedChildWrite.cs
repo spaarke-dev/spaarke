@@ -2323,6 +2323,8 @@ internal static class OwnedChildWrite
     internal static bool IsCallerChangeNotWritten(Exception failure) => failure switch
     {
         CallerWriteFailedException => true,
+        // Task 158 part 3f, defect a: a plain writer's own change refused inside a pair move routed through the re-file.
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PlainWriteNotWrittenException => true,
         LockedWriteNotWrittenException { Kind: not InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved } => true,
         _ => false,
     };
