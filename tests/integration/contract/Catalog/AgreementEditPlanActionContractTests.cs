@@ -355,8 +355,8 @@ public class AgreementEditPlanActionContractTests
 /// </summary>
 /// <remarks>
 /// <b>Component Justification (CLAUDE.md §11)</b>: (1) <i>Existing</i> — none compares the embedded copies to the accelerator. (2) <i>Extension</i> —
-/// one narrow class. (3) <i>Cost of doing nothing</i> — a silently stale embedded playbook: the model reviews against v1.2 while the accelerator and
-/// its attorney-ratified successor say otherwise, and the plan's review_basis still claims v1.2.
+/// one narrow class. (3) <i>Cost of doing nothing</i> — a silently stale embedded playbook: the model reviews against an older standard version while the
+/// accelerator's declared standard (accelerator.yaml) says otherwise, and the plan's review_basis still claims the old version.
 /// </remarks>
 public class AgreementEditPlanPinnedStandardContractTests
 {
@@ -366,12 +366,45 @@ public class AgreementEditPlanPinnedStandardContractTests
     [Fact]
     public void EmbeddedPlaybook_IsTheAcceleratorsPlaybook_AtTheSameVersion()
     {
-        var source = File.ReadAllText(Accelerator("practices", "nda", "positions", "Spaarke NDA – Mutual v1.2.md"));
+        // The accelerator declares its one mutual standard once, in accelerator.yaml; this test follows that key rather than naming a file,
+        // so a re-pin is one key flipped in the accelerator plus the embedded copy replaced.
+        var declared = DeclaredStandardSource(File.ReadAllText(Accelerator("practices", "nda", "accelerator.yaml")));
+        var source = File.ReadAllText(Accelerator(declared.Split('/')));
 
         Normalize(PinnedNdaStandard.ReadResource(PinnedNdaStandard.PlaybookResource)).Should().Be(Normalize(source),
             "the embedded copy is a pin, not a fork: change the accelerator's file and re-pin together");
         PinnedNdaStandard.Name.Should().Be("Spaarke NDA – Mutual");
-        PinnedNdaStandard.Version.Should().Be("1.2");
+        PinnedNdaStandard.Version.Should().Be("1.3");
+    }
+
+    [Fact]
+    public void DeclaredStandardSource_ReadsTheAcceleratorKey_AndFailsLoudlyWhenThereIsNone()
+    {
+        // The real file names a standard (so the test above compares the right file, not nothing).
+        DeclaredStandardSource(File.ReadAllText(Accelerator("practices", "nda", "accelerator.yaml")))
+            .Should().EndWith(".md").And.Contain("positions/");
+
+        // Must-fire control: yaml with no 'standard:' source key is a failure with a clear message, never a silent pass.
+        var noKey = "status: release-candidate\nplugin:\n  package: spaarke-nda\n";
+        var act = () => DeclaredStandardSource(noKey);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*standard*source*");
+
+        // A commented-out key does not count either.
+        var commented = "# standard: { source: 'practices/nda/positions/x.md' }\nplugin:\n  package: spaarke-nda\n";
+        var actCommented = () => DeclaredStandardSource(commented);
+        actCommented.Should().Throw<InvalidOperationException>();
+    }
+
+    /// <summary>The <c>standard: { source: '...' }</c> value of accelerator.yaml (a path relative to <c>src/accelerators/</c>).</summary>
+    private static string DeclaredStandardSource(string acceleratorYaml)
+    {
+        var match = Regex.Match(acceleratorYaml, @"^standard:\s*\{\s*source:\s*'(?<path>[^']+)'", RegexOptions.Multiline);
+        if (!match.Success)
+        {
+            throw new InvalidOperationException("accelerator.yaml declares no top-level 'standard: { source: ... }' key, so the pinned NDA standard has nothing to be compared with.");
+        }
+
+        return match.Groups["path"].Value;
     }
 
     [Fact]

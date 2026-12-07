@@ -24,7 +24,9 @@ internal sealed class AgreementOutputRefusal(string reasonCode, string path) : E
 /// <b>Who writes what.</b> The model writes only the edits: where (<c>para</c>, <c>find</c>/<c>after</c>), what
 /// (<c>old</c>, <c>replace</c>, <c>insert</c>), why (<c>comment</c>), which topic, and the words of its summary row. This class
 /// writes <c>author</c>, <c>initials</c>, <c>date</c>, <c>provenance</c>, <c>agreement</c>, <c>review_basis</c> (the pinned standard's
-/// name and version), the bookmarks and the summary numbering and links. A bookmark name or an <c>n</c> from a model could collide or
+/// name and version, with <c>source</c> "spaarke-baseline": the pinned standard is the Spaarke baseline, not a customer's
+/// tailored playbook, so the provenance line says "Spaarke baseline positions (not tailored)" as the accelerator's
+/// <c>baseline_standards_line</c> does), the bookmarks and the summary numbering and links. A bookmark name or an <c>n</c> from a model could collide or
 /// skip a number and the engines refuse the plan, so neither is ever asked of it.
 /// </para>
 /// <para>
@@ -111,7 +113,7 @@ internal static class AgreementEditPlanAssembler
             ["author"] = string.IsNullOrWhiteSpace(request.Author) ? AgreementEditPlanRequest.DefaultAuthor : request.Author.Trim(),
             ["initials"] = string.IsNullOrWhiteSpace(request.Initials) ? AgreementEditPlanRequest.DefaultInitials : request.Initials.Trim(),
             ["date"] = reviewedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            ["provenance"] = $"Standards: {PinnedNdaStandard.Name} v{PinnedNdaStandard.Version} (customer playbook) · Skill: {SkillName} v{SkillVersion}",
+            ["provenance"] = $"Standards: Spaarke baseline positions (not tailored) v{PinnedNdaStandard.Version} · Skill: {SkillName} v{SkillVersion}",
         };
 
         if (!string.IsNullOrWhiteSpace(request.FileName))
@@ -123,7 +125,7 @@ internal static class AgreementEditPlanAssembler
         {
             ["playbook"] = PinnedNdaStandard.Name,
             ["version"] = PinnedNdaStandard.Version,
-            ["source"] = "customer",
+            ["source"] = "spaarke-baseline",
             ["side"] = "mutual",
             ["posture"] = "balanced",
         };

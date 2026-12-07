@@ -137,11 +137,13 @@ public sealed class AgreementAiEditPlanSeamTests
         plan.TopicIds.Should().OnlyContain(t => topicIds.Contains(t));
 
         plan.StandardName.Should().Be("Spaarke NDA – Mutual");
-        plan.StandardVersion.Should().Be("1.2");
+        plan.StandardVersion.Should().Be("1.3");
         var basis = json.RootElement.GetProperty("review_basis");
         basis.GetProperty("playbook").GetString().Should().Be("Spaarke NDA – Mutual");
-        basis.GetProperty("version").GetString().Should().Be("1.2");
-        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke NDA – Mutual v1.2");
+        basis.GetProperty("version").GetString().Should().Be("1.3");
+        basis.GetProperty("source").GetString().Should().Be("spaarke-baseline", "the pinned standard is the Spaarke baseline, not a customer's playbook");
+        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke baseline positions (not tailored) v1.3")
+            .And.NotContain("customer playbook");
         json.RootElement.GetProperty("date").GetString().Should().Be("2026-11-26T09:30:00Z", "the plan carries the review time of the injected clock");
         json.RootElement.GetProperty("author").GetString().Should().Be(AgreementEditPlanRequest.DefaultAuthor);
         plan.EditCount.Should().Be(json.RootElement.GetProperty("edits").GetArrayLength()).And.BeGreaterThan(0);
@@ -198,12 +200,12 @@ public sealed class AgreementAiEditPlanSeamTests
         sent.Select(s => s.GetProperty("text").GetString()).Should().Equal(expected.Select(s => s.GetProperty("text").GetString()));
         sent.Should().OnlyContain(s => s.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "index", "number", "heading", "para_key", "text" }));
         input.GetProperty("standard").GetProperty("name").GetString().Should().Be("Spaarke NDA – Mutual");
-        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.2");
+        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.3");
         var topics = input.GetProperty("topics").EnumerateArray().ToList();
         topics.Select(t => t.GetProperty("id").GetString()).Should().BeEquivalentTo(AcceleratorTopicIds());
         topics.Should().OnlyContain(t => t.GetProperty("position").GetString()!.Contains("Preferred:"));
         topics.Single(t => t.GetProperty("id").GetString() == "nda.term").GetProperty("position").GetString()
-            .Should().Contain("provided that obligations with respect to trade secrets continue", "the position's model language is what the model is shown");
+            .Should().Contain("for any Confidential Information that is a trade secret, for as long as it remains a trade secret under applicable law", "the position's model language is what the model is shown");
 
         var schema = JsonDocument.Parse(rig.Schemas.Single()).RootElement;
         schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("edits", "unplaceable");

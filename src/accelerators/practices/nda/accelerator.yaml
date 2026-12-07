@@ -7,9 +7,9 @@ status: release-candidate # mvp-test | release-candidate | release. 'release' ma
 # The one NDA standard (mutual), declared once. Every entry below names it as 'standard' (from: standard, source:
 # standard); the build resolves it here. The build fails if this file names or ships any other mutual playbook.
 # The BFF embeds a pinned copy of the standard. Its contract test (AgreementEditPlanPinnedStandardContractTests) reads
-# the accelerator's file at a fixed path, not this key, and compares the text (line endings ignored), the version and
-# the topic ids; when this line changes, move that path and the pinned copy in the same change.
-standard: { source: 'practices/nda/positions/Spaarke NDA – Mutual v1.2.md' }
+# this key and compares the file it names with the pinned copy (text with line endings ignored, the version and the
+# topic ids); when this line changes, move the pinned copy in the same change.
+standard: { source: 'practices/nda/positions/Spaarke NDA – Mutual v1.3.md' }
 
 plugin:
   package: spaarke-nda

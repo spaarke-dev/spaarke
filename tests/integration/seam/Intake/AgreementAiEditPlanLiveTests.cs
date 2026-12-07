@@ -39,7 +39,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Intake;
 /// </para>
 /// <para>
 /// <b>What is asserted and what is only recorded.</b> Asserted: the classifier's verdict per document, the plan validating against the
-/// accelerator's <c>edit-plan.schema.json</c>, every topic in the pinned standard, and <c>review_basis</c> = "Spaarke NDA – Mutual" v1.2.
+/// accelerator's <c>edit-plan.schema.json</c>, every topic in the pinned standard, and <c>review_basis</c> = "Spaarke NDA – Mutual" v1.3, <c>source</c> "spaarke-baseline".
 /// Recorded, not asserted: the refused-edit count and codes, the model-call latency and the prompt and output sizes (the raw completion
 /// API reports no token usage). Neither the test output nor the report holds document or clause text, only counts, codes and ids (ADR-015).
 /// Read-only: nothing is written to Dataverse or Azure; the corpus read is the synthetic one only (NFR-10).
@@ -49,7 +49,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Intake;
 public sealed class AgreementAiEditPlanLiveTests
 {
     private const string NdaStandardName = "Spaarke NDA – Mutual";
-    private const string NdaStandardVersion = "1.2";
+    private const string NdaStandardVersion = "1.3";
     private const double NdaGate = 0.85;
 
     /// <summary>The dev stamp's Reasoning-tier deployment (spaarke-bff-dev <c>DocumentIntelligence__ReasoningModel</c>, read 2026-11-26).</summary>
