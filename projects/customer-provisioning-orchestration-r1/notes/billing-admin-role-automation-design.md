@@ -1,0 +1,96 @@
+# Billing Administrator role step in L2: agreed design (2026-12-07)
+
+The owner decided on 2026-12-07: "Yes, automate it". L2 runs the Billing Administrator role step itself after every
+SpaarkeMaster import on eBilling stamps. Today that step is the manual script
+`scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1` (ebilling-r1 task 121). The L2 main site cannot run pwsh, so the step
+is ported to C#. This design was agreed with uac-r2 and ebilling-r1 on the same day.
+
+**Status:** not built. Building pieces P2 and P3 needs the owner's OK first, because they add two new automatic behaviours
+on stamps.
+
+## Pieces (three PRs, each through uac-r2's PR gate)
+
+| PR | What | Review |
+|---|---|---|
+| P1 | One shared grants data file, read by the script, by `ProcedureRolePrivilegeGuardTests.AgreedGrants` and by the Worker, with a guard test that fails when any of the three grants something the file does not list. ebilling-r1 owns the file's content. | ebilling-r1 reviews the script edit. Before merge, a dev `-WhatIf` must show "would change: 0" and `-Verify PASS` (both read-only). uac-r2 reviews file changes. |
+| P2 | (A) H4b writes the 191 settings family. (B) A new L2 Model 1 external-flag step. | uac-r2 gate. A separate PR (or a clearly separate commit). Two adversarial passes on the flag step. |
+| P3 | The Billing Administrator role step, with checks 1 to 5. | uac-r2 gate. Two adversarial passes (access work). |
+
+## P2 (A): the 191 settings family in H4b (uac-r2)
+
+Source: the "Owner-go list" in `projects/unified-access-control-r2/notes/task-191c-external-team-share-job.md`.
+
+- **Settings H4b writes together:**
+  - `ExternalAccess__CustomerBusinessUnitId` (the stamp's customer child business unit; placement needs it);
+  - `ExternalAccess__ExternalTeamShare__WritesEnabled`;
+  - `ExternalAccess__ExternalTeamShare__ReownWritesEnabled`;
+  - `ExternalAccess__FlaggedUserPlacement__WritesEnabled`.
+- **Unit first:** the External Collaborators unit, its team and its role (`config/external-collaborator-role.json`) must exist
+  before placement writes; until then placement is inert (191e D-3). If H7b or H7c does not create them, add an L2 step that
+  does, and check it in P3's check 5.
+- **A fresh stamp gets the switches ON by default.** "Fresh" means no flagged users and no shares to convert, so the switches
+  write nothing on day one.
+- **A re-run on an existing stamp never turns them on silently.** It follows the 191i order:
+  1. report-only first;
+  2. then refuse at a named manual gate that shows the planned counts `teamGrants`, `teamRevokes`, `flaggedUserRevokes`,
+     `reowns` and the placement `wouldMove`;
+  3. each switch is then turned on with the owner's go for that stamp.
+- Print setting names only, never values. Read every value back.
+
+## P2 (B): the L2 external-flag step, Model 1 mode (uac-r2)
+
+This ports the Model 1 mode of `scripts/Set-ExternalFlagForB2BGuests.ps1`.
+
+1. **Who is flagged.** It writes `sprk_isexternal = true` only for a guest whose home directory resolves AND is not in the
+   stamp's `WorkforceIdentity:CustomerTenantIds`.
+   - A guest of a listed directory is never written: these are the customer's licensed core users (ADR-028 A8/A9).
+   - A guest whose home directory does not resolve is never flagged automatically. It is reported, and the run stops at a
+     manual gate for a person's review.
+2. **Never clears.** It never clears a stored true; clearing loosens access, so only a person does it.
+3. **No `-AllGuestsExternal` path.** L2 has none, and a guard test fails if one appears.
+4. **Empty tenant list.** If `CustomerTenantIds` is empty on a Model 1 stamp, it refuses rather than treat every guest as
+   foreign.
+5. **Order.** It runs after H11 creates the guests, and before both the role step and the placement switch.
+
+## P3: the role step (uac-r2 condition 6 for L2)
+
+The step passes only if ALL of these hold. Nothing is ever confirmed by a person.
+
+1. **External Collaborators default team.** The unit's default team, and every role it holds:
+   - is not the Billing Administrator or Core User;
+   - holds no privilege on `sprk_procedure`, `sprk_procedureversion`, `sprk_procedureassignment` or `sprk_storedfile`.
+2. **Group teams.** Refuse when any group team (type 2 or 3) holds a granted role or such a privilege.
+3. **Flagged users.** The flagged-user walk passes; a failed read refuses.
+4. **Placement automation is on.**
+   - The stamp BFF has `ExternalAccess:FlaggedUserPlacement:WritesEnabled` = true, read back (print the setting name only).
+   - The deployed BFF build contains #3786 (191e, the placement job): uac-r2 candidate 65 or later, checked against #3786's
+     merge commit.
+   - If either fails, refuse with a named remedy.
+5. **Order.** It runs after:
+   - H9 and the setting in check 4;
+   - the External Collaborators unit and team setup (H7b / 191);
+   - the Model 1 external-flag step (P2 B).
+
+On a fresh stamp, checks 4 and 5 stand in for "the census shows 0 placement findings"; on a re-run, check 3 covers it.
+
+**Carry exactly what the script and its guards enforce, and nothing new:**
+
+| Item | Rule |
+|---|---|
+| Core User O-6 | Read at Global on `sprk_procedure` and `sprk_procedureversion`. O-6 is applied only by the script or this step, never by the role source. |
+| External Collaborator role, and any role 191 marks external | Holds nothing on the three Procedure tables or `sprk_storedfile`. This is a must-fire refusal. |
+| `sprk_procedureassignment` | No privilege added. The Billing Administrator's existing Read at Deep is the only allowance. |
+| `sprk_storedfile` | Stays dark. |
+
+**Script behaviour kept in the port (ebilling-r1):**
+- the read-compare-write idempotency (a second run is a no-op);
+- the `-Verify` equivalent;
+- step P runs first;
+- fail closed.
+
+uac-r2 condition 5 (dev run order) is dev only; for L2 it is replaced by check 4.
+
+## Release coupling
+
+The next SpaarkeMaster release (1.3.8.0) must carry the Billing Administrator's 121 grants in its role-privilege
+expectations file (ebilling G5).
