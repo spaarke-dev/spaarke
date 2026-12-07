@@ -97,3 +97,13 @@ failure (fail closed), never a cached allow or deny.
 `sharepointdocument`, `sharepointdocumentlocation`, `team`). Leading guess: the cascade onto the SharePoint-backed
 virtual `sharepointdocument`. Confirming needs a timed GrantAccess on dev (a write; owner OK needed); changing the
 cascade is an owner schema decision, out of scope.
+
+## 6. Status (2026-12-07)
+
+- **Merged:**
+  - #3905 `ServiceBusSenderCache` as 3c611e76a2 (+893 bytes);
+  - #3912, items 1–4, as 8489a2081b (+8,245 bytes at 81bae65f59). It had two adversarial passes plus uac-r2's own pass, and uac-r2 PASS at dbbb62e647. Rulings: the creator share satisfies the secure-root condition (F4), and 4e option (a).
+- **Hardening in #3912:** the maker-rights read has a 2 s fail-closed timeout (`MakerRightsReadTimeout`), and the window re-checks the generation after storing. Ownership-first runs only on a remembered metadata read, so no other route gets slower.
+- **Next:**
+  - re-time the MAT-000120-style create on dev once a uac-r2 candidate carries 8489a2081b (expect PostCreate under ~1.5 s and a `MakerGrantSkipped` log line);
+  - the wider performance assessment (§4) awaits an owner decision on scope and owner.
