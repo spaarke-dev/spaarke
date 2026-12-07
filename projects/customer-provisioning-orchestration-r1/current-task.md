@@ -36,7 +36,7 @@
 
 **Pending (word-add-in-r1 task 158, not on master yet):** new BFF setting `EmailDocumentFilingAlignment__WritesEnabled`. It fails closed (#3876): absent = report only, and documents left behind after a re-file are never retried. When 158 merges, add it to the H4b app-settings catalog (Invoke-CatalogGenerator.ps1 → H4b + generated Configure script, like the eBilling keys). Recommendation for the owner: new stamps default it to true once dev has run with it through a uac-r2 gate (dev go is on candidate 66's checklist); ACME gets it only on its own owner go. word-add-in-r1 sends the merge SHA.
 
-**ACS retirement (#3885, messaging-r4, 2026-12-07):** ACS Chat retires 2028-09-30, and new onboarding has been limited since 2026-10-23 (today: phone numbers only). Stamps create NO ACS resource: `deployAcsMessaging` defaults to false and nothing sets it; ACME has none. H1 only registers the Microsoft.Communication/EventGrid resource providers. messaging-r4 will remove ACS (pending the owner's decision) and coordinate the customer.bicep / SubscriptionReadinessOptions changes with us.
+**ACS retirement (#3885, messaging-r4, 2026-12-07):** ACS Chat retires 2028-09-30, and new onboarding has been limited since 2026-10-23 (today: phone numbers only). Stamps create NO ACS resource: `deployAcsMessaging` defaults to false and nothing sets it; ACME has none. H1 only registers the Microsoft.Communication/EventGrid resource providers. Owner DECIDED (2026-12-07): Spaarke-native message channel, ACS dropped. messaging-r4 sends the removal PR's provisioning part for our review and coordinates the customer.bicep / SubscriptionReadinessOptions changes with us.
 
 ## Ordering rules (live)
 - Nothing goes to ACME past a uac-r2-gated SHA (current: 582fa06fa7).
