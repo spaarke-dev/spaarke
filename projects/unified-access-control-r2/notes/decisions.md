@@ -617,3 +617,13 @@ uac-r2's three mixed-body 400 tests stay unchanged. Word-add-in adds the must-fi
   - **How the proxy is computed:** through the shared Secure Record BU predicate.
   - **Reads:** app-only and read-only. A failed owner read is counted under `pendingOnSecureUnknown`, never dropped.
   - **Out of 158:** the read-only secure-exit question on the core (option c).
+- **L2 Billing Administrator role step (provisioning-r1, owner decision that L2 runs it), uac-r2 2026-12-07.** Condition 6 for L2 stamps is met by provisioning-r1's three structural checks plus two new ones:
+  - **Structural checks:**
+    1. the External Collaborators default team holds neither of the two roles, nor any privilege on the Procedure, assignment or Stored File tables;
+    2. a refusal if any group team holds them;
+    3. the flagged-user walk.
+  - **New checks:**
+    4. `ExternalAccess:FlaggedUserPlacement:WritesEnabled` is on and the BFF build contains #3786 (191e);
+    5. order: after the BFF and the setting, the External Collaborators setup and, on Model 1, the B2B flag step in Model 1 mode.
+  - **Why the default-team check alone is not enough:** roles assigned later, directly or through a group, are caught only by the placement job.
+  - **Grants and depths:** exactly the script's, from one shared data file. ebilling-r1 owns the file; uac-r2 gates changes to it.
