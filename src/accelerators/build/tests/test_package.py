@@ -168,11 +168,11 @@ class HousePositionsWiringTests(unittest.TestCase):
         steps = "\n".join(i for _, _, items in pd.WORD_STEPS for i in items)
         named = set(re.findall(r"Cowork/Playbooks/[^\"\n]+?\.docx", steps))
         self.assertTrue(named)
-        shipped = {"Cowork/Playbooks/NDA/Spaarke NDA – Mutual v1.2.docx",
+        shipped = {f"Cowork/Playbooks/NDA/{pd.NDA_STANDARD}.docx",  # the declared NDA standard
                    "Cowork/Playbooks/Review method/Spaarke Review Method.docx",
                    "Cowork/Playbooks/Legal Hold Notice/Spaarke Legal Hold Notice – Employee Custodians v1.0.docx"}
         self.assertEqual(named, shipped)
-        for name in ("Spaarke NDA – Mutual v1.2.md", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md"):
+        for name in (f"{pd.NDA_STANDARD}.md", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md"):
             self.assertTrue(any(name in f for _, _, fs in os.walk(ROOT) for f in fs), name)
 
 
@@ -195,13 +195,38 @@ class AgentRecipeTests(unittest.TestCase):
                 self.assertEqual(sum(1 for p in paras if p in a["prompts"]), 2)
 
     def test_instructions_name_the_knowledge_file_the_recipe_tells_the_user_to_pick(self):
+        import build_package as bp
         for key, a in pd.AGENTS.items():
-            self.assertIn(a["knowledge"], read(os.path.join(ROOT, a["instructions"])), key)
+            self.assertIn(a["knowledge"], bp.recipe_text(key), key)
+
+    def test_the_nda_recipe_names_the_declared_standard_through_the_token(self):
+        """The NDA instructions name the standard only as {{standard}}: a new standard needs no edit there."""
+        import build_package as bp
+        raw = read(os.path.join(ROOT, pd.AGENTS["nda"]["instructions"]))
+        self.assertIn(pd.STANDARD_TOKEN, raw)
+        self.assertNotRegex(raw, r"Spaarke NDA – Mutual v\d")
+        text = bp.recipe_text("nda")
+        self.assertNotIn(pd.STANDARD_TOKEN, text)
+        self.assertIn(f'"{pd.NDA_STANDARD} (agent knowledge).docx", titled "{pd.NDA_STANDARD}"', text)
+        self.assertEqual(pd.AGENTS["nda"]["knowledge"], f"{pd.NDA_STANDARD} (agent knowledge).docx")
+        # must-fire: the instructions as written (token not replaced) do not name the knowledge file
+        self.assertTrue(any("knowledge file" in p for p in pd.recipe_problems("nda", raw)))
+
+    def test_the_nda_recipe_counts_topics_by_side(self):
+        """Receiving playbooks have 20 topics (four left out on purpose); mutual and disclosing have 24."""
+        text = read(os.path.join(ROOT, pd.AGENTS["nda"]["instructions"]))
+        self.assertIn("24 in a mutual or disclosing playbook, 20 in a receiving playbook", text)
+        for tid in ("nda.one-sided-carveouts", "nda.reverse-engineering", "nda.data-use-licence-back",
+                    "nda.trade-secret-preservation"):
+            self.assertRegex(text, r"A receiving playbook leaves out [^\n]*" + re.escape(tid))
+        self.assertNotIn("exactly 24 rows", text)
+        self.assertNotIn("add up to 24", text)
 
     def test_agents_review_in_chat_and_send_redlines_to_the_skill(self):
+        import build_package as bp
         for key, a in pd.AGENTS.items():
             with self.subTest(agent=key):
-                text = read(os.path.join(ROOT, a["instructions"]))
+                text = bp.recipe_text(key)
                 self.assertEqual(pd.recipe_problems(key, text), [])
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, "practices", key, "skills", a["skill"], "SKILL.md")))
                 with tempfile.TemporaryDirectory() as tmp:
@@ -217,9 +242,9 @@ class AgentRecipeTests(unittest.TestCase):
         self.assertTrue(any("/spaarke-nda-review" in p for p in problems), problems)
 
     def test_a_mismatched_knowledge_name_would_be_caught(self):
+        import build_package as bp
         a = pd.AGENTS["nda"]
-        self.assertNotIn(a["knowledge"].replace("(agent knowledge)", "(readable)"),
-                         read(os.path.join(ROOT, a["instructions"])))
+        self.assertNotIn(a["knowledge"].replace("(agent knowledge)", "(readable)"), bp.recipe_text("nda"))
 
 
 class LegalHoldPlaybookTests(unittest.TestCase):
@@ -282,7 +307,7 @@ class MethodInsidePlaybookTests(unittest.TestCase):
 
     def test_only_non_contract_playbooks_get_the_method(self):
         import build_package as bp
-        for spec in bp.PLAYBOOKS:
+        for spec in bp.playbooks():
             with self.subTest(practice=spec["practice"]):
                 self.assertEqual(spec["method_inside"], not spec["require_side"])
 

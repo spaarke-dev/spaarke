@@ -41,8 +41,9 @@ which item is missing.
 
 Follow `references/standards-protocol.md`: find the playbook, validate it with
 `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side> --profile <profile>`
-(leave out `--profile` when there is no profile), and fix the provenance line. Silent topics take the
-baseline (`references/baseline-mutual.md`) and are marked "playbook silent". The profile's house
+(leave out `--profile` when there is no profile), and fix the provenance line. With no playbook, the
+baseline is the one for our role: `references/baseline-mutual.md`, `references/baseline-receiving.md` or
+`references/baseline-disclosing.md`. Silent topics take that baseline and are marked "playbook silent". The profile's house
 positions override the playbook on their topics (protocol, "House positions"). Never invent a position.
 
 ## 3. Read and map
@@ -56,7 +57,9 @@ positions override the playbook on their topics (protocol, "House positions"). N
 
 ## 4. Evaluate
 
-For every topic in `references/review-checklist.md` (topic ids from `references/topics.json`),
+For every topic in `references/topics.json` whose `sides` include our role (skip any topic with
+`status: retired`), read its `question` (what to decide), `look_for` (what to look for in the
+agreement), `sides` and `default_priority` (the priority when the playbook gives none), and
 classify: compliant / fallback / deviation / missing / not-applicable / undetermined, with the
 clause, a short quote, the playbook basis and the action (none / edit / comment / escalate).
 Prohibited-or-escalate hits are flagged to the user, never silently "fixed".
@@ -73,7 +76,7 @@ included, so a clause short of it is `deviation` (basis `House position: <their 
 `fallback`; `review_visuals.py` refuses a house-position topic rated `fallback`.
 
 Write the result to `review.json` (`references/review-result.schema.json`): one entry for **every**
-checklist topic, each with `rating` (GREEN = preferred position; YELLOW = fallback or minor
+topic you evaluated above, each with `rating` (GREEN = preferred position; YELLOW = fallback or minor
 deviation; RED = prohibited / escalate, or a required protection missing; N/A), `status`,
 `clause`, a short verbatim `quote` (omit for missing), `basis`, a one-sentence `note`, `action`
 and `priority`. Add `document.url` when you know the agreement's link. Open questions go in

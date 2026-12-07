@@ -200,8 +200,27 @@ class CheckPlanTests(unittest.TestCase):
 
 
 ACC = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-V12 = os.path.join(ACC, "practices", "nda", "positions", "Spaarke NDA – Mutual v1.2.md")
 GOLDEN = os.path.join(ACC, "practices", "nda", "evals", "expected", "nda-01-golden-plan.json")
+
+
+def nda_playbook(as_name=None):
+    """A playbook named in practices/nda/accelerator.yaml (stdlib only): the declared standard (top-level
+    `standard: { source: ... }`), or the file a skill reference ships as as_name (for example baseline-receiving.md)."""
+    with open(os.path.join(ACC, "practices", "nda", "accelerator.yaml"), encoding="utf-8") as f:
+        text = f.read()
+    if as_name is None:
+        m = re.search(r"^standard:\s*\{\s*source:\s*'([^']+)'", text, re.M)
+    else:
+        m = re.search(r"from:\s*'([^']+)',\s*as:\s*" + re.escape(as_name), text)
+    return os.path.join(ACC, *m.group(1).split("/"))
+
+
+STANDARD = nda_playbook()  # the declared NDA standard: the skills' baseline-mutual.md
+
+
+def header_version(path):
+    with open(path, encoding="utf-8") as f:
+        return re.search(r"^Version:\s*([^|\s]+)", f.read(), re.M).group(1)
 
 
 def nda_catalogue_json():
@@ -224,7 +243,7 @@ def nda_catalogue_json():
 
 
 class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
-    """The real golden plan against the real v1.2 standard (the defect: normal small insertions failed with exit 4)."""
+    """The real golden plan against the declared standard (the defect: normal small insertions failed with exit 4)."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -241,7 +260,7 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
             json.dump(plan, f, ensure_ascii=False)
         out, err = Capture(), Capture()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = pp.main([V12, "--topics", self.topics, "--side", "mutual", "--check-plan", path])
+            code = pp.main([STANDARD, "--topics", self.topics, "--side", "mutual", "--check-plan", path])
         return code, json.loads(out.getvalue()) if out.getvalue() else None, err.getvalue()
 
     def test_must_not_fire_the_golden_plan_passes(self):
@@ -252,8 +271,9 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
 
     def test_must_fire_a_whole_clause_that_paraphrases_fails(self):
         reps = next(i for i, e in enumerate(self.plan["edits"]) if e.get("topic") == "nda.representatives")
-        self.plan["edits"][reps]["insert"] = (" Representatives must keep the information confidential, and each "
-                                              "party answers for anything its Representatives do in breach.")
+        key = "insert" if "after" in self.plan["edits"][reps] else "replace"  # the text the whole-clause edit writes
+        self.plan["edits"][reps][key] = (" Representatives must keep the information confidential, and each "
+                                         "party answers for anything its Representatives do in breach.")
         self.plan["edits"].append({"para": "6. Compelled Disclosure.", "find": "*", "topic": "nda.compelled-disclosure",
                                    "replace": "If compelled by law, the Recipient may disclose what the order requires "
                                               "after telling the other party."})
@@ -346,14 +366,16 @@ class BaselineStandardsLineTests(unittest.TestCase):
         self.topics = os.path.join(self.tmp, "topics.json")
         with open(self.topics, "w", encoding="utf-8") as f:
             f.write(nda_catalogue_json())
-        with open(V12, encoding="utf-8") as f:
-            self.text = f.read()
+        self.version = header_version(STANDARD)
+        self.stem = os.path.splitext(os.path.basename(STANDARD))[0]
 
-    def place(self, *rel):
+    def place(self, *rel, source=STANDARD):
+        with open(source, encoding="utf-8") as f:
+            text = f.read()
         path = os.path.join(self.tmp, *rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write(self.text)
+            f.write(text)
         return path
 
     def run_cli(self, path, *extra):
@@ -365,21 +387,36 @@ class BaselineStandardsLineTests(unittest.TestCase):
 
     def test_the_shipped_baseline_gets_the_baseline_line_automatically(self):
         r = self.run_cli(self.place("skill", "references", "baseline-mutual.md"), "--side", "mutual")
-        self.assertEqual((r["standards_line"], r["baseline"]), ("Spaarke baseline positions (not tailored) v1.2", True))
+        self.assertEqual((r["standards_line"], r["baseline"]),
+                         (f"Spaarke baseline positions (not tailored) v{self.version}", True))
 
     def test_another_review_side_is_named(self):
         r = self.run_cli(self.place("skill", "references", "baseline-mutual.md"), "--side", "receiving")
-        self.assertEqual(r["standards_line"], "Spaarke baseline positions (not tailored) v1.2, applied to a receiving review")
+        self.assertEqual(r["standards_line"],
+                         f"Spaarke baseline positions (not tailored) v{self.version}, applied to a receiving review")
 
     def test_the_flag_marks_any_file_as_the_baseline(self):
         r = self.run_cli(self.place("elsewhere", "standard.md"), "--side", "mutual", "--baseline")
-        self.assertEqual(r["standards_line"], "Spaarke baseline positions (not tailored) v1.2")
+        self.assertEqual(r["standards_line"], f"Spaarke baseline positions (not tailored) v{self.version}")
+
+    def test_the_one_sided_baselines_name_their_side(self):
+        """The shipped Receiving and Disclosing baselines get a baseline line that says which side they hold."""
+        for side in ("receiving", "disclosing"):
+            with self.subTest(side=side):
+                source = nda_playbook(f"baseline-{side}.md")
+                version = header_version(source)
+                path = self.place("skill", "references", f"baseline-{side}.md", source=source)
+                r = self.run_cli(path, "--side", side)
+                self.assertEqual((r["standards_line"], r["baseline"], r["meta"]["side"]),
+                                 (f"Spaarke baseline positions, {side} (not tailored) v{version}", True, side))
+                self.assertEqual(self.run_cli(path, "--side", "mutual")["standards_line"],
+                                 f"Spaarke baseline positions, {side} (not tailored) v{version}, applied to a mutual review")
 
     def test_must_not_fire_a_customer_playbook_keeps_its_own_line(self):
-        for rel in (("Playbook master", "Spaarke NDA – Mutual v1.2.md"), ("Playbook master", "baseline-mutual.md"),
+        for rel in (("Playbook master", os.path.basename(STANDARD)), ("Playbook master", "baseline-mutual.md"),
                     ("references", "acme-mutual.md")):
             r = self.run_cli(self.place(*rel), "--side", "mutual")
-            self.assertEqual(r["standards_line"], "Spaarke NDA – Mutual v1.2 (customer playbook)", rel)
+            self.assertEqual(r["standards_line"], f"{self.stem} (customer playbook)", rel)
             self.assertNotIn("baseline", r)
 
 

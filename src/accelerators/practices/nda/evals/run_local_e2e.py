@@ -3,7 +3,9 @@
 Usage: C:\\Python313\\python.exe run_local_e2e.py ENGINES_DIR OUT_DIR
 
 ENGINES_DIR is a built skill's scripts/ folder: the model-language step (playbook_parse.py --check-plan) reads the
-skill's references/baseline-mutual.md and references/topics.json next to it.
+skill's references/baseline-mutual.md and references/topics.json next to it. The golden plan's provenance line,
+review_basis.version and term wording ({{term}}, from the baseline's nda.term position) are taken from that baseline
+and the skill's SKILL.md version, so they follow the declared standard.
 Runs the same scripts and flags as spaarke-nda-review's SKILL.md steps 3, 5, 6 and 7 (copied by hand; the
 build's cli-drift gate checks that every flag SKILL.md uses exists in the script), on:
   nda-01 (clean source), nda-02 (counterparty tracked changes + comment), nda-03 (injection line,
@@ -11,6 +13,7 @@ build's cli-drift gate checks that every flag SKILL.md uses exists in the script
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -32,6 +35,42 @@ def sh(engines, script, *args):
     return p.returncode, p.stdout, p.stderr
 
 
+TERM_TOKEN = "{{term}}"  # in the golden plan: the standard's term position, filled in from the shipped baseline
+NUMBER_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
+# The protection period a standard's nda.term Preferred position gives, and from when it runs. A standard that says it
+# another way fails the run rather than leave the golden plan with a guessed term.
+TERM_RE = re.compile(r"\b(\d) years? after (disclosure|the agreement expires or is terminated)\b", re.IGNORECASE)
+TERM_ANCHORS = {"disclosure": "the date of each disclosure",
+                "the agreement expires or is terminated": "this Agreement expires or is terminated"}
+
+
+def term_position(preferred):
+    """The golden plan's term wording for a standard's nda.term Preferred position, for example
+    'two (2) years after the date of each disclosure'. ValueError when the position states no period this knows."""
+    m = TERM_RE.search(preferred or "")
+    if not m or int(m.group(1)) not in NUMBER_WORDS:
+        raise ValueError(f"the standard's nda.term position states no period the golden plan can use: {preferred!r}")
+    n = int(m.group(1))
+    return f"{NUMBER_WORDS[n]} ({n}) year{'s' if n != 1 else ''} after {TERM_ANCHORS[m.group(2).lower()]}"
+
+
+def shipped_baseline(engines, refs):
+    """(provenance, version, term) for a review against the skill's shipped baseline: the standards line written by
+    playbook_parse.py with the skill's own version, the baseline's version and its term position, so the golden plan
+    follows whichever standard the skill ships."""
+    rc, so, se = sh(engines, "playbook_parse.py", os.path.join(refs, "baseline-mutual.md"), "--topics",
+                    os.path.join(refs, "topics.json"), "--side", "mutual")
+    if rc != 0:
+        raise SystemExit(f"playbook_parse.py on the shipped baseline failed: {se.strip()[-400:]}")
+    parsed = json.loads(so)
+    with open(os.path.join(os.path.dirname(refs), "SKILL.md"), encoding="utf-8") as f:
+        m = re.search(r'^\s*version:\s*"?([^"\s]+)"?\s*$', f.read(), re.M)
+    skill = f"spaarke-nda-review v{m.group(1)}" if m else "spaarke-nda-review"
+    term = next((t.get("preferred") for t in parsed["topics"] if t["id"] == "nda.term"), None)
+    return (f"Standards: {parsed['standards_line']} · Skill: {skill}", parsed["meta"].get("version"),
+            term_position(term))
+
+
 def main(argv):
     if len(argv) != 3:
         print(__doc__)
@@ -39,7 +78,11 @@ def main(argv):
     engines, out = argv[1], argv[2]
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(HERE, "expected", "nda-01-golden-plan.json"), encoding="utf-8") as f:
-        golden = json.load(f)
+        raw = f.read()
+    refs = os.path.join(os.path.dirname(os.path.abspath(engines)), "references")
+    provenance, version, term = shipped_baseline(engines, refs)
+    golden = json.loads(raw.replace(TERM_TOKEN, term))
+    golden["provenance"], golden["review_basis"]["version"] = provenance, version
     failures, report = [], []
     for name, extra in CASES:
         stem = name[:-5]
@@ -55,7 +98,6 @@ def main(argv):
         internal = os.path.join(out, f"{stem} - Redline with Comments (internal).docx")
         external = os.path.join(out, f"{stem} - Redline.docx")
         clean = os.path.join(out, f"{stem} - Clean Revised.docx")
-        refs = os.path.join(os.path.dirname(os.path.abspath(engines)), "references")
         steps = [
             ("segment", "segment_clauses.py", [src]),
             ("wording", "playbook_parse.py", [os.path.join(refs, "baseline-mutual.md"), "--topics",

@@ -48,7 +48,8 @@ next, and do not carry its text forward.
 2. `.pdf`: read the text yourself. Quotes from a PDF cannot be checked by script; they will show as
    "unchecked".
 3. Classify **every** topic in `references/review-checklist.md` against the playbook position
-   (silent topics: the baseline in `references/baseline-mutual.md`, basis "playbook silent"). A topic
+   (silent topics: the baseline for the side, `references/baseline-mutual.md`, `references/baseline-receiving.md`
+   or `references/baseline-disclosing.md`, basis "playbook silent"). A topic
    with a house position is rated against the attorney's position instead, fallback included: short
    of it is `deviation`, basis `House position: <their words>` (protocol, "House positions").
 4. Write `work/<document stem>.review.json` in the shape of `references/review-result.schema.json`:

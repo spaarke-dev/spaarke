@@ -22,9 +22,10 @@ core/
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
   skills/spaarke-accelerator-setup/
 practices/nda/
-  accelerator.yaml    what the build assembles
+  accelerator.yaml    what the build assembles; its top-level `standard:` declares the one mutual NDA standard
   topics.yaml         topic catalogue: the join key
-  positions/          the one Spaarke NDA standard (Spaarke NDA – Mutual v1.2): the library playbook and the skills' baseline
+  positions/          the NDA playbooks: the declared mutual standard (library playbook and the skills' baseline-mutual.md)
+                      and the one-sided Receiving and Disclosing baselines (baseline-receiving.md, baseline-disclosing.md)
   samples/            sample customer playbook
   skills/spaarke-nda-review/
   agent/              Agent Builder instructions (the recipe's text)

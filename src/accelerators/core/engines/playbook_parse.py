@@ -12,7 +12,7 @@ their topic. A line whose id belongs to another practice (another prefix) is not
 line with no topic id, or an unknown id of this practice, is reported under "unmapped_house_positions" for the skill
 to place by judgment. Problems in the profile never fail the parse: the playbook is still valid.
 
-Format (see references/playbook-format.md):
+Format (the Spaarke playbook format; playbook-format.md describes it in the skills that ship it):
   # Playbook: NDA - Mutual
   Version: 1.0 | Owner: <name> | Effective: 2026-11-01 | Jurisdiction default: Delaware | Side: mutual | Status: <text>
 
@@ -49,8 +49,9 @@ topic that has a house position is not held to the playbook's model language: it
 Surgical find/replace edits are not checked.
 
 Baseline (--baseline, or automatically for a shipped references/baseline-*.md): the standards_line is the Spaarke
-baseline line, "Spaarke baseline positions (not tailored) v<version>" (+ ", applied to a <side> review" when --side
-differs from the baseline's side), and the output carries "baseline": true.
+baseline line, "Spaarke baseline positions (not tailored) v<version>" for a mutual baseline and "Spaarke baseline
+positions, <side> (not tailored) v<version>" for a one-sided one (for example receiving or disclosing), + ", applied to
+a <side> review" when --side differs from the baseline's side, and the output carries "baseline": true.
 Exit codes: 0 ok, 2 bad input, 3 playbook violates the format, 4 --check-plan found violations.
 """
 import argparse
@@ -118,8 +119,12 @@ def is_shipped_baseline(path):
 
 
 def baseline_standards_line(version, baseline_side=None, review_side=None):
-    """The provenance 'Standards:' text for the Spaarke baseline (standards-protocol.md), never 'customer playbook'."""
-    line = f"Spaarke baseline positions (not tailored) v{(version or '').strip()}"
+    """The provenance 'Standards:' text for the Spaarke baseline (standards-protocol.md), never 'customer playbook'.
+    A one-sided baseline names its side ('Spaarke baseline positions, receiving (not tailored) v1.0'); the mutual one
+    does not."""
+    side = (baseline_side or "").strip().lower()
+    label = "Spaarke baseline positions" + (f", {side}" if side and side != "mutual" else "")
+    line = f"{label} (not tailored) v{(version or '').strip()}"
     if review_side and baseline_side and review_side.lower() != baseline_side.lower():
         line += f", applied to a {review_side.lower()} review"
     return line

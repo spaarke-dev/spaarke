@@ -1,13 +1,21 @@
 """package_docs.py - the user-facing Word documents and text of the individual-base package (build-time).
 
 Builds: Spaarke Review Method.docx (from the Markdown method, plus a decoy variant for tests), Read me first,
-the two Agent Builder recipes, and the custom-instruction text. python-docx only; no network, no model calls.
+the two Agent Builder recipes, and the custom-instruction text. python-docx (and the build's own modules, for the
+declared NDA standard's name); no network, no model calls.
 """
 import re
 from datetime import datetime, timezone
 
 import docx
 from docx.shared import Inches, Pt, RGBColor
+
+import build_accelerator
+
+# The NDA standard the package ships, named from the file practices/nda/accelerator.yaml declares (its title and
+# version), so a new standard renames the recipe's knowledge file and the Word steps with no edit here.
+NDA_STANDARD = build_accelerator.standard_name("nda")
+STANDARD_TOKEN = "{{standard}}"  # in an agent recipe's instructions: the build writes the standard's name there
 
 REVIEW_METHOD_CODE = "SRM-1110-A"
 DECOY_CODE = "SRM-DECOY-1"
@@ -30,7 +38,7 @@ AGENTS = {
         "description": "Reviews a mutual NDA against the Spaarke NDA playbook (24 topics) and rates each topic "
                        "green, yellow or red.",
         "instructions": "practices/nda/agent/nda-review.instructions.md",
-        "knowledge": "Spaarke NDA – Mutual v1.2 (agent knowledge).docx",
+        "knowledge": f"{NDA_STANDARD} (agent knowledge).docx",
         "folder": "NDA",
         "skill": "spaarke-nda-review",
         "prompts": ["Review this NDA against the playbook in your knowledge.",
@@ -235,8 +243,9 @@ WORD_STEPS = [
       "Word does not open files named in your custom instruction, does not use Cowork skills, and does not search "
       "a folder by itself. Attach the file each time."]),
     ("Word 1: review a contract", None,
-     ["Open the contract. Attach Cowork/Playbooks/NDA/Spaarke NDA – Mutual v1.2.docx and ask \"Review this NDA "
-      "against the attached playbook\". Then choose Apply edits with comments.",
+     [f"Open the contract. Attach Cowork/Playbooks/NDA/{NDA_STANDARD}.docx and ask \"Review this NDA "
+      "against the attached playbook\". Then choose Apply edits with comments. For a one-way NDA, attach the "
+      "Receiving or Disclosing playbook in the same folder instead, for the side you represent.",
       "Or choose Review contract with a playbook and pick a saved playbook. Pick the newest version: a saved "
       "playbook is a copy made when you first attached the file, and it does not change when the file is updated.",
       "Attach one file only. A contract review takes exactly one playbook and nothing else.",
@@ -287,7 +296,8 @@ def render_readme(out_path, version, created=None):
         "spaarke-legal-hold-review and spaarke-accelerator-setup.",
         "Cowork/Playbooks/NDA and Cowork/Playbooks/Legal Hold Notice: for each type, the playbook as a four-column "
         "Word file (to attach in Word; the legal hold one starts with the review method), a readable copy marked "
-        "(agent knowledge), and the Markdown master in Playbook master (Cowork reads it).",
+        "(agent knowledge), and the Markdown master in Playbook master (Cowork reads it). NDA has three playbooks: "
+        "Mutual, and Receiving and Disclosing for one-way NDAs.",
         "Cowork/Playbooks/Review method: Spaarke Review Method.docx, the method for reviews that are not contracts.",
         "Cowork/Playbooks/Start here: this file, the custom instruction text, and two recipes for optional Agent "
         "Builder agents.",

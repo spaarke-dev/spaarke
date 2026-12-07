@@ -3,7 +3,6 @@
   "initials": "SR",
   "date": "2026-10-31T12:00:00Z",
   "strip_drawings_in_clean": false,
-  "provenance": "Standards: Spaarke baseline positions (not tailored) v0.1.0 · Skill: spaarke-nda-review v0.1.1-mvp",
   "agreement": {
     "title": "Mutual Nondisclosure Agreement",
     "parties": ["Bluefin Robotics, Inc.", "Harbor Analytics LLC"],
@@ -11,7 +10,6 @@
   },
   "review_basis": {
     "playbook": null,
-    "version": "0.1.0",
     "source": "spaarke-baseline",
     "side": "mutual",
     "posture": "balanced"
@@ -110,10 +108,10 @@
 
     {
       "para": "4. Representatives.",
-      "after": "(“Representatives”).",
-      "insert": " Representatives must be bound by obligations of confidentiality at least as protective as this Agreement, and each party is responsible for any breach of this Agreement by its Representatives.",
+      "find": "*",
+      "replace": "The Recipient may disclose the Disclosing Party’s Confidential Information to its employees, agents, advisors, contractors and other representatives (“Representatives”) who have a reasonable need to know it for the Purpose, provided that those Representatives are bound by confidentiality obligations no less protective of the Disclosing Party than those in this Agreement. A provider of a third-party software tool or service is a Representative only if it is bound in that way. The Recipient remains responsible for its Representatives’ compliance with this Agreement. Each party is responsible for any breach of this Agreement by its Representatives.",
       "topic": "nda.representatives",
-      "comment": "Added the binding-obligation requirement and responsibility for Representatives' breaches.",
+      "comment": "Replaced with the standard Representatives clause: need to know, bound by obligations no less protective, and responsibility for Representatives' breaches.",
       "summary": {
         "n": 5,
         "section": "§4 Representatives",
@@ -191,15 +189,15 @@
     {
       "para": "9. Term.",
       "find": "terminate upon expiration of this Agreement",
-      "replace": "survive for three (3) years after the date of each disclosure, and with respect to trade secrets for as long as the information remains a trade secret under applicable law",
+      "replace": "survive for {{term}}, and with respect to trade secrets for as long as the information remains a trade secret under applicable law",
       "topic": "nda.term",
-      "comment": "Obligations survived only for the one-year agreement term. Now three years from disclosure, and indefinitely for trade secrets.",
+      "comment": "Obligations survived only for the one-year agreement term. Now {{term}}, the standard's term position, and indefinitely for trade secrets.",
       "summary": {
         "n": 10,
         "section": "§9 Term",
         "bookmark": "NDA_Sec9",
         "issue": "Obligations end with the agreement",
-        "revision": "3 years from disclosure; trade secrets protected",
+        "revision": "{{term}}; trade secrets protected",
         "priority": "High"
       }
     },
