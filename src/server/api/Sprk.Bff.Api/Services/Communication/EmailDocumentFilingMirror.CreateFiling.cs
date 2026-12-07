@@ -81,7 +81,7 @@ public sealed partial class EmailDocumentFilingMirror
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
         /// <param name="shares">uac-r2's per-child sharee mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
         /// run for a document created filed (round 5b, item 6); <see langword="null"/> where the host composes none (the */2
-        /// reconcile then mirrors it).</param>
+        /// reconcile then mirrors it, and each such create logs one Warning with the ids: round 5c, item 6b).</param>
         internal CreateFiling(
             IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger,
             SecureChildShareSynchronizer? shares = null)
@@ -315,7 +315,13 @@ public sealed partial class EmailDocumentFilingMirror
         private async Task MirrorSecureShareesAsync(Guid documentId, Guid communicationId)
         {
             if (_shares is null)
+            {
+                // Round 5c item 6b: never silent. A host that composes no synchronizer leaves the document to the reconcile.
+                _logger.LogWarning(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created filed, but no "
+                    + "secure sharee mirror is composed here; the two-minute reconcile completes it.", documentId, communicationId);
                 return;
+            }
 
             try
             {

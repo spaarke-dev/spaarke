@@ -200,6 +200,26 @@ public sealed class EmailDocumentFilingCreatePathTests
         world.MarkerWrites.Should().BeEmpty("it is filed: nothing for the retry");
     }
 
+    [Fact]
+    public async Task AHelperComposedWithNoShareeMirror_LogsOneWarningWithIdsOnly_NeverSilent_AndTheCreateStands()
+    {
+        // Round 5c item 6b: a host that composes no synchronizer (the registration tests pin that both production paths do).
+        var world = World(matter: SecureMatter);
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        var filing = new EmailDocumentFilingMirror.CreateFiling(world.Resolver, world.Restamper, world.AppOnly.Object, log);
+
+        var result = await filing.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, "the create stands");
+        creates.Should().ContainSingle();
+        var warning = log.Entries.Where(e => e.Level == LogLevel.Warning).Should().ContainSingle().Subject;
+        warning.Message.Should().Contain(NewAttachment.ToString()).And.Contain(CommunicationId.ToString())
+            .And.NotContain("exhibit.pdf", "ids only");
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
     [Theory]
     [InlineData(AssociationStatusCodes.Suggested)]
     [InlineData(AssociationStatusCodes.PendingReview)]
