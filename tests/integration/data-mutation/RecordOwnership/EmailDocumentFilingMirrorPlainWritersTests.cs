@@ -423,12 +423,12 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
-    // Writer 4: the inquiry disposition's confirm (no person) — uac-r2 conditions b and e
+    // Writer 4: the inquiry disposition's confirm (as the caller, fix round 2 K5) — uac-r2 conditions b and d
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
     /// <summary>The caller's Dataverse the disposition reads and writes: the reply (Suggested, inbound, filed to the inquiry), the
-    /// inquiry, and every PATCH landed on the world's rows.</summary>
-    private sealed class DispositionUser(EmailFilingMirrorWorld world) : IDataverseUserClient
+    /// inquiry, and every PATCH landed on the world's rows. <c>WhoAmI</c> names <paramref name="caller"/> (null: it fails).</summary>
+    private sealed class DispositionUser(EmailFilingMirrorWorld world, Guid? caller) : IDataverseUserClient
     {
         public List<string> Patches { get; } = [];
 
@@ -437,6 +437,13 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
         public Task<DataverseUserResponse> GetAsync(string p, CancellationToken ct)
         {
             var path = Uri.UnescapeDataString(p);
+            if (path.StartsWith("WhoAmI", StringComparison.Ordinal))
+            {
+                return Task.FromResult(caller is { } id
+                    ? DataverseUserResponse.Ok(200, J($"{{\"UserId\":\"{id:D}\",\"BusinessUnitId\":\"{OwnershipDirectory.ChildBu:D}\"}}"))
+                    : DataverseUserResponse.Fail(401, "caller_unresolved", "No user context."));
+            }
+
             if (path.StartsWith("sprk_communications(", StringComparison.Ordinal))
             {
                 return Task.FromResult(DataverseUserResponse.Ok(200, J(
@@ -470,10 +477,37 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
         public Task<DataverseUserResponse> DeleteAsync(string p, CancellationToken ct) => throw new InvalidOperationException();
     }
 
-    private Task<InquiryResolutionResult> RecordDispositionAsync() =>
+    /// <summary>The systemuser ids the mirror asked rights for (the person it was given).</summary>
+    private readonly List<Guid> _rightsAskedFor = [];
+
+    /// <summary>The share service the disposition builds its person from: <paramref name="onTheMatter"/> on C's records, Write on
+    /// every document; each question records the person it names.</summary>
+    private Sprk.Bff.Api.Services.Access.IDataverseRecordShareService Shares(AccessRights onTheMatter)
+    {
+        var shares = new Mock<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>();
+        shares
+            .Setup(s => s.GetPrincipalRightsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid person, string set, Guid id, CancellationToken _) =>
+            {
+                _rightsAskedFor.Add(person);
+                if (set == "sprk_documents")
+                {
+                    _world.DocumentRightsAsked.Add(id);
+                    return Task.FromResult(AccessRights.Read | AccessRights.Write);
+                }
+
+                _world.RightsAsked.Add((set, id));
+                return Task.FromResult(onTheMatter);
+            });
+        return shares.Object;
+    }
+
+    private Task<InquiryResolutionResult> RecordDispositionAsync(
+        AccessRights onTheMatter = AccessRights.Read | AccessRights.AppendTo, bool callerKnown = true) =>
         new InquiryDispositionService(
-                new DispositionUser(_world), TimeProvider.System, NullLogger<InquiryDispositionService>.Instance,
-                Sprk.Bff.Api.Tests.Domain.Signals.FilingSignalDoubles.Trigger(true).Object, _world.NewMirror())
+                new DispositionUser(_world, callerKnown ? OwnershipDirectory.CallerUserId : null), TimeProvider.System,
+                NullLogger<InquiryDispositionService>.Instance,
+                Sprk.Bff.Api.Tests.Domain.Signals.FilingSignalDoubles.Trigger(true).Object, _world.NewMirror(), Shares(onTheMatter))
             .RecordDispositionAsync(Inquiry, CommunicationId, (int)InquiryDisposition.NoAction, CancellationToken.None);
 
     [Fact]
@@ -512,19 +546,59 @@ public sealed class EmailDocumentFilingMirrorPlainWritersTests
     }
 
     [Fact]
-    public async Task TheDispositionsConfirm_WithNoPerson_ConfirmsTheReply_AndMovesNoDocumentFiledToNothing()
+    public async Task TheDispositionsConfirm_RunsTheMirrorAsTheCaller_AndFilesTheDocumentsFiledToNothing()
     {
-        // Condition e through the disposition itself: the confirm is written, the documents filed to nothing are not moved.
+        // Fix round 2, K5 (uac-r2 ruling): the confirm is the caller's own write, so the mirror runs with that person. Condition d:
+        // the person holds Read/AppendTo on C's matter and Write on each document, so the documents filed to nothing follow C's
+        // confirmed filing. Before the fix the mirror ran with no person: they were left (condition e).
         SuggestedOnTheOldMatter();
+        OwnDocumentFiledElsewhere();
+        var own = _world.Directory.Version("sprk_document", OwnDocument);
 
         var result = await RecordDispositionAsync();
 
         result.Outcome.Should().Be(InquiryResolutionOutcome.Resolved);
         _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
             .Should().Be(AssociationStatusCodes.Resolved);
-        Held(_world.Row(Attachment), "sprk_matter").Should().BeNull();
+        ShouldHoldTheCommunicationsFiling(Eml);
+        ShouldHoldTheCommunicationsFiling(Attachment);
+        _rightsAskedFor.Should().NotBeEmpty().And.OnlyContain(id => id == OwnershipDirectory.CallerUserId,
+            "the mirror asks the rights of the person the confirm runs as");
+        _world.DocumentRightsAsked.Should().Contain([Eml, Attachment]);
+        _world.RightsAsked.Should().Contain(("sprk_matters", OldMatter));
+        OwnDocumentIsUntouched(own);
+    }
+
+    [Fact]
+    public async Task TheDispositionsConfirm_ForACallerWithoutAppendToOnTheRecord_IsNotWritten_AndTheDispositionStands()
+    {
+        // The person's check refuses (M5: no AppendTo on C's matter): nothing is written to C, the reply stays Suggested, no
+        // document moves; the disposition itself is already recorded and stands.
+        SuggestedOnTheOldMatter();
+
+        var result = await RecordDispositionAsync(onTheMatter: AccessRights.Read);
+
+        result.Outcome.Should().Be(InquiryResolutionOutcome.Resolved);
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
+            .Should().Be(AssociationStatusCodes.Suggested);
         _world.DocumentWrites.Should().BeEmpty();
         _world.MarkerWrites.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheDispositionsConfirm_ForACallerWhoCannotBeIdentified_IsNotWritten_NeverWithNoPerson()
+    {
+        // WhoAmI as the caller fails: the confirm is not made for an unnamed caller (never with no person, K5), and the
+        // disposition stands.
+        SuggestedOnTheOldMatter();
+
+        var result = await RecordDispositionAsync(callerKnown: false);
+
+        result.Outcome.Should().Be(InquiryResolutionOutcome.Resolved);
+        _world.CommunicationRow.GetAttributeValue<OptionSetValue>("sprk_associationstatus").Value
+            .Should().Be(AssociationStatusCodes.Suggested);
+        _world.DocumentWrites.Should().BeEmpty();
+        _rightsAskedFor.Should().BeEmpty();
     }
 
     [Fact]

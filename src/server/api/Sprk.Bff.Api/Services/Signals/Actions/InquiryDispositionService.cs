@@ -154,7 +154,8 @@ public sealed class InquiryDispositionService(
     TimeProvider clock,
     ILogger<InquiryDispositionService> logger,
     SignalEvaluationTrigger signals,
-    EmailDocumentFilingMirror? mirror = null)
+    EmailDocumentFilingMirror? mirror = null,
+    Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? shares = null)
 {
     internal const string ServiceRequest = "sprk_servicerequest";
     /// <summary>sprk_communication.sprk_direction: Incoming.</summary>
@@ -581,10 +582,16 @@ public sealed class InquiryDispositionService(
             return;
         }
 
-        // spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A; uac-r2 conditions b, e): the confirm runs the email-document
-        // mirror around it, with no person (this service holds no rights seam for the caller). C is read for the write by the mirror
-        // just before it. An empty set is never vouched with no person, so documents filed to nothing stay where they are and are
-        // counted; an unfinished alignment is logged and never fails the disposition (the confirm stands; C carries the marker).
+        // spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A; uac-r2 condition b): the confirm runs the email-document
+        // mirror around it. Fix round 2 (K5, uac-r2 ruling): the confirm is the caller's own write (OBO), so the mirror runs with that
+        // person (SecureRemovalCaller.ForImpersonatedUser, as DataverseUpdateHandler, UpdateRecordActionCore and the field-mapping
+        // push do since part 3e): each document that follows needs the person's Write, and C's records their Read/AppendTo (M5).
+        // Every call of this service is a caller's (the disposition route), so there is no person-less case: a caller who cannot be
+        // named (WhoAmI fails) is not confirmed for, rather than confirmed with no person. C is read for the write by the mirror just
+        // before it. An unfinished alignment is logged and never fails the disposition (the confirm stands; C carries the marker).
+        if (await CallerSystemUserIdAsync(replyCommunicationId, ct).ConfigureAwait(false) is not { } person)
+            return;
+
         var mirrored = await mirror.AroundPlainWriteAsync(
             new RecordReparent
             {
@@ -595,15 +602,52 @@ public sealed class InquiryDispositionService(
                 // Task 158 part 3d: the pair this write leaves (status only: none), read from its payload.
                 RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", confirm),
                 WhenUnfiled = UnfiledOwnership.KeepCreator,
+                SecureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, shares),
             },
             current: null,
             ConfirmAsync,
             ct).ConfigureAwait(false);
+        if (mirrored.IsRefused)
+        {
+            // Nothing was written: the reply stays Suggested for the review panel; the disposition is already recorded and stands.
+            logger.LogWarning(
+                "Reply association not confirmed: its email documents could not be filed with it ({RefusalCode}) | CommunicationId: {Id}",
+                mirrored.RefusalCode, replyCommunicationId);
+            return;
+        }
+
         if (mirrored.DocumentFilingUnfinished)
         {
             logger.LogWarning(
                 "Reply association confirmed, but its email documents are not all filed with it ({ReasonCode}) | CommunicationId: {Id}",
                 EmailDocumentFilingMirror.UnfinishedReasonCode, replyCommunicationId);
+        }
+    }
+
+    /// <summary>
+    /// Task 158 fix round 2 (K5): the caller's <c>systemuserid</c>, from <c>WhoAmI</c> issued AS THE CALLER through the same client
+    /// the confirm writes with (memoised per request), so the person the mirror checks is the one the write runs as. Null, with a
+    /// Warning, when it cannot be read.
+    /// </summary>
+    private async Task<Guid?> CallerSystemUserIdAsync(Guid replyCommunicationId, CancellationToken ct)
+    {
+        try
+        {
+            var who = await user.GetAsync("WhoAmI", ct).ConfigureAwait(false);
+            if (who.IsSuccess && ReadGuid(who.Body, "UserId") is { } id && id != Guid.Empty)
+                return id;
+
+            logger.LogWarning(
+                "Reply association not confirmed: the caller could not be identified ({Status}) | CommunicationId: {Id}",
+                who.StatusCode, replyCommunicationId);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Reply association not confirmed: the caller could not be identified ({ExceptionType}) | CommunicationId: {Id}",
+                ex.GetType().Name, replyCommunicationId);
+            return null;
         }
     }
 
