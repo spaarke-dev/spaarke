@@ -19,7 +19,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
   - `sprk_ipinventor`, `sprk_ipinventorlink`, `sprk_ipownership`, `sprk_iprenewal`;
   - `sprk_ipfilingtype_ref` and the stage reference data;
   - extensions to `sprk_CountryRegion_Ref` (office codes, kind, treaty flags, filing limits).
-- **Reference content**, shipped as draft until counsel review:
+- **Reference content** (no counsel review gate, owner 2026-12-07):
   - the 47 filing types (design §5.5.4);
   - the link types (design §6.3, plus "filed together");
   - stages and closed reasons (§5.5.5);
@@ -59,7 +59,6 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
 - **Licences, domain names, plant varieties, copyright.**
 - **Inventor sync from client HR systems**: an import mapping later, not a new mechanism.
 - **Filing types for offices beyond the generic entries**: added office by office with the rules engine's content.
-- **Legal verification of seed content**: counsel review gates the customer release, not the build.
 
 ### Affected Areas
 
@@ -113,7 +112,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
    - the hidden route, filing kind and subtype codes;
    - the parent rule (none / optional / required, with the allowed parent filing types);
    - required link types, required facts, expected child rows, form sections and the number suffix;
-   - a content version and a verification status (draft / counsel-verified).
+   - a content version and a source note.
 
    Acceptance:
    - every worked-example row maps to exactly one filing type;
@@ -177,7 +176,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
     - `sprk_ipright` carries `sprk_regardingipfamily` and is an intermediate target;
     - children of a right (events, documents, communications, renewals, inventor links, ownership, links, classes, design items) get the family stamp in one hop;
     - families and rights support `sprk_issecure`, `sprk_accesspermission`, `sprk_securitybu`, assigned and external access, and per-child revocation;
-    - ethical walls (`sprk_noaccessentry`) are set on the family once unified-access-control-r2 confirms the family as a root (see Unresolved Questions).
+    - ethical walls (`sprk_noaccessentry`) are set on the family, which joins the ethical-wall roots (owner, 2026-12-07).
 
     Acceptance: a user without access to a family cannot read its rights or their children; an external grant on one right exposes only that right and its children; the pin test passes.
 17. **FR-17**: Regarding wiring (ADR-024):
@@ -273,7 +272,7 @@ R1 covers design phases **0 to 3** (owner, 2026-12-07):
 - **NFR-05**: **Integrity**: every invariant has one server-side owner (design §11 ownership rule); identity, numbers and filing-type validity are enforced by alternate keys and BFF validation, never only by forms.
 - **NFR-06**: **BFF hygiene**: no new NuGet package expected; the publish-size delta is measured per BFF-touching task against a fresh master build (CLAUDE.md §10; ≥ +5 MB needs justification).
 - **NFR-07**: **Accessibility and UI**: Fluent v9 semantic tokens, keyboard-operable wizards, canonical modal shell; screens work from 1280×720 to 2560×1440.
-- **NFR-08**: **Reference content**: every seeded filing type, link type and office flag carries a verification status. Content marked `[Counsel]` stays "draft" until counsel review, which gates a customer release (not dev or demo).
+- **NFR-08**: **Reference content**: every seeded filing type, link type and office flag carries a **source note** (research note, Helios seed, office publication) and a content version. Per the owner (2026-12-07), content ships **without a counsel review gate**; errors are corrected as reference-data releases, never by schema change.
 
 ## Technical Constraints
 
@@ -394,8 +393,8 @@ Notes:
 
 - Phase 0 spike passes (FR-01) before the schema tasks are finalised.
 - Field Mapping Framework owners agree the **purpose key** (shared with rules engine D-DK-23).
-- unified-access-control-r2 confirms the family as a core record and an ethical-wall root.
-- Rules engine session accepts the fact contract changes of design §11.1 (v0.3 + v0.4).
+- unified-access-control-r2 wires the family as a core record and an ethical-wall root (owner: yes).
+- Rules engine session takes in the fact contract changes of design §11.1 (v0.3 + v0.4); IP R1 uses a stub until then.
 
 ### External Dependencies
 
@@ -404,7 +403,6 @@ Notes:
 - `unified-access-control-r2`: core-record and ethical-wall wiring.
 - Email / communication owners: the office-number match rung.
 - `spaarke-ontology-platform-r1`: terminology for right, family, renewal (component model §3).
-- Counsel: verification of filing types, link types and office flags before customer release.
 
 ## Owner Clarifications
 
@@ -429,6 +427,12 @@ Notes:
 | UI surfaces | Which UI in R1? | **MDA areas in Matter Management + Console IP section + family wizard code page** | FR-24–FR-26 |
 | Engine timing | If the rules engine is not live? | **Seam + stub**: records work without the engine; tasks and renewals appear when it is live | FR-23 |
 | Matter per application | Auto-create matters in R1? | **Link only**; auto-create in r2 | FR-28 |
+| Ethical walls | Can the family join the ethical-wall roots? | **Yes** | FR-16 ethical-wall part is in scope; wiring coordinated with unified-access-control-r2 |
+| Field Mapping purpose key | Shape and ownership of the purpose key | **Follow the recommendation**: a purpose key on `sprk_FieldMappingProfile`, selected by the creating flow (wizard or rule), shared with rules engine D-DK-23 | FR-19, FR-20 |
+| Fact contract | Until the rules engine accepts the contract? | **Stub until the rules engine is available** | FR-23 builds against the stub; the contract is finalised with the engine |
+| Per-type isolation | Do customers need table-privilege isolation by type? | **No** | D-IP-01 reversal condition 1 does not apply; one table stands |
+| Counsel review | Counsel review of seed content before customer release? | **Proceed without counsel review** | NFR-08 relaxed: seed content ships without a counsel gate; it stays correctable reference data with a source note per row |
+| Office status mapping | Where does per-office status mapping come from? | **Run a Fable-level research for recommendations; owner reviews** | Unresolved Questions; FR-14 |
 
 ## Assumptions
 
@@ -436,17 +440,12 @@ Notes:
 - **Top-10 offices**: assuming the rules engine's working list (design D-DK-07: US first, then the top 10 including DE and FR) is the seed list. Affects FR-03.
 - **Roles**: assuming two new security roles, IP User and IP Administrator, plus column security on inventor personal data. Affects FR-27, NFR-04.
 - **Performance targets**: assuming NFR-01/02 numbers aligned to rules engine D-DK-21 (single action ≤ 1 s, family ≤ 5 s). Affects the wizard and allocator design.
-- **Seed content status**: assuming draft seed content ships to dev and demo environments, while customer release waits for counsel verification (NFR-08). Affects FR-04–FR-06.
 - **Email typed lookups**: assuming email regarding follows whatever `sprk_communication` / email wiring exists today (ADR-045); where email has no typed lookups, communication's are used. Affects FR-17.
 
 ## Unresolved Questions
 
-- [ ] Can `sprk_ipfamily` join the ethical-wall roots (today project, matter, work assignment)? Owner: unified-access-control-r2. - Blocks: the ethical-wall part of FR-16.
-- [ ] Field Mapping purpose key: shape and ownership, agreed with the framework owners and the rules engine (D-DK-23). - Blocks: FR-20, and FR-19's field copy.
-- [ ] Fact contract v1 accepted by the rules engine session (design §11.1). - Blocks: final FR-23 contract (the stub can start).
-- [ ] Do design partners need per-type table isolation (D-IP-01 reversal condition 1)? Asked in Phase 0. - Blocks: nothing in the build unless the answer is yes.
-- [ ] Counsel review of filing types, link catalogue and office filing limits. - Blocks: customer release only.
-- [ ] Per-office stage mapping tables (office status → stage) for the first offices: content source. - Blocks: FR-14 office-status mapping beyond manual entry.
+The six questions of the first spec draft were answered by the owner on 2026-12-07 (see Owner Clarifications). One follow-up remains:
+- [ ] Office status mapping: a recommendation from the Fable research (`notes/research-office-status-mapping-2026-12.md`, in progress) for the owner to review. - Blocks: the office-status → stage mapping content of FR-14 (manual stage entry works without it).
 
 ---
 

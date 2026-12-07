@@ -32,4 +32,4 @@ Design phase complete: `design.md` v0.4. **The owner decided every §14 item (D-
 
 ## Next action
 
-`spec.md` written 2026-12-07 (R1 = phases 0–3; 28 FRs; 6 unresolved questions). Next: owner reviews spec.md; then `/project-pipeline spaarke-ip-module-r1`. Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
+`spec.md` written and its six questions answered by the owner 2026-12-07 (R1 = phases 0–3; 28 FRs; no counsel gate; stub engine). Office-status mapping research (Fable) running → `notes/research-office-status-mapping-2026-12.md`, for owner review. Next: `/project-pipeline spaarke-ip-module-r1` (owner asked). Rules engine session: update its §5.3 / §8.6 for this design's §11.1 (hand-over note in the shared side-session notes folder).
