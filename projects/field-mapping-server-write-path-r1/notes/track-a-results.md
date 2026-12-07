@@ -62,3 +62,7 @@ Test rows created by Track A so far (all on dev, all "TEST fm-trackA" names): ev
 - **Auditing:** organization `isauditenabled` = true. The 052d audit read itself runs only inside a pass run, windowed from go-live. The first run after go-live has nothing to repair (no row is newer than go-live yet), so it exercises the audit read without writing; its report fields (`reportFailures`, audit faults) are read before the 5 rows are created.
 - **8b — pass (uac-r2, report-only `Invoke-SecureChildBackfill.ps1 -Verify`).** 1 run, passComplete. 9 secure records and 36 children examined: 36 already correct, 0 would change, 0 refused, 0 failed; needsF3 0; no `owner_left_to_secure_pass` row.
 - **Go-live:** uac-r2 sets `RecordRepair__Pass__GoLive` only on the owner's go in its own session, after candidate 65 passes its gate (two restarts). Pending.
+
+### Test rows removed (owner: "Yes, delete them", 2026-12-07)
+
+05:23:40–05:24:09Z. Each name was checked before delete. Analyses `8035ed8a-…` and `4c9323cb-…`, event `98f6de66-…` and To Dos `ef50bcdc-…`, `be10efd7-…`, `4028d9e4-…`: Dataverse Web API delete (owner token). Document `430c62cc-…`: `DELETE /api/documents/{id}` through the BFF (200), which removes the SPE file and the row. Read-back: no "TEST fm-trackA" event, To Do, analysis or that document remains. The 5 rows 053 will create after go-live are separate and will be removed the same way.
