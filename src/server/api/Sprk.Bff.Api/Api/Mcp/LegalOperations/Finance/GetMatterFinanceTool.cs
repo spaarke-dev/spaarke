@@ -68,10 +68,11 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, the month-over-month "
-        + "spend velocity, and the active spend signals (budget exceeded, budget warning, velocity spike) with their severity. Needs the "
-        + "matter's id. Available to internal Spaarke users who can read the matter. A matter has no finance position until Spaarke records "
-        + "its first approved invoice; until then the answer is not found, even when the matter has a budget. "
+        "Use for: the finance position of one matter in Spaarke: its current spend, budget and budget variance, the spend velocity "
+        + "(this month so far vs last month), and the active spend signals (budget exceeded, budget warning, velocity spike) with their "
+        + "severity. Needs the matter's id. Available to internal Spaarke users who can read the matter. There is no data until the "
+        + "matter has a budget or an approved invoice; until then the answer is not found. A matter with a budget and no approved invoice "
+        + "has current spend 0. "
         + "Not for: invoices, invoice review or approval, or searching invoices; matters across a portfolio (use spaarke_get_portfolio); "
         + "changing anything. A user who may not read the matter's finance information is refused with a reason.";
 
@@ -97,7 +98,7 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
 
     private static readonly McpToolError NotFound = new(
         NotFoundReasonCode,
-        "No financial data exists for this matter.",
+        "No financial data exists for this matter: there is no data until the matter has a budget or an approved invoice.",
         StatusCodes.Status404NotFound);
 
     private static readonly McpToolError Unavailable = new(
@@ -259,7 +260,7 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
 
         if (s.VelocityPct is { } velocity)
         {
-            lines.Add($"Spend velocity: {velocity.ToString("0.##", inv)}% month over month");
+            lines.Add($"Spend velocity (this month so far vs last month): {velocity.ToString("0.##", inv)}%");
         }
 
         lines.Add($"Active spend signals: {s.ActiveSignals.Count.ToString(inv)}");

@@ -177,23 +177,73 @@ public sealed class Issue3832_FinanceSummaryCountedSpendTests
             .And.Be(FinanceBaseValues.AsStoredPercent(FinanceBaseValues.VelocityPercent(400m, 300m)!.Value));
     }
 
-    // The no-data rule (task 198 notes): a budget alone, or only In Review invoices, is no finance position yet.
+    // Owner decision 2026-12-07 (EB-D-275), velocity: the rounded figure stays, labelled month to date where a model or a person reads it.
     [Fact]
-    public async Task GetSummary_BudgetOnly_ReturnsNoData()
+    public async Task GetSummary_Velocity_TheToolLabelsItMonthToDate()
     {
         var world = new SpendWorld();
+        Dated(world.Approved(Matter, MatterId, 400m), CurrentMonth);
+        Dated(world.Approved(Matter, MatterId, 300m), PriorMonth);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        GetMatterFinanceTool.BuildText(summary!).Should().Contain("Spend velocity (this month so far vs last month): 33.33%")
+            .And.NotContain("month over month");
+        GetMatterFinanceTool.Description.Should().Contain("this month so far vs last month");
+    }
+
+    // Owner decision 2026-12-07 (EB-D-275), budget-only matters: a budget with no counted invoice is a finance position, spend 0 and the
+    // whole budget remaining. Before, it was "no financial data" (null).
+    [Fact]
+    public async Task GetSummary_BudgetOnly_ReturnsZeroSpendAndTheWholeBudget()
+    {
+        var world = new SpendWorld();
+        world.Budget(Matter, MatterId, 3000m);
+        world.Budget(Matter, MatterId, 2000m);
+
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary.Should().NotBeNull("a matter with a budget has a finance position (owner decision 2026-12-07)");
+        summary!.CurrentSpend.Should().Be(0m);
+        summary.Budget.Should().Be(5000m);
+        summary.BudgetVariance.Should().Be(5000m, "nothing is spent yet: the whole budget remains");
+        summary.VelocityPct.Should().BeNull("there is no prior-month spend");
+        summary.ActiveSignals.Should().BeEmpty();
+        summary.RecentInvoices.Should().BeEmpty("the matter has no invoice");
+        var text = GetMatterFinanceTool.BuildText(summary);
+        text.Should().Contain("Current spend: 0.00 of budget 5,000.00").And.Contain("Budget variance: 5,000.00 (under budget)")
+            .And.NotContain("No budget is recorded").And.NotContain("Spend velocity");
+        GetMatterFinanceTool.Description.Should().Contain("no data until the matter has a budget or an approved invoice");
+    }
+
+    // "No counted invoice" includes In Review, held and Approved-without-its-approve-record invoices: with a budget, spend is 0. Recent
+    // invoices follow the summary's one rule (the last 5 of the matter, any status), so these three are listed.
+    [Fact]
+    public async Task GetSummary_BudgetAndOnlyUncountedInvoices_ReturnsZeroSpend()
+    {
+        var world = new SpendWorld();
+        world.Pending(Matter, MatterId, 700m);                                                                       // In Review
+        world.OwnSubmission(world.Invoice(Matter, MatterId, 8000m, InvoiceStatusCodes.InReview), kind: "Blocked"); // held
+        world.Portion(world.Invoice(Matter, MatterId, 5000m));                                                       // Approved, no approve record
         world.Budget(Matter, MatterId, 5000m);
 
-        (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("a budget alone is not a finance position (the tool's description)");
+        var summary = await Summary(world).GetSummaryAsync(MatterId);
+
+        summary.Should().NotBeNull();
+        summary!.CurrentSpend.Should().Be(0m, "none of the three is counted");
+        summary.CurrentSpend.Should().Be((await RollupAsync(world)).TotalSpendToDate);
+        summary.Budget.Should().Be(5000m);
+        summary.BudgetVariance.Should().Be(5000m);
+        summary.VelocityPct.Should().BeNull();
+        summary.RecentInvoices.Should().HaveCount(3, "the recent-invoices list is the matter's last 5 invoices, any status, as for any summary");
     }
 
     [Fact]
-    public async Task GetSummary_InReviewOnly_ReturnsNoData()
+    public async Task GetSummary_InReviewOnlyAndNoBudget_ReturnsNoData()
     {
         var world = new SpendWorld();
         world.Pending(Matter, MatterId, 700m);
-        world.Budget(Matter, MatterId, 5000m);
 
-        (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("In Review spend is pending, not counted");
+        (await Summary(world).GetSummaryAsync(MatterId)).Should().BeNull("In Review spend is pending, not counted, and there is no budget");
     }
 }

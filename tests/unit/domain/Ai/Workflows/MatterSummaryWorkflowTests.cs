@@ -422,6 +422,25 @@ public sealed class MatterSummaryWorkflowTests
         BuildFinance(null).Available.Should().BeFalse();
     }
 
+    // ebilling-r1 task 198 (owner decision 2026-12-07, EB-D-275): a matter with a budget and no counted invoice now has a summary with spend
+    // 0. The narrator gets it as an available section with the zero spend and the budget, and no velocity (null is omitted), so it is
+    // narrated as "nothing spent against the budget", not as missing finance.
+    [Fact]
+    public void BuildFinance_ZeroSpendBudgetOnlySummary_IsAvailableWithZeroSpendAndNoVelocity()
+    {
+        var finance = BuildFinance(new FinanceSummaryDto { CurrentSpend = 0m, Budget = 5000m, BudgetVariance = 5000m, VelocityPct = null });
+
+        var json = ToOperand(new MatterSummaryInput(new MatterFacts(), HealthSection.Unavailable, finance,
+            EventsSection.Unavailable, DocumentsSection.Unavailable)).GetProperty("finance");
+
+        finance.Available.Should().BeTrue();
+        json.GetProperty("available").GetBoolean().Should().BeTrue();
+        json.GetProperty("currentSpend").GetDecimal().Should().Be(0m, "a zero spend is a figure, not an absent one");
+        json.GetProperty("budget").GetDecimal().Should().Be(5000m);
+        json.GetProperty("budgetVariance").GetDecimal().Should().Be(5000m);
+        json.TryGetProperty("velocityPct", out _).Should().BeFalse("no velocity without prior-month spend; the null is omitted");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static List<string> SumChatV1Errors(JsonElement output)
