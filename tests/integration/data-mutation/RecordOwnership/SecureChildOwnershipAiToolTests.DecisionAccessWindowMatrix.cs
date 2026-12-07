@@ -166,31 +166,36 @@ public sealed partial class SecureChildOwnershipAiToolTests
     // ── 3. Faults are never kept ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Must-fire: a non-success route-core answer is never kept. The route core's <c>RetrievePrincipalAccess</c> on an
-    /// organisation-owned row (<c>sprk_recordtype_ref</c>, <c>transactioncurrency</c>) answers 400 (live: the message refuses the table),
-    /// which the route core tolerates and falls back from; with the window, every one of those asks still reaches the wire, exactly as
-    /// many as without the window, and the decision is recorded with the same writes. Fails if <see cref="DecisionAccessWindow.RouteGetAsync"/>
-    /// keeps a response that is not a success (the second ask is served the kept 400 as if it were an answer).
+    /// Create-latency item 3 (2026-12-07): the route core reads an organisation-owned lookup target's ownership type first and goes
+    /// straight to the privilege path, so <c>RetrievePrincipalAccess</c> (which Dataverse refuses for <c>sprk_recordtype_ref</c> and
+    /// <c>transactioncurrency</c> with a 400) is never asked for them, with or without the window, and the decision is recorded with
+    /// the same writes. Before item 3 this test pinned that each of those 400s reached the wire with the window as often as without
+    /// it (a non-success answer is never kept); that rule is now pinned on the window itself, per path and status, by
+    /// <c>DecisionAccessWindowTests.ARefusedRead_IsNeverServedFromTheWindowAsASuccess</c> (400 and 403 on the record-access path) and
+    /// <c>AStatusOutsideTwoXx_IsNeverKept_EvenWhenFlaggedASuccess</c>, and for a shared read by <c>SingleFlightCallerReadTests</c>.
     /// </summary>
     [Fact]
-    public async Task Iss010C_MustFire_ARouteCoreFault_IsNeverKept_EveryOrganisationOwnedAskReachesTheWire()
+    public async Task Iss010C_OrganisationOwnedTargets_AskNoRecordAccess_WithOrWithoutTheWindow_AndTheWritesAreUnchanged()
     {
         static int OrgOwnedAsks(DecisionCommitCallProfile profile) =>
             profile.Calls.Count(c => c.Seam == RouteSeam && c.Target.Contains("RetrievePrincipalAccess", StringComparison.Ordinal)
                 && (c.Key.Contains("sprk_recordtype_refs", StringComparison.Ordinal) || c.Key.Contains("transactioncurrencies", StringComparison.Ordinal)));
+        static int OrgOwnedPrivilegeAsks(DecisionCommitCallProfile profile) =>
+            profile.Calls.Count(c => c.Seam == RouteSeam && c.Target.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
+                && (c.Key.Contains("sprk_recordtype_ref", StringComparison.Ordinal) || c.Key.Contains("transactioncurrency", StringComparison.Ordinal)));
 
         var without = BuildFourActionWorld(withoutAccessWindow: true);
         (await without.CommitAsync()).Status.Should().Be(DecisionCommitStatus.Recorded);
-        var expected = OrgOwnedAsks(without.Profile);
         var expectedWrites = without.Profile.WriteTranscript();
+        OrgOwnedAsks(without.Profile).Should().Be(0, "an organisation-owned target goes straight to the privilege path");
+        OrgOwnedPrivilegeAsks(without.Profile).Should().BeGreaterThan(0, "the privilege path still answers for it");
         _appCreates.Clear();
 
         var w = BuildFourActionWorld();
         var result = await w.CommitAsync();
 
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
-        expected.Should().BeGreaterThan(1, "the decision asks the organisation-owned tables more than once");
-        OrgOwnedAsks(w.Profile).Should().Be(expected, "a 400 is a fault, never an answer the window keeps");
+        OrgOwnedAsks(w.Profile).Should().Be(0);
         w.Profile.WriteTranscript().Should().Be(expectedWrites);
     }
 

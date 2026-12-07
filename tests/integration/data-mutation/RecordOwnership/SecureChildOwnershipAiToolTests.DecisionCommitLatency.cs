@@ -246,7 +246,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         repeated.Should().BeEmpty(
             "every repeat of a metadata path within one commit request is answered from the request's memo: "
             + string.Join("; ", repeated.Select(g => $"{g.Key} x{g.Count()} <- {string.Join(", ", g.Select(c => $"{c.Stage}: {c.Site}"))}")));
-        w.Profile.MetadataReads.Select(c => c.Key).Distinct().Count().Should().Be(21, "the distinct metadata paths this decision needs");
+        w.Profile.MetadataReads.Select(c => c.Key).Distinct().Count().Should().Be(24, "the distinct metadata paths this decision needs (create-latency item 3: the lookup targets' ownership reads)");
     }
 
     [Fact]
