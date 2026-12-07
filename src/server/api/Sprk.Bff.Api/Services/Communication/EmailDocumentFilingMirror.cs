@@ -191,18 +191,23 @@ public sealed partial class EmailDocumentFilingMirror
     private readonly IGenericEntityService _appOnly;
     private readonly ILogger<EmailDocumentFilingMirror> _logger;
     private readonly IRelocatedFileIndexing? _indexing;
+    private readonly SecureChildShareSynchronizer? _shares;
 
     /// <param name="appOnly">THE app-only <see cref="IGenericEntityService"/> (the BFF's own identity, as registered): the
     /// documents are written through it and <see cref="DocumentRefileCaller.None"/> reads through it (task 159 K2).</param>
     /// <param name="indexing">The index refresh of each changed document, through the AI PublicContracts facade (ADR-013 path C:
     /// this is CRUD code and never takes the AI-internal enqueuer); <c>null</c> in a composition without it (none runs).</param>
+    /// <param name="shares">Task 158 round 5b (item 6): uac-r2's per-child sharee mirror, which the create-time helper
+    /// (<see cref="AtCreate"/>) runs for a document it created filed; <c>null</c> in a composition without it (the */2 reconcile
+    /// mirrors it).</param>
     public EmailDocumentFilingMirror(
         IRecordOwnershipResolver ownership,
         CoreAncestorRestamper restamper,
         SecureChildReconciler children,
         IGenericEntityService appOnly,
         ILogger<EmailDocumentFilingMirror> logger,
-        IRelocatedFileIndexing? indexing = null)
+        IRelocatedFileIndexing? indexing = null,
+        SecureChildShareSynchronizer? shares = null)
     {
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _restamper = restamper ?? throw new ArgumentNullException(nameof(restamper));
@@ -210,6 +215,7 @@ public sealed partial class EmailDocumentFilingMirror
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _indexing = indexing;
+        _shares = shares;
     }
 
     /// <summary>Whether a re-file of <paramref name="table"/> runs the mirror: <c>sprk_communication</c> only (review N2).</summary>

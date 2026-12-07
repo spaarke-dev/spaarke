@@ -1610,7 +1610,8 @@ public sealed class IncomingCommunicationProcessor
     {
         var filing = new EmailDocumentFilingMirror.CreateFiling(
             _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
-            _genericEntityService, _logger);
+            _genericEntityService, _logger,
+            scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>()); // round 5b item 6
         var result = await filing.CreateAsync(
             document, communicationId, current: null, requestedBy: null, ct).ConfigureAwait(false);
         return result.DocumentId;

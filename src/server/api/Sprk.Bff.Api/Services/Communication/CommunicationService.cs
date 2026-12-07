@@ -4163,12 +4163,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// filed like the communication, with the document's own owner and Access Permission, in the one create when it is a Resolved
     /// email; created as the caller built it otherwise (and marked for the alignment pass when its filing could not be decided).
     /// <paramref name="communication"/> is the communication as this path holds it (<see langword="null"/>: read by the helper).
+    /// Round 5b item 6: a document created filed under a secure communication gets its secure record's sharees at once, through
+    /// uac-r2's per-child mirror (Scoped, so resolved from a scope of its own for this create).
     /// </summary>
-    private Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
+    private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
         DataverseEntity document, Guid communicationId, DataverseEntity? communication,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct) =>
-        new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct)
+    {
+        using var scope = _scopeFactory?.CreateScope();
+        var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
+        return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares)
             .CreateAsync(document, communicationId, communication, requestedBy, ct);
+    }
 
     /// <summary>
     /// Ontology task 177 review F1b (uac-r2 binding addition): the most restrictive OWN <c>sprk_accesspermission</c> of the

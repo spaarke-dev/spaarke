@@ -15,10 +15,13 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Auth.Finance;
+using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.EmailFilingMirrorWorld;
@@ -69,7 +72,11 @@ public sealed class EmailDocumentFilingCreatePathTests
                 creates.Add(row);
                 world.Document(id, row.Attributes.Where(a => a.Value is not null && a.Key != "ownerid").Select(a => (a.Key, a.Value!)).ToArray());
                 if (row.GetAttributeValue<EntityReference>("ownerid") is { } owner)
+                {
                     world.Directory.Update("sprk_document", id, new Dictionary<string, object> { ["ownerid"] = owner });
+                    if (owner.LogicalName == "team")
+                        world.Shares.Set("sprk_document", id, "owningteam", owner); // one Dataverse: the reconciler reads the same owner
+                }
                 return Task.FromResult(id);
             });
 
@@ -148,6 +155,49 @@ public sealed class EmailDocumentFilingCreatePathTests
         var expected = await world.Resolver.ResolveOwnerAsync(RecordOwnershipContext.ForChild(world.Row(NewAttachment)), CancellationToken.None);
         expected.IsSecureOwner.Should().BeTrue("secure-if-any: the Secure Record Owners team");
         Held(creates.Single(), "ownerid").Should().Be(expected.OwningTeamId);
+    }
+
+    // ── round 5b item 6: a document created filed under a secure C is shared with C's secure record's people at once ──────
+
+    private static readonly Guid UserA = Guid.Parse("15415415-0000-4000-8000-0000000005a1");
+    private const int Collaborate = 262167;
+
+    [Fact]
+    public async Task ASecureEmail_ItsDocumentCreatedFiled_IsSharedAtOnceWithThePeopleOfTheSecureRecord()
+    {
+        var world = World(matter: SecureMatter);
+        world.ShareTable.Seed("sprk_matter", SecureMatter, DataversePrincipalRef.User(UserA), Collaborate);
+        world.Shares.OrdinaryRoot("sprk_project", Project); // C's other record, as the reconciler reads it
+        CreateIn(world, NewAttachment, []);
+
+        var result = await world.NewMirror().AtCreate.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed);
+        world.ShareTable.MaskOf("sprk_document", NewAttachment, DataversePrincipalRef.User(UserA))
+            .Should().NotBeNull("a person who reaches the secure record through a share sees its new document at once, not at the */2 reconcile");
+    }
+
+    [Fact]
+    public async Task ASecureEmail_AFailedShareeMirror_IsLoggedWithIdsOnly_AndDoesNotFailTheCreate()
+    {
+        var world = World(matter: SecureMatter);
+        var log = new CapturingLogger<EmailDocumentFilingMirror>();
+        var creates = new List<Entity>();
+        CreateIn(world, NewAttachment, creates);
+        // A synchronizer whose every Dataverse read faults: its mirror answers Failed.
+        var faulting = new SecureChildShareSynchronizer(
+            new Mock<IGenericEntityService>(MockBehavior.Strict).Object, world.ShareTable, SecureChildShareWorld.NobodyWalled(),
+            SecureChildShareWorld.Configuration(), Microsoft.Extensions.Logging.Abstractions.NullLogger<SecureChildShareSynchronizer>.Instance);
+        var filing = new EmailDocumentFilingMirror.CreateFiling(world.Resolver, world.Restamper, world.AppOnly.Object, log, faulting);
+
+        var result = await filing.CreateAsync(NewAttachmentRow(), CommunicationId, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(EmailDocumentFilingMirror.CreateFilingOutcome.Filed, "the create stands");
+        Held(creates.Should().ContainSingle().Subject, "sprk_matter").Should().Be(SecureMatter);
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Warning
+            && e.Message.Contains(NewAttachment.ToString()) && e.Message.Contains(CommunicationId.ToString()));
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+        world.MarkerWrites.Should().BeEmpty("it is filed: nothing for the retry");
     }
 
     [Theory]

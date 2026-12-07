@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 public sealed partial class EmailDocumentFilingMirror
 {
     /// <summary>The helper's create-time services, as this mirror holds them (the retry plans through the same helper).</summary>
-    internal CreateFiling AtCreate => new(_ownership, _restamper, _appOnly, _logger);
+    internal CreateFiling AtCreate => new(_ownership, _restamper, _appOnly, _logger, _shares);
 
     /// <summary>How <see cref="CreateFiling.CreateAsync"/> ended.</summary>
     internal enum CreateFilingOutcome
@@ -20,7 +20,8 @@ public sealed partial class EmailDocumentFilingMirror
         /// written (owner Q1, unchanged).</summary>
         NotConfirmed,
 
-        /// <summary>The document was created filed like C: C's filing columns, its owner and its Access Permission in the create.</summary>
+        /// <summary>The document was created filed like C: C's filing columns, its owner and its Access Permission in the create
+        /// (and, round 5b, its secure record's sharees mirrored onto it right after).</summary>
         Filed,
 
         /// <summary>Filing could not be decided (uac-r2 condition 5): the document was created unfiled, as before, and an
@@ -75,20 +76,26 @@ public sealed partial class EmailDocumentFilingMirror
             Task<CoreAncestorResolver.NewDocumentAccessPermission>> _decideAccess;
         private readonly IGenericEntityService _appOnly;
         private readonly ILogger _logger;
+        private readonly SecureChildShareSynchronizer? _shares;
 
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
+        /// <param name="shares">uac-r2's per-child sharee mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
+        /// run for a document created filed (round 5b, item 6); <see langword="null"/> where the host composes none (the */2
+        /// reconcile then mirrors it).</param>
         internal CreateFiling(
-            IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger)
+            IRecordOwnershipResolver ownership, CoreAncestorResolver coreAncestors, IGenericEntityService appOnly, ILogger logger,
+            SecureChildShareSynchronizer? shares = null)
             : this(ownership, (coreAncestors ?? throw new ArgumentNullException(nameof(coreAncestors))).ProbeColumnsAsync,
-                coreAncestors.DecideNewDocumentAccessPermissionAsync, appOnly, logger)
+                coreAncestors.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares)
         {
         }
 
         /// <summary>The mirror's form: it holds the restamper, which passes the same two questions through to the resolver.</summary>
         internal CreateFiling(
-            IRecordOwnershipResolver ownership, CoreAncestorRestamper restamper, IGenericEntityService appOnly, ILogger logger)
+            IRecordOwnershipResolver ownership, CoreAncestorRestamper restamper, IGenericEntityService appOnly, ILogger logger,
+            SecureChildShareSynchronizer? shares = null)
             : this(ownership, (restamper ?? throw new ArgumentNullException(nameof(restamper))).ProbeColumnsAsync,
-                restamper.DecideNewDocumentAccessPermissionAsync, appOnly, logger)
+                restamper.DecideNewDocumentAccessPermissionAsync, appOnly, logger, shares)
         {
         }
 
@@ -96,13 +103,14 @@ public sealed partial class EmailDocumentFilingMirror
             IRecordOwnershipResolver ownership,
             Func<string, CancellationToken, Task<IReadOnlySet<string>>> probeColumns,
             Func<string, IReadOnlyDictionary<string, object>, int?, CancellationToken, Task<CoreAncestorResolver.NewDocumentAccessPermission>> decideAccess,
-            IGenericEntityService appOnly, ILogger logger)
+            IGenericEntityService appOnly, ILogger logger, SecureChildShareSynchronizer? shares)
         {
             _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
             _probeColumns = probeColumns;
             _decideAccess = decideAccess;
             _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _shares = shares;
         }
 
         /// <summary>The plan for one document (<see cref="PlanAsync"/>).</summary>
@@ -161,6 +169,9 @@ public sealed partial class EmailDocumentFilingMirror
                     + "outside the communication's filing; it was created as built, not filed like the communication.",
                     documentId, communicationId);
             }
+
+            if (plan.Outcome == CreateFilingOutcome.Filed)
+                await MirrorSecureShareesAsync(documentId, communicationId).ConfigureAwait(false);
 
             if (plan.Outcome != CreateFilingOutcome.CreatedUnfiled)
                 return new CreateFilingResult(documentId, plan.Outcome, null);
@@ -287,6 +298,38 @@ public sealed partial class EmailDocumentFilingMirror
             }
 
             return new Plan(CreateFilingOutcome.Filed, null, columns, owner);
+        }
+
+        /// <summary>
+        /// Round 5b item 6: a document created filed under a SECURE C is shared at once with the people who reach C's secure record
+        /// through a share — uac-r2's per-child mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
+        /// the call <c>RecordCreationService</c> makes after a secure create and every re-file makes after its move (a row the
+        /// Secure team does not own answers NotApplicable and nothing is written). Never throws and never fails the create: a
+        /// failure is logged with the ids only, and the two-minute reconcile completes it.
+        /// </summary>
+        private async Task MirrorSecureShareesAsync(Guid documentId, Guid communicationId)
+        {
+            if (_shares is null)
+                return;
+
+            try
+            {
+                var result = await _shares.SyncChildAsync(DocumentTable, documentId, CancellationToken.None).ConfigureAwait(false);
+                if (result.Status is SecureChildShareSyncStatus.Failed or SecureChildShareSyncStatus.Incomplete)
+                {
+                    _logger.LogWarning(
+                        "Email-document create: document {DocumentId} of communication {CommunicationId} was created filed, but its "
+                        + "secure record's sharees were not mirrored onto it ({Status}); the two-minute reconcile completes it.",
+                        documentId, communicationId, result.Status);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created filed, but the "
+                    + "mirror of its secure record's sharees stopped ({ExceptionType}); the two-minute reconcile completes it.",
+                    documentId, communicationId, ex.GetType().Name);
+            }
         }
 
         /// <summary>A filed plan onto the create row: the owner (a team, or the caller's when the answer is unchanged), then the

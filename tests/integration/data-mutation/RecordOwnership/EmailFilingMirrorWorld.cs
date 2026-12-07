@@ -136,8 +136,11 @@ internal sealed class EmailFilingMirrorWorld
         // As the host composes it: the mirror is scoped and resolved by the resolver from a scope of its own (R2-S8 N1).
         RecordOwnershipResolver? resolver = null;
         var services = new ServiceCollection();
+        // Task 158 round 5b (item 6): the create-time helper mirrors a secure record's sharees onto a document it created filed,
+        // through the REAL synchronizer over the same share world and table the reconciler uses.
         services.AddScoped(_ => new EmailDocumentFilingMirror(
-            resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object));
+            resolver!, Restamper, Children, AppOnly.Object, MirrorLog, Indexing.Object,
+            SecureChildShareWorld.SynchronizerOver(() => Shares, ShareTable, noAccessGuard)));
         var provider = services.BuildServiceProvider();
         Scopes = provider.GetRequiredService<IServiceScopeFactory>();
         resolver = new RecordOwnershipResolver(
