@@ -921,6 +921,26 @@ public static class ChildRecordEndpoints
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
                 lockedFields, logger, httpContext.TraceIdentifier)
                 .ConfigureAwait(false);
+
+            // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
+            // ReparentAsync (EmailDocumentFilingMirror.AroundPlainWriteAsync), which can meet the same unsettled owner; it is
+            // answered by the same catch, never the global 500.
+            if (outcome.NotARefile)
+            {
+                // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
+                // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
+                // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
+                // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
+                // unfinished result are answered below exactly as a re-file's are.
+                var item = mapped.Item!;
+                outcome = await OwnedChildWrite.PlainUpdateAsync(
+                        user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
+                        entity, id, item,
+                        token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                            user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
+                        ct)
+                    .ConfigureAwait(false);
+            }
         }
         catch (RecordOwnerUnsettledException)
         {
@@ -929,23 +949,6 @@ public static class ChildRecordEndpoints
             logger.LogWarning("[CHILD-RECORD] re-file of {Entity} {Id}: its owner could not be settled against concurrent writers",
                 entity, id);
             return ProblemDetailsHelper.RecordOwnerUnsettled(Noun(entity), httpContext.TraceIdentifier);
-        }
-
-        if (outcome.NotARefile)
-        {
-            // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
-            // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
-            // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
-            // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
-            // unfinished result are answered below exactly as a re-file's are.
-            var item = mapped.Item!;
-            outcome = await OwnedChildWrite.PlainUpdateAsync(
-                    user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
-                    entity, id, item,
-                    token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                        user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
-                    ct)
-                .ConfigureAwait(false);
         }
 
         if (!outcome.NotARefile && !outcome.Written)

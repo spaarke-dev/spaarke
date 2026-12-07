@@ -254,6 +254,34 @@ public sealed class EmailCommunicationPrimarySwitchOwnerTests
             "the plain write of the pair goes through the one owner path, which the new primary governs");
     }
 
+    [Fact]
+    public async Task APlainPatchOfThePairAlone_WhoseRoutedOwnerCannotSettle_Is409_NotThe500()
+    {
+        // Fix round 1 (finding 5): the pair-only body is no re-file, so the route writes it through PlainUpdateAsync, which routes
+        // the pair move through ReparentAsync; an owner that cannot settle against a concurrent writer (RecordOwnerUnsettledException,
+        // thrown after the change is written) was outside the route's catch and reached the global 500.
+        Given(holdsTheProject: true);
+        var unsettled = new RecordOwnershipResolverDouble
+        {
+            FaultAfterChange = new RecordOwnerUnsettledException("sprk_communication", CommunicationId, "test: unsettled"),
+        };
+        var mirror = new EmailDocumentFilingMirror(
+            unsettled, _world.Restamper, _world.Children, _world.AppOnly.Object, _world.MirrorLog, _world.Indexing.Object);
+        var context = CallerContext();
+        context.RequestServices = new ServiceCollection().AddSingleton(mirror).BuildServiceProvider();
+
+        var result = await CommunicationEndpoints.RefileCommunicationAsync(
+            CommunicationId,
+            JsonSerializer.SerializeToElement(MakeTheProjectPrimaryByThePairAlone()),
+            User(holdsTheProject: true), _world.Resolver, _world.Restamper, _world.Children,
+            new Mock<IGenericEntityService>().AnsweringTheGuardFrom(q => _world.Directory.Answer(q)).Object,
+            signalTrigger: null, context, NullLogger<Program>.Instance, CancellationToken.None);
+
+        Status(result).Should().Be(StatusCodes.Status409Conflict, Body(result));
+        Body(result).Should().Contain(RecordOwnerUnsettledException.ReasonCode);
+        unsettled.Reparents.Should().ContainSingle("the pair move was routed through the owner path");
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // Fix round 1 (finding 6): a confirm that re-sends the pair type C already holds aligns the documents that follow
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
